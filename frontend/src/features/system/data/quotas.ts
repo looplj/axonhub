@@ -24,6 +24,7 @@ const PROVIDER_QUOTA_STATUSES_QUERY = `
           type
           settings {
             quotaRoutingMode
+            manuallyRemoved
           }
           providerQuotaStatus {
             status
@@ -45,6 +46,18 @@ export async function checkProviderQuotas() {
 
 export async function resetChannelQuotaNow(channelID: string) {
   return graphqlRequest(RESET_CHANNEL_QUOTA_NOW_MUTATION, { channelID });
+}
+
+const SET_CHANNEL_MANUALLY_REMOVED_MUTATION = `
+  mutation SetChannelManuallyRemoved($id: ID!, $removed: Boolean!) {
+    setChannelManuallyRemoved(id: $id, removed: $removed) {
+      id
+    }
+  }
+`;
+
+export async function setChannelManuallyRemoved(channelID: string, removed: boolean) {
+  return graphqlRequest(SET_CHANNEL_MANUALLY_REMOVED_MUTATION, { id: channelID, removed });
 }
 
 export type ProviderQuotaReset = {
@@ -659,6 +672,8 @@ export type ProviderQuotaChannel = {
   sharedAccountNames?: string[];
   // Quota routing mode declared on the channel settings; INHERIT defers to the global default.
   quotaRoutingMode: ChannelQuotaRoutingMode;
+  // Operator-driven, on-demand exclusion from routing (pause toggle in the quota popover).
+  manuallyRemoved: boolean;
   quotaStatus: {
     status: 'available' | 'warning' | 'exhausted' | 'unknown';
     nextResetAt: string | null;
@@ -813,7 +828,7 @@ type QueryChannelNode = {
   id: string;
   name: string;
   type: string;
-  settings: { quotaRoutingMode: ChannelQuotaRoutingMode } | null;
+  settings: { quotaRoutingMode: ChannelQuotaRoutingMode; manuallyRemoved?: boolean } | null;
   providerQuotaStatus: ProviderQuotaStatusNode | null;
 };
 
@@ -841,6 +856,7 @@ function parseChannelNode(node: QueryChannelNodeWithQuota): ProviderQuotaChannel
     id: node.id,
     name: node.name,
     quotaRoutingMode: node.settings?.quotaRoutingMode ?? 'INHERIT',
+    manuallyRemoved: node.settings?.manuallyRemoved ?? false,
     accountKey: optionalString(quotaStatus.accountKey),
     quotaStatus: {
       status: quotaStatus.status,

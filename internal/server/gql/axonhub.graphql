@@ -212,6 +212,7 @@ type ChannelSettings {
   modelProtocols: [ModelProtocol!]
   providerQuota: ChannelProviderQuotaSettings @goField(forceResolver: true)
   quotaRoutingMode: ChannelQuotaRoutingMode
+  manuallyRemoved: Boolean
 }
 
 enum ChannelQuotaRoutingMode {
@@ -296,6 +297,7 @@ input ChannelSettingsInput {
   modelProtocols: [ModelProtocolInput!]
   providerQuota: ChannelProviderQuotaSettingsInput
   quotaRoutingMode: ChannelQuotaRoutingMode
+  manuallyRemoved: Boolean
 }
 
 input ChannelRateLimitInput {
@@ -942,6 +944,7 @@ type Mutation {
   saveChannelEndpoints(input: SaveChannelEndpointsInput!): Channel!
   detectChannelEndpoints(input: DetectChannelEndpointsInput!): DetectChannelEndpointsPayload!
   updateChannelStatus(id: ID!, status: ChannelStatus!): Channel!
+  setChannelManuallyRemoved(id: ID!, removed: Boolean!): Channel!
   deleteChannel(id: ID!): Boolean!
   bulkArchiveChannels(ids: [ID!]!): Boolean!
   bulkDisableChannels(ids: [ID!]!): Boolean!

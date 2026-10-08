@@ -205,6 +205,14 @@ func (r *mutationResolver) UpdateChannelStatus(ctx context.Context, id objects.G
 	return r.channelService.UpdateChannelStatus(ctx, id.ID, status)
 }
 
+// SetChannelManuallyRemoved is the resolver for the setChannelManuallyRemoved field.
+func (r *mutationResolver) SetChannelManuallyRemoved(ctx context.Context, id objects.GUID, removed bool) (*ent.Channel, error) {
+	if !scopes.UserHasScope(ctx, scopes.ScopeWriteChannels) {
+		return nil, fmt.Errorf("permission denied: requires write:channels scope")
+	}
+	return r.channelService.SetChannelManuallyRemoved(ctx, id.ID, removed)
+}
+
 // DeleteChannel is the resolver for the deleteChannel field.
 func (r *mutationResolver) DeleteChannel(ctx context.Context, id objects.GUID) (bool, error) {
 	if err := r.channelService.DeleteChannel(ctx, id.ID); err != nil {

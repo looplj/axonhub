@@ -94,6 +94,12 @@ func (g *QuotaRoutingGate) evaluate(
 	limitType provider_quota.QuotaLimitType,
 	stickyID int,
 ) quotaRoutingDecision {
+	if candidate.Channel.Settings != nil && candidate.Channel.Settings.ManuallyRemoved {
+		return quotaRoutingDecision{
+			candidate: candidate,
+			reason:    "manually_removed",
+		}
+	}
 	mode := g.defaultMode
 	if candidate.Channel.Settings != nil && candidate.Channel.Settings.QuotaRoutingMode != "" {
 		mode = candidate.Channel.Settings.QuotaRoutingMode

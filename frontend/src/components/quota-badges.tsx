@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { format } from 'date-fns';
 import { useQueryClient } from '@tanstack/react-query';
-import { Loader2, RefreshCw, Zap, Battery, BatteryLow, BatteryMedium, BatteryFull, BatteryWarning } from 'lucide-react';
+import { Loader2, RefreshCw, Zap, Battery, BatteryLow, BatteryMedium, BatteryFull, BatteryWarning, Pause, Play } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { getChannelQuotaRoutingIndicator } from '@/features/channels/utils/quota-routing-status';
 import { toast } from 'sonner';
@@ -33,6 +33,7 @@ import {
   CommandCodeQuotaWindow,
   ProviderOllamaQuotaData,
   resetChannelQuotaNow,
+  setChannelManuallyRemoved,
   checkProviderQuotas,
 } from '@/features/system/data/quotas';
 import { useGeneralSettings, useQuotaRoutingSettings, type QuotaRoutingMode } from '@/features/system/data/system';
@@ -406,6 +407,7 @@ function QuotaRow({ channel, effectiveMode }: { channel: ProviderQuotaChannel; e
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const [isResetting, setIsResetting] = useState(false);
+  const [isToggling, setIsToggling] = useState(false);
   // Channels can carry dozens of keys; the disabled ones stay collapsed.
   const [showDisabledAccounts, setShowDisabledAccounts] = useState(false);
   const quota = channel.quotaStatus;
@@ -443,6 +445,20 @@ function QuotaRow({ channel, effectiveMode }: { channel: ProviderQuotaChannel; e
       });
     } finally {
       setIsResetting(false);
+    }
+  };
+
+  const handleToggleManuallyRemoved = async () => {
+    setIsToggling(true);
+    try {
+      await setChannelManuallyRemoved(channel.id, !channel.manuallyRemoved);
+      await queryClient.invalidateQueries({ queryKey: ['provider-quotas'] });
+    } catch (err) {
+      toast.error(t('quota.toggle.updateError'), {
+        description: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setIsToggling(false);
     }
   };
 
@@ -564,6 +580,30 @@ function QuotaRow({ channel, effectiveMode }: { channel: ProviderQuotaChannel; e
               {t(modeBadge.key)}
             </Badge>
           )}
+          {channel.manuallyRemoved && (
+            <Badge variant='outline'>
+              {t('quota.status.paused')}
+            </Badge>
+          )}
+          <Button
+            type='button'
+            size='sm'
+            variant={channel.manuallyRemoved ? 'secondary' : 'outline'}
+            className='h-7 w-7 p-0'
+            disabled={isToggling}
+            title={channel.manuallyRemoved ? t('quota.label.resumeRouting') : t('quota.label.pauseRouting')}
+            aria-label={channel.manuallyRemoved ? t('quota.label.resumeRouting') : t('quota.label.pauseRouting')}
+            data-testid='quota-row-pause-toggle'
+            onClick={handleToggleManuallyRemoved}
+          >
+            {isToggling ? (
+              <Loader2 className='h-3.5 w-3.5 animate-spin' />
+            ) : channel.manuallyRemoved ? (
+              <Play className='h-3.5 w-3.5' />
+            ) : (
+              <Pause className='h-3.5 w-3.5' />
+            )}
+          </Button>
         </div>
       </div>
 

@@ -216,6 +216,25 @@ func TestQuotaRoutingGate_ignoreQuota_keeps_exhausted_channel(t *testing.T) {
 	require.Zero(t, gate.DroppedCount())
 }
 
+func TestQuotaRoutingManuallyRemoved(t *testing.T) {
+	// Given: channel 1 is manually removed but has a healthy quota status,
+	// so the flag is the only reason it is dropped.
+	removed := quotaRoutingCandidate(1, objects.QuotaRoutingModeIgnoreQuota)
+	removed.Channel.Settings.ManuallyRemoved = true
+	available := quotaRoutingCandidate(2, objects.QuotaRoutingModeRemoveOnExhausted)
+	gate := NewQuotaRoutingGate(&mockQuotaStatusProvider{statuses: map[int]*biz.QuotaChannelStatus{
+		1: quotaRoutingStatus(providerquotastatus.StatusAvailable),
+		2: quotaRoutingStatus(providerquotastatus.StatusAvailable),
+	}}, biz.QuotaRoutingSettings{DefaultMode: objects.QuotaRoutingModeRemoveOnExhausted})
+
+	// When
+	got := gate.Filter(context.Background(), []*ChannelModelsCandidate{removed, available}, &llm.Request{}, 0)
+
+	// Then
+	require.Equal(t, []int{2}, quotaRoutingIDs(got))
+	require.Equal(t, 1, gate.DroppedCount())
+}
+
 func TestQuotaRoutingGate_unknown_channel_mode_fails_closed(t *testing.T) {
 	// Given
 	gate := NewQuotaRoutingGate(&mockQuotaStatusProvider{statuses: map[int]*biz.QuotaChannelStatus{

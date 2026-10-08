@@ -364,6 +364,7 @@ export const channelSettingsSchema = z.object({
   modelProtocols: z.array(modelProtocolSchema).optional().nullable(),
   providerQuota: channelProviderQuotaSettingsSchema.optional().nullable(),
   quotaRoutingMode: z.enum(['INHERIT', 'IGNORE_QUOTA', 'REMOVE_ON_EXHAUSTED', 'BACKPRESSURE']).optional(),
+  manuallyRemoved: z.boolean().optional(),
 });
 
 export type ChannelSettings = z.infer<typeof channelSettingsSchema>;

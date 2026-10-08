@@ -1075,6 +1075,7 @@ const CHANNEL_QUERY_FULL_NODE_SELECTION = `
             hideMappedModels
             lowercaseModelId
             quotaRoutingMode
+            manuallyRemoved
             bodyOverrideOperations {
               op
               path
