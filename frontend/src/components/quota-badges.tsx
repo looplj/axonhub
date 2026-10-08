@@ -452,6 +452,8 @@ function QuotaRow({ channel, effectiveMode }: { channel: ProviderQuotaChannel; e
     setIsToggling(true);
     try {
       await setChannelManuallyRemoved(channel.id, !channel.manuallyRemoved);
+      queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['channel', channel.id] });
       await queryClient.invalidateQueries({ queryKey: ['provider-quotas'] });
     } catch (err) {
       toast.error(t('quota.toggle.updateError'), {

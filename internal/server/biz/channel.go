@@ -1241,6 +1241,9 @@ func (svc *ChannelService) SetChannelManuallyRemoved(ctx context.Context, id int
 		SetSettings(settings).
 		Save(ctx)
 	if err != nil {
+		if ent.IsNotFound(err) {
+			return nil, errors.New("channel was updated concurrently; retry the operation")
+		}
 		return nil, fmt.Errorf("failed to update channel settings: %w", err)
 	}
 
