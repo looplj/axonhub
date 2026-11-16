@@ -20,7 +20,8 @@ import (
 // Only limits whose checker could pin down a period start participate; the rest
 // keep a nil estimate. Any aggregation failure is logged and skipped so the
 // quota status itself is still saved. Providers that report the period's money
-// themselves (Synthetic) are skipped so the checker's figures survive.
+// themselves (Synthetic and Mistral) are skipped so the checker's figures
+// survive.
 func (svc *ProviderQuotaService) fillPeriodQuotas(
 	ctx context.Context,
 	channelID int,
@@ -39,6 +40,10 @@ func (svc *ProviderQuotaService) fillPeriodQuotas(
 		// Synthetic reports the weekly pool's money in its own credits and
 		// regenerates it in ticks, so there is no window to aggregate usage-log
 		// cost over: the checker's PeriodCost/PeriodQuota stay authoritative.
+		return
+	}
+
+	if quotaData.ProviderType == "mistral" {
 		return
 	}
 

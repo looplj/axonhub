@@ -126,6 +126,30 @@ func TestProviderQuotaService_FillPeriodQuotas_SkipsZenmux(t *testing.T) {
 	require.Nil(t, quotaData.Limits[0].PeriodQuota)
 }
 
+func TestProviderQuotaService_FillPeriodQuotas_SkipsMistralOfficialMoney(t *testing.T) {
+	svc := &ProviderQuotaService{}
+	now := time.Now()
+	start := now.Add(-24 * time.Hour)
+	cost := 12.0
+	quota := 150.0
+	quotaData := provider_quota.QuotaData{
+		ProviderType: "mistral",
+		Limits: []provider_quota.QuotaLimitStatus{{
+			Type:        provider_quota.QuotaLimitTypeToken,
+			Window:      provider_quota.QuotaWindowMonthly,
+			UsageRatio:  0.08,
+			PeriodStart: &start,
+			PeriodCost:  &cost,
+			PeriodQuota: &quota,
+		}},
+	}
+	svc.fillPeriodQuotas(context.Background(), 0, &quotaData, now)
+	require.NotNil(t, quotaData.Limits[0].PeriodCost)
+	require.InDelta(t, 12.0, *quotaData.Limits[0].PeriodCost, 1e-9)
+	require.NotNil(t, quotaData.Limits[0].PeriodQuota)
+	require.InDelta(t, 150.0, *quotaData.Limits[0].PeriodQuota, 1e-9)
+}
+
 func TestProviderQuotaService_FillPeriodQuotas_KeepsSyntheticCredits(t *testing.T) {
 	now := time.Now()
 	periodCost := 0.03
