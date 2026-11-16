@@ -24,6 +24,8 @@ import (
 	"github.com/looplj/axonhub/llm/pipeline"
 	"github.com/looplj/axonhub/llm/streams"
 	"github.com/looplj/axonhub/llm/transformer/anthropic"
+	"github.com/looplj/axonhub/llm/transformer/mistral"
+	"github.com/looplj/axonhub/llm/transformer/openai"
 	"github.com/looplj/axonhub/llm/transformer/openai/codex"
 	responsestransformer "github.com/looplj/axonhub/llm/transformer/openai/responses"
 )
@@ -2854,4 +2856,136 @@ func TestWithPassThroughDelivery_AcknowledgesTransformedStream(t *testing.T) {
 	require.NoError(t, boundary.Deliver(context.Background(), func() (bool, error) { return true, nil }))
 	assert.True(t, transformed.acknowledged)
 	assert.True(t, stream.(streams.DeliveryAcknowledger).DeliveryAcknowledged())
+}
+
+func TestPassThroughStream_ResponsePolicyVeto(t *testing.T) {
+	ctx := context.Background()
+	format := llm.APIFormatOpenAIChatCompletion
+
+	channel := &biz.Channel{
+		Channel: &ent.Channel{
+			ID:   1,
+			Name: "test",
+			Settings: &objects.ChannelSettings{
+				PassThroughBody: lo.ToPtr(true),
+			},
+		},
+	}
+	policy := &passthroughResponsePolicyOutbound{
+		passthroughOutbound: passthroughOutbound{format: format},
+		allow:               false,
+	}
+	state := &PersistenceState{
+		CurrentCandidate:      &ChannelModelsCandidate{Channel: channel},
+		OriginalRequestStream: lo.ToPtr(true),
+		LlmRequest: &llm.Request{
+			APIFormat: format,
+			Stream:    lo.ToPtr(true),
+			RawRequest: &httpclient.Request{
+				APIFormat: string(format),
+				Body:      []byte(`{"model":"mistral-small-latest","stream":true,"messages":[{"role":"user","content":"hi"}]}`),
+			},
+		},
+		RawProviderRequest: &httpclient.Request{
+			APIFormat: string(format),
+		},
+	}
+	outbound := &PersistentOutboundTransformer{
+		wrapped: policy,
+		state:   state,
+	}
+
+	rawEvents := []*httpclient.StreamEvent{{Data: json.RawMessage(`"raw-evt"`)}}
+	captured, err := captureRawProviderStream(outbound).OnOutboundRawStream(ctx, testHTTPStream(rawEvents))
+	require.NoError(t, err)
+	assert.Nil(t, state.PassThroughRecorder, "vetoed stream should not attach raw recorder")
+
+	// Even if a recorder were pre-populated, applyPassThroughStream must respect the veto.
+	state.PassThroughRecorder = &rawEventRecorder{source: captured}
+	transformed := testHTTPStream([]*httpclient.StreamEvent{{Data: json.RawMessage(`"transformed-evt"`)}})
+	result, err := applyPassThroughStream(outbound).OnInboundRawStream(ctx, transformed)
+	require.NoError(t, err)
+	require.True(t, result.Next())
+	assert.Equal(t, `"transformed-evt"`, string(result.Current().Data))
+	assert.False(t, result.Next())
+}
+
+func TestPassThroughStream_MistralChatVetoKeepsTransformedRequestAndStream(t *testing.T) {
+	const model = "mistral-small-2603"
+
+	provider, err := mistral.NewOutboundTransformer("https://api.mistral.ai/v1", "test-api-key")
+	require.NoError(t, err)
+
+	channel := &biz.Channel{
+		Channel: &ent.Channel{
+			ID:   2,
+			Name: "mistral",
+			Settings: &objects.ChannelSettings{
+				PassThroughBody: lo.ToPtr(true),
+			},
+		},
+		Outbound: provider,
+	}
+	candidate := &ChannelModelsCandidate{
+		Channel: channel,
+		Models: []biz.ChannelModelEntry{
+			{RequestModel: model, ActualModel: model, Source: "direct"},
+		},
+		APIFormat: string(llm.APIFormatOpenAIChatCompletion),
+	}
+	state := &PersistenceState{
+		OriginalModel:           model,
+		ChannelModelsCandidates: []*ChannelModelsCandidate{candidate},
+	}
+	inbound, outbound := NewPersistentTransformers(state, openai.NewInboundTransformer())
+	executor := &mockExecutor{
+		streamEvents: []*httpclient.StreamEvent{
+			{Data: json.RawMessage(`{"id":"cmpl-1","object":"chat.completion.chunk","created":1,"model":"mistral-small-2603","choices":[{"index":0,"delta":{"role":"assistant","content":[{"type":"thinking","thinking":[{"type":"text","text":"step 1"}]}]},"finish_reason":null}],"p":"abc"}`)},
+			{Data: json.RawMessage(`{"id":"cmpl-1","object":"chat.completion.chunk","created":1,"model":"mistral-small-2603","choices":[{"index":0,"delta":{"content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`)},
+			{Data: json.RawMessage(`[DONE]`)},
+		},
+	}
+	pipe := pipeline.NewFactory(executor).Pipeline(
+		inbound,
+		outbound,
+		pipeline.WithEmptyResponseDetection(),
+		pipeline.WithMiddlewares(
+			applyPassThroughStream(outbound),
+			applyPassThroughRequestBody(outbound, nil),
+			captureRawProviderStream(outbound),
+		),
+	)
+
+	requestBody := []byte(`{"model":"mistral-small-2603","stream":true,"seed":42,"user":"u1","max_completion_tokens":64,"messages":[{"role":"developer","content":"be brief"},{"role":"user","content":"hi"}]}`)
+	events := processPassThroughStream(t, pipe.Process, &httpclient.Request{
+		Method:      http.MethodPost,
+		URL:         "/v1/chat/completions",
+		ContentType: "application/json",
+		Headers:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:        requestBody,
+	})
+
+	// Request body pass-through was vetoed: OpenAI-only keys were rewritten/stripped.
+	require.NotNil(t, executor.lastRequest)
+	assert.False(t, gjson.GetBytes(executor.lastRequest.Body, "seed").Exists())
+	assert.False(t, gjson.GetBytes(executor.lastRequest.Body, "user").Exists())
+	assert.False(t, gjson.GetBytes(executor.lastRequest.Body, "max_completion_tokens").Exists())
+	assert.Equal(t, int64(42), gjson.GetBytes(executor.lastRequest.Body, "random_seed").Int())
+	assert.Equal(t, int64(64), gjson.GetBytes(executor.lastRequest.Body, "max_tokens").Int())
+	assert.Equal(t, "system", gjson.GetBytes(executor.lastRequest.Body, "messages.0.role").String())
+
+	// Response stream pass-through was vetoed: thinking chunk became OpenAI reasoning_content.
+	assert.Nil(t, state.PassThroughRecorder)
+	var reasoningText, contentText string
+	for _, ev := range events {
+		if string(ev.Data) == "[DONE]" {
+			continue
+		}
+		assert.False(t, gjson.GetBytes(ev.Data, "choices.0.delta.content").IsArray(),
+			"raw Mistral thinking content array must not leak to OpenAI client: %s", string(ev.Data))
+		reasoningText += gjson.GetBytes(ev.Data, "choices.0.delta.reasoning_content").String()
+		contentText += gjson.GetBytes(ev.Data, "choices.0.delta.content").String()
+	}
+	assert.Equal(t, "step 1", reasoningText)
+	assert.Equal(t, "hello", contentText)
 }

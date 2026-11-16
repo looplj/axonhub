@@ -1,14 +1,20 @@
 package openai
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+
+	"github.com/tidwall/sjson"
 
 	"github.com/looplj/axonhub/llm"
 )
 
 // TransformerMetadataKeyCitations is the key used to store citations in TransformerMetadata.
 const TransformerMetadataKeyCitations = "citations"
+
+// TransformerMetadataKeyMistralDropIndex marks a tool call whose index must be omitted on the wire.
+const TransformerMetadataKeyMistralDropIndex = "mistral_drop_index"
 
 // Request represents an OpenAI chat completion request.
 // This is a clean OpenAI-specific model without helper fields.
@@ -287,6 +293,27 @@ type ImageURL struct {
 	Detail *string `json:"detail,omitempty"`
 }
 
+func (u *ImageURL) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) > 0 && trimmed[0] == '"' {
+		var url string
+		if err := json.Unmarshal(trimmed, &url); err != nil {
+			return err
+		}
+		u.URL = url
+		u.Detail = nil
+		return nil
+	}
+
+	type imageURL ImageURL
+	var decoded imageURL
+	if err := json.Unmarshal(trimmed, &decoded); err != nil {
+		return err
+	}
+	*u = ImageURL(decoded)
+	return nil
+}
+
 // VideoURL represents a video URL.
 type VideoURL struct {
 	URL string `json:"url"`
@@ -417,10 +444,26 @@ type ToolCall struct {
 	Type     string       `json:"type,omitempty"`
 	Function FunctionCall `json:"function"`
 	Index    int          `json:"index"`
+	// DropIndex omits Index from the marshaled JSON without changing the index tag.
+	DropIndex bool `json:"-"`
 	// ExtraContent carries provider-specific extension fields, such as Gemini OpenAI thought signature.
 	ExtraContent *ToolCallExtraContent `json:"extra_content,omitempty"`
 	// ExtraFields is a compatibility wrapper for payloads that nest extra_content under extra_fields.
 	ExtraFields *ToolCallExtraFields `json:"extra_fields,omitempty"`
+}
+
+func (tc ToolCall) MarshalJSON() ([]byte, error) {
+	type toolCallAlias ToolCall
+
+	encoded, err := json.Marshal(toolCallAlias(tc))
+	if err != nil {
+		return nil, err
+	}
+	if !tc.DropIndex {
+		return encoded, nil
+	}
+
+	return sjson.DeleteBytes(encoded, "index")
 }
 
 // ToolFunction represents a tool function reference.

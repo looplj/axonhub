@@ -562,6 +562,18 @@ func TestPrepareModelsEndpoint(t *testing.T) {
 			baseURL:     "https://api.commandcode.ai/provider/v1/",
 			expectedURL: "https://api.commandcode.ai/provider/v1/models",
 		},
+		{
+			name:        "Mistral with /v1 suffix",
+			channelType: channel.TypeMistral,
+			baseURL:     "https://api.mistral.ai/v1",
+			expectedURL: "https://api.mistral.ai/v1/models",
+		},
+		{
+			name:        "Mistral without /v1 suffix",
+			channelType: channel.TypeMistral,
+			baseURL:     "https://api.mistral.ai",
+			expectedURL: "https://api.mistral.ai/v1/models",
+		},
 	}
 
 	for _, tt := range tests {

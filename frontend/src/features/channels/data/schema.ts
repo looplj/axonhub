@@ -86,6 +86,7 @@ export const channelTypeSchema = z.enum([
   'qiniu_anthropic',
   'fenno',
   'cline',
+  'mistral',
   'codex',
   'anthropic',
   'anthropic_aws',

@@ -40,6 +40,7 @@ func (Channel) Fields() []ent.Field {
 				"openai_responses",
 				"atlascloud",
 				"cline",
+				"mistral",
 				"codex",
 				"vercel",
 				"anthropic",

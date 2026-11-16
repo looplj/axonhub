@@ -421,6 +421,42 @@ test('Cloudflare has localized channel and provider labels', () => {
   }
 });
 
+test('Mistral is available as a channel type in frontend schemas, configs, and locales', () => {
+  const schema = read('features/channels/data/schema.ts');
+  const channelsConfig = read('features/channels/data/config_channels.ts');
+  const providersConfig = read('features/channels/data/config_providers.ts');
+  const protocolOptions = read('features/channels/data/protocol-options.ts');
+
+  assert.match(schema, /channelTypeSchema[\s\S]*'mistral'/, 'channelTypeSchema should accept mistral');
+  assert.match(
+    channelsConfig,
+    /mistral:\s*{[\s\S]*?channelType:\s*'mistral'[\s\S]*?baseURL:\s*'https:\/\/api\.mistral\.ai\/v1'[\s\S]*?apiFormat:\s*OPENAI_CHAT_COMPLETIONS,/,
+    'Mistral should use the official API base URL with OpenAI chat completions'
+  );
+  assert.match(
+    channelsConfig,
+    /CHANNEL_TYPE_TO_PROVIDER[\s\S]*mistral:\s*'mistral'/,
+    'Mistral should map to the Mistral provider'
+  );
+  assert.match(
+    providersConfig,
+    /mistral:\s*{[\s\S]*?channelTypes:\s*\[\s*'mistral'\s*\]/,
+    'PROVIDER_CONFIGS should expose a Mistral provider'
+  );
+  assert.match(
+    protocolOptions,
+    /systemOneCompatibleChannelTypes:[\s\S]*'mistral'/,
+    'Mistral should be included among channels with configurable System One endpoints'
+  );
+
+  for (const locale of ['en', 'zh-CN']) {
+    const channels = parseLocale(locale);
+
+    assert.equal(channels['channels.types.mistral'], 'Mistral');
+    assert.equal(channels['channels.providers.mistral'], 'Mistral');
+  }
+});
+
 test('Ollama has localized channel, provider, and cookie-field labels', () => {
   for (const locale of ['en', 'zh-CN']) {
     const channels = parseLocale(locale);

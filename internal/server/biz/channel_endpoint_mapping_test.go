@@ -92,6 +92,11 @@ func TestDefaultEndpointsForChannelType_UseLLMAPIFormatValues(t *testing.T) {
 			expected: []string{llm.APIFormatOpenAIChatCompletion.String()},
 		},
 		{
+			name:     "mistral exposes chat only",
+			typ:      channel.TypeMistral,
+			expected: []string{llm.APIFormatOpenAIChatCompletion.String()},
+		},
+		{
 			name: "minimax exposes chat and image generation",
 			typ:  channel.TypeMinimax,
 			expected: []string{

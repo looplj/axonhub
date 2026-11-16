@@ -36,6 +36,7 @@ import (
 	"github.com/looplj/axonhub/llm/transformer/jina"
 	"github.com/looplj/axonhub/llm/transformer/longcat"
 	"github.com/looplj/axonhub/llm/transformer/minimax"
+	"github.com/looplj/axonhub/llm/transformer/mistral"
 	"github.com/looplj/axonhub/llm/transformer/modelscope"
 	"github.com/looplj/axonhub/llm/transformer/moonshot"
 	"github.com/looplj/axonhub/llm/transformer/nanogpt"
@@ -500,6 +501,15 @@ func (svc *ChannelService) buildNonDefaultEndpointOutbound(
 				})
 			})
 		}
+		if c.Type == channel.TypeMistral {
+			return withAPIKey(func(provider auth.APIKeyProvider) (transformer.Outbound, error) {
+				return mistral.NewOutboundTransformerWithConfig(&mistral.Config{
+					BaseURL:        baseURL,
+					EndpointPath:   ep.Path,
+					APIKeyProvider: provider,
+				})
+			})
+		}
 
 		// Empty paths on existing custom endpoints historically used the generic
 		// OpenAI transformer, which appends /v1. There is no persisted flag that
@@ -897,6 +907,22 @@ func (svc *ChannelService) buildChannelWithTransformer(c *ent.Channel, apiKeyOve
 			return nil, err
 		}
 		transformer, err := cline.NewOutboundTransformerWithConfig(&cline.Config{
+			BaseURL:        c.BaseURL,
+			APIKeyProvider: apiKeyProvider,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to create outbound transformer: %w", err)
+		}
+
+		ch.Outbound = transformer
+
+		return ch, nil
+	case channel.TypeMistral:
+		apiKeyProvider, err := getAPIKeyProvider(ch)
+		if err != nil {
+			return nil, err
+		}
+		transformer, err := mistral.NewOutboundTransformerWithConfig(&mistral.Config{
 			BaseURL:        c.BaseURL,
 			APIKeyProvider: apiKeyProvider,
 		})

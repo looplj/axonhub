@@ -400,6 +400,11 @@ test('excludes SystemOne from Codex and includes it on OpenAI Responses channels
     'openai/responses',
     'typesafe/systemone',
   ]);
+  assert.deepEqual(getConfigurableApiFormatsForChannelType('mistral', configurableFormats), [
+    'openai/chat_completions',
+    'openai/responses',
+    'typesafe/systemone',
+  ]);
 });
 
 test('recognizes only the HTTP and WebSocket Responses formats as the Responses family', () => {
