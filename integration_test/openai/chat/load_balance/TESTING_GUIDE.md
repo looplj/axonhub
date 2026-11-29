@@ -354,6 +354,6 @@ If tests continue to fail:
 ## Additional Resources
 
 - [Load Balancer Implementation](../../../../internal/server/orchestrator/load_balancer.go)
-- [Strategy Documentation](../../../../internal/server/orchestrator/lb_strategy_*.go)
+- [Strategy Documentation](../../../../internal/server/orchestrator/)
 - [Main README](./README.md)
 - [AxonHub Documentation](../../../../docs/)

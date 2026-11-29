@@ -437,6 +437,6 @@ When adding new load balancing tests:
 ## References
 
 - [Load Balancer Implementation](../../../../internal/server/orchestrator/load_balancer.go)
-- [Strategy Implementations](../../../../internal/server/orchestrator/lb_strategy_*.go)
+- [Strategy Implementations](../../../../internal/server/orchestrator/)
 - [Orchestrator](../../../../internal/server/orchestrator/orchestrator.go)
 - [Unit Tests](../../../../internal/server/orchestrator/candidates_loadbalance_test.go)
