@@ -162,6 +162,7 @@ func TestPrepareHTTPTransportRequestDowngradesCodexBootstrapNames(t *testing.T) 
 		"create_thread",
 		"send_message_to_thread",
 		"automation_update",
+		"goal_objective",
 		"codex_apps_open_page",
 		"codex_apps_selected_page_part_1_of_1",
 	} {
@@ -179,6 +180,7 @@ func TestPrepareHTTPTransportRequestOnlyHandlesCodexBootstrapOutputs(t *testing.
 	tests := map[string]string{
 		"ordinary tool output":    `{"model":"gpt-5","input":[{"type":"function_call_output","name":"exec_command","output":"ok"}]}`,
 		"valid Codex tool output": `{"model":"gpt-5","input":[{"type":"function_call_output","name":"create_thread","call_id":"call_1","output":"ok"}]}`,
+		"valid goal output":       `{"model":"gpt-5","input":[{"type":"function_call_output","name":"goal_objective","call_id":"call_1","output":"ok"}]}`,
 		"valid companion output":  `{"model":"gpt-5","input":[{"type":"function_call_output","name":"codex_apps_open_page","call_id":"call_1","output":"ok"}]}`,
 	}
 	for name, body := range tests {

@@ -180,14 +180,14 @@ func MessageFromLLM(m llm.Message) Message {
 }
 
 // IsCodexBootstrapToolName reports whether name is a standalone tool-output
-// notification emitted by Codex Desktop's turn/start or companion-page flows.
+// notification emitted by Codex Desktop's turn/start, Goal, or companion-page flows.
 func IsCodexBootstrapToolName(name string) bool {
 	if strings.HasPrefix(name, "codex_apps_") {
 		return true
 	}
 
 	switch name {
-	case "create_thread", "send_message_to_thread", "automation_update":
+	case "automation_update", "create_thread", "goal_objective", "send_message_to_thread":
 		return true
 	default:
 		return false
