@@ -70,6 +70,10 @@ type ImageGenerationRequest struct {
 	Stream            bool            `json:"stream,omitempty"`
 	Image             json.RawMessage `json:"image,omitempty"`
 	// Provider-specific image generation controls accepted by MiniMax.
+	Area                  string `json:"area,omitempty"`
+	DisablePromptEnhanced *bool  `json:"disable_prompt_enhanced,omitempty"`
+	AIGCWatermark         *bool  `json:"aigc_watermark,omitempty"`
+
 	SubjectReference json.RawMessage `json:"subject_reference,omitempty"`
 	AspectRatio      string          `json:"aspect_ratio,omitempty"`
 	Width            *int64          `json:"width,omitempty"`
@@ -146,6 +150,7 @@ func (t *ImageInboundTransformer) TransformResponse(ctx context.Context, llmResp
 	}
 
 	img := llmResp.Image
+	oaiResp.RequestID = img.RequestID
 	oaiResp.Created = img.Created
 	oaiResp.Background = img.Background
 	oaiResp.OutputFormat = img.OutputFormat
@@ -181,14 +186,7 @@ func (t *ImageInboundTransformer) TransformResponse(ctx context.Context, llmResp
 		}
 	}
 
-	for _, data := range img.Data {
-		oaiResp.Data = append(oaiResp.Data, ImageData{
-			B64JSON:       data.B64JSON,
-			URL:           data.URL,
-			RevisedPrompt: data.RevisedPrompt,
-			GenerationID:  data.GenerationID,
-		})
-	}
+	oaiResp.Data = append(oaiResp.Data, img.Data...)
 
 	body, err := json.Marshal(oaiResp)
 	if err != nil {
@@ -249,27 +247,30 @@ func (t *ImageInboundTransformer) transformGenerationRequest(httpReq *httpclient
 	}
 
 	imageReq := &llm.ImageRequest{
-		ModelSpecified:    genReq.Model != "",
-		Prompt:            genReq.Prompt,
-		Images:            images,
-		N:                 genReq.N,
-		Size:              genReq.Size,
-		Quality:           genReq.Quality,
-		ResponseFormat:    genReq.ResponseFormat,
-		User:              genReq.User,
-		Background:        genReq.Background,
-		OutputFormat:      genReq.OutputFormat,
-		OutputCompression: genReq.OutputCompression,
-		Moderation:        genReq.Moderation,
-		PartialImages:     genReq.PartialImages,
-		Style:             genReq.Style,
-		SubjectReference:  genReq.SubjectReference,
-		AspectRatio:       genReq.AspectRatio,
-		Width:             genReq.Width,
-		Height:            genReq.Height,
-		PromptOptimizer:   genReq.PromptOptimizer,
-		Watermark:         genReq.Watermark,
-		PromptExtend:      genReq.PromptExtend,
+		ModelSpecified:        genReq.Model != "",
+		Prompt:                genReq.Prompt,
+		Images:                images,
+		N:                     genReq.N,
+		Size:                  genReq.Size,
+		Quality:               genReq.Quality,
+		ResponseFormat:        genReq.ResponseFormat,
+		User:                  genReq.User,
+		Background:            genReq.Background,
+		OutputFormat:          genReq.OutputFormat,
+		OutputCompression:     genReq.OutputCompression,
+		Moderation:            genReq.Moderation,
+		PartialImages:         genReq.PartialImages,
+		Style:                 genReq.Style,
+		Area:                  genReq.Area,
+		DisablePromptEnhanced: genReq.DisablePromptEnhanced,
+		AIGCWatermark:         genReq.AIGCWatermark,
+		SubjectReference:      genReq.SubjectReference,
+		AspectRatio:           genReq.AspectRatio,
+		Width:                 genReq.Width,
+		Height:                genReq.Height,
+		PromptOptimizer:       genReq.PromptOptimizer,
+		Watermark:             genReq.Watermark,
+		PromptExtend:          genReq.PromptExtend,
 	}
 
 	llmReq := &llm.Request{

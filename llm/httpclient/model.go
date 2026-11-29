@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/looplj/axonhub/llm/streams"
 )
@@ -43,6 +44,10 @@ type Request struct {
 
 	// APIFormat is the format of the API response,ref to llm.APIFormat.
 	APIFormat string `json:"api_format"`
+
+	// Outbound-only execution constraints for non-idempotent generation.
+	DisableRetries     bool          `json:"-"`
+	MinResponseTimeout time.Duration `json:"-"`
 
 	// StreamDecoder overrides Content-Type based decoding for this outbound request.
 	StreamDecoder StreamDecoderFactory `json:"-"`
