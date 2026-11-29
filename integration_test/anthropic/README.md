@@ -46,7 +46,7 @@ All tests include proper AxonHub header handling:
 ## Prerequisites
 
 ### Environment Setup
-1. **Go 1.25+**: Ensure Go is installed and configured
+1. **Go 1.27.4**: Follow this module's `go.mod` toolchain requirement.
 2. **AxonHub API Key**: Set the `TEST_AXONHUB_API_KEY` environment variable (Anthropic API key)
 3. **Dependencies**: Run `go mod tidy` to install required packages
 
@@ -254,7 +254,7 @@ go test -v -args -test.debug=true
 
 These tests support all Anthropic models available through the API:
 
-- **Claude 3.7 Sonnet**: Latest and most capable model
+- **Claude 3.7 Sonnet**: Example model identifier; availability depends on the configured channel.
 - **Claude 3.5 Sonnet**: Excellent balance of intelligence and speed
 - **Claude 3 Haiku**: Fast and cost-effective
 
