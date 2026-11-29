@@ -51,7 +51,7 @@ request 使用 `enabled` 与 `requestTypes`，attempt 使用 `enabled` 与 `apiF
 
 ## 5. 权限词表
 
-当前权限集合由宿主现有 scope 与明确的插件能力组成。业务权限授予不绕过项目或直接用户边界；读写 channels、requests、dashboard、API keys、projects、settings 的要求按宿主 API 校验。`network` 独立授权，不能用一个名为 fetch 的任意 permission 获得外发能力。详见 [插件授权](permission.md) 与作者文档的 grants 章节。
+当前业务权限为 `read_channels`、`read_requests`、`read_dashboard`、`read_api_keys`、`read_projects`、`read_settings` 和 `write_channels`；除 channels 外不接受对应的业务写权限。业务权限授予不绕过项目或直接用户边界；其他插件能力仍须使用验证器开放的权限。`network` 独立授权，`fetch` permission 当前未开放，不能通过声明它获得外发能力。详见 [插件授权](permission.md) 与作者文档的 grants 章节。
 
 ## 6. 升级比较
 

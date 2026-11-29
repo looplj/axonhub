@@ -1,6 +1,6 @@
 # 插件系统
 
-当前插件是 Owner 安装、授权和启用的 `.axplugin` ZIP。后端运行时位于 `internal/server/plugin/`，JS 引擎依赖为 `github.com/MoeForge/moejs v0.1.2`。完整作者接口、参数与示例见 [中文开发文档](../../zh/development/plugins.md) 和 [English](../../en/development/plugins.md)。
+当前插件是 Owner 安装、授权和启用的 `.axplugin` ZIP。后端运行时位于 `internal/server/plugin/`，JS 引擎依赖为 `github.com/MoeForge/moejs v0.1.1`。完整作者接口、参数与示例见 [中文开发文档](../../zh/development/plugins.md) 和 [English](../../en/development/plugins.md)。
 
 ## 当前能力
 
