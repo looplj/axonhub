@@ -1,20 +1,12 @@
 # 页面
 
-[插件系统](README.md)的 UI 扩展点。本篇定义独立页面：侧栏入口加一个整页 iframe。全局工具栏操作插槽见 [slots.md](slots.md)，T-17 复用本篇的 iframe 宿主、桥接和插件 GraphQL。manifest 的 `ui.pages` 字段见 [manifest.md](manifest.md)。数值限制见 [运行限制](README.md#运行限制)。任务见 [任务表](README.md#9-任务管理)，本篇对应 T-04 至 T-07。
+[插件系统](README.md)的 UI 扩展点。本篇定义独立页面：侧栏入口加一个整页 iframe。全局工具栏操作插槽见 [slots.md](slots.md)，复用相同的 iframe 宿主、桥接和插件 GraphQL。manifest 的 `ui.pages` 字段见 [manifest.md](manifest.md)，数值限制见 [运行限制](README.md#运行限制)。
 
 > 页面使用独立 Plugin Principal，context 中的用户为收窄视图（权限与插件授权取交集、无 Owner、无角色），详见 [permission.md](permission.md)。
 
-## 1. 背景
+## 1. 当前实现
 
-### 现状
-
-- 前端没有 iframe 桥接，也没有 `postMessage`。后端没有 CSP。access token 在 localStorage `axonhub_access_token`。GraphQL 走 `frontend/src/gql/graphql.ts` 的 `graphqlRequest`，端点 `POST /admin/graphql`。
-- Ent privacy（`internal/scopes/rule*.go`）全部从 context 里的 `*ent.User` 读 `IsOwner`、`Scopes`、`Edges.Roles`、`Edges.ProjectUsers`。管理端 GraphQL 由 `gql.NewGraphqlHandlers` 创建，已有 `apiKeyReadOnly`：`AroundOperations` 拒绝非 Query。没有复杂度限制。`Channel.credentials` 的 resolver 要求 `write_channels`。
-- 有几个 mutation 不按 scope 授权，只认 context 里的用户本人：`me.graphql` 的 `updateMe`、`updateMyPassword`（OIDC-only 用户不需要旧密码，见 `me.resolvers.go`）、`unlinkOIDCIdentity`，以及 `ChannelOverrideTemplate` 的增删改（schema 用 `UserOwnedMutationRule`）。
-- 认证布局在 `frontend/src/routes/_authenticated/route.tsx`。侧栏项来自 `frontend/src/config/nav-items.ts`，再由 `sidebar.ts` 的 `useSidebarData` 按 `config/route-permission.ts` 过滤。动态路由的现成写法是 `routes/_authenticated/project/threads/$threadId.tsx`。
-- `internal/scopes/scopes.go` 没有插件相关的 scope。
-
-插件页面如果做成普通路由组件，就要进前端构建。做成 iframe 后，页面内容跟着 `.axplugin` 走，不改 AxonHub 前端。
+页面随 `.axplugin` 的 UI 文件分发，前端由 PluginFrame 和 postMessage Bridge 加载。后端通过 token 资源路由、CSP、插件 GraphQL 的复杂度/响应预算和 Plugin 主体限制访问。`internal/scopes/scopes.go` 定义 `read_plugins`、`write_plugins`；个人账号和私有模板由直接用户及归属规则保护。
 
 ## 2. 目标
 
@@ -55,7 +47,7 @@
 | KV 写入：能打开页面的用户都能写 | 放弃。页面隐藏按钮挡不住直接调用端点 |
 | KV 写入：新增用户 scope `write_plugins` | 采用。scope 定义见 [README](README.md#plugin) |
 
-Plugin 主体记录真实用户 ID 用于身份和归属；context 中的用户是收窄视图，系统与项目授权分别取交集。Owner、本人身份不再自动放行插件；私有模板由 Ent privacy 拒绝。`me` 只暴露基础资料，不返回权限或关联资源。自助操作由业务入口的 `RequireDirectUser` 拒绝插件，私有资源由 Ent 本人资源规则限制；GraphQL 不维护 mutation 黑名单。详见 [权限方案](permission.md#6-私有数据自助接口与-bypass)。
+Plugin 主体记录真实用户 ID 用于身份和归属；context 中的用户是收窄视图，系统与项目授权分别取交集。Owner、本人身份不自动放行插件；私有模板由 Ent privacy 拒绝。`me` 只暴露基础资料，不返回权限或关联资源。自助操作由业务入口的 `RequireDirectUser` 拒绝插件，私有资源由 Ent 本人资源规则限制；GraphQL 不维护 mutation 黑名单。详见 [权限契约](permission.md)。
 
 ## 5. 路由与侧栏
 
