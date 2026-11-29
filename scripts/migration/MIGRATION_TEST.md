@@ -1,163 +1,27 @@
-# AxonHub 迁移测试脚本
+# AxonHub 数据库升级测试
 
-自动化测试数据库版本升级迁移的脚本。
+这些脚本使用指定 release 二进制初始化测试数据库，再用当前分支验证升级和可选 E2E。它们属于开发验证工具，不能对生产数据库执行，也不能把测试数据库当作可用生产备份。
 
-## 概述
+## 入口与参数
 
-`migration-test.sh` 脚本用于验证 AxonHub 的数据库迁移功能。它会自动下载指定发布标签的二进制文件，初始化数据库，然后使用当前分支的代码执行迁移，并可选地运行 E2E 测试来验证数据的完整性。
+- `scripts/migration/migration-test.sh`：必填的起始 release tag；`--db-type sqlite|mysql|postgres` 选择测试库，默认 SQLite。
+- `--skip-download`：使用已有缓存二进制。
+- `--skip-e2e`：不运行升级后的 E2E。
+- `--keep-artifacts`：保留工作目录。
+- `--keep-db`：保留数据库容器。
+- `scripts/migration/migration-test-all.sh`：批量 tag；`--tags` 指定列表，`--db-type` 指定数据库类型，默认遍历支持类型。
+- `scripts/migration/test-migration-all-dbs.sh`：针对调用者给定的起始 tag 检查三种数据库。
 
-## 快速开始
+起始 tag 必须是实际要验证且可下载的 release，不将文档中的旧版本例子当作当前发布要求。运行前使用相应脚本 `--help` 核对参数。
 
-```bash
-# SQLite（默认，无需 Docker）
-./scripts/migration/migration-test.sh v0.1.0
+## 环境与产物
 
-# MySQL（需要 Docker）
-./scripts/migration/migration-test.sh v0.1.0 --db-type mysql
+Go 版本以根 `go.mod` 为准，当前 1.27.4。release 下载需要 curl/unzip；MySQL/PostgreSQL 需要 Docker 和可用测试端口，SQLite 使用本地文件。启用 E2E 时还需前端工具链和浏览器。
 
-# PostgreSQL（需要 Docker）
-./scripts/migration/migration-test.sh v0.1.0 --db-type postgres
+当前缓存路径为 `scripts/migration/migration-test/cache/`，工作路径为 `scripts/migration/migration-test/work/`。MySQL 测试端口 13306，PostgreSQL 15432。SQLite 和日志/计划位于工作目录，实际产物以运行输出为准。测试凭据在受控环境中提供，不在文档记录数据库密码或完整 DSN。
 
-# 测试所有数据库
-./scripts/migration/test-migration-all-dbs.sh v0.1.0
-```
+## 验证与故障处理
 
-## 前置条件
+成功条件包含初始化、当前迁移命令和所选验证步骤的真实退出结果；跳过 E2E 的结果不能宣称验证完整应用行为。失败时先保留工作目录和独立测试库，核对起始二进制、当前源码、数据库方言、迁移日志和 schema；不要改指生产库来复现。
 
-- **Go 环境**: 脚本需要编译当前分支代码，确保已安装 Go。
-- **SQLite (默认)**: 无需额外依赖。
-- **MySQL**: 需要安装并运行 Docker，端口 13306 未被占用。
-- **PostgreSQL**: 需要安装并运行 Docker，端口 15432 未被占用。
-- **工具**: 需要 `unzip` 用于解压下载的二进制文件。
-
-## 功能特性
-
-1. **自动下载和缓存二进制文件** - 从 GitHub Releases 下载指定 tag 的可执行文件，并缓存到本地。
-2. **测试版本升级** - 支持从任意 tag 版本迁移到当前分支最新代码。
-3. **多数据库支持** - 支持 SQLite、MySQL、PostgreSQL 数据库的迁移测试。
-4. **生成迁移计划** - 自动生成包含初始化和迁移步骤的 JSON 计划。
-5. **E2E 测试验证** - 迁移完成后自动运行 E2E 测试验证数据完整性。
-6. **配置一致性** - 使用与 `e2e-test.sh` 相同的配置，确保测试环境一致。
-
-## 命令行参数
-
-| 参数 | 说明 |
-|------|------|
-| `from-tag` | **(必需)** 要测试迁移的起始 Git tag（例如：v0.1.0） |
-| `--db-type TYPE` | 数据库类型: `sqlite`, `mysql`, `postgres` (默认: `sqlite`) |
-| `--skip-download` | 如果缓存中已存在二进制文件，跳过下载直接使用 |
-| `--skip-e2e` | 迁移后跳过运行 E2E 测试 |
-| `--keep-artifacts` | 测试完成后保留工作目录（日志、数据库文件等） |
-| `--keep-db` | 测试完成后保留数据库容器（仅限 MySQL/PostgreSQL） |
-| `-h, --help` | 显示帮助信息 |
-
-## 常用示例
-
-- **保留数据库容器以供手动检查**:
-  ```bash
-  ./scripts/migration-test.sh v0.1.0 --db-type mysql --keep-db
-  ```
-- **跳过 E2E 测试仅验证迁移过程**:
-  ```bash
-  ./scripts/migration-test.sh v0.1.0 --skip-e2e
-  ```
-- **使用缓存的二进制文件并保留测试产物**:
-  ```bash
-  ./scripts/migration-test.sh v0.1.0 --skip-download --keep-artifacts
-  ```
-
-## 数据库配置与连接
-
-### MySQL
-- **容器名称**: `axonhub-migration-mysql`
-- **端口**: 13306
-- **数据库/用户/密码**: `axonhub_test` / `axonhub` / `axonhub_test`
-- **连接命令**: `docker exec -it axonhub-migration-mysql mysql -u axonhub -paxonhub_test axonhub_test`
-
-### PostgreSQL
-- **容器名称**: `axonhub-migration-postgres`
-- **端口**: 15432
-- **数据库/用户/密码**: `axonhub_test` / `axonhub` / `axonhub_test`
-- **连接命令**: `docker exec -it axonhub-migration-postgres psql -U axonhub -d axonhub_test`
-
-### SQLite
-- **数据库文件**: `scripts/migration/migration-test/work/migration-test.db`
-- **查看命令**: `sqlite3 scripts/migration/migration-test/work/migration-test.db`
-
-## 批量测试
-
-`migration-test-all.sh` 脚本可以测试多个版本在所有支持的数据库上的迁移：
-
-```bash
-# 测试最近 3 个版本在所有数据库上的迁移
-./scripts/migration/migration-test-all.sh
-
-# 测试指定版本在 SQLite 上的迁移
-./scripts/migration/migration-test-all.sh --tags v0.1.0,v0.2.0 --db-type sqlite
-```
-
-## 工作流程
-
-1. **检测系统架构** - 自动检测操作系统和 CPU 架构（linux/darwin, amd64/arm64）。
-2. **设置数据库环境** - 根据指定类型设置 SQLite 文件或 Docker 容器。
-3. **下载/缓存旧版本二进制** - 从 GitHub 下载指定版本的可执行文件。
-4. **构建当前版本** - 编译当前分支的最新代码。
-5. **生成迁移计划** - 创建包含版本信息的 `migration-plan.json`。
-6. **初始化数据库** - 使用旧版本二进制初始化数据库结构。
-7. **执行迁移** - 使用当前分支版本运行数据库迁移。
-8. **运行 E2E 测试** - 验证迁移后的数据库功能是否正常（可选）。
-9. **清理** - 清理临时文件和容器（可选保留）。
-
-## 目录结构
-
-```
-scripts/
-├── migration-test.sh           # 主脚本
-├── migration-test/             # 测试工作根目录
-│   ├── cache/                  # 二进制文件缓存
-│   │   └── v0.1.0/
-│   │       └── axonhub         # 缓存的 v0.1.0 二进制
-│   └── work/                   # 工作目录（测试后默认清理）
-│       ├── axonhub-current     # 当前分支编译的二进制
-│       ├── migration-test.db   # 测试数据库（SQLite）
-│       ├── migration-test.log  # 测试详细日志
-│       └── migration-plan.json # 迁移步骤计划
-```
-
-## 故障排查
-
-- **Docker 未运行**: 请确保 Docker Desktop 或守护进程已启动。
-- **端口占用**: 确保 8099 (Server), 13306 (MySQL), 15432 (Postgres) 端口未被占用。
-- **下载失败/限流**: 设置 `GITHUB_TOKEN` 环境变量以避免 GitHub API 速率限制。
-- **查看详细日志**: 实时查看日志：`tail -f scripts/migration-test/work/migration-test.log`。
-
-## CI/CD 集成
-
-### GitHub Actions 示例
-
-```yaml
-jobs:
-  migration-test:
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        db-type: [sqlite, mysql, postgres]
-        from-version: [v0.1.0, v0.2.0]
-    steps:
-      - uses: actions/checkout@v3
-      - name: Set up Go
-        uses: actions/setup-go@v4
-        with:
-          go-version: '1.21'
-      - name: Run migration test
-        run: |
-          ./scripts/migration-test.sh ${{ matrix.from-version }} \
-            --db-type ${{ matrix.db-type }}
-```
-
-## 与其他脚本的关系
-
-- `e2e-test.sh` - 运行完整的 E2E 测试套件。
-- `e2e-backend.sh` - 管理 E2E 测试后端服务器。
-- `migration-test.sh` - 测试单个版本的数据库迁移。
-- `migration-test-all.sh` - 批量测试多个版本的迁移。
+清理只针对已确认属于本次测试的缓存、产物和容器。升级兼容并不自动保证降级，生产恢复仍需独立核对版本兼容、备份及写入边界。本文档修改未运行迁移或 E2E。
