@@ -202,5 +202,5 @@ When introducing a new provider channel, keep backend and frontend changes align
 
 5. **Add internationalization**
    - Add translation keys in both locale files:
-     - [frontend/src/locales/en.json](../../../frontend/src/locales/en.json)
-     - [frontend/src/locales/zh.json](../../../frontend/src/locales/zh.json)
+     - [frontend/src/locales/en/](../../../frontend/src/locales/en/)
+     - [frontend/src/locales/zh-CN/](../../../frontend/src/locales/zh-CN/)

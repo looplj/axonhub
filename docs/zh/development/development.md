@@ -202,5 +202,5 @@ func (s *SomeService) doWork(ctx context.Context) error {
 
 5. **添加国际化**
    - 在两个 locale 文件中补充翻译：
-     - [frontend/src/locales/en.json](../../../frontend/src/locales/en.json)
-     - [frontend/src/locales/zh.json](../../../frontend/src/locales/zh.json)
+     - [frontend/src/locales/en/](../../../frontend/src/locales/en/)
+     - [frontend/src/locales/zh-CN/](../../../frontend/src/locales/zh-CN/)
