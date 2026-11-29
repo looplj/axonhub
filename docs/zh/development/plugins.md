@@ -2,7 +2,7 @@
 
 ---
 
-AxonHub 插件是一个 `.axplugin` 压缩包。Owner 在「插件」页（`/plugins`）上传，按 manifest 的子集授权，然后启用。本文描述发布前修订的目标契约；钩子签名、注册和返回值已同步到运行时及示例脚本，见 [实现状态](../../solutions/plugin-system/README.md#9-任务管理)。pluginApiVersion 保持 1。
+AxonHub 插件是一个 `.axplugin` 压缩包。Owner 在「插件」页（`/plugins`）上传，按 manifest 的子集授权，然后启用。本文描述当前运行时及示例脚本使用的作者契约，见 [插件总览](../../solutions/plugin-system/README.md)。当前 pluginApiVersion 为 1。
 
 ## 插件能做什么
 

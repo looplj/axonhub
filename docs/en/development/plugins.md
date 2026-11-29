@@ -2,7 +2,7 @@
 
 ---
 
-An AxonHub plugin is a `.axplugin` zip. An owner uploads it under **Plugins** (`/plugins`), grants a subset of the manifest, and enables it. This guide describes the revised, unpublished contract. Hook signatures, registration, and return handling are implemented in the runtime and example scripts; see the [implementation status](../../solutions/plugin-system/README.md#9-任务管理). pluginApiVersion remains 1.
+An AxonHub plugin is a `.axplugin` zip. An owner uploads it under **Plugins** (`/plugins`), grants a subset of the manifest, and enables it. This guide describes the current author contract used by the runtime and example scripts; see the [plugin overview](../../solutions/plugin-system/README.md). The current pluginApiVersion is 1.
 
 ## What a plugin can do
 
