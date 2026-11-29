@@ -20,7 +20,7 @@ description: "Workflow to add a new AI provider channel"
    - If a new API format, add to `apiFormatSchema` and `configurableChannelEndpointApiFormats` in the same file.
 2. **Channel config** — add a `CHANNEL_CONFIGS` entry in `frontend/src/features/channels/data/config_channels.ts` (icon, baseURL, defaultModels, apiFormat, color).
 3. **Provider config** — add a `PROVIDER_CONFIGS` entry in `frontend/src/features/channels/data/config_providers.ts` if a new provider group, or add the new channel type to an existing provider's `channelTypes` array.
-4. **Internationalization** — add/update relevant keys in `frontend/src/locales/en.json` and `frontend/src/locales/zh.json`.
+4. **Internationalization** — add/update relevant namespace keys under `frontend/src/locales/en/` and `frontend/src/locales/zh-CN/`.
 
 ## 3. Finalize
 

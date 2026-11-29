@@ -1,6 +1,6 @@
-# Permission And UI Plan
+# Permission And UI Contract
 
-## Goals
+## Current Behavior
 
 - Project roles grant usable project access without requiring system scopes.
 - The server publishes effective project scopes so API authorization, routes, menus, and controls share one source of truth.
@@ -37,10 +37,6 @@ System Channels, Models, Data Storage, Settings, and global analytics remain sys
 
 The system Channel list remains an audit/configuration view: a system user with `read_channels` can see disabled Channels as static rows. The project model picker is a separate availability view and excludes them at the API boundary.
 
-## Delivery Order
+## Implementation References
 
-1. Add effective scopes and correct default project roles.
-2. Bind invitations to a validated project role.
-3. Switch frontend permission consumers to effective scopes and align the Playground navigation guard.
-4. Gate read-only controls in Channel, Model, Prompt, and API Key surfaces.
-5. Add focused tests for role assignment, effective scopes, invitation registration, and read-only UI behavior.
+Effective scopes are exposed by the GraphQL project/user model and consumed by frontend permission hooks and route guards. Project roles and invitation validation belong to the server business layer. Scope definitions and Ent privacy rules live in `internal/scopes/`; direct user, owner and plugin delegation checks live in `internal/authz/`. Backend authorization remains authoritative for every mutation regardless of UI visibility.
