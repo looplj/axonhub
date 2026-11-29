@@ -37,7 +37,7 @@ This file provides guidance to AI coding assistants when working with code in th
 //   /oauth/ 上的 401 不能跳转 /sign-in，否则会取消 /oauth/oidc/exchange。
 ```
 
-包含用户可见文案的前端文件，还要在 `// 关联文件:` 中列出 `frontend/src/locales/en.json` 和 `frontend/src/locales/zh.json`。这两条不计入 1–5 个业务关联文件的上限。
+包含用户可见文案的前端文件，还要在 `// 关联文件:` 中列出 `frontend/src/locales/en/` 和 `frontend/src/locales/zh-CN/` 下实际协作的翻译文件。这两条不计入 1–5 个业务关联文件的上限。
 
 修改已有文件时，只在职责偏离原注释、关联文件变化或注意事项变化时更新文件头。不要为无关修改重写文件头。
 
