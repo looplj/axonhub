@@ -2,7 +2,7 @@
 
 [插件系统](README.md)的请求扩展点。`onRequest(ctx, request)` 修改统一请求的公开字段，`onAttempt(ctx, body)` 修改当前尝试的上游 JSON 请求体。所有入口统一以 `ctx` 为第一个参数。manifest 见 [manifest.md](manifest.md)，宿主 API 见 [plugin.js.md](plugin.js.md)，限制见 [运行限制](README.md#运行限制)。
 
-> 本篇是未发布接口的修订设计，`schemaVersion` 和 `pluginApiVersion` 保持 `1`，不保留旧签名或布尔 hooks 的兼容层。运行时、示例和回归测试已同步此契约，见 T-13。
+当前 `schemaVersion` 和 `pluginApiVersion` 均为 `1`。以下是运行时、示例脚本与接口校验使用的契约。
 
 ## 1. 背景
 
@@ -20,7 +20,7 @@
 
 - 新的 channel provider、路由策略、响应改写，分别见 [provider.md](provider.md)、[response.md](response.md)。
 - `onAttempt` 修改 HTTP URL、方法、头、凭证、multipart 或二进制 body。
-- 按 project、API Key、模型收窄；这是 [scope.md](scope.md) 的额外可选过滤。
+- 宿主按 project、API Key、模型收窄的作者接口未开放，见 [scope.md](scope.md)。
 
 ## 3. 注册与匹配
 
