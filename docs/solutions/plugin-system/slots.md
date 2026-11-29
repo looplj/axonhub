@@ -2,7 +2,7 @@
 
 [插件系统](README.md)的 UI 扩展能力。首版只开放全局工具栏 `app.header.actions`：插件向已登录布局右上角注册操作，点击后打开插件弹窗。渠道操作菜单留待后续，不实现内嵌 panel；`ui.panels` 继续拒绝。
 
-实施任务为总览 T-17，依赖 T-07、T-16，首版已实现。以下描述当前合同。
+全局工具栏操作复用页面资源、Bridge 与权限接口。以下描述当前合同。
 
 ## 1. 挂载位置与范围
 
@@ -110,15 +110,6 @@ context: {}; // 首版全局插槽无资源上下文
 | 生命周期 | 关闭/切换/重试/停用清理会话；同 entry page/action 不共用 token；旧消息无效；导航后关闭 |
 | 错误 | 不握手/脚本异常仅影响弹窗，当前页面仍可操作；目录查询失败可重试 |
 
-## 8. 后续扩展
+## 8. 当前边界与验证入口
 
-`channel.actions` 可复用 action 描述和弹窗宿主，增加渠道行菜单挂载与 `{channelId}` 的有类型上下文。未来遇到实际内嵌内容需求再定义 panel 类型，不在本次实现中预留布局、自动 resize 或用户拖拽配置。
-
-
-## 9. 验证记录
-
-- 后端针对性测试通过：manifest、包入口、升级预览、资源 token、GraphQL/KV/fetch 与 actions-only 目录及会话。
-- `node --test src/features/plugins/plugin-ui.test.mjs ../internal/server/plugin/uisdk/bridge.test.mjs`：21 项通过。
-- 在 frontend 运行 `PLAYWRIGHT_CHANNEL=chrome node --test tests/plugin-actions/browser.test.mjs`：4 项通过。测试自建临时 Vite 夹具与独立无头浏览器，mock API 使用真实 PluginHeaderActions、PluginFrame 和 sandbox Bridge，不连接业务数据库，不重启开发服务。未安装系统 Chrome 时，安装 Playwright Chromium 并省略 PLAYWRIGHT_CHANNEL。
-- 全量 TypeScript 检查未通过（207 条诊断）；插件和 app-header 范围无诊断。未运行 lint 或应用构建。
-- 示例源码：[toolbar-notes](../../../plugins/examples/toolbar-notes/README.md)，打包/解析由 `TestUIActionsExample` 验证。
+当前只开放 `app.header.actions` + Dialog，不提供 `channel.actions` 或内嵌 panel。示例源码见 [toolbar-notes](../../../plugins/examples/toolbar-notes/README.md)。后端的 `ui_actions_test.go`、前端 plugin-ui 与 Bridge 测试、`frontend/tests/plugin-actions/browser.test.mjs` 分别覆盖目录、资源/会话及浏览器交互。文档不把历史测试条数或诊断数当作当前检查结果。
