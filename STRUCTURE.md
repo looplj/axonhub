@@ -217,7 +217,7 @@ axonhub/
 
 ## Where to Add New Code
 
-**New provider transformer:** Create `llm/transformer/<provider>/` implementing `transformer.Inbound` and `transformer.Outbound` from `llm/transformer/interfaces.go`, co-locate `*_test.go` and `testdata/`, then register the channel type in `internal/server/biz/channel_llm.go` and add its constants in `internal/ent/channel/channel.go`. Update `llm/README.md` for the provider list.
+**New provider transformer:** Create `llm/transformer/<provider>/` implementing `transformer.Inbound` and `transformer.Outbound` from `llm/transformer/interfaces.go`, and co-locate `*_test.go` and `testdata/`. Add the channel type to `field.Enum("type")` in `internal/ent/schema/channel.go`, run `make generate`, and register it in `internal/server/biz/channel_llm.go`. Do not edit generated constants in `internal/ent/channel/channel.go`. Update `llm/README.md` for the provider list.
 
 **New channel/model capability:** Add or extend the biz service under `internal/server/biz/` (`channel*.go`, `model*.go`), thread it through `internal/server/biz/fx_module.go`, and expose it through the relevant API handler or GraphQL resolver.
 

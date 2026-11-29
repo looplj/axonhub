@@ -5,7 +5,7 @@
 **Overall:** A provider-agnostic AI gateway layered as an Fx-wired service graph. Provider-compatible HTTP endpoints and an admin GraphQL API feed a single unified LLM request model; an ordered middleware pipeline applies policy, selects a channel, and a transformer serializes the request into a provider protocol. Responses are normalized back to the client protocol and persisted for tracing, cost, and quota. An embedded React SPA provides the admin console.
 
 **Key Characteristics:**
-- Three Go modules: root `github.com/looplj/axonhub` (server, business logic, Ent, frontend host), `github.com/looplj/axonhub/llm` (transport-agnostic transformer and pipeline library), and `github.com/looplj/axonhub/cmd/axonhub-desktop` (desktop app). Run module-specific commands from the corresponding module directory.
+- Nine Go modules: the repository root (server, business logic, Ent and frontend host), `llm/` (transport-agnostic transformer and pipeline library), `cmd/axonhub-desktop/` (desktop app), `cmd/schema/` and `cmd/pack-plugin/` (tools), `integration_test/anthropic/`, `integration_test/gemini/` and `integration_test/openai/` (integration suites), and `examples/openapi/` (example client). Run module-specific commands from the corresponding module directory.
 - One unified model (`llm/model.go`, `llm/completion.go`, `llm/embedding.go`, `llm/image.go`, `llm/video.go`, `llm/rerank.go`) is the pivot: every inbound protocol parses into it, and every outbound provider serializes from it.
 - Middleware is the extension point (`llm/pipeline/middleware.go`); the orchestrator assembles a fixed, ordered list once per request.
 - Two independent retry axes: same-channel retry (`ChannelRetryable`) and cross-channel failover (`Retryable`), decided in `llm/pipeline/pipeline.go`.
@@ -69,7 +69,7 @@
 **Authorization & Scopes:**
 - Purpose: Enforce who may read or write which data, once per request.
 - Location: `internal/authz/`, `internal/scopes/`, `internal/scopes/policy.go`
-- Contains: principal types System/User/APIKey and set-once semantics (`internal/authz/principal.go`), controlled privacy bypass (`internal/authz/bypass.go`), scope decisions (`internal/authz/scope.go`), and the scope registry (`internal/scopes/scopes.go`).
+- Contains: principal types System/User/APIKey/Plugin and the internal Test principal, with set-once semantics (`internal/authz/principal.go`), controlled privacy bypass (`internal/authz/bypass.go`), scope decisions (`internal/authz/scope.go`), and the scope registry (`internal/scopes/scopes.go`). Plugin scope checks use installation grants and delegated user authority; a Plugin cannot use the ordinary system bypass.
 - Depends on: `internal/ent/privacy`, context.
 - Used by: middleware, services, GraphQL resolvers, and background workers.
 
@@ -230,7 +230,7 @@
 
 **Storage:** Ent is the primary datastore, configured by `db.*` (`sqlite3` default, plus Postgres/MySQL dialects) in `conf/conf.go`, with connection pooling and an optional read replica. Large payloads are offloaded through the data-storage abstraction (`internal/server/biz/data_storage.go`, `objectstore*.go`); backups are produced/restored by `internal/server/backup/`.
 
-**Authorization:** Every request carries exactly one principal (System, User, or APIKey). Middleware installs it with `authz.WithPrincipal`; data access goes through scope decisions (`authz.WithScopeDecision`/`RunWithScopeDecision`) and controlled bypass (`authz.WithBypassPrivacy`/`RunWithBypass`). The scope catalog is `internal/scopes/scopes.go`, and rules live under `internal/scopes/rule_*.go`.
+**Authorization:** Each authorized context carries one principal: System, User, APIKey, Plugin, or the internal Test principal. Middleware installs it with `authz.WithPrincipal`; plugin delegation preserves the installation grants and delegated user authority. Data access goes through scope decisions (`authz.WithScopeDecision`/`RunWithScopeDecision`); controlled bypass (`authz.WithBypassPrivacy`/`RunWithBypass`) accepts only System or Test principals. The scope catalog is `internal/scopes/scopes.go`, and rules live under `internal/scopes/rule_*.go`.
 
 **Configuration:** `conf/conf.go` loads YAML plus `AXONHUB_*` environment variables with defaults, supports runtime reload through `conf.Loader`, and exposes the aggregate `conf.Config` composed of `db.Config`, `log.Config`, `server.Config`, `metrics.Config`, `gc.Config`, `xcache.Config`, provider-quota settings, OIDC providers, and auth toggles.
 
