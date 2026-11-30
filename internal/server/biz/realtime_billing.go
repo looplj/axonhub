@@ -172,6 +172,7 @@ func (s *UsageLogService) saveRealtimeUsage(ctx context.Context, params CreateUs
 		SetPromptTokens(params.Usage.PromptTokens).
 		SetCompletionTokens(params.Usage.CompletionTokens).
 		SetTotalTokens(params.Usage.TotalTokens).
+		SetCacheReadStatus(string(params.Usage.CacheReadReporting())).
 		SetSource(params.Source).
 		SetFormat(params.Format)
 
