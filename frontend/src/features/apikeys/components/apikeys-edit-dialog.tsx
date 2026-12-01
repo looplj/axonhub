@@ -109,7 +109,13 @@ export function ApiKeysEditDialog() {
                   <FormItem>
                     <FormLabel>{t('apikeys.dialogs.fields.scopes.label')}</FormLabel>
                     <FormControl>
-                      <ScopesSelect value={field.value || []} onChange={field.onChange} portalContainer={dialogContent} />
+                      <ScopesSelect
+                        level='all'
+                        enablePermissionFilter
+                        value={field.value || []}
+                        onChange={field.onChange}
+                        portalContainer={dialogContent}
+                      />
                     </FormControl>
                   </FormItem>
                 )}
