@@ -388,3 +388,58 @@ func TestTransformRequestMapsSeedAndPenalties(t *testing.T) {
 	require.EqualValues(t, 0.5, opts["frequency_penalty"])
 	require.EqualValues(t, 0.25, opts["presence_penalty"])
 }
+
+func TestTransformRequestMapsResponseFormat(t *testing.T) {
+	transformer, err := NewOutboundTransformerWithConfig(&Config{
+		BaseURL: "http://localhost:11434",
+	})
+	require.NoError(t, err)
+
+	tests := []struct {
+		name           string
+		responseFormat *llm.ResponseFormat
+		want           string
+	}{
+		{name: "no response_format"},
+		{name: "text", responseFormat: &llm.ResponseFormat{Type: "text"}},
+		{name: "json_object", responseFormat: &llm.ResponseFormat{Type: "json_object"}, want: `"json"`},
+		{
+			name: "json_schema",
+			responseFormat: &llm.ResponseFormat{
+				Type:       "json_schema",
+				JSONSchema: json.RawMessage(`{"name":"city","strict":true,"schema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}}`),
+			},
+			want: `{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}`,
+		},
+		{
+			name:           "json_schema without schema",
+			responseFormat: &llm.ResponseFormat{Type: "json_schema", JSONSchema: json.RawMessage(`{"name":"city"}`)},
+			want:           `"json"`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := transformer.TransformRequest(context.Background(), &llm.Request{
+				Model:          "qwen3",
+				ResponseFormat: tt.responseFormat,
+				Messages: []llm.Message{
+					{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("hi")}},
+				},
+			})
+			require.NoError(t, err)
+
+			var raw map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(req.Body, &raw))
+
+			got, ok := raw["format"]
+			if tt.want == "" {
+				require.False(t, ok, "format should be omitted, got %s", got)
+				return
+			}
+
+			require.True(t, ok)
+			require.JSONEq(t, tt.want, string(got))
+		})
+	}
+}
