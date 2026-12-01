@@ -66,8 +66,7 @@ export function getApiFormatsForProvider(provider: string, configs: ProtocolConf
 /**
  * Custom endpoint formats the endpoints dialog may offer for a channel.
  * Native video is available as a custom endpoint on every ZenMux channel type.
- * The OpenAI Decisions endpoint is opt-in for the OpenAI channel only; the
- * backend still accepts manual configuration for other channel types.
+ * OpenAI Decisions is an optional endpoint for OpenAI and OpenCode Go channels.
  * Codex Responses endpoints are managed by the WebSocket checkbox instead.
  * System One is offered on TypeSafe and channels with built-in OpenAI endpoints.
  * Other custom endpoint formats remain available everywhere.
@@ -89,9 +88,10 @@ export function getConfigurableApiFormatsForChannelType(
     'nanogpt_responses', 'opencode_go', 'evolink', 'groq', 'commandcode', 'cloudflare',
   ];
   const supportsSystemOne = systemOneCompatibleChannelTypes.includes(channelType);
+  const supportsDecisions = channelType === 'openai' || channelType === 'opencode_go' || channelType === 'opencode_go_anthropic';
   const filtered = configurableFormats
     .filter((format) => supportsSystemOne || format !== 'typesafe/systemone')
-    .filter((format) => channelType === 'openai' || format !== 'openai/decisions')
+    .filter((format) => supportsDecisions || format !== 'openai/decisions')
     .filter((format) => channelType !== 'codex' || !isResponsesFamilyFormat(format))
     .filter((format) => format !== QWEN_REALTIME_API_FORMAT && format !== 'openai/realtime-ws' && format !== 'openai/realtime');
   if (['zenmux', 'zenmux_responses', 'zenmux_anthropic', 'zenmux_gemini', 'zenmux_video'].includes(channelType)) {
