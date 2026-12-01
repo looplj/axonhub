@@ -124,30 +124,66 @@ func TestRerankTransformResponse_VoyageData(t *testing.T) {
 	require.Nil(t, llmResp.Rerank.Results[2].Document)
 	require.Nil(t, llmResp.Rerank.Results[3].Document)
 
+	// Voyage reports only total_tokens; for rerank the total is the input
+	// count, so it must also populate PromptTokens for cost accounting.
 	require.NotNil(t, llmResp.Usage)
-	require.Zero(t, llmResp.Usage.PromptTokens)
+	require.Equal(t, int64(26), llmResp.Usage.PromptTokens)
 	require.Equal(t, int64(26), llmResp.Usage.TotalTokens)
+}
+
+func TestRerankTransformResponse_PreservesExplicitPromptTokens(t *testing.T) {
+	outbound := newRerankOutboundForTest(t)
+
+	// When the upstream reports a distinct prompt_tokens value, it must not
+	// be overwritten by the total_tokens fallback.
+	body := `{
+		"object": "list",
+		"model": "rerank-2.5",
+		"data": [
+			{"index": 0, "relevance_score": 0.5, "document": "alpha"},
+			{"index": 1, "relevance_score": 0.1, "document": "beta"}
+		],
+		"usage": {"prompt_tokens": 30, "total_tokens": 30}
+	}`
+
+	llmResp, err := outbound.TransformResponse(context.Background(), newRerankHTTPResponseForTest(body))
+	require.NoError(t, err)
+	require.NotNil(t, llmResp)
+	require.NotNil(t, llmResp.Usage)
+	require.Equal(t, int64(30), llmResp.Usage.PromptTokens)
+	require.Equal(t, int64(30), llmResp.Usage.TotalTokens)
 }
 
 func TestRerankTransformResponse_MalformedDocumentValue(t *testing.T) {
 	outbound := newRerankOutboundForTest(t)
 
-	// A non-string, non-object document value must not fail the whole
-	// response; it is treated as absent.
+	// A non-string, non-object document value, and objects without a textual
+	// "text" member, must not fail the whole response nor fabricate an empty
+	// document; they are treated as absent.
 	body := `{
 		"object": "list",
 		"model": "rerank-2.5",
 		"data": [
 			{"index": 0, "relevance_score": 0.5, "document": 123},
-			{"index": 1, "relevance_score": 0.4, "document": [1, 2]}
+			{"index": 1, "relevance_score": 0.5, "document": [1, 2]},
+			{"index": 2, "relevance_score": 0.5, "document": {}},
+			{"index": 3, "relevance_score": 0.5, "document": {"text": null}},
+			{"index": 4, "relevance_score": 0.5, "document": {"other": "x"}},
+			{"index": 5, "relevance_score": 0.5, "document": {"text": ""}}
 		]
 	}`
 
 	llmResp, err := outbound.TransformResponse(context.Background(), newRerankHTTPResponseForTest(body))
 	require.NoError(t, err)
-	require.Len(t, llmResp.Rerank.Results, 2)
+	require.Len(t, llmResp.Rerank.Results, 6)
 	require.Nil(t, llmResp.Rerank.Results[0].Document)
 	require.Nil(t, llmResp.Rerank.Results[1].Document)
+	require.Nil(t, llmResp.Rerank.Results[2].Document)
+	require.Nil(t, llmResp.Rerank.Results[3].Document)
+	require.Nil(t, llmResp.Rerank.Results[4].Document)
+	// An explicit empty string is a valid document and must be preserved.
+	require.NotNil(t, llmResp.Rerank.Results[5].Document)
+	require.Equal(t, "", llmResp.Rerank.Results[5].Document.Text)
 }
 
 func TestRerankTransformResponse_PreferResultsOverData(t *testing.T) {

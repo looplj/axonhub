@@ -344,11 +344,20 @@ func (t *OutboundTransformer) transformRerankResponse(
 		Model:       jinaResp.Model,
 	}
 
-	// Set usage on Response
+	// Set usage on Response. Voyage reports only total_tokens; for rerank there
+	// are no completion tokens, so the total is the billable input count.
+	// Mirror it into PromptTokens when prompt_tokens is absent, otherwise input
+	// token pricing would compute zero cost for these successful calls.
 	if jinaResp.Usage != nil {
+		promptTokens := jinaResp.Usage.PromptTokens
+		totalTokens := jinaResp.Usage.TotalTokens
+		if promptTokens == 0 && totalTokens > 0 {
+			promptTokens = totalTokens
+		}
+
 		llmResp.Usage = &llm.Usage{
-			PromptTokens: int64(jinaResp.Usage.PromptTokens),
-			TotalTokens:  int64(jinaResp.Usage.TotalTokens),
+			PromptTokens: int64(promptTokens),
+			TotalTokens:  int64(totalTokens),
 		}
 	}
 
@@ -370,14 +379,15 @@ func parseRerankDocument(raw []byte) *RerankDocument {
 		return &RerankDocument{Text: text}
 	}
 
-	// A JSON object with a "text" member.
+	// A JSON object with a "text" member. Treat a missing or null "text" as an
+	// absent document rather than fabricating {"text":""}.
 	var doc struct {
-		Text string `json:"text"`
+		Text *string `json:"text"`
 	}
-	if err := json.Unmarshal(trimmed, &doc); err != nil {
+	if err := json.Unmarshal(trimmed, &doc); err != nil || doc.Text == nil {
 		return nil
 	}
-	return &RerankDocument{Text: doc.Text}
+	return &RerankDocument{Text: *doc.Text}
 }
 
 // transformEmbeddingResponse handles embedding response transformation.
