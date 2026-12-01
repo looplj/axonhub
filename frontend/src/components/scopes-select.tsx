@@ -15,7 +15,10 @@ interface ScopesSelectProps {
   value: string[];
   onChange: (value: string[]) => void;
   portalContainer?: HTMLElement | null;
-  level?: 'system' | 'project';
+  // 'all' lists system- and project-level scopes together. Service account API
+  // keys can carry system-only scopes (e.g. read_channels), so their picker
+  // must not filter by a single level.
+  level?: 'system' | 'project' | 'all';
   enablePermissionFilter?: boolean;
 }
 
@@ -24,7 +27,7 @@ export function ScopesSelect({ value, onChange, portalContainer, level = 'projec
   const [open, setOpen] = useState(false);
   const currentUser = useAuthStore((state) => state.auth.user);
   const selectedProjectId = useSelectedProjectId();
-  const { data: allScopes } = useAllScopes(level);
+  const { data: allScopes } = useAllScopes(level === 'all' ? undefined : level);
 
   let filteredScopes = allScopes || [];
 

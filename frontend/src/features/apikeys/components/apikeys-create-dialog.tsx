@@ -149,7 +149,7 @@ export function ApiKeysCreateDialog() {
                   <FormItem>
                     <FormLabel>{t('apikeys.dialogs.fields.scopes.label')}</FormLabel>
                     <FormControl>
-                      <ScopesSelect value={field.value || []} onChange={field.onChange} portalContainer={dialogContent} />
+                      <ScopesSelect level='all' value={field.value || []} onChange={field.onChange} portalContainer={dialogContent} />
                     </FormControl>
                     <FormDescription>{t('apikeys.dialogs.fields.scopes.description')}</FormDescription>
                     <FormMessage />
