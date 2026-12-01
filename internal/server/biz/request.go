@@ -947,6 +947,10 @@ func (s *RequestService) UpdateRequestFinalized(
 
 	s.recordChatRequestMetrics(saveCtx, req, status, metrics)
 
+	if status == request.StatusFailed {
+		s.clearPreviousChannelForRequest(saveCtx, req)
+	}
+
 	return chunkErr
 }
 
@@ -2140,7 +2144,7 @@ func (s *RequestService) clearPreviousChannelForRequest(ctx context.Context, req
 		return
 	}
 
-	s.deletePreviousTraceChannelID(ctx, req.TraceID)
+	s.deletePreviousTraceChannelID(ctx, req.TraceID, req.ChannelID)
 
 	threadID := 0
 	if currentTrace, ok := contexts.GetTrace(ctx); ok && currentTrace.ID == req.TraceID {
@@ -2155,16 +2159,25 @@ func (s *RequestService) clearPreviousChannelForRequest(ctx context.Context, req
 	}
 
 	if threadID != 0 {
-		s.deletePreviousThreadChannelID(ctx, threadID)
+		s.deletePreviousThreadChannelID(ctx, threadID, req.ChannelID)
 	}
 }
 
-func (s *RequestService) deletePreviousTraceChannelID(ctx context.Context, traceID int) {
-	_ = s.previousChannelCache.Delete(ctx, buildPreviousTraceChannelCacheKey(traceID))
+func (s *RequestService) deletePreviousTraceChannelID(ctx context.Context, traceID, channelID int) {
+	s.deletePreviousChannelIfMatches(ctx, buildPreviousTraceChannelCacheKey(traceID), channelID)
 }
 
-func (s *RequestService) deletePreviousThreadChannelID(ctx context.Context, threadID int) {
-	_ = s.previousChannelCache.Delete(ctx, buildPreviousThreadChannelCacheKey(threadID))
+func (s *RequestService) deletePreviousThreadChannelID(ctx context.Context, threadID, channelID int) {
+	s.deletePreviousChannelIfMatches(ctx, buildPreviousThreadChannelCacheKey(threadID), channelID)
+}
+
+func (s *RequestService) deletePreviousChannelIfMatches(ctx context.Context, cacheKey string, channelID int) {
+	if channelID != 0 {
+		if cachedChannelID, err := s.previousChannelCache.Get(ctx, cacheKey); err == nil && cachedChannelID != channelID {
+			return
+		}
+	}
+	_ = s.previousChannelCache.Delete(ctx, cacheKey)
 }
 
 func buildPreviousTraceChannelCacheKey(traceID int) string {
