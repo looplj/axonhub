@@ -144,6 +144,7 @@ export const modelSettingsSchema = z.object({
   associations: z.array(modelAssociationSchema).optional().default([]),
   loadBalancerStrategy: z.enum(['default', 'adaptive', 'failover', 'circuit-breaker', 'round-robin']).optional().default('default'),
   traceStickyMode: z.enum(['default', 'disabled', 'prefer_previous_channel']).optional().default('default'),
+  modelSelectionStrategy: z.enum(['default', 'first', 'round_robin']).optional().default('default'),
 });
 export type ModelSettings = z.infer<typeof modelSettingsSchema>;
 
