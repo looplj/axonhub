@@ -114,15 +114,17 @@ func TestRequestService_PreviousChannelIsCachedAtSelection(t *testing.T) {
 	threadEntity, traceEntity, channelEntity := createRequestStickyScope(t, ctx, client)
 	req := createStickyRequest(t, ctx, client, traceEntity.ID, channelEntity.ID, request.StatusProcessing, time.Now())
 
-	service.AssignRequestChannel(ctx, req, channelEntity.ID)
+	service.AssignRequestChannel(ctx, req, channelEntity.ID, "upstream-model")
 
-	channelID, err := service.GetPreviousChannelID(ctx, traceEntity.ID)
+	channelID, upstreamModelID, err := service.GetPreviousRouting(ctx, traceEntity.ID)
 	require.NoError(t, err)
 	require.Equal(t, channelEntity.ID, channelID)
+	require.Equal(t, "upstream-model", upstreamModelID)
 
-	channelID, err = service.GetPreviousChannelIDByThread(ctx, threadEntity.ID)
+	channelID, upstreamModelID, err = service.GetPreviousRoutingByThread(ctx, threadEntity.ID)
 	require.NoError(t, err)
 	require.Equal(t, channelEntity.ID, channelID)
+	require.Equal(t, "upstream-model", upstreamModelID)
 }
 
 func TestRequestService_PreviousChannelCacheMissDoesNotQueryHistoricalRequests(t *testing.T) {
@@ -131,13 +133,15 @@ func TestRequestService_PreviousChannelCacheMissDoesNotQueryHistoricalRequests(t
 	threadEntity, traceEntity, channelEntity := createRequestStickyScope(t, ctx, client)
 	createStickyRequest(t, ctx, client, traceEntity.ID, channelEntity.ID, request.StatusProcessing, time.Now())
 
-	channelID, err := service.GetPreviousChannelID(ctx, traceEntity.ID)
+	channelID, upstreamModelID, err := service.GetPreviousRouting(ctx, traceEntity.ID)
 	require.NoError(t, err)
 	require.Zero(t, channelID)
+	require.Empty(t, upstreamModelID)
 
-	channelID, err = service.GetPreviousChannelIDByThread(ctx, threadEntity.ID)
+	channelID, upstreamModelID, err = service.GetPreviousRoutingByThread(ctx, threadEntity.ID)
 	require.NoError(t, err)
 	require.Zero(t, channelID)
+	require.Empty(t, upstreamModelID)
 }
 
 func TestRequestService_PreviousChannelUsesRedisCache(t *testing.T) {
@@ -153,13 +157,14 @@ func TestRequestService_PreviousChannelUsesRedisCache(t *testing.T) {
 	threadEntity, traceEntity, channelEntity := createRequestStickyScope(t, ctx, client)
 	req := createStickyRequest(t, ctx, client, traceEntity.ID, channelEntity.ID, request.StatusProcessing, time.Now())
 
-	service.AssignRequestChannel(ctx, req, channelEntity.ID)
+	service.AssignRequestChannel(ctx, req, channelEntity.ID, "upstream-model")
 	require.True(t, mr.Exists(buildPreviousTraceChannelCacheKey(traceEntity.ID)))
 	require.True(t, mr.Exists(buildPreviousThreadChannelCacheKey(threadEntity.ID)))
 	require.Equal(t, 30*time.Minute, mr.TTL(buildPreviousTraceChannelCacheKey(traceEntity.ID)))
 	require.Equal(t, 30*time.Minute, mr.TTL(buildPreviousThreadChannelCacheKey(threadEntity.ID)))
 
-	channelID, err := service.GetPreviousChannelID(ctx, traceEntity.ID)
+	channelID, upstreamModelID, err := service.GetPreviousRouting(ctx, traceEntity.ID)
 	require.NoError(t, err)
 	require.Equal(t, channelEntity.ID, channelID)
+	require.Equal(t, "upstream-model", upstreamModelID)
 }

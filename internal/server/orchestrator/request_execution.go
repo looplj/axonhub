@@ -149,9 +149,12 @@ func (m *persistRequestExecutionMiddleware) OnOutboundRawRequest(ctx context.Con
 		return nil, err
 	}
 
-	// The request's terminal update persists the selected channel.
-	if state.Request != nil && state.Request.ChannelID != channel.ID {
-		state.RequestService.AssignRequestChannel(ctx, state.Request, channel.ID)
+	// The request's terminal update persists the selected channel. Refreshing
+	// the affinity cache on every attempt keeps both the channel and the
+	// sibling model current for sticky routing, including same-channel retries
+	// that moved on to another sibling model.
+	if state.Request != nil {
+		state.RequestService.AssignRequestChannel(ctx, state.Request, channel.ID, entry.ActualModel)
 	}
 
 	state.RequestExec = requestExec

@@ -43,8 +43,16 @@ type RequestService struct {
 	UsageLogService      *UsageLogService
 	DataStorageService   *DataStorageService
 	LiveStreamRegistry   *LiveStreamRegistry
-	previousChannelCache xcache.Cache[int]
+	previousChannelCache xcache.Cache[previousRoutingEntry]
 	metricClaims         *requestMetricClaims
+}
+
+// previousRoutingEntry is the routing snapshot cached when a channel is
+// assigned to a request. UpstreamModelID records which sibling model the
+// attempt actually used so a later sticky turn can keep that model first.
+type previousRoutingEntry struct {
+	ChannelID       int
+	UpstreamModelID string
 }
 
 // recordedMetricRequestsTTL bounds how long a claimed request ID is kept in
@@ -85,7 +93,7 @@ func NewRequestService(
 		UsageLogService:      usageLogService,
 		DataStorageService:   dataStorageService,
 		LiveStreamRegistry:   liveStreamRegistry,
-		previousChannelCache: xcache.NewFromConfig[int](cacheConfig),
+		previousChannelCache: xcache.NewFromConfig[previousRoutingEntry](cacheConfig),
 		metricClaims:         newRequestMetricClaims(),
 	}
 }
@@ -1683,11 +1691,12 @@ func (s *RequestService) ClearStaleProcessingOnStartup(ctx context.Context) erro
 	return nil
 }
 
-// AssignRequestChannel records the channel selected for req and refreshes the trace and
-// thread affinity caches. The channel is persisted by the request's terminal update.
-func (s *RequestService) AssignRequestChannel(ctx context.Context, req *ent.Request, channelID int) {
+// AssignRequestChannel records the channel selected for req, along with the
+// upstream model of the attempt being sent, and refreshes the trace and thread
+// affinity caches. The channel is persisted by the request's terminal update.
+func (s *RequestService) AssignRequestChannel(ctx context.Context, req *ent.Request, channelID int, upstreamModelID string) {
 	req.ChannelID = channelID
-	s.cachePreviousChannelForRequest(ctx, req)
+	s.cachePreviousChannelForRequest(ctx, req, upstreamModelID)
 }
 
 // LoadRequestBody returns the stored request body, loading from external storage when necessary.
@@ -2069,36 +2078,39 @@ func (s *RequestService) GetTraceFirstSegment(ctx context.Context, traceID int) 
 	return requestToSegment(ctx, request)
 }
 
-// GetPreviousChannelID retrieves the most recently selected channel ID from a trace.
-// The cache is the source of truth; when it expires, trace affinity is reset.
-// Returns 0 if no selected channel is cached.
-func (s *RequestService) GetPreviousChannelID(ctx context.Context, traceID int) (int, error) {
-	cacheKey := buildPreviousTraceChannelCacheKey(traceID)
-	if channelID, err := s.previousChannelCache.Get(ctx, cacheKey); err == nil {
-		return channelID, nil
+// GetPreviousRouting retrieves the most recently selected channel and the
+// upstream model the attempt used from a trace. The cache is the source of
+// truth; when it expires, trace affinity is reset. Returns zero values if no
+// selected channel is cached.
+func (s *RequestService) GetPreviousRouting(ctx context.Context, traceID int) (channelID int, upstreamModelID string, err error) {
+	entry, err := s.previousChannelCache.Get(ctx, buildPreviousTraceChannelCacheKey(traceID))
+	if err == nil {
+		return entry.ChannelID, entry.UpstreamModelID, nil
 	}
 
-	return 0, nil
+	return 0, "", nil
 }
 
-// GetPreviousChannelIDByThread retrieves the most recently selected channel
-// from all traces associated with a thread. The cache is the source of truth;
-// when it expires, thread affinity is reset. Returns 0 if none is cached.
-func (s *RequestService) GetPreviousChannelIDByThread(ctx context.Context, threadID int) (int, error) {
-	cacheKey := buildPreviousThreadChannelCacheKey(threadID)
-	if channelID, err := s.previousChannelCache.Get(ctx, cacheKey); err == nil {
-		return channelID, nil
+// GetPreviousRoutingByThread retrieves the most recently selected channel and
+// upstream model from all traces associated with a thread. The cache is the
+// source of truth; when it expires, thread affinity is reset. Returns zero
+// values if none is cached.
+func (s *RequestService) GetPreviousRoutingByThread(ctx context.Context, threadID int) (channelID int, upstreamModelID string, err error) {
+	entry, err := s.previousChannelCache.Get(ctx, buildPreviousThreadChannelCacheKey(threadID))
+	if err == nil {
+		return entry.ChannelID, entry.UpstreamModelID, nil
 	}
 
-	return 0, nil
+	return 0, "", nil
 }
 
-func (s *RequestService) cachePreviousChannelForRequest(ctx context.Context, req *ent.Request) {
+func (s *RequestService) cachePreviousChannelForRequest(ctx context.Context, req *ent.Request, upstreamModelID string) {
 	if req == nil || req.ChannelID == 0 || req.TraceID == 0 {
 		return
 	}
 
-	s.setPreviousTraceChannelID(ctx, req.TraceID, req.ChannelID)
+	entry := previousRoutingEntry{ChannelID: req.ChannelID, UpstreamModelID: upstreamModelID}
+	s.setPreviousTraceRouting(ctx, req.TraceID, entry)
 
 	// A trace's thread is fixed when the trace is created, so the trace loaded
 	// for this request is authoritative.
@@ -2115,20 +2127,20 @@ func (s *RequestService) cachePreviousChannelForRequest(ctx context.Context, req
 	}
 
 	if threadID != 0 {
-		s.setPreviousThreadChannelID(ctx, threadID, req.ChannelID)
+		s.setPreviousThreadRouting(ctx, threadID, entry)
 	}
 }
 
-func (s *RequestService) setPreviousTraceChannelID(ctx context.Context, traceID, channelID int) {
-	s.setPreviousChannelCache(ctx, buildPreviousTraceChannelCacheKey(traceID), channelID, 30*time.Minute)
+func (s *RequestService) setPreviousTraceRouting(ctx context.Context, traceID int, entry previousRoutingEntry) {
+	s.setPreviousRoutingCache(ctx, buildPreviousTraceChannelCacheKey(traceID), entry, 30*time.Minute)
 }
 
-func (s *RequestService) setPreviousThreadChannelID(ctx context.Context, threadID, channelID int) {
-	s.setPreviousChannelCache(ctx, buildPreviousThreadChannelCacheKey(threadID), channelID, 30*time.Minute)
+func (s *RequestService) setPreviousThreadRouting(ctx context.Context, threadID int, entry previousRoutingEntry) {
+	s.setPreviousRoutingCache(ctx, buildPreviousThreadChannelCacheKey(threadID), entry, 30*time.Minute)
 }
 
-func (s *RequestService) setPreviousChannelCache(ctx context.Context, cacheKey string, channelID int, expiration time.Duration) {
-	_ = s.previousChannelCache.Set(ctx, cacheKey, channelID, store.WithExpiration(expiration))
+func (s *RequestService) setPreviousRoutingCache(ctx context.Context, cacheKey string, entry previousRoutingEntry, expiration time.Duration) {
+	_ = s.previousChannelCache.Set(ctx, cacheKey, entry, store.WithExpiration(expiration))
 }
 
 func buildPreviousTraceChannelCacheKey(traceID int) string {

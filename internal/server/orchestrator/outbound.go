@@ -666,9 +666,10 @@ func (p *PersistentOutboundTransformer) applyModelRotation(ctx context.Context, 
 		return
 	}
 
-	// Trace sticky pins the channel for prompt-cache affinity. Rotating the
-	// model inside it would change the upstream model between turns and lose
-	// the prefix cache, so pinned candidates keep the deterministic base order.
+	// Trace sticky pins the channel and the sibling model the previous turn
+	// used (pinStickyUpstreamModel) for prompt-cache affinity. Rotating the
+	// ring inside it would change the upstream model between turns and lose
+	// the prefix cache, so pinned candidates keep their pinned order.
 	if candidate.TraceSticky {
 		return
 	}

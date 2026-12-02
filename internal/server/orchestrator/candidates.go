@@ -70,11 +70,12 @@ type CandidateSelector interface {
 	Select(ctx context.Context, req *llm.Request) ([]*ChannelModelsCandidate, error)
 }
 
-// PreviousChannelProvider provides the most recently selected channel for
-// trace and thread routing scopes.
+// PreviousChannelProvider provides the most recently selected channel, along
+// with the upstream model that attempt used, for trace and thread routing
+// scopes.
 type PreviousChannelProvider interface {
-	GetPreviousChannelID(ctx context.Context, traceID int) (int, error)
-	GetPreviousChannelIDByThread(ctx context.Context, threadID int) (int, error)
+	GetPreviousRouting(ctx context.Context, traceID int) (channelID int, upstreamModelID string, err error)
+	GetPreviousRoutingByThread(ctx context.Context, threadID int) (channelID int, upstreamModelID string, err error)
 }
 
 // associationCacheEntry stores cached association resolution results.
@@ -799,9 +800,9 @@ func (s *LoadBalancedSelector) selectCandidates(ctx context.Context, req *llm.Re
 		requiredCount = 1 + retryPolicy.MaxChannelRetries
 	}
 
-	stickyID, stickyOK := 0, false
+	stickyID, stickyModelID, stickyOK := 0, "", false
 	if traceStickyMode == biz.TraceStickyPreferPreviousChannel {
-		stickyID, stickyOK = s.resolveStickyChannelID(ctx, req, candidates)
+		stickyID, stickyModelID, stickyOK = s.resolveStickyRouting(ctx, req, candidates)
 	}
 
 	var quotaFallback []*ChannelModelsCandidate
@@ -815,7 +816,7 @@ func (s *LoadBalancedSelector) selectCandidates(ctx context.Context, req *llm.Re
 	// the candidate list to fit the retry budget.
 	pinned, remaining := extractStickyCandidate(candidates, guardianReviewParentChannelID(ctx))
 	if pinned == nil && stickyOK {
-		pinned, remaining = s.pinStickyCandidate(candidates, stickyID)
+		pinned, remaining = s.pinStickyCandidate(candidates, stickyID, stickyModelID)
 		if pinned != nil {
 			pinned.TraceSticky = true
 		}
@@ -859,20 +860,20 @@ func resolveLoadBalancer(loadBalancers map[string]*LoadBalancer, strategy string
 	return nil, strategy
 }
 
-// resolveStickyChannelID selects the previous trace channel first, then the
-// previous thread channel. When candidates are supplied, it preserves the
-// old behavior of falling through to the thread when the trace channel is not
-// among the candidates.
-func (s *LoadBalancedSelector) resolveStickyChannelID(
+// resolveStickyRouting selects the previous trace routing (channel plus the
+// upstream model it used) first, then the previous thread routing. When
+// candidates are supplied, it preserves the old behavior of falling through to
+// the thread when the trace channel is not among the candidates.
+func (s *LoadBalancedSelector) resolveStickyRouting(
 	ctx context.Context,
 	req *llm.Request,
 	candidateSets ...[]*ChannelModelsCandidate,
-) (int, bool) {
+) (channelID int, upstreamModelID string, ok bool) {
 	if s.previousChannelProvider == nil {
-		return 0, false
+		return 0, "", false
 	}
 	if len(candidateSets) > 0 && len(candidateSets[0]) == 0 {
-		return 0, false
+		return 0, "", false
 	}
 	hasCandidate := func(channelID int) bool {
 		if len(candidateSets) == 0 {
@@ -887,11 +888,11 @@ func (s *LoadBalancedSelector) resolveStickyChannelID(
 	}
 
 	if trace, ok := contexts.GetTrace(ctx); ok && trace != nil {
-		channelID, err := s.previousChannelProvider.GetPreviousChannelID(ctx, trace.ID)
+		channelID, upstreamModelID, err := s.previousChannelProvider.GetPreviousRouting(ctx, trace.ID)
 		if err != nil {
 			log.Warn(ctx, "failed to get previous trace channel", log.Int("trace_id", trace.ID), log.Cause(err))
 		} else if hasCandidate(channelID) {
-			return channelID, true
+			return channelID, upstreamModelID, true
 		}
 	}
 
@@ -903,27 +904,62 @@ func (s *LoadBalancedSelector) resolveStickyChannelID(
 	}
 
 	if threadID == 0 {
-		return 0, false
+		return 0, "", false
 	}
 
-	channelID, err := s.previousChannelProvider.GetPreviousChannelIDByThread(ctx, threadID)
+	channelID, upstreamModelID, err := s.previousChannelProvider.GetPreviousRoutingByThread(ctx, threadID)
 	if err != nil {
 		log.Warn(ctx, "failed to get previous thread channel", log.Int("thread_id", threadID), log.Cause(err))
-		return 0, false
+		return 0, "", false
 	}
 
 	if !hasCandidate(channelID) {
-		return 0, false
+		return 0, "", false
 	}
 
-	return channelID, true
+	return channelID, upstreamModelID, true
 }
 
 func (s *LoadBalancedSelector) pinStickyCandidate(
 	candidates []*ChannelModelsCandidate,
 	channelID int,
+	upstreamModelID string,
 ) (*ChannelModelsCandidate, []*ChannelModelsCandidate) {
-	return extractStickyCandidate(candidates, channelID)
+	pinned, remaining := extractStickyCandidate(candidates, channelID)
+	pinStickyUpstreamModel(pinned, upstreamModelID)
+	return pinned, remaining
+}
+
+// pinStickyUpstreamModel moves the model the previous turn actually used to
+// the front of the sticky candidate's model ring, so a sticky turn keeps the
+// same upstream sibling (prompt-cache affinity) instead of reverting to the
+// deterministic base order. A model that is unknown on this candidate, or no
+// longer in its model list (for example pruned by the quota gate), keeps the
+// base order.
+func pinStickyUpstreamModel(candidate *ChannelModelsCandidate, upstreamModelID string) {
+	if candidate == nil || upstreamModelID == "" || len(candidate.Models) <= 1 {
+		return
+	}
+
+	index := -1
+	for i, entry := range candidate.Models {
+		if entry.ActualModel == upstreamModelID {
+			index = i
+			break
+		}
+	}
+	if index <= 0 {
+		return
+	}
+
+	candidate.Models = rotateModels(candidate.Models, index)
+	if len(candidate.modelAPIFormats) == len(candidate.Models) {
+		rotatedFormats := make([]string, 0, len(candidate.modelAPIFormats))
+		rotatedFormats = append(rotatedFormats, candidate.modelAPIFormats[index:]...)
+		rotatedFormats = append(rotatedFormats, candidate.modelAPIFormats[:index]...)
+		candidate.modelAPIFormats = rotatedFormats
+		candidate.APIFormat = rotatedFormats[0]
+	}
 }
 
 // extractStickyCandidate returns the highest-priority candidate for channelID
