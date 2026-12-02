@@ -236,5 +236,3 @@ func TestRequestService_PreviousChannelCacheNotClearedIfDifferentChannelSelected
 	require.NoError(t, err)
 	require.Equal(t, differentChannelID, cachedThreadChannelID)
 }
-
-
