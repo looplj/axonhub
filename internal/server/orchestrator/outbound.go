@@ -639,6 +639,66 @@ func (p *PersistentOutboundTransformer) refreshCandidateAPIFormat(
 	candidate.APIFormat = selectEndpointAPIFormat(ctx, candidate.Channel, endpoints, req, forced)
 }
 
+// applyModelRotation reorders a candidate's sibling models so this attempt
+// starts at the channel's next rotation offset. It runs once per candidate per
+// request, right before the attempt reads Models[CurrentModelIndex]; retries on
+// the same candidate then walk the rotated ring through PrepareForRetry, and a
+// channel switch rotates the new candidate with its own cursor.
+func (p *PersistentOutboundTransformer) applyModelRotation(ctx context.Context, candidate *ChannelModelsCandidate) {
+	if candidate == nil || candidate.rotationApplied || candidate.Channel == nil {
+		return
+	}
+
+	policy := candidate.ModelRoutingPolicy
+	if policy == nil || objects.NormalizeModelSelectionStrategy(policy.ModelSelectionStrategy) != objects.ModelSelectionRoundRobin {
+		return
+	}
+
+	if len(candidate.Models) <= 1 || p.state.ModelRotation == nil {
+		return
+	}
+
+	candidate.rotationApplied = true
+
+	// A pinned Responses continuation already pointed CurrentModelIndex at the
+	// exact origin model; rotating would move that model away from the index.
+	if continuation := p.state.ResponsesContinuation; continuation != nil && continuation.pinned {
+		return
+	}
+
+	// Trace sticky pins the channel for prompt-cache affinity. Rotating the
+	// model inside it would change the upstream model between turns and lose
+	// the prefix cache, so pinned candidates keep the deterministic base order.
+	if candidate.TraceSticky {
+		return
+	}
+
+	offset := p.state.ModelRotation.NextOffset(
+		ModelRotationKey{ChannelID: candidate.Channel.ID, Priority: candidate.Priority, Model: p.state.OriginalModel},
+		len(candidate.Models),
+	)
+	if offset == 0 {
+		return
+	}
+
+	rotated := rotateModels(candidate.Models, offset)
+	if len(candidate.modelAPIFormats) == len(candidate.Models) {
+		rotatedFormats := make([]string, 0, len(candidate.modelAPIFormats))
+		rotatedFormats = append(rotatedFormats, candidate.modelAPIFormats[offset:]...)
+		rotatedFormats = append(rotatedFormats, candidate.modelAPIFormats[:offset]...)
+		candidate.modelAPIFormats = rotatedFormats
+		candidate.APIFormat = rotatedFormats[0]
+	}
+	candidate.Models = rotated
+
+	log.Debug(ctx, "model rotation applied",
+		log.Int("channel_id", candidate.Channel.ID),
+		log.String("request_model", p.state.OriginalModel),
+		log.Int("offset", offset),
+		log.String("first_model", rotated[0].ActualModel),
+	)
+}
+
 // APIFormat returns the API format of the transformer.
 func (p *PersistentOutboundTransformer) APIFormat() llm.APIFormat {
 	return p.wrapped.APIFormat()
@@ -674,6 +734,7 @@ func (p *PersistentOutboundTransformer) TransformRequest(ctx context.Context, ll
 	}
 
 	candidate := p.state.ChannelModelsCandidates[p.state.CurrentCandidateIndex]
+	p.applyModelRotation(ctx, candidate)
 	entry := candidate.Models[p.state.CurrentModelIndex]
 
 	p.state.CurrentCandidate = candidate

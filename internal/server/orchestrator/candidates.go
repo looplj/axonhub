@@ -31,8 +31,13 @@ type ChannelModelsCandidate struct {
 	// modelAPIFormats stores the selected endpoint format for each model entry.
 	// Models are retried in order, so the candidate-level APIFormat is updated
 	// from this slice whenever the current model changes.
-	modelAPIFormats    []string
-	TraceSticky        bool // selected from the last successful trace or thread channel
+	modelAPIFormats []string
+	TraceSticky     bool // selected from the last successful trace or thread channel
+	// rotationApplied records that this request already made its model-order
+	// decision for this candidate (including a deliberate skip). Candidates are
+	// built per request, so the flag only needs request-scoped idempotence:
+	// same-channel retries advance CurrentModelIndex and must not rotate again.
+	rotationApplied    bool
 	ModelRoutingPolicy *ModelRoutingPolicy
 	// DefaultMaxTokens is the AxonHub model card output limit, used as the
 	// Anthropic max_tokens fallback when the client omitted an output cap.
@@ -45,6 +50,9 @@ type ChannelModelsCandidate struct {
 type ModelRoutingPolicy struct {
 	LoadBalancerStrategy string
 	TraceStickyMode      string
+	// ModelSelectionStrategy is the normalized first|round_robin value from
+	// ModelSettings; empty behaves as first.
+	ModelSelectionStrategy string
 }
 
 // resolvedAssociationCandidate keeps the association-level metadata produced by
@@ -227,13 +235,16 @@ func (s *DefaultSelector) selectModelCandidates(ctx context.Context, req *llm.Re
 
 	strategy := objects.RoutingPolicyDefault
 	traceStickyMode := objects.RoutingPolicyDefault
+	modelSelection := objects.ModelSelectionFirst
 	if model.Settings != nil {
 		strategy = objects.NormalizeRoutingPolicyValue(model.Settings.LoadBalancerStrategy)
 		traceStickyMode = objects.NormalizeRoutingPolicyValue(model.Settings.TraceStickyMode)
+		modelSelection = objects.NormalizeModelSelectionStrategy(model.Settings.ModelSelectionStrategy)
 	}
 	modelRoutingPolicy := &ModelRoutingPolicy{
-		LoadBalancerStrategy: strategy,
-		TraceStickyMode:      traceStickyMode,
+		LoadBalancerStrategy:   strategy,
+		TraceStickyMode:        traceStickyMode,
+		ModelSelectionStrategy: modelSelection,
 	}
 	defaultMaxTokens := modelCardOutputLimit(model)
 	for _, candidate := range candidates {
