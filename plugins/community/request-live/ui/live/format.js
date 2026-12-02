@@ -1,4 +1,4 @@
-import { TRACK_CAP } from "./query.js";
+import { TRACK_CAP, traceIDOf, usageOf } from "./query.js";
 
 export const SPARE_HUES = ["#8b5cf6", "#22c55e", "#0d9488", "#0891b2", "#ca8a04", "#db2777", "#2563eb", "#65a30d"];
 
@@ -223,6 +223,57 @@ function toTime(value) {
   return new Date(value).getTime();
 }
 
+const ISO_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.(\d+))?(?:Z|[+-]\d{2}:?\d{2})?$/;
+
+function fractionalDigits(value) {
+  if (value instanceof Date || typeof value === "number") return "";
+  const match = String(value == null ? "" : value).match(ISO_PATTERN);
+  return match && match[1] ? match[1] : "";
+}
+
+function trailingNumber(value) {
+  const match = String(value == null ? "" : value).match(/(\d+)$/);
+  return match ? BigInt(match[1]) : null;
+}
+
+function compareIds(left, right) {
+  const leftNumber = trailingNumber(left);
+  const rightNumber = trailingNumber(right);
+  if (leftNumber != null && rightNumber != null) {
+    if (leftNumber === rightNumber) return 0;
+    return leftNumber < rightNumber ? -1 : 1;
+  }
+  return String(left == null ? "" : left).localeCompare(String(right == null ? "" : right));
+}
+
+// Server timestamps compared without losing sub-millisecond digits: JS Date
+// truncates ".123900" and ".123100" to the same millisecond, so the fraction
+// is compared as digits. Returns <0, 0 or >0; a missing time sorts first.
+export function compareTimestamps(left, right) {
+  const leftMs = left == null || left === "" ? NaN : toTime(left);
+  const rightMs = right == null || right === "" ? NaN : toTime(right);
+  const leftFinite = Number.isFinite(leftMs);
+  const rightFinite = Number.isFinite(rightMs);
+  if (leftFinite && rightFinite && leftMs !== rightMs) return leftMs - rightMs;
+  if (leftFinite && !rightFinite) return 1;
+  if (!leftFinite && rightFinite) return -1;
+  if (!leftFinite) return 0;
+  const leftFraction = fractionalDigits(left);
+  const rightFraction = fractionalDigits(right);
+  const width = Math.max(leftFraction.length, rightFraction.length);
+  const leftPadded = leftFraction.padEnd(width, "0");
+  const rightPadded = rightFraction.padEnd(width, "0");
+  if (leftPadded === rightPadded) return 0;
+  return leftPadded < rightPadded ? -1 : 1;
+}
+
+// Attempt order shared by the flow graph (pathmodel) and the log rows, so
+// both always agree on which attempt is the last one: precise createdAt,
+// then the numeric GUID tail (never a lexical "/9" vs "/10").
+export function compareAttemptOrder(leftCreatedAt, leftId, rightCreatedAt, rightId) {
+  return compareTimestamps(leftCreatedAt, rightCreatedAt) || compareIds(leftId, rightId);
+}
+
 function numberOrNull(value) {
   if (value == null || value === "") return null;
   const number = Number(value);
@@ -255,6 +306,7 @@ function listExecutions(request) {
   if (!Array.isArray(request.executions) || request.executions.length === 0) return [];
   return request.executions.filter(Boolean).map((execution) => ({
     id: execution.id,
+    createdAt: execution.createdAt,
     time: toTime(execution.createdAt),
     status: String(execution.status || "").toLowerCase(),
     modelID: execution.modelID || request.modelID || "",
@@ -263,11 +315,7 @@ function listExecutions(request) {
     metricsLatencyMs: execution.metricsLatencyMs,
     channelAPIKeySuffix: execution.channelAPIKeySuffix || "",
     channel: execution.channel || null,
-  })).sort((left, right) => {
-    const delta = (Number.isFinite(left.time) ? left.time : 0) - (Number.isFinite(right.time) ? right.time : 0);
-    if (delta) return delta;
-    return String(left.id || "").localeCompare(String(right.id || ""));
-  });
+  })).sort((left, right) => compareAttemptOrder(left.createdAt, left.id, right.createdAt, right.id));
 }
 
 function channelName(channel) {
@@ -317,16 +365,37 @@ function rowsOf(entry) {
   return [];
 }
 
+// The channel that finally served a request, shared by the flow graph and
+// the log/detail rows so both always name the same channel: the last attempt
+// in compareAttemptOrder when it has a channel, otherwise the parent request
+// channel. Returns { id, name } or null.
+export function finalChannelOf(request) {
+  const list = Array.isArray(request && request.executions) ? request.executions.filter(Boolean) : [];
+  let latest = null;
+  for (const execution of list) {
+    if (!latest || compareAttemptOrder(execution.createdAt, execution.id, latest.createdAt, latest.id) > 0) latest = execution;
+  }
+  const own = latest && ((latest.channel && latest.channel.id) || latest.channelID);
+  if (own) {
+    return { id: own, name: (latest.channel && latest.channel.name) || latest.channelName || own };
+  }
+  const parent = request && request.channel;
+  if (parent && parent.id) return { id: parent.id, name: parent.name || parent.id };
+  return null;
+}
+
 export function currentRowId(request) {
   const entry = normalize(request);
   const rows = rowsOf(entry);
   return rows.length ? rows[rows.length - 1].rowId : "";
 }
 
-function normalize(request) {
+export function normalize(request) {
   const status = String((request && request.status) || "").toLowerCase();
   return {
     id: request && request.id,
+    traceID: traceIDOf(request && request.traceID),
+    usage: usageOf(request),
     createdAt: request && request.createdAt,
     time: toTime(request && request.createdAt),
     status,
@@ -425,11 +494,20 @@ function trackOf(entry, now, extra) {
     stream: entry.stream,
     status: entry.status,
     executionIndex: attemptIndex(entry),
-    channelName: latest ? latest.name : "",
+    channelName: (finalChannelOf(entry) || {}).name || "",
     rowId: latest ? latest.rowId : "",
     elapsedMs: elapsedMs(entry, now),
     createdAt: entry.createdAt,
   };
+}
+
+// Detail for a selected request that is not part of the buildStage view
+// (a cached row picked from a focused log). Same shape as view.focus, so
+// statusLine() renders it the same way.
+export function requestFocus(request, now) {
+  if (!request) return null;
+  const nowDate = now instanceof Date ? now : new Date(now);
+  return { ...trackOf(normalize(request), nowDate, { index: 0 }), trackTotal: 1 };
 }
 
 export function buildStage({ requests, now, window: mode, windowMs, selectedId, focusId, clientFilter, limit, totals, historyCount, lingering, stale, inFlightTotal, inFlightMore }) {
@@ -598,22 +676,7 @@ export function buildStage({ requests, now, window: mode, windowMs, selectedId, 
     trackTotal: tracks.length,
   } : null;
   const summary = countsFor(windowed, filtered, totals, filter, limit, historyCount);
-  const log = [...filtered].sort(newestFirst).map((entry) => {
-    const rows = rowsOf(entry);
-    const latest = rows.length ? rows[rows.length - 1] : null;
-    const failed = entry.status === "failed" || entry.status === "canceled";
-    return {
-      id: entry.id,
-      createdAt: entry.createdAt,
-      client: entry.client,
-      hue: failed ? "#b42318" : requestHue(entry.id),
-      apiKeyName: entry.apiKey ? entry.apiKey.name : "",
-      modelID: entry.modelID,
-      status: entry.status,
-      channelName: latest ? latest.name : "",
-      latencyMs: numberOrNull(entry.metricsLatencyMs),
-    };
-  });
+  const log = [...filtered].sort(newestFirst).map(logRowOf);
   const loadedLive = liveSorted.length;
   const knownLiveTotal = Number.isInteger(inFlightTotal) && inFlightTotal >= loadedLive ? inFlightTotal : null;
   const trackTotal = knownLiveTotal == null ? loadedLive : knownLiveTotal;
@@ -648,6 +711,45 @@ export function buildStage({ requests, now, window: mode, windowMs, selectedId, 
     availableClients,
     windowCount: windowed.length,
   };
+}
+
+function logRowOf(entry) {
+  const final = finalChannelOf(entry);
+  const failed = entry.status === "failed" || entry.status === "canceled";
+  return {
+    id: entry.id,
+    createdAt: entry.createdAt,
+    client: entry.client,
+    hue: failed ? "#b42318" : requestHue(entry.id),
+    apiKeyName: entry.apiKey ? entry.apiKey.name : "",
+    modelID: entry.modelID,
+    status: entry.status,
+    channelName: final ? final.name : "",
+    latencyMs: numberOrNull(entry.metricsLatencyMs),
+  };
+}
+
+// Client-side paging over a row list that is already loaded and filtered.
+// A non-negative anchorIndex (the selected row) picks the page holding it;
+// otherwise pageIndex is clamped into range. Always at least one page.
+export function pageWindow(total, { pageSize, pageIndex = 0, anchorIndex = -1 } = {}) {
+  const rows = Number.isInteger(total) && total > 0 ? total : 0;
+  const size = Number.isInteger(pageSize) && pageSize > 0 ? pageSize : 50;
+  const pageCount = Math.max(1, Math.ceil(rows / size));
+  let index = Number.isInteger(anchorIndex) && anchorIndex >= 0 && anchorIndex < rows
+    ? Math.floor(anchorIndex / size)
+    : (Number.isInteger(pageIndex) ? pageIndex : 0);
+  index = Math.min(Math.max(0, index), pageCount - 1);
+  const start = index * size;
+  return { pageIndex: index, pageCount, pageSize: size, start, end: Math.min(rows, start + size), total: rows };
+}
+
+// Log rows for an arbitrary request set (newest first), e.g. the requests
+// behind a focused node or path in the flow view.
+export function logRows(requests, limit) {
+  const entries = (Array.isArray(requests) ? requests : []).filter(Boolean).map(normalize).sort(newestFirst);
+  const cap = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : entries.length;
+  return entries.slice(0, cap).map(logRowOf);
 }
 
 function countsFor(windowed, filtered, totals, filter, limit, historyCount) {
