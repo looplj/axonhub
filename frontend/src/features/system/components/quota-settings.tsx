@@ -17,6 +17,7 @@ import {
   type ProviderQuotaCollectionProvider,
   type QuotaRoutingMode,
 } from '../data/system';
+import { CodexResetAutomationSettings } from './codex-reset-automation-settings';
 
 interface ProviderQuotaCollectionFormData {
   enabled: boolean;
@@ -29,6 +30,9 @@ export function QuotaSettings() {
   const { data: collectionSettings, isLoading: isCollectionSettingsLoading } = useProviderQuotaCollectionSettings();
   const updateQuotaRoutingSettings = useUpdateQuotaRoutingSettings();
   const updateProviderQuotaCollectionSettings = useUpdateProviderQuotaCollectionSettings();
+  const isCodexResetAutomationPaused =
+    collectionSettings !== undefined &&
+    (!collectionSettings.enabled || collectionSettings.providers.some((provider) => provider.provider === 'codex' && !provider.enabled));
 
   const [routingMode, setRoutingMode] = useState<QuotaRoutingMode>('IGNORE_QUOTA');
   const [collectionFormData, setCollectionFormData] = useState<ProviderQuotaCollectionFormData>({
@@ -177,6 +181,7 @@ export function QuotaSettings() {
           </form>
         </CardContent>
       </Card>
+      <CodexResetAutomationSettings paused={isCodexResetAutomationPaused} />
     </div>
   );
 }
