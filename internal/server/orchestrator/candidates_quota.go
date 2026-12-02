@@ -178,6 +178,9 @@ func (g *QuotaRoutingGate) evaluate(
 		if hasFormats {
 			candidate.modelAPIFormats = usableFormats
 		}
+		if mode == objects.QuotaRoutingModeBackpressure {
+			candidate.pressuredSiblings = pressuredSiblings(usableStates)
+		}
 		decision.state = usableStates[0]
 		decision.reason = usableReasons[0]
 	} else {
@@ -208,6 +211,25 @@ func (g *QuotaRoutingGate) evaluate(
 	}
 
 	return decision
+}
+
+// pressuredSiblings flags the siblings a fresh attempt must not start on. The
+// candidate's phase is decided by its first sibling alone, so a pressured
+// sibling further down the list would bypass backpressure as soon as model
+// rotation moves it to the front. It returns nil when no sibling is pressured.
+func pressuredSiblings(states []provider_quota.RoutingState) []bool {
+	var pressured []bool
+	for i, state := range states {
+		if state != provider_quota.RoutingStickyOnly {
+			continue
+		}
+		if pressured == nil {
+			pressured = make([]bool, len(states))
+		}
+		pressured[i] = true
+	}
+
+	return pressured
 }
 
 func (g *QuotaRoutingGate) logDecision(

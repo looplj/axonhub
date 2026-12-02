@@ -12,8 +12,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/looplj/axonhub/internal/ent"
+	"github.com/looplj/axonhub/internal/ent/providerquotastatus"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/server/biz"
+	"github.com/looplj/axonhub/internal/server/biz/provider_quota"
+	"github.com/looplj/axonhub/llm"
 )
 
 func rotationTestCandidate(channelID int, strategy string, models ...string) *ChannelModelsCandidate {
@@ -139,4 +142,151 @@ func TestApplyModelRotationKeepsFormatsAligned(t *testing.T) {
 
 	require.Equal(t, []string{"fmt-b", "fmt-c", "fmt-a"}, candidate.modelAPIFormats)
 	require.Equal(t, "fmt-b", candidate.APIFormat, "candidate format follows the new leading model")
+}
+
+func TestApplyModelRotationKeepsPressuredSiblingsBehindRing(t *testing.T) {
+	tracker := NewModelRotationTracker()
+	p := rotationTestTransformer(tracker)
+
+	// m-b is pressured: the gate admitted this candidate in phase one on
+	// m-a's state, so a fresh attempt must never start on m-b. It stays
+	// behind the ring, reachable by same-channel retries.
+	first := rotationTestCandidate(7, objects.ModelSelectionRoundRobin, "m-a", "m-b", "m-c")
+	first.pressuredSiblings = []bool{false, true, false}
+	first.modelAPIFormats = []string{"fmt-a", "fmt-b", "fmt-c"}
+	first.APIFormat = "fmt-a"
+
+	p.applyModelRotation(context.Background(), first)
+
+	require.Equal(t, []string{"m-a", "m-c", "m-b"}, requestModelIDs(first))
+	require.Equal(t, []string{"fmt-a", "fmt-c", "fmt-b"}, first.modelAPIFormats)
+	require.Equal(t, "fmt-a", first.APIFormat)
+	require.Equal(t, []bool{false, false, true}, first.pressuredSiblings, "pressured flags follow the models")
+
+	second := rotationTestCandidate(7, objects.ModelSelectionRoundRobin, "m-a", "m-b", "m-c")
+	second.pressuredSiblings = []bool{false, true, false}
+	second.modelAPIFormats = []string{"fmt-a", "fmt-b", "fmt-c"}
+	second.APIFormat = "fmt-a"
+
+	p.applyModelRotation(context.Background(), second)
+
+	require.Equal(t, []string{"m-c", "m-a", "m-b"}, requestModelIDs(second))
+	require.Equal(t, []string{"fmt-c", "fmt-a", "fmt-b"}, second.modelAPIFormats)
+	require.Equal(t, []bool{false, false, true}, second.pressuredSiblings)
+}
+
+func TestApplyModelRotationSingleEligibleSiblingLeadsWithoutConsuming(t *testing.T) {
+	tracker := NewModelRotationTracker()
+	p := rotationTestTransformer(tracker)
+
+	// Only m-b may lead (m-a is pressured): it moves to the front and no
+	// sequence number is consumed.
+	for range 3 {
+		candidate := rotationTestCandidate(7, objects.ModelSelectionRoundRobin, "m-a", "m-b")
+		candidate.pressuredSiblings = []bool{true, false}
+
+		p.applyModelRotation(context.Background(), candidate)
+
+		require.Equal(t, []string{"m-b", "m-a"}, requestModelIDs(candidate))
+	}
+
+	// The skipped attempts consumed no sequence number, so a fully eligible
+	// sibling pair still starts at the base order.
+	open := rotationTestCandidate(7, objects.ModelSelectionRoundRobin, "m-a", "m-b")
+
+	p.applyModelRotation(context.Background(), open)
+
+	require.Equal(t, []string{"m-a", "m-b"}, requestModelIDs(open))
+}
+
+func TestApplyModelRotationAllPressuredSiblingsKeepsBaseOrder(t *testing.T) {
+	tracker := NewModelRotationTracker()
+	p := rotationTestTransformer(tracker)
+
+	// The gate admits an all-pressured candidate only as a last resort, so
+	// rotation keeps the base order the gate decided it on.
+	for range 3 {
+		candidate := rotationTestCandidate(7, objects.ModelSelectionRoundRobin, "m-a", "m-b")
+		candidate.pressuredSiblings = []bool{true, true}
+
+		p.applyModelRotation(context.Background(), candidate)
+
+		require.Equal(t, []string{"m-a", "m-b"}, requestModelIDs(candidate))
+	}
+
+	// No sequence number was consumed either.
+	open := rotationTestCandidate(7, objects.ModelSelectionRoundRobin, "m-a", "m-b")
+
+	p.applyModelRotation(context.Background(), open)
+
+	require.Equal(t, []string{"m-a", "m-b"}, requestModelIDs(open))
+}
+
+func TestApplyModelRotationIgnoresMisalignedPressureFlags(t *testing.T) {
+	tracker := NewModelRotationTracker()
+	p := rotationTestTransformer(tracker)
+
+	// The gate re-derives the pressured flags whenever it prunes Models, so
+	// a mask of the wrong length is stale data and must be ignored.
+	leaders := []string{"m-a", "m-b", "m-c"}
+	for _, want := range leaders {
+		candidate := rotationTestCandidate(7, objects.ModelSelectionRoundRobin, "m-a", "m-b", "m-c")
+		candidate.pressuredSiblings = []bool{true}
+
+		p.applyModelRotation(context.Background(), candidate)
+
+		require.Equal(t, want, candidate.Models[0].RequestModel)
+	}
+}
+
+func TestModelRotationNeverStartsOnPressuredSibling(t *testing.T) {
+	// The gate admits this candidate in phase one on m-a's open state while
+	// m-b is pressured (RoutingStickyOnly). Model rotation must not hand the
+	// fresh attempt to m-b: the backpressure decision was made for m-a.
+	gate := NewQuotaRoutingGate(&mockQuotaStatusProvider{statuses: map[int]*biz.QuotaChannelStatus{
+		1: {
+			Status: providerquotastatus.StatusAvailable,
+			Limits: []provider_quota.QuotaLimitStatus{
+				{
+					Type:              provider_quota.QuotaLimitTypeToken,
+					Status:            "exhausted",
+					UsageRatio:        1.0,
+					Window:            "claude_gpt_5h",
+					AvailabilityGroup: "antigravity_pool:claude_gpt",
+				},
+				{
+					Type:              provider_quota.QuotaLimitTypeToken,
+					Status:            "available",
+					Window:            "pay_as_you_go",
+					AvailabilityGroup: "antigravity_pool:claude_gpt",
+				},
+				{
+					Type:              provider_quota.QuotaLimitTypeToken,
+					Status:            "available",
+					UsageRatio:        0.1,
+					Window:            "gemini_7d",
+					AvailabilityGroup: "antigravity_pool:gemini",
+				},
+			},
+		},
+	}}, biz.QuotaRoutingSettings{DefaultMode: objects.QuotaRoutingModeBackpressure})
+	tracker := NewModelRotationTracker()
+	p := rotationTestTransformer(tracker)
+
+	for range 6 {
+		candidate := rotationTestCandidate(1, objects.ModelSelectionRoundRobin,
+			"gemini-3.8-flash", "claude-sonnet-4-6")
+		candidate.modelAPIFormats = []string{"gemini/contents", "anthropic/messages"}
+		candidate.APIFormat = "gemini/contents"
+
+		preferred, _ := gate.Filter(context.Background(), []*ChannelModelsCandidate{candidate}, &llm.Request{}, 0)
+		require.Len(t, preferred, 1)
+		require.Equal(t, []bool{false, true}, preferred[0].pressuredSiblings, "the gate flags the pressured sibling")
+
+		p.applyModelRotation(context.Background(), preferred[0])
+
+		require.Equal(t, "gemini-3.8-flash", preferred[0].Models[0].RequestModel,
+			"a fresh attempt must not start on the pressured sibling")
+		require.Len(t, preferred[0].Models, 2, "the pressured sibling stays reachable behind the ring")
+	}
 }

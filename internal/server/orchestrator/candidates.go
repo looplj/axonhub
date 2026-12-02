@@ -32,7 +32,13 @@ type ChannelModelsCandidate struct {
 	// Models are retried in order, so the candidate-level APIFormat is updated
 	// from this slice whenever the current model changes.
 	modelAPIFormats []string
-	TraceSticky     bool // selected from the last successful trace or thread channel
+	// pressuredSiblings marks, by index into Models, the siblings the quota
+	// gate reported as pressured (RoutingStickyOnly) under backpressure mode.
+	// They still serve sticky turns and same-channel retries, but a fresh
+	// attempt must not start on them, so model rotation keeps them behind the
+	// ring. nil when no sibling is pressured.
+	pressuredSiblings []bool
+	TraceSticky       bool // selected from the last successful trace or thread channel
 	// rotationApplied records that this request already made its model-order
 	// decision for this candidate (including a deliberate skip). Candidates are
 	// built per request, so the flag only needs request-scoped idempotence:
@@ -952,14 +958,8 @@ func pinStickyUpstreamModel(candidate *ChannelModelsCandidate, upstreamModelID s
 		return
 	}
 
-	candidate.Models = rotateModels(candidate.Models, index)
-	if len(candidate.modelAPIFormats) == len(candidate.Models) {
-		rotatedFormats := make([]string, 0, len(candidate.modelAPIFormats))
-		rotatedFormats = append(rotatedFormats, candidate.modelAPIFormats[index:]...)
-		rotatedFormats = append(rotatedFormats, candidate.modelAPIFormats[:index]...)
-		candidate.modelAPIFormats = rotatedFormats
-		candidate.APIFormat = rotatedFormats[0]
-	}
+	ring, followers := splitRing(len(candidate.Models), nil)
+	candidate.reorderModels(rotateRing(ring, followers, index))
 }
 
 // extractStickyCandidate returns the highest-priority candidate for channelID

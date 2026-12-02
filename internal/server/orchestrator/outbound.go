@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -644,6 +645,11 @@ func (p *PersistentOutboundTransformer) refreshCandidateAPIFormat(
 // request, right before the attempt reads Models[CurrentModelIndex]; retries on
 // the same candidate then walk the rotated ring through PrepareForRetry, and a
 // channel switch rotates the new candidate with its own cursor.
+//
+// Pressured siblings never lead. The quota gate admitted this candidate on the
+// state of its first sibling, so starting on a pressured sibling further down
+// the list would bypass backpressure. They follow the ring and stay reachable
+// by same-channel retries.
 func (p *PersistentOutboundTransformer) applyModelRotation(ctx context.Context, candidate *ChannelModelsCandidate) {
 	if candidate == nil || candidate.rotationApplied || candidate.Channel == nil {
 		return
@@ -674,29 +680,36 @@ func (p *PersistentOutboundTransformer) applyModelRotation(ctx context.Context, 
 		return
 	}
 
-	offset := p.state.ModelRotation.NextOffset(
-		ModelRotationKey{ChannelID: candidate.Channel.ID, Priority: candidate.Priority, Model: p.state.OriginalModel},
-		len(candidate.Models),
-	)
-	if offset == 0 {
+	// The pressured flags count only when they still line up with Models.
+	pressured := candidate.pressuredSiblings
+	if len(pressured) != len(candidate.Models) {
+		pressured = nil
+	}
+
+	ring, followers := splitRing(len(candidate.Models), pressured)
+	if len(ring) == 0 {
 		return
 	}
 
-	rotated := rotateModels(candidate.Models, offset)
-	if len(candidate.modelAPIFormats) == len(candidate.Models) {
-		rotatedFormats := make([]string, 0, len(candidate.modelAPIFormats))
-		rotatedFormats = append(rotatedFormats, candidate.modelAPIFormats[offset:]...)
-		rotatedFormats = append(rotatedFormats, candidate.modelAPIFormats[:offset]...)
-		candidate.modelAPIFormats = rotatedFormats
-		candidate.APIFormat = rotatedFormats[0]
+	offset := p.state.ModelRotation.NextOffset(
+		ModelRotationKey{ChannelID: candidate.Channel.ID, Priority: candidate.Priority, Model: p.state.OriginalModel},
+		len(ring),
+	)
+
+	order := rotateRing(ring, followers, offset)
+	// A permutation of the sibling indexes is sorted only when it leaves every
+	// model in place.
+	if slices.IsSorted(order) {
+		return
 	}
-	candidate.Models = rotated
+
+	candidate.reorderModels(order)
 
 	log.Debug(ctx, "model rotation applied",
 		log.Int("channel_id", candidate.Channel.ID),
 		log.String("request_model", p.state.OriginalModel),
 		log.Int("offset", offset),
-		log.String("first_model", rotated[0].ActualModel),
+		log.String("first_model", candidate.Models[0].ActualModel),
 	)
 }
 

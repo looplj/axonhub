@@ -404,6 +404,78 @@ func TestQuotaRoutingGate_filters_exhausted_fallback_models_and_retains_healthy_
 	require.Zero(t, gate.DroppedCount())
 }
 
+func pressuredSiblingStatus() *biz.QuotaChannelStatus {
+	start := time.Now().Add(-2 * time.Hour)
+	reset := time.Now().Add(time.Hour)
+	return &biz.QuotaChannelStatus{
+		Status: providerquotastatus.StatusAvailable,
+		Ready:  true,
+		Limits: []provider_quota.QuotaLimitStatus{
+			{
+				Type:              provider_quota.QuotaLimitTypeToken,
+				Status:            "exhausted",
+				UsageRatio:        1.0,
+				PeriodStart:       &start,
+				NextResetAt:       &reset,
+				Window:            "claude_gpt_5h",
+				AvailabilityGroup: "antigravity_pool:claude_gpt",
+			},
+			{
+				Type:              provider_quota.QuotaLimitTypeToken,
+				Status:            "available",
+				Window:            "pay_as_you_go",
+				AvailabilityGroup: "antigravity_pool:claude_gpt",
+			},
+			{
+				Type:              provider_quota.QuotaLimitTypeToken,
+				Status:            "available",
+				UsageRatio:        0.1,
+				PeriodStart:       &start,
+				NextResetAt:       &reset,
+				Window:            "gemini_7d",
+				AvailabilityGroup: "antigravity_pool:gemini",
+			},
+		},
+	}
+}
+
+func TestQuotaRoutingGate_flags_pressured_siblings_under_backpressure_only(t *testing.T) {
+	// Given one candidate with Claude pressured (window exhausted + balance
+	// fallback -> RoutingStickyOnly) and Gemini open, in that order.
+	newCandidate := func() *ChannelModelsCandidate {
+		return &ChannelModelsCandidate{
+			Channel: &biz.Channel{Channel: &ent.Channel{ID: 1}},
+			Models: []biz.ChannelModelEntry{
+				{RequestModel: "gemini-3.8-flash", ActualModel: "gemini-3.8-flash"},
+				{RequestModel: "claude-sonnet-4-6", ActualModel: "claude-sonnet-4-6"},
+			},
+		}
+	}
+
+	// When the channel runs under backpressure.
+	gate := NewQuotaRoutingGate(&mockQuotaStatusProvider{statuses: map[int]*biz.QuotaChannelStatus{
+		1: pressuredSiblingStatus(),
+	}}, biz.QuotaRoutingSettings{DefaultMode: objects.QuotaRoutingModeBackpressure})
+
+	got, _ := gate.Filter(context.Background(), []*ChannelModelsCandidate{newCandidate()}, &llm.Request{}, 0)
+
+	// Then the candidate stays preferred (its first sibling is open) and the
+	// pressured sibling is flagged so model rotation never starts on it.
+	require.Len(t, got, 1)
+	require.Equal(t, []bool{false, true}, got[0].pressuredSiblings)
+
+	// When the channel only drops exhausted siblings, a pressured sibling may
+	// lead, so nothing is flagged.
+	gate = NewQuotaRoutingGate(&mockQuotaStatusProvider{statuses: map[int]*biz.QuotaChannelStatus{
+		1: pressuredSiblingStatus(),
+	}}, biz.QuotaRoutingSettings{DefaultMode: objects.QuotaRoutingModeRemoveOnExhausted})
+
+	got, _ = gate.Filter(context.Background(), []*ChannelModelsCandidate{newCandidate()}, &llm.Request{}, 0)
+
+	require.Len(t, got, 1)
+	require.Nil(t, got[0].pressuredSiblings)
+}
+
 func TestQuotaRoutingGate_backpressure_does_not_admit_pressured_first_model_in_phase_one(t *testing.T) {
 	// Channel 1 has Claude (window exhausted + balance fallback -> RoutingStickyOnly)
 	// first and Gemini (RoutingOpen) second. Channel 2 is entirely open.
