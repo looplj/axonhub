@@ -1275,3 +1275,76 @@ func TestMatchAssociations_ChannelTagsRegex(t *testing.T) {
 		}
 	})
 }
+
+func TestMatchAssociations_DeterministicModelOrder(t *testing.T) {
+	channels := []*Channel{
+		{
+			Channel: &ent.Channel{
+				ID:              1,
+				Name:            "openai-primary",
+				Type:            channel.TypeOpenai,
+				SupportedModels: []string{"gpt-4-turbo", "gpt-4", "gpt-3.5-turbo", "claude-3"},
+				Tags:            []string{"production"},
+			},
+		},
+	}
+
+	// Matching entries come from a map, whose iteration order Go randomizes.
+	// Every regex-driven association type must still emit them in ascending
+	// request-model ID order so the leading model is stable across requests.
+	cases := []struct {
+		name        string
+		association *objects.ModelAssociation
+	}{
+		{
+			name: "channel_regex",
+			association: &objects.ModelAssociation{
+				Type:     "channel_regex",
+				Priority: 1,
+				ChannelRegex: &objects.ChannelRegexAssociation{
+					ChannelID: 1,
+					Pattern:   "gpt-.*",
+				},
+			},
+		},
+		{
+			name: "regex",
+			association: &objects.ModelAssociation{
+				Type:     "regex",
+				Priority: 1,
+				Regex: &objects.RegexAssociation{
+					Pattern: "gpt-.*",
+				},
+			},
+		},
+		{
+			name: "channel_tags_regex",
+			association: &objects.ModelAssociation{
+				Type:     "channel_tags_regex",
+				Priority: 1,
+				ChannelTagsRegex: &objects.ChannelTagsRegexAssociation{
+					ChannelTags: []string{"production"},
+					Pattern:     "gpt-.*",
+				},
+			},
+		},
+	}
+
+	want := []string{"gpt-3.5-turbo", "gpt-4", "gpt-4-turbo"}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for i := 0; i < 50; i++ {
+				result := MatchConnections([]*objects.ModelAssociation{tc.association}, channels)
+
+				require.Len(t, result, 1)
+
+				got := make([]string, 0, len(result[0].Models))
+				for _, model := range result[0].Models {
+					got = append(got, model.RequestModel)
+				}
+				require.Equal(t, want, got)
+			}
+		})
+	}
+}
