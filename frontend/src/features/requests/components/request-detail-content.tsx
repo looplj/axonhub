@@ -2,15 +2,17 @@ import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { format } from 'date-fns';
 import { DashboardIcon } from '@radix-ui/react-icons';
 import { zhCN, enUS } from 'date-fns/locale';
-import { Copy, Clock, Key, Database, FileText, Layers, Download, Terminal } from 'lucide-react';
+import { Copy, Clock, Key, Database, FileText, Layers, Download, Terminal, CircleDollarSign } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
+import { appPath } from '@/lib/app-path';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { extractNumberID } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { JsonViewer } from '@/components/json-tree-view';
 import { useGeneralSettings } from '@/features/system/data/system';
 import { getTokenFromStorage } from '@/stores/authStore';
@@ -25,6 +27,7 @@ import { ResponseFlow } from './response-flow';
 import { parseResponse } from '../utils/response-parser';
 import { parseRequestConversation } from '../utils/request-conversation';
 import { generateRequestCurl, generateExecutionCurl } from '../utils/curl-generator';
+import { getRealtimeAuditRecordKind } from '../utils/realtime-record';
 import { getVideoLastFrameURL, isVideoRequestFormat } from '../utils/video-display';
 import { getExecutionModelAuditVerdict, MODEL_AUDIT_VERDICT_CLASS } from '../utils/upstream-model-audit';
 
@@ -169,7 +172,7 @@ export function RequestDetailContent({ requestId, projectId, previewRequest, isP
       return null;
     }
 
-    const url = `/admin/requests/${encodeURIComponent(requestIdNumber)}/content`;
+    const url = appPath(`/admin/requests/${encodeURIComponent(requestIdNumber)}/content`);
     const resp = await fetch(url, {
       headers: {
         Authorization: `Bearer ${token}`,
@@ -360,8 +363,38 @@ export function RequestDetailContent({ requestId, projectId, previewRequest, isP
     );
   }
 
+  const realtimeRecordKind = getRealtimeAuditRecordKind(request.format, request.responseBody);
+  const realtimeSession = request.format === 'openai/realtime' ? request.requestBody?.realtime : undefined;
+
   return (
     <div className='space-y-8'>
+      {realtimeSession && typeof realtimeSession === 'object' && (
+        <Card className='border-0 shadow-sm'>
+          <CardHeader className='pb-2'>
+            <CardTitle className='text-base'>
+              {t(realtimeRecordKind === 'response' ? 'requests.detail.realtimeResponseRecord' : 'requests.detail.realtimeSession')}
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {request.userAgent && (
+              <p className='text-muted-foreground mb-2 break-all text-xs'>
+                {t('requests.columns.userAgent')} <span className='font-mono'>{request.userAgent}</span>
+              </p>
+            )}
+            <JsonViewer
+              data={{
+                ...realtimeSession,
+                error_code: request.responseBody?.error_code ?? undefined,
+                error: request.responseBody?.error ?? undefined,
+              }}
+              rootName=''
+              defaultExpanded={true}
+              className='text-sm'
+            />
+          </CardContent>
+        </Card>
+      )}
+
       <Card className='border-0 shadow-sm'>
         <CardHeader className='pb-2'>
           <CardTitle className='flex items-center justify-between'>
@@ -384,7 +417,7 @@ export function RequestDetailContent({ requestId, projectId, previewRequest, isP
                 <span className='text-xs font-medium'>{t('requests.columns.channel')}</span>
               </div>
               <p className='bg-background rounded border px-2 py-0.5 font-mono text-xs'>
-                {request.channel?.name || t('requests.columns.unknown')}
+                {request.channel?.name || executions?.edges?.[0]?.node?.channel?.name || t('requests.columns.unknown')}
               </p>
             </div>
 
@@ -422,6 +455,9 @@ export function RequestDetailContent({ requestId, projectId, previewRequest, isP
           const cacheHitRate = hasReadCache ? ((cachedTokens / promptTokens) * 100).toFixed(1) : '0.0';
           const writeCacheRate = hasWriteCache ? ((writeCachedTokens / promptTokens) * 100).toFixed(1) : '0.0';
           const cost = usage.totalCost ?? 0;
+          // Cost resolved from the model library price because the channel had no
+          // explicit price for this model (see computeUsageCost fallback).
+          const isModelLibraryPrice = (usage.costPriceReferenceID ?? '').startsWith('model_library:');
 
           const promptCost = usage.costItems?.find((i: any) => i.itemCode === 'prompt_tokens')?.subtotal;
           const completionCost = usage.costItems?.find((i: any) => i.itemCode === 'completion_tokens')?.subtotal;
@@ -452,9 +488,26 @@ export function RequestDetailContent({ requestId, projectId, previewRequest, isP
                     </div>
                     <span className='text-base'>{t('requests.detail.tabs.usage')}</span>
                   </div>
-                  <Badge className='bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-300' variant='secondary'>
-                    {t(`usageLogs.source.${usage.source}`)}
-                  </Badge>
+                  <div className='flex items-center gap-2'>
+                    {isModelLibraryPrice && (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span
+                            className='inline-flex h-4 w-4 items-center justify-center text-amber-600 dark:text-amber-400'
+                            tabIndex={0}
+                            role='img'
+                            aria-label={t('usageLogs.modelLibraryPriceHint')}
+                          >
+                            <CircleDollarSign className='h-4 w-4' />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent>{t('usageLogs.modelLibraryPriceHint')}</TooltipContent>
+                      </Tooltip>
+                    )}
+                    <Badge className='bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-300' variant='secondary'>
+                      {t(`usageLogs.source.${usage.source}`)}
+                    </Badge>
+                  </div>
                 </CardTitle>
               </CardHeader>
               <CardContent>

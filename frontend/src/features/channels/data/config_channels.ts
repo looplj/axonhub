@@ -33,6 +33,7 @@ import {
   AiHubMix,
   OpenCode,
   Groq,
+  Cloudflare,
 } from '@lobehub/icons';
 import { AtlasCloudIcon } from '../components/atlas-cloud-icon';
 import { CommandCodeIcon } from '../components/commandcode-icon';
@@ -42,6 +43,7 @@ import { TypeSafeIcon } from '../components/typesafe-icon';
 import { NanoGPTIcon } from '../components/nanogpt-icon';
 import { BURNCLOUD_DEFAULT_MODELS } from './burncloud-models';
 import { ApiFormat, ChannelType } from './schema';
+import { isSuggestedModel } from '../../models/data/model-suggestions';
 
 export const OPENAI_CHAT_COMPLETIONS: ApiFormat = 'openai/chat_completions';
 export const OPENAI_RESPONSES: ApiFormat = 'openai/responses';
@@ -80,7 +82,7 @@ export const CHANNEL_CONFIGS: Record<ChannelType, ChannelConfig> = {
   openai: {
     channelType: 'openai',
     baseURL: 'https://api.openai.com/v1',
-    defaultModels: ['gpt-4o', 'gpt-4o-mini', 'gpt-5', 'gpt-5.1'],
+    defaultModels: ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'],
     apiFormat: OPENAI_CHAT_COMPLETIONS,
     color: 'bg-white-100 text-white-800 border-white-200',
     icon: OpenAI,
@@ -120,7 +122,7 @@ export const CHANNEL_CONFIGS: Record<ChannelType, ChannelConfig> = {
   openai_responses: {
     channelType: 'openai_responses',
     baseURL: 'https://api.openai.com/v1',
-    defaultModels: ['gpt-4o', 'gpt-4o-mini', 'gpt-5', 'gpt-5.1'],
+    defaultModels: ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'],
     apiFormat: OPENAI_RESPONSES,
     color: 'bg-green-100 text-green-800 border-green-200',
     icon: OpenAI,
@@ -168,7 +170,7 @@ export const CHANNEL_CONFIGS: Record<ChannelType, ChannelConfig> = {
   anthropic: {
     channelType: 'anthropic',
     baseURL: 'https://api.anthropic.com',
-    defaultModels: ['claude-opus-4-5', 'claude-sonnet-4-5'],
+    defaultModels: ['claude-opus-5-5', 'claude-sonnet-5-5'],
     apiFormat: ANTHROPIC_MESSAGES,
     color: 'bg-gray-100 text-gray-800 border-gray-200',
     icon: Anthropic,
@@ -176,7 +178,7 @@ export const CHANNEL_CONFIGS: Record<ChannelType, ChannelConfig> = {
   gemini_openai: {
     channelType: 'gemini_openai',
     baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    defaultModels: ['gemini-2.5-pro', 'gemini-2.5-flash'],
+    defaultModels: ['gemini-3.1-pro-preview', 'gemini-3.8-flash'],
     apiFormat: OPENAI_CHAT_COMPLETIONS,
     color: 'bg-green-100 text-green-800 border-green-200',
     icon: Google,
@@ -184,7 +186,7 @@ export const CHANNEL_CONFIGS: Record<ChannelType, ChannelConfig> = {
   gemini: {
     channelType: 'gemini',
     baseURL: 'https://generativelanguage.googleapis.com/v1beta',
-    defaultModels: ['gemini-2.5-pro', 'gemini-2.5-flash'],
+    defaultModels: ['gemini-3.1-pro-preview', 'gemini-3.8-flash'],
     apiFormat: GEMINI_CONTENTS,
     color: 'bg-green-100 text-green-800 border-green-200',
     icon: Google,
@@ -192,7 +194,7 @@ export const CHANNEL_CONFIGS: Record<ChannelType, ChannelConfig> = {
   gemini_vertex: {
     channelType: 'gemini_vertex',
     baseURL: 'https://aiplatform.googleapis.com/v1',
-    defaultModels: ['gemini-2.5-pro', 'gemini-2.5-flash'],
+    defaultModels: ['gemini-3.1-pro-preview', 'gemini-3.8-flash'],
     apiFormat: GEMINI_CONTENTS,
     color: 'bg-green-100 text-green-800 border-green-200',
     icon: Google,
@@ -200,7 +202,7 @@ export const CHANNEL_CONFIGS: Record<ChannelType, ChannelConfig> = {
   minimax: {
     channelType: 'minimax',
     baseURL: 'https://api.minimaxi.com/v1',
-    defaultModels: ['MiniMax-M3', 'MiniMax-M2.7', 'MiniMax-M2.7-highspeed'],
+    defaultModels: ['MiniMax-M3.1-Flash', 'MiniMax-M3'],
     apiFormat: OPENAI_CHAT_COMPLETIONS,
     color: 'bg-red-100 text-red-800 border-red-200',
     icon: Minimax,
@@ -208,7 +210,7 @@ export const CHANNEL_CONFIGS: Record<ChannelType, ChannelConfig> = {
   minimax_anthropic: {
     channelType: 'minimax_anthropic',
     baseURL: 'https://api.minimaxi.com/anthropic',
-    defaultModels: ['MiniMax-M3', 'MiniMax-M2.7', 'MiniMax-M2.7-highspeed'],
+    defaultModels: ['MiniMax-M3.1-Flash', 'MiniMax-M3'],
     apiFormat: ANTHROPIC_MESSAGES,
     color: 'bg-red-100 text-red-800 border-red-200',
     icon: Minimax,
@@ -296,15 +298,14 @@ export const CHANNEL_CONFIGS: Record<ChannelType, ChannelConfig> = {
     baseURL: 'https://openrouter.ai/api/v1',
     defaultModels: [
       // Moonshot
-      'moonshotai/kimi-k2:free',
       'moonshotai/kimi-k2-0905',
 
       // Zai
       'z-ai/glm-4.7',
 
       // Anthropic
-      'anthropic/claude-opus-4',
-      'anthropic/claude-sonnet-4',
+      'anthropic/claude-opus-5.5',
+      'anthropic/claude-sonnet-5.5',
     ],
     apiFormat: OPENAI_CHAT_COMPLETIONS,
     color: 'bg-gray-100 text-gray-800 border-gray-200',
@@ -495,17 +496,16 @@ export const CHANNEL_CONFIGS: Record<ChannelType, ChannelConfig> = {
     channelType: 'aihubmix',
     baseURL: 'https://aihubmix.com/v1',
     defaultModels: [
-      'DeepSeek-V3.2-Exp',
-      'DeepSeek-V3.2-Exp-Think',
+      'deepseek-v3.2',
       // Google
-      'gemini-3-flash',
-      'gemini-3-pro',
+      'gemini-3.8-flash',
+      'gemini-3.1-pro-preview',
       // Anthropic
-      'claude-sonnet-4-5',
+      'claude-sonnet-5-5',
       // OpenAI
-      'gpt-4o',
+      'gpt-5.6-sol',
       // Moonshot
-      'Kimi-K2-0905',
+      'kimi-k2.6',
       // Zai/GLM
       'glm-4.7',
     ],
@@ -516,7 +516,7 @@ export const CHANNEL_CONFIGS: Record<ChannelType, ChannelConfig> = {
   aihubmix_anthropic: {
     channelType: 'aihubmix_anthropic',
     baseURL: 'https://aihubmix.com',
-    defaultModels: ['DeepSeek-V3.2-Exp', 'claude-sonnet-4-5', 'gpt-4o', 'gemini-3-pro'],
+    defaultModels: ['deepseek-v3.2', 'claude-sonnet-5-5', 'gpt-5.6-sol', 'gemini-3.1-pro-preview'],
     apiFormat: ANTHROPIC_MESSAGES,
     color: 'bg-blue-100 text-blue-800 border-blue-200',
     icon: AiHubMix,
@@ -657,11 +657,9 @@ export const CHANNEL_CONFIGS: Record<ChannelType, ChannelConfig> = {
     channelType: 'anthropic_aws',
     baseURL: 'https://bedrock-runtime.us-east-1.amazonaws.com',
     defaultModels: [
-      'anthropic.claude-opus-4-1-20250805-v1:0',
-      'anthropic.claude-opus-4-20250514-v1:0',
-      'anthropic.claude-sonnet-4-20250514-v1:0',
-      'anthropic.claude-3-7-sonnet-20250219-v1:0',
-      'anthropic.claude-3-5-haiku-20241022-v1:0',
+      'anthropic.claude-opus-5-5',
+      'anthropic.claude-sonnet-5-5',
+      'anthropic.claude-haiku-5-5',
     ],
     apiFormat: ANTHROPIC_MESSAGES,
     color: 'bg-orange-100 text-orange-800 border-orange-200',
@@ -671,11 +669,9 @@ export const CHANNEL_CONFIGS: Record<ChannelType, ChannelConfig> = {
     channelType: 'anthropic_gcp',
     baseURL: 'https://us-east5-aiplatform.googleapis.com',
     defaultModels: [
-      'claude-opus-4-1@20250805',
-      'claude-opus-4@20250514',
-      'claude-sonnet-4@20250514',
-      'claude-3-7-sonnet@20250219',
-      'claude-3-5-haiku@20241022',
+      'claude-opus-5-5',
+      'claude-sonnet-5-5',
+      'claude-haiku-5-5',
     ],
     apiFormat: ANTHROPIC_MESSAGES,
     color: 'bg-orange-100 text-orange-800 border-orange-200',
@@ -696,6 +692,21 @@ export const CHANNEL_CONFIGS: Record<ChannelType, ChannelConfig> = {
     apiFormat: TYPESAFE_SYSTEMONE,
     color: 'bg-blue-100 text-blue-800 border-blue-200',
     icon: TypeSafeIcon,
+  },
+  cloudflare: {
+    channelType: 'cloudflare',
+    baseURL: 'https://api.cloudflare.com/client/v4/accounts/<account_id>/ai',
+    // Only models the default endpoints (chat completions + embeddings) can
+    // serve: decision models need the System One endpoint and a model protocol
+    // pin, so they are added by hand instead of being preset here.
+    defaultModels: [
+      '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+      '@cf/meta/llama-3.1-8b-instruct',
+      '@cf/baai/bge-m3',
+    ],
+    apiFormat: OPENAI_CHAT_COMPLETIONS,
+    color: 'bg-orange-100 text-orange-800 border-orange-200',
+    icon: Cloudflare,
   },
   github: {
     channelType: 'github',
@@ -728,7 +739,7 @@ export const CHANNEL_CONFIGS: Record<ChannelType, ChannelConfig> = {
   claudecode: {
     channelType: 'claudecode',
     baseURL: 'https://api.anthropic.com/v1',
-    defaultModels: ['claude-haiku-4-5', 'claude-sonnet-4-5', 'claude-opus-4-5'],
+    defaultModels: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5'],
     apiFormat: ANTHROPIC_MESSAGES,
     color: 'bg-orange-100 text-orange-800 border-orange-200',
     icon: Claude,
@@ -863,7 +874,7 @@ export const CHANNEL_CONFIGS: Record<ChannelType, ChannelConfig> = {
   zenmux: {
     channelType: 'zenmux',
     baseURL: 'https://zenmux.ai/api/v1',
-    defaultModels: ['openai/gpt-5', 'anthropic/claude-sonnet-4.5'],
+    defaultModels: ['openai/gpt-5.6-sol', 'anthropic/claude-sonnet-5.5'],
     apiFormat: OPENAI_CHAT_COMPLETIONS,
     color: 'bg-gray-100 text-gray-800 border-gray-200',
     icon: ZenMux,
@@ -871,7 +882,7 @@ export const CHANNEL_CONFIGS: Record<ChannelType, ChannelConfig> = {
   zenmux_responses: {
     channelType: 'zenmux_responses',
     baseURL: 'https://zenmux.ai/api/v1',
-    defaultModels: ['openai/gpt-5'],
+    defaultModels: ['openai/gpt-5.6-sol'],
     apiFormat: OPENAI_RESPONSES,
     color: 'bg-gray-100 text-gray-800 border-gray-200',
     icon: ZenMux,
@@ -879,7 +890,7 @@ export const CHANNEL_CONFIGS: Record<ChannelType, ChannelConfig> = {
   zenmux_anthropic: {
     channelType: 'zenmux_anthropic',
     baseURL: 'https://zenmux.ai/api/anthropic',
-    defaultModels: ['anthropic/claude-sonnet-4.5'],
+    defaultModels: ['anthropic/claude-sonnet-5.5'],
     apiFormat: ANTHROPIC_MESSAGES,
     color: 'bg-gray-100 text-gray-800 border-gray-200',
     icon: ZenMux,
@@ -887,7 +898,7 @@ export const CHANNEL_CONFIGS: Record<ChannelType, ChannelConfig> = {
   zenmux_gemini: {
     channelType: 'zenmux_gemini',
     baseURL: 'https://zenmux.ai/api/vertex-ai',
-    defaultModels: ['google/gemini-2.5-pro'],
+    defaultModels: ['google/gemini-3.1-pro-preview'],
     apiFormat: GEMINI_CONTENTS,
     color: 'bg-gray-100 text-gray-800 border-gray-200',
     icon: ZenMux,
@@ -929,7 +940,7 @@ export const getDefaultBaseURL = (channelType: ChannelType): string => {
  * Get default models for a channel type
  */
 export const getDefaultModels = (channelType: ChannelType): string[] => {
-  return CHANNEL_CONFIGS[channelType]?.defaultModels || [];
+  return (CHANNEL_CONFIGS[channelType]?.defaultModels || []).filter(isSuggestedModel);
 };
 
 /**
@@ -966,6 +977,7 @@ export type Provider =
   | 'bailian'
   | 'jina'
   | 'typesafe'
+  | 'cloudflare'
   | 'github'
   | 'github_copilot'
   | 'cerebras'
@@ -1035,6 +1047,7 @@ export const CHANNEL_TYPE_TO_PROVIDER: Record<ChannelType, Provider> = {
   moonshot_coding: 'moonshot',
   jina: 'jina',
   typesafe: 'typesafe',
+  cloudflare: 'cloudflare',
   github: 'github',
   github_copilot: 'github_copilot',
   codex: 'codex',

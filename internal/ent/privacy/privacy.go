@@ -375,6 +375,150 @@ func (f OIDCIdentityMutationRuleFunc) EvalMutation(ctx context.Context, m ent.Mu
 	return Denyf("ent/privacy: unexpected mutation type %T, expect *ent.OIDCIdentityMutation", m)
 }
 
+// The PluginQueryRuleFunc type is an adapter to allow the use of ordinary
+// functions as a query rule.
+type PluginQueryRuleFunc func(context.Context, *ent.PluginQuery) error
+
+// EvalQuery return f(ctx, q).
+func (f PluginQueryRuleFunc) EvalQuery(ctx context.Context, q ent.Query) error {
+	if q, ok := q.(*ent.PluginQuery); ok {
+		return f(ctx, q)
+	}
+	return Denyf("ent/privacy: unexpected query type %T, expect *ent.PluginQuery", q)
+}
+
+// The PluginMutationRuleFunc type is an adapter to allow the use of ordinary
+// functions as a mutation rule.
+type PluginMutationRuleFunc func(context.Context, *ent.PluginMutation) error
+
+// EvalMutation calls f(ctx, m).
+func (f PluginMutationRuleFunc) EvalMutation(ctx context.Context, m ent.Mutation) error {
+	if m, ok := m.(*ent.PluginMutation); ok {
+		return f(ctx, m)
+	}
+	return Denyf("ent/privacy: unexpected mutation type %T, expect *ent.PluginMutation", m)
+}
+
+// The PluginScheduleQueryRuleFunc type is an adapter to allow the use of ordinary
+// functions as a query rule.
+type PluginScheduleQueryRuleFunc func(context.Context, *ent.PluginScheduleQuery) error
+
+// EvalQuery return f(ctx, q).
+func (f PluginScheduleQueryRuleFunc) EvalQuery(ctx context.Context, q ent.Query) error {
+	if q, ok := q.(*ent.PluginScheduleQuery); ok {
+		return f(ctx, q)
+	}
+	return Denyf("ent/privacy: unexpected query type %T, expect *ent.PluginScheduleQuery", q)
+}
+
+// The PluginScheduleMutationRuleFunc type is an adapter to allow the use of ordinary
+// functions as a mutation rule.
+type PluginScheduleMutationRuleFunc func(context.Context, *ent.PluginScheduleMutation) error
+
+// EvalMutation calls f(ctx, m).
+func (f PluginScheduleMutationRuleFunc) EvalMutation(ctx context.Context, m ent.Mutation) error {
+	if m, ok := m.(*ent.PluginScheduleMutation); ok {
+		return f(ctx, m)
+	}
+	return Denyf("ent/privacy: unexpected mutation type %T, expect *ent.PluginScheduleMutation", m)
+}
+
+// The PluginScheduleRunQueryRuleFunc type is an adapter to allow the use of ordinary
+// functions as a query rule.
+type PluginScheduleRunQueryRuleFunc func(context.Context, *ent.PluginScheduleRunQuery) error
+
+// EvalQuery return f(ctx, q).
+func (f PluginScheduleRunQueryRuleFunc) EvalQuery(ctx context.Context, q ent.Query) error {
+	if q, ok := q.(*ent.PluginScheduleRunQuery); ok {
+		return f(ctx, q)
+	}
+	return Denyf("ent/privacy: unexpected query type %T, expect *ent.PluginScheduleRunQuery", q)
+}
+
+// The PluginScheduleRunMutationRuleFunc type is an adapter to allow the use of ordinary
+// functions as a mutation rule.
+type PluginScheduleRunMutationRuleFunc func(context.Context, *ent.PluginScheduleRunMutation) error
+
+// EvalMutation calls f(ctx, m).
+func (f PluginScheduleRunMutationRuleFunc) EvalMutation(ctx context.Context, m ent.Mutation) error {
+	if m, ok := m.(*ent.PluginScheduleRunMutation); ok {
+		return f(ctx, m)
+	}
+	return Denyf("ent/privacy: unexpected mutation type %T, expect *ent.PluginScheduleRunMutation", m)
+}
+
+// The PluginStorageQueryRuleFunc type is an adapter to allow the use of ordinary
+// functions as a query rule.
+type PluginStorageQueryRuleFunc func(context.Context, *ent.PluginStorageQuery) error
+
+// EvalQuery return f(ctx, q).
+func (f PluginStorageQueryRuleFunc) EvalQuery(ctx context.Context, q ent.Query) error {
+	if q, ok := q.(*ent.PluginStorageQuery); ok {
+		return f(ctx, q)
+	}
+	return Denyf("ent/privacy: unexpected query type %T, expect *ent.PluginStorageQuery", q)
+}
+
+// The PluginStorageMutationRuleFunc type is an adapter to allow the use of ordinary
+// functions as a mutation rule.
+type PluginStorageMutationRuleFunc func(context.Context, *ent.PluginStorageMutation) error
+
+// EvalMutation calls f(ctx, m).
+func (f PluginStorageMutationRuleFunc) EvalMutation(ctx context.Context, m ent.Mutation) error {
+	if m, ok := m.(*ent.PluginStorageMutation); ok {
+		return f(ctx, m)
+	}
+	return Denyf("ent/privacy: unexpected mutation type %T, expect *ent.PluginStorageMutation", m)
+}
+
+// The PluginTableOperationQueryRuleFunc type is an adapter to allow the use of ordinary
+// functions as a query rule.
+type PluginTableOperationQueryRuleFunc func(context.Context, *ent.PluginTableOperationQuery) error
+
+// EvalQuery return f(ctx, q).
+func (f PluginTableOperationQueryRuleFunc) EvalQuery(ctx context.Context, q ent.Query) error {
+	if q, ok := q.(*ent.PluginTableOperationQuery); ok {
+		return f(ctx, q)
+	}
+	return Denyf("ent/privacy: unexpected query type %T, expect *ent.PluginTableOperationQuery", q)
+}
+
+// The PluginTableOperationMutationRuleFunc type is an adapter to allow the use of ordinary
+// functions as a mutation rule.
+type PluginTableOperationMutationRuleFunc func(context.Context, *ent.PluginTableOperationMutation) error
+
+// EvalMutation calls f(ctx, m).
+func (f PluginTableOperationMutationRuleFunc) EvalMutation(ctx context.Context, m ent.Mutation) error {
+	if m, ok := m.(*ent.PluginTableOperationMutation); ok {
+		return f(ctx, m)
+	}
+	return Denyf("ent/privacy: unexpected mutation type %T, expect *ent.PluginTableOperationMutation", m)
+}
+
+// The PluginTableStorageQueryRuleFunc type is an adapter to allow the use of ordinary
+// functions as a query rule.
+type PluginTableStorageQueryRuleFunc func(context.Context, *ent.PluginTableStorageQuery) error
+
+// EvalQuery return f(ctx, q).
+func (f PluginTableStorageQueryRuleFunc) EvalQuery(ctx context.Context, q ent.Query) error {
+	if q, ok := q.(*ent.PluginTableStorageQuery); ok {
+		return f(ctx, q)
+	}
+	return Denyf("ent/privacy: unexpected query type %T, expect *ent.PluginTableStorageQuery", q)
+}
+
+// The PluginTableStorageMutationRuleFunc type is an adapter to allow the use of ordinary
+// functions as a mutation rule.
+type PluginTableStorageMutationRuleFunc func(context.Context, *ent.PluginTableStorageMutation) error
+
+// EvalMutation calls f(ctx, m).
+func (f PluginTableStorageMutationRuleFunc) EvalMutation(ctx context.Context, m ent.Mutation) error {
+	if m, ok := m.(*ent.PluginTableStorageMutation); ok {
+		return f(ctx, m)
+	}
+	return Denyf("ent/privacy: unexpected mutation type %T, expect *ent.PluginTableStorageMutation", m)
+}
+
 // The ProjectQueryRuleFunc type is an adapter to allow the use of ordinary
 // functions as a query rule.
 type ProjectQueryRuleFunc func(context.Context, *ent.ProjectQuery) error
@@ -493,6 +637,54 @@ func (f RequestMutationRuleFunc) EvalMutation(ctx context.Context, m ent.Mutatio
 		return f(ctx, m)
 	}
 	return Denyf("ent/privacy: unexpected mutation type %T, expect *ent.RequestMutation", m)
+}
+
+// The RequestBodyChunkQueryRuleFunc type is an adapter to allow the use of ordinary
+// functions as a query rule.
+type RequestBodyChunkQueryRuleFunc func(context.Context, *ent.RequestBodyChunkQuery) error
+
+// EvalQuery return f(ctx, q).
+func (f RequestBodyChunkQueryRuleFunc) EvalQuery(ctx context.Context, q ent.Query) error {
+	if q, ok := q.(*ent.RequestBodyChunkQuery); ok {
+		return f(ctx, q)
+	}
+	return Denyf("ent/privacy: unexpected query type %T, expect *ent.RequestBodyChunkQuery", q)
+}
+
+// The RequestBodyChunkMutationRuleFunc type is an adapter to allow the use of ordinary
+// functions as a mutation rule.
+type RequestBodyChunkMutationRuleFunc func(context.Context, *ent.RequestBodyChunkMutation) error
+
+// EvalMutation calls f(ctx, m).
+func (f RequestBodyChunkMutationRuleFunc) EvalMutation(ctx context.Context, m ent.Mutation) error {
+	if m, ok := m.(*ent.RequestBodyChunkMutation); ok {
+		return f(ctx, m)
+	}
+	return Denyf("ent/privacy: unexpected mutation type %T, expect *ent.RequestBodyChunkMutation", m)
+}
+
+// The RequestBodyChunkRefQueryRuleFunc type is an adapter to allow the use of ordinary
+// functions as a query rule.
+type RequestBodyChunkRefQueryRuleFunc func(context.Context, *ent.RequestBodyChunkRefQuery) error
+
+// EvalQuery return f(ctx, q).
+func (f RequestBodyChunkRefQueryRuleFunc) EvalQuery(ctx context.Context, q ent.Query) error {
+	if q, ok := q.(*ent.RequestBodyChunkRefQuery); ok {
+		return f(ctx, q)
+	}
+	return Denyf("ent/privacy: unexpected query type %T, expect *ent.RequestBodyChunkRefQuery", q)
+}
+
+// The RequestBodyChunkRefMutationRuleFunc type is an adapter to allow the use of ordinary
+// functions as a mutation rule.
+type RequestBodyChunkRefMutationRuleFunc func(context.Context, *ent.RequestBodyChunkRefMutation) error
+
+// EvalMutation calls f(ctx, m).
+func (f RequestBodyChunkRefMutationRuleFunc) EvalMutation(ctx context.Context, m ent.Mutation) error {
+	if m, ok := m.(*ent.RequestBodyChunkRefMutation); ok {
+		return f(ctx, m)
+	}
+	return Denyf("ent/privacy: unexpected mutation type %T, expect *ent.RequestBodyChunkRefMutation", m)
 }
 
 // The RequestExecutionQueryRuleFunc type is an adapter to allow the use of ordinary
@@ -768,6 +960,18 @@ func queryFilter(q ent.Query) (Filter, error) {
 		return q.Filter(), nil
 	case *ent.OIDCIdentityQuery:
 		return q.Filter(), nil
+	case *ent.PluginQuery:
+		return q.Filter(), nil
+	case *ent.PluginScheduleQuery:
+		return q.Filter(), nil
+	case *ent.PluginScheduleRunQuery:
+		return q.Filter(), nil
+	case *ent.PluginStorageQuery:
+		return q.Filter(), nil
+	case *ent.PluginTableOperationQuery:
+		return q.Filter(), nil
+	case *ent.PluginTableStorageQuery:
+		return q.Filter(), nil
 	case *ent.ProjectQuery:
 		return q.Filter(), nil
 	case *ent.PromptQuery:
@@ -777,6 +981,10 @@ func queryFilter(q ent.Query) (Filter, error) {
 	case *ent.ProviderQuotaStatusQuery:
 		return q.Filter(), nil
 	case *ent.RequestQuery:
+		return q.Filter(), nil
+	case *ent.RequestBodyChunkQuery:
+		return q.Filter(), nil
+	case *ent.RequestBodyChunkRefQuery:
 		return q.Filter(), nil
 	case *ent.RequestExecutionQuery:
 		return q.Filter(), nil
@@ -825,6 +1033,18 @@ func mutationFilter(m ent.Mutation) (Filter, error) {
 		return m.Filter(), nil
 	case *ent.OIDCIdentityMutation:
 		return m.Filter(), nil
+	case *ent.PluginMutation:
+		return m.Filter(), nil
+	case *ent.PluginScheduleMutation:
+		return m.Filter(), nil
+	case *ent.PluginScheduleRunMutation:
+		return m.Filter(), nil
+	case *ent.PluginStorageMutation:
+		return m.Filter(), nil
+	case *ent.PluginTableOperationMutation:
+		return m.Filter(), nil
+	case *ent.PluginTableStorageMutation:
+		return m.Filter(), nil
 	case *ent.ProjectMutation:
 		return m.Filter(), nil
 	case *ent.PromptMutation:
@@ -834,6 +1054,10 @@ func mutationFilter(m ent.Mutation) (Filter, error) {
 	case *ent.ProviderQuotaStatusMutation:
 		return m.Filter(), nil
 	case *ent.RequestMutation:
+		return m.Filter(), nil
+	case *ent.RequestBodyChunkMutation:
+		return m.Filter(), nil
+	case *ent.RequestBodyChunkRefMutation:
 		return m.Filter(), nil
 	case *ent.RequestExecutionMutation:
 		return m.Filter(), nil

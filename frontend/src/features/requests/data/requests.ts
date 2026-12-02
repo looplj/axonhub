@@ -89,6 +89,7 @@ function buildRequestsQuery(permissions: { canViewApiKeys: boolean; canViewChann
               edges {
                 node {
                   id
+                  modelID
                   promptTokens
                   completionTokens
                   completionReasoningTokens
@@ -96,6 +97,7 @@ function buildRequestsQuery(permissions: { canViewApiKeys: boolean; canViewChann
                   promptCachedTokens
                   promptWriteCachedTokens
                   totalCost
+                  costPriceReferenceID
                 }
               }
             }
@@ -145,6 +147,7 @@ function buildRequestDetailQuery(permissions: { canViewApiKeys: boolean; canView
           modelID
           stream
           clientIP
+          userAgent
           projectID
           dataStorageID
           contentSaved
@@ -168,6 +171,7 @@ function buildRequestDetailQuery(permissions: { canViewApiKeys: boolean; canView
                   promptCachedTokens
                   promptWriteCachedTokens
                   totalCost
+                  costPriceReferenceID
                 }
             }
           }

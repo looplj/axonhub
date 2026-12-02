@@ -2,18 +2,78 @@ package orchestrator
 
 import (
 	"context"
+	"slices"
 
+	"github.com/looplj/axonhub/internal/ent/channel"
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/server/biz"
 	"github.com/looplj/axonhub/llm"
+	openairt "github.com/looplj/axonhub/llm/transformer/openai/realtime"
 )
 
 // SelectAPIFormat selects the most appropriate APIFormat from a channel's resolved endpoints
 // based on the request type and inbound API format. Prefers an endpoint whose API format
 // matches the inbound request format so that pass-through can be enabled when identical
-// formats are used. Falls back to the first capable endpoint, then the first endpoint.
+// formats are used. For ordinary endpoint surfaces, Responses HTTP and WebSocket are
+// transport variants of the same protocol family, so either can be preferred before
+// falling back to an unrelated format. Finally, falls back to the first capable endpoint,
+// then the first endpoint.
 func SelectAPIFormat(endpoints []objects.ChannelEndpoint, req *llm.Request) string {
+	return selectAPIFormat(endpoints, req, true)
+}
+
+// selectForcedAPIFormat selects from endpoints already narrowed and ordered by
+// ModelProtocols. The configured order is authoritative: use an exact inbound match when
+// present, otherwise the first capable configured format. Implicit Responses transport
+// upgrades must not reorder an explicit operator configuration.
+func selectForcedAPIFormat(endpoints []objects.ChannelEndpoint, req *llm.Request) string {
+	return selectAPIFormat(endpoints, req, false)
+}
+
+func selectEndpointAPIFormat(
+	ctx context.Context,
+	ch *biz.Channel,
+	endpoints []objects.ChannelEndpoint,
+	req *llm.Request,
+	forced bool,
+) string {
+	// Match the actual parent protocol only among the reviewer model's
+	// eligible endpoints. Otherwise use the ordinary endpoint selection.
+	if parentFormat := guardianReviewParentAPIFormat(ctx); parentFormat != "" {
+		if _, capable := llm.CapableAPIFormats(req.RequestType)[parentFormat]; capable {
+			for _, endpoint := range endpoints {
+				if endpoint.APIFormat == parentFormat {
+					return parentFormat
+				}
+			}
+		}
+	}
+	if forced {
+		return selectForcedAPIFormat(endpoints, req)
+	}
+
+	format := SelectAPIFormat(endpoints, req)
+	if format != llm.APIFormatOpenAIResponse.String() || req.RequestType != llm.RequestTypeChat ||
+		ch.Settings == nil || !ch.Settings.PreferResponsesWebSocket {
+		return format
+	}
+
+	webSocketFormat := llm.APIFormatOpenAIResponseWebSocket.String()
+	if slices.ContainsFunc(endpoints, func(ep objects.ChannelEndpoint) bool {
+		return ep.APIFormat == webSocketFormat
+	}) {
+		return webSocketFormat
+	}
+
+	return format
+}
+
+func selectAPIFormat(
+	endpoints []objects.ChannelEndpoint,
+	req *llm.Request,
+	allowResponsesTransportFamily bool,
+) string {
 	if len(endpoints) == 0 {
 		return ""
 	}
@@ -26,6 +86,16 @@ func SelectAPIFormat(endpoints []objects.ChannelEndpoint, req *llm.Request) stri
 			for _, ep := range endpoints {
 				if _, ok := allowed[ep.APIFormat]; ok && ep.APIFormat == preferredFormat {
 					return ep.APIFormat
+				}
+			}
+
+			if allowResponsesTransportFamily {
+				if compatibleFormat := compatibleResponsesAPIFormat(req.APIFormat); compatibleFormat != "" {
+					for _, ep := range endpoints {
+						if _, ok := allowed[ep.APIFormat]; ok && ep.APIFormat == compatibleFormat {
+							return ep.APIFormat
+						}
+					}
 				}
 			}
 		}
@@ -41,11 +111,36 @@ func SelectAPIFormat(endpoints []objects.ChannelEndpoint, req *llm.Request) stri
 		}
 	}
 
-	return endpoints[0].APIFormat
+	for _, ep := range endpoints {
+		if req.RequestType == llm.RequestTypeRealtime || !objects.IsRealtimeAPIFormat(ep.APIFormat) {
+			return ep.APIFormat
+		}
+	}
+	return ""
+}
+
+// A model scoped to the OpenAI translation protocol cannot serve an ordinary API.
+func allowsChannelModelForRequest(ch *biz.Channel, entry biz.ChannelModelEntry, requestType llm.RequestType) bool {
+	if requestType == llm.RequestTypeRealtime {
+		return true
+	}
+	return !ch.RealtimeOnly() && (entry.ActualModel != openairt.TranslationModel || ch.Channel == nil || ch.Type != channel.TypeOpenai)
+}
+
+func compatibleResponsesAPIFormat(format llm.APIFormat) string {
+	switch format {
+	case llm.APIFormatOpenAIResponse:
+		return llm.APIFormatOpenAIResponseWebSocket.String()
+	case llm.APIFormatOpenAIResponseWebSocket:
+		return llm.APIFormatOpenAIResponse.String()
+	default:
+		return ""
+	}
 }
 
 func requiresExplicitEndpoint(requestType llm.RequestType) bool {
-	return requestType == llm.RequestTypeAlphaSearch ||
+	return requestType == llm.RequestTypeRealtime ||
+		requestType == llm.RequestTypeAlphaSearch ||
 		requestType == llm.RequestTypeDecisions ||
 		requestType == llm.RequestTypeSystemOne
 }
@@ -127,21 +222,21 @@ func forcedAPIFormatsForCandidate(ch *biz.Channel, entries []biz.ChannelModelEnt
 // applyForcedAPIFormats narrows the channel's endpoint surface to the per-model
 // protocol overrides for this candidate. When the overrides reference no configured
 // endpoint (configuration drift), all endpoints are kept so the request can still
-// be served.
+// be served. The boolean reports whether an override actually narrowed the surface.
 func applyForcedAPIFormats(
 	ctx context.Context,
 	ch *biz.Channel,
 	entries []biz.ChannelModelEntry,
 	requestModel string,
 	endpoints []objects.ChannelEndpoint,
-) []objects.ChannelEndpoint {
+) ([]objects.ChannelEndpoint, bool) {
 	forced := forcedAPIFormatsForCandidate(ch, entries, requestModel)
 	if len(forced) == 0 {
-		return endpoints
+		return endpoints, false
 	}
 
 	if filtered := FilterEndpointsByAPIFormats(endpoints, forced); len(filtered) > 0 {
-		return filtered
+		return filtered, true
 	}
 
 	log.Debug(ctx, "model protocol override matches no configured endpoint, falling back to all endpoints",
@@ -150,7 +245,7 @@ func applyForcedAPIFormats(
 		log.Strings("forced_formats", forced),
 	)
 
-	return endpoints
+	return endpoints, false
 }
 
 func applyForcedAPIFormatsForRequest(
@@ -160,12 +255,31 @@ func applyForcedAPIFormatsForRequest(
 	requestModel string,
 	requestType llm.RequestType,
 	endpoints []objects.ChannelEndpoint,
-) []objects.ChannelEndpoint {
-	forced := forcedAPIFormatsForCandidate(ch, entries, requestModel)
-	filtered := applyForcedAPIFormats(ctx, ch, entries, requestModel, endpoints)
-	if len(forced) > 0 && len(filtered) == len(endpoints) && requiresExplicitEndpoint(requestType) && len(FilterEndpointsByAPIFormats(endpoints, forced)) == 0 {
-		return nil
+) ([]objects.ChannelEndpoint, bool) {
+	if requestType == llm.RequestTypeRealtime {
+		if ch == nil {
+			return nil, true
+		}
+
+		configuredRealtime := ch.RealtimeEndpoint()
+		if configuredRealtime == nil {
+			return nil, true
+		}
+
+		for _, endpoint := range endpoints {
+			if endpoint.APIFormat == configuredRealtime.APIFormat {
+				return []objects.ChannelEndpoint{endpoint}, true
+			}
+		}
+
+		return nil, true
 	}
 
-	return filtered
+	forced := forcedAPIFormatsForCandidate(ch, entries, requestModel)
+	filtered, forcedActive := applyForcedAPIFormats(ctx, ch, entries, requestModel, endpoints)
+	if len(forced) > 0 && len(filtered) == len(endpoints) && requiresExplicitEndpoint(requestType) && len(FilterEndpointsByAPIFormats(endpoints, forced)) == 0 {
+		return nil, true
+	}
+
+	return filtered, forcedActive
 }

@@ -3,6 +3,7 @@ package gemini
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 
 	"github.com/google/uuid"
 	"github.com/samber/lo"
@@ -16,6 +17,9 @@ import (
 type streamState struct {
 	toolCallIndex int
 	responseID    string
+	// toolCallChoices records the candidates that already streamed a function call.
+	// Gemini may send finishReason in a later chunk than the functionCall parts.
+	toolCallChoices map[int]bool
 }
 
 // TransformStream transforms the HTTP stream response to the unified response format.
@@ -28,7 +32,7 @@ func (t *OutboundTransformer) TransformStream(
 	stream = streams.AppendStream(stream, lo.ToPtr(llm.DoneStreamEvent))
 
 	// Track tool call index across stream events
-	state := &streamState{}
+	state := &streamState{toolCallChoices: map[int]bool{}}
 
 	return streams.MapErr(stream, func(event *httpclient.StreamEvent) (*llm.Response, error) {
 		return t.transformStreamChunkWithState(event, state)
@@ -41,7 +45,7 @@ func (t *OutboundTransformer) TransformStreamChunk(
 	ctx context.Context,
 	event *httpclient.StreamEvent,
 ) (*llm.Response, error) {
-	return t.transformStreamChunkWithState(event, &streamState{})
+	return t.transformStreamChunkWithState(event, &streamState{toolCallChoices: map[int]bool{}})
 }
 
 // transformStreamChunkWithState transforms a single Gemini streaming chunk with state tracking.
@@ -56,6 +60,13 @@ func (t *OutboundTransformer) transformStreamChunkWithState(
 	// Handle [DONE] marker - Gemini doesn't use this, but handle it for consistency
 	if string(event.Data) == "[DONE]" {
 		return llm.DoneResponse, nil
+	}
+
+	// Gemini may report a mid-stream failure as a {"error":{...}} chunk instead of
+	// closing the HTTP stream with a non-2xx status. Surface it as an error rather
+	// than converting it to an empty response chunk.
+	if respErr := parseStreamErrorChunk(event.Data); respErr != nil {
+		return nil, respErr
 	}
 
 	// Parse the Gemini response chunk
@@ -78,7 +89,45 @@ func (t *OutboundTransformer) transformStreamChunkWithState(
 	llmResp, nextIndex := convertGeminiToLLMResponseWithState(&resp, true, state.toolCallIndex)
 	state.toolCallIndex = nextIndex
 
+	// Choices are built from resp.Candidates in order.
+	for i := range llmResp.Choices {
+		choice := &llmResp.Choices[i]
+		if choice.Delta != nil && len(choice.Delta.ToolCalls) > 0 {
+			state.toolCallChoices[choice.Index] = true
+		}
+
+		if state.toolCallChoices[choice.Index] {
+			choice.FinishReason = convertGeminiFinishReasonToLLM(resp.Candidates[i].FinishReason, true)
+		}
+	}
+
 	return llmResp, nil
+}
+
+// parseStreamErrorChunk returns a ResponseError when the chunk is a Gemini error
+// payload ({"error":{"code":...,"message":...,"status":...}}), and nil otherwise.
+func parseStreamErrorChunk(data []byte) *llm.ResponseError {
+	var chunk GeminiError
+	if err := json.Unmarshal(data, &chunk); err != nil {
+		return nil
+	}
+
+	if chunk.Error.Code == 0 && chunk.Error.Message == "" && chunk.Error.Status == "" {
+		return nil
+	}
+
+	respErr := &llm.ResponseError{
+		StatusCode: chunk.Error.Code,
+		Detail: llm.ErrorDetail{
+			Message: chunk.Error.Message,
+			Type:    chunk.Error.Status,
+		},
+	}
+	if chunk.Error.Code != 0 {
+		respErr.Detail.Code = strconv.Itoa(chunk.Error.Code)
+	}
+
+	return respErr
 }
 
 // AggregateStreamChunks aggregates Gemini streaming response chunks into a complete response.

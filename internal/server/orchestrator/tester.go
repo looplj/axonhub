@@ -13,18 +13,24 @@ import (
 	"github.com/tidwall/gjson"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/looplj/axonhub/internal/authz/identity"
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/objects"
+	"github.com/looplj/axonhub/internal/pkg/xerrors"
 	"github.com/looplj/axonhub/internal/pkg/xjson"
+	"github.com/looplj/axonhub/internal/pkg/xsecret"
 	"github.com/looplj/axonhub/internal/server/biz"
+	rt "github.com/looplj/axonhub/internal/server/realtime"
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/pipeline"
 	"github.com/looplj/axonhub/llm/pipeline/stream"
+	protocol "github.com/looplj/axonhub/llm/realtime"
 	"github.com/looplj/axonhub/llm/streams"
 	"github.com/looplj/axonhub/llm/transformer"
 	"github.com/looplj/axonhub/llm/transformer/openai"
 	"github.com/looplj/axonhub/llm/transformer/openai/decisions"
+	openairt "github.com/looplj/axonhub/llm/transformer/openai/realtime"
 	"github.com/looplj/axonhub/llm/transformer/typesafe"
 )
 
@@ -45,6 +51,7 @@ type TestChannelOrchestrator struct {
 	modelMapper                 *ModelMapper
 	loadBalancer                *LoadBalancer
 	channelLimiterManager       *ChannelLimiterManager
+	realtimeConfig              rt.Config
 }
 
 // NewTestChannelOrchestrator creates a new TestChannelOrchestrator.
@@ -65,9 +72,15 @@ func NewTestChannelOrchestrator(
 		httpClient:                  httpClient,
 		modelCircuitBreaker:         biz.NewModelCircuitBreaker(),
 		modelMapper:                 NewModelMapper(),
-		loadBalancer:                NewLoadBalancer(systemService, channelService, NewWeightStrategy()),
+		loadBalancer:                NewLoadBalancer(nil, channelService, NewWeightStrategy()),
 		channelLimiterManager:       NewChannelLimiterManager(),
 	}
+}
+
+// WithRealtimeConfig configures the baseline Realtime settings inherited by probes.
+func (processor *TestChannelOrchestrator) WithRealtimeConfig(config rt.Config) *TestChannelOrchestrator {
+	processor.realtimeConfig = config
+	return processor
 }
 
 // TestChannelRequest represents a channel test request.
@@ -129,19 +142,58 @@ func buildChannelTestRequest(model string, useStream bool, systemPrompt string, 
 
 func channelTestAPIFormat(channel *biz.Channel, model string) llm.APIFormat {
 	if channel != nil {
+		if channel.RealtimeOnly() {
+			return llm.APIFormat(channel.Settings.Realtime.Protocol)
+		}
 		endpoints := channel.ResolveEndpoints()
 		entry, ok := channel.GetModelEntries()[model]
 		if !ok {
 			entry = channel.GetDirectModelEntries()[model]
 		}
-		forced := forcedAPIFormatsForCandidate(channel, []biz.ChannelModelEntry{entry}, model)
-		if filtered := FilterEndpointsByAPIFormats(endpoints, forced); len(filtered) > 0 {
-			endpoints = filtered[:1]
+		if entry.ActualModel == openairt.TranslationModel && channel.RealtimeEndpoint() != nil && channel.RealtimeEndpoint().APIFormat == llm.APIFormatOpenAIRealtimeWebSocket.String() {
+			return llm.APIFormatOpenAIRealtimeWebSocket
 		}
+		// A model pinned by modelProtocols to an endpoint is tested with it: a
+		// model that cannot serve chat (an embedding model on openai/embeddings, a
+		// decision model on typesafe/systemone) would otherwise always fail its own
+		// test.
+		if forced := forcedAPIFormatsForCandidate(channel, []biz.ChannelModelEntry{entry}, model); len(forced) > 0 {
+			if filtered := FilterEndpointsByAPIFormats(endpoints, forced); len(filtered) > 0 {
+				return llm.APIFormat(filtered[0].APIFormat)
+			}
+		}
+
 		for _, endpoint := range endpoints {
 			if endpoint.APIFormat == llm.APIFormatOpenAIDecisions.String() {
 				return llm.APIFormatOpenAIDecisions
 			}
+		}
+
+		if _, err := openairt.NewAdapter(entry.ActualModel); err == nil {
+			for _, endpoint := range endpoints {
+				if endpoint.APIFormat == llm.APIFormatOpenAIRealtimeWebSocket.String() {
+					return llm.APIFormatOpenAIRealtimeWebSocket
+				}
+			}
+		}
+		if _, err := protocol.NewAdapter(entry.ActualModel, false); err == nil {
+			for _, endpoint := range endpoints {
+				if endpoint.APIFormat == llm.APIFormatQwenRealtimeWebSocket.String() {
+					return llm.APIFormatQwenRealtimeWebSocket
+				}
+			}
+		}
+
+		// Chat is the default test surface, and it wins over System One unless the
+		// channel serves nothing else. Workers AI hosts System One decision models
+		// next to its OpenAI-compatible API, so an unpinned chat or embedding model
+		// on such a channel must not be tested as System One.
+		for _, endpoint := range endpoints {
+			if endpoint.APIFormat == llm.APIFormatOpenAIChatCompletion.String() {
+				return llm.APIFormatOpenAIChatCompletion
+			}
+		}
+		for _, endpoint := range endpoints {
 			if endpoint.APIFormat == llm.APIFormatTypeSafeSystemOne.String() {
 				return llm.APIFormatTypeSafeSystemOne
 			}
@@ -175,6 +227,9 @@ func usesResponsesWebSocket(channel *biz.Channel) bool {
 	}
 
 	for _, endpoint := range channel.ResolveEndpoints() {
+		if endpoint.APIFormat == llm.APIFormatOpenAIResponseWebSocket.String() {
+			return true
+		}
 		if endpoint.APIFormat != llm.APIFormatOpenAIResponse.String() && endpoint.APIFormat != llm.APIFormatOpenAIResponseCompact.String() {
 			continue
 		}
@@ -226,12 +281,54 @@ func (processor *TestChannelOrchestrator) buildChannelTestInput(ctx context.Cont
 		})
 		return typesafe.NewSystemOneInboundTransformer(), body, err
 	}
+	if apiFormat == llm.APIFormatOpenAIEmbedding {
+		if useStream {
+			return nil, nil, fmt.Errorf("embeddings do not support streaming")
+		}
+
+		// Protect role-scoped prompts before they are combined into the single
+		// embedding input, mirroring the System One branch.
+		prompts := buildChannelTestRequest(model, false, systemPrompt, userPrompt, false, llm.APIFormatOpenAIChatCompletion)
+		protected, err := processor.promptProtectionRuleService.Protect(ctx, prompts)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		// Mirror the /v1/embeddings path: the embedding inbound transformer
+		// consumes the OpenAI embedding payload.
+		body, err := json.Marshal(openai.EmbeddingRequest{
+			Model: model,
+			Input: llm.EmbeddingInput{String: lo.FromPtr(protected.Messages[0].Content.Content) + "\n\n" + lo.FromPtr(protected.Messages[1].Content.Content)},
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+
+		return openai.NewEmbeddingInboundTransformer(), body, nil
+	}
 	request := buildChannelTestRequest(model, useStream, systemPrompt, userPrompt, responsesWebSocket, apiFormat)
 	body, err := json.Marshal(request)
 	return channelTestInbound(apiFormat), body, err
 }
 
 func channelTestResponseMessage(body []byte, apiFormat llm.APIFormat) (*string, error) {
+	if apiFormat == llm.APIFormatOpenAIEmbedding {
+		response, err := xjson.To[llm.EmbeddingResponse](body)
+		if err != nil {
+			return nil, err
+		}
+		if len(response.Data) == 0 {
+			return nil, fmt.Errorf("No embedding in response")
+		}
+		if dimensions := len(response.Data[0].Embedding.Embedding); dimensions > 0 {
+			return lo.ToPtr(fmt.Sprintf("Embedding OK: %d dimensions", dimensions)), nil
+		}
+		if response.Data[0].Embedding.Base64 != "" {
+			return lo.ToPtr("Embedding OK: base64 encoded vector"), nil
+		}
+
+		return nil, fmt.Errorf("Empty embedding vector in response")
+	}
 	if apiFormat == llm.APIFormatTypeSafeSystemOne {
 		response, err := xjson.To[llm.SystemOneResponse](body)
 		if err != nil {
@@ -274,6 +371,12 @@ func (processor *TestChannelOrchestrator) TestChannel(
 	modelID *string,
 	proxy *httpclient.ProxyConfig,
 ) (*TestChannelResult, error) {
+	// Plugin channel tests are not supported yet; reject before reading credentials
+	// or performing any upstream request or persistence work.
+	if identity.IsPlugin(ctx) {
+		return nil, xerrors.ForbiddenError("channel testing is not available to plugins")
+	}
+
 	channel, err := processor.channelService.GetChannel(ctx, channelID.ID)
 	if err != nil {
 		return nil, err
@@ -281,6 +384,9 @@ func (processor *TestChannelOrchestrator) TestChannel(
 	testModel := lo.FromPtr(modelID)
 	if testModel == "" {
 		testModel = channel.DefaultTestModel
+	}
+	if testFormat := channelTestAPIFormat(channel, testModel); testFormat == llm.APIFormatQwenRealtimeWebSocket || testFormat == llm.APIFormatOpenAIRealtimeWebSocket {
+		return processor.testRealtimeChannel(ctx, channel, testModel, proxy)
 	}
 	systemPrompt, userPrompt, err := processor.systemService.ChannelTestPrompts(ctx)
 	if err != nil {
@@ -389,6 +495,12 @@ func (processor *TestChannelOrchestrator) handleStreamResponse(
 
 	// Accumulate stream chunks
 	var accumulatedContent string
+	expectedChoices := 0
+	if expected, ok := stream.(interface{ ExpectedStreamChoices() int }); ok {
+		expectedChoices = expected.ExpectedStreamChoices()
+	}
+	terminalTracker := NewStreamTerminalTracker(expectedChoices)
+	terminalSeen := false
 
 	for stream.Next() {
 		select {
@@ -405,6 +517,9 @@ func (processor *TestChannelOrchestrator) handleStreamResponse(
 		event := stream.Current()
 		if event == nil {
 			continue
+		}
+		if !terminalSeen && terminalTracker.Observe(event) {
+			terminalSeen = true
 		}
 
 		// The stream may end with a "[DONE]" message which is not valid JSON.
@@ -454,6 +569,17 @@ func (processor *TestChannelOrchestrator) handleStreamResponse(
 			Error:   lo.ToPtr("No content in stream response"),
 		}, nil
 	}
+	if !terminalSeen {
+		return &TestChannelResult{
+			Latency: latency,
+			Success: false,
+			Message: lo.ToPtr(accumulatedContent),
+			Error:   lo.ToPtr("Stream ended without terminal event"),
+		}, nil
+	}
+	if observer, ok := stream.(streams.DeliveryAcknowledger); ok {
+		observer.AcknowledgeDelivery()
+	}
 
 	return &TestChannelResult{
 		Latency: latency,
@@ -472,6 +598,13 @@ type TestAPIKeyResult struct {
 	Disabled  bool
 }
 
+func testCredentialPrefix(ref string) string {
+	if strings.HasPrefix(ref, "vertex-sa:") {
+		return "vertex-sa:****" + ref[len(ref)-4:]
+	}
+	return xsecret.MaskAPIKey(ref)
+}
+
 // TestChannelAPIKeysResult represents the aggregated result of testing all API keys.
 type TestChannelAPIKeysResult struct {
 	ChannelID    objects.GUID
@@ -488,12 +621,18 @@ func (processor *TestChannelOrchestrator) TestChannelAPIKeys(
 	modelID *string,
 	proxy *httpclient.ProxyConfig,
 ) (*TestChannelAPIKeysResult, error) {
-	ch, err := processor.channelService.GetChannel(ctx, channelID.ID)
+	// Plugin channel tests are not supported yet; reject before reading credentials
+	// or performing any upstream request or persistence work.
+	if identity.IsPlugin(ctx) {
+		return nil, xerrors.ForbiddenError("channel testing is not available to plugins")
+	}
+
+	ch, err := processor.channelService.GetChannelForCredentialTest(ctx, channelID.ID)
 	if err != nil {
 		return nil, err
 	}
 
-	allKeys := ch.Credentials.GetAllAPIKeys()
+	allKeys := ch.Credentials.GetAllCredentialRefs()
 	if len(allKeys) == 0 {
 		return nil, fmt.Errorf("no API keys configured for channel")
 	}
@@ -536,7 +675,7 @@ func (processor *TestChannelOrchestrator) TestChannelAPIKeys(
 			case <-groupCtx.Done():
 				errMsg := groupCtx.Err().Error()
 				results[index] = &TestAPIKeyResult{
-					KeyPrefix: maskAPIKey(apiKey),
+					KeyPrefix: testCredentialPrefix(apiKey),
 					Success:   false,
 					Error:     &errMsg,
 				}
@@ -585,13 +724,19 @@ func (processor *TestChannelOrchestrator) TestSingleAPIKey(
 	modelID *string,
 	proxy *httpclient.ProxyConfig,
 ) (*TestAPIKeyResult, error) {
-	ch, err := processor.channelService.GetChannel(ctx, channelID.ID)
+	// Plugin channel tests are not supported yet; reject before reading credentials
+	// or performing any upstream request or persistence work.
+	if identity.IsPlugin(ctx) {
+		return nil, xerrors.ForbiddenError("channel testing is not available to plugins")
+	}
+
+	ch, err := processor.channelService.GetChannelForCredentialTest(ctx, channelID.ID)
 	if err != nil {
 		return nil, err
 	}
 
 	// Verify the provided key is actually configured for this channel.
-	channelKeys := ch.Credentials.GetAllAPIKeys()
+	channelKeys := ch.Credentials.GetAllCredentialRefs()
 	if len(channelKeys) == 0 {
 		return nil, fmt.Errorf("no API keys configured for channel")
 	}
@@ -639,7 +784,19 @@ func (processor *TestChannelOrchestrator) testSingleKey(
 	userPrompt string,
 	apiFormat llm.APIFormat,
 ) *TestAPIKeyResult {
-	keyPrefix := maskAPIKey(key)
+	keyPrefix := testCredentialPrefix(key)
+
+	if apiFormat == llm.APIFormatQwenRealtimeWebSocket || apiFormat == llm.APIFormatOpenAIRealtimeWebSocket {
+		ch, err := processor.channelService.GetChannelWithKey(ctx, channelID.ID, key)
+		if err != nil {
+			return &TestAPIKeyResult{KeyPrefix: keyPrefix, Error: lo.ToPtr("Realtime channel key is unavailable")}
+		}
+		result, err := processor.testRealtimeChannel(ctx, ch, testModel, proxy)
+		if err != nil {
+			return &TestAPIKeyResult{KeyPrefix: keyPrefix, Error: lo.ToPtr("Realtime key or endpoint test failed")}
+		}
+		return &TestAPIKeyResult{KeyPrefix: keyPrefix, Success: result.Success, Latency: result.Latency, Error: result.Error}
+	}
 
 	inbound, body, err := processor.buildChannelTestInput(ctx, testModel, useStream, systemPrompt, userPrompt, responsesWebSocket, apiFormat)
 	if err != nil {
@@ -745,13 +902,4 @@ func (processor *TestChannelOrchestrator) testSingleKey(
 		Success:   true,
 		Latency:   latency,
 	}
-}
-
-// maskAPIKey returns a masked version of the API key for display.
-func maskAPIKey(key string) string {
-	if len(key) <= 8 {
-		return "****"
-	}
-
-	return key[:4] + "****" + key[len(key)-4:]
 }

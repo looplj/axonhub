@@ -34,6 +34,7 @@ import {
   ProxyConfig,
   ChannelPolicies,
   ChannelModelPrice,
+  ModelPrice,
   SaveChannelModelPriceInput,
   channelModelPriceSchema,
   TestChannelAPIKeysPayload,
@@ -98,6 +99,13 @@ const CREATE_CHANNEL_MUTATION = `
           disableUntilCron
           disableUntilTimezone
         }
+        scheduledDisable {
+          disableCron
+          disableTimezone
+          reenableMode
+          reenableCron
+          reenableTimezone
+        }
       }
       supportedModels
       autoSyncSupportedModels
@@ -106,6 +114,7 @@ const CREATE_CHANNEL_MUTATION = `
       tags
       defaultTestModel
       settings {
+        realtime { enabled protocol baseURL path handshakeTimeoutMs clientEventsPerSecond }
         extraModelPrefix
         modelMappings {
           from
@@ -115,6 +124,7 @@ const CREATE_CHANNEL_MUTATION = `
         hideOriginalModels
         hideMappedModels
         lowercaseModelId
+        syncModelPrices
         quotaRoutingMode
         proxy {
           type
@@ -126,16 +136,26 @@ const CREATE_CHANNEL_MUTATION = `
         transformOptions {
           forceArrayInstructions
           forceArrayInputs
+          forceArrayStop
           replaceDeveloperRoleWithSystem
           reasoningEffortMapping { from to }
         }
         passThroughUserAgent
+        preferResponsesWebSocket
         passThroughBody
+        responseTimeout {
+          mode
+          streamFirstEventTimeoutSeconds
+          nonStreamResponseTimeoutSeconds
+        }
         retryableStatusCodes
+        apiKeyStrategy
+        apiKeyRoundRobinSwitchAfter
         retryableErrorPatterns {
           pattern
           regex
         }
+        maxSingleChannelRetries
         modelProtocols {
           model
           apiFormats
@@ -157,12 +177,14 @@ const CREATE_CHANNEL_MUTATION = `
         path
         baseURL
         transport
+        handshakeTimeoutMs
       }
       endpoints {
         apiFormat
         path
         baseURL
         transport
+        handshakeTimeoutMs
       }
     }
   }
@@ -190,6 +212,13 @@ const DUPLICATE_CHANNEL_MUTATION = `
           disableUntilCron
           disableUntilTimezone
         }
+        scheduledDisable {
+          disableCron
+          disableTimezone
+          reenableMode
+          reenableCron
+          reenableTimezone
+        }
       }
       supportedModels
       autoSyncSupportedModels
@@ -198,6 +227,7 @@ const DUPLICATE_CHANNEL_MUTATION = `
       tags
       defaultTestModel
       settings {
+        realtime { enabled protocol baseURL path handshakeTimeoutMs clientEventsPerSecond }
         extraModelPrefix
         modelMappings {
           from
@@ -207,6 +237,7 @@ const DUPLICATE_CHANNEL_MUTATION = `
         hideOriginalModels
         hideMappedModels
         lowercaseModelId
+        syncModelPrices
         quotaRoutingMode
         proxy {
           type
@@ -218,16 +249,26 @@ const DUPLICATE_CHANNEL_MUTATION = `
         transformOptions {
           forceArrayInstructions
           forceArrayInputs
+          forceArrayStop
           replaceDeveloperRoleWithSystem
           reasoningEffortMapping { from to }
         }
         passThroughUserAgent
+        preferResponsesWebSocket
         passThroughBody
+        responseTimeout {
+          mode
+          streamFirstEventTimeoutSeconds
+          nonStreamResponseTimeoutSeconds
+        }
         retryableStatusCodes
+        apiKeyStrategy
+        apiKeyRoundRobinSwitchAfter
         retryableErrorPatterns {
           pattern
           regex
         }
+        maxSingleChannelRetries
         modelProtocols {
           model
           apiFormats
@@ -249,12 +290,14 @@ const DUPLICATE_CHANNEL_MUTATION = `
         path
         baseURL
         transport
+        handshakeTimeoutMs
       }
       endpoints {
         apiFormat
         path
         baseURL
         transport
+        handshakeTimeoutMs
       }
     }
   }
@@ -282,6 +325,13 @@ const BULK_CREATE_CHANNELS_MUTATION = `
           disableUntilCron
           disableUntilTimezone
         }
+        scheduledDisable {
+          disableCron
+          disableTimezone
+          reenableMode
+          reenableCron
+          reenableTimezone
+        }
       }
       supportedModels
       autoSyncSupportedModels
@@ -290,6 +340,7 @@ const BULK_CREATE_CHANNELS_MUTATION = `
       tags
       defaultTestModel
       settings {
+        realtime { enabled protocol baseURL path handshakeTimeoutMs clientEventsPerSecond }
         extraModelPrefix
         modelMappings {
           from
@@ -299,6 +350,7 @@ const BULK_CREATE_CHANNELS_MUTATION = `
         hideOriginalModels
         hideMappedModels
         lowercaseModelId
+        syncModelPrices
         quotaRoutingMode
         proxy {
           type
@@ -310,16 +362,26 @@ const BULK_CREATE_CHANNELS_MUTATION = `
         transformOptions {
           forceArrayInstructions
           forceArrayInputs
+          forceArrayStop
           replaceDeveloperRoleWithSystem
           reasoningEffortMapping { from to }
         }
         passThroughUserAgent
+        preferResponsesWebSocket
         passThroughBody
+        responseTimeout {
+          mode
+          streamFirstEventTimeoutSeconds
+          nonStreamResponseTimeoutSeconds
+        }
         retryableStatusCodes
+        apiKeyStrategy
+        apiKeyRoundRobinSwitchAfter
         retryableErrorPatterns {
           pattern
           regex
         }
+        maxSingleChannelRetries
         modelProtocols {
           model
           apiFormats
@@ -341,20 +403,21 @@ const BULK_CREATE_CHANNELS_MUTATION = `
         path
         baseURL
         transport
+        handshakeTimeoutMs
       }
       endpoints {
         apiFormat
         path
         baseURL
         transport
+        handshakeTimeoutMs
       }
     }
   }
 `;
 
-const UPDATE_CHANNEL_MUTATION = `
-  mutation UpdateChannel($id: ID!, $input: UpdateChannelInput!) {
-    updateChannel(id: $id, input: $input) {
+const CHANNEL_FIELDS_FRAGMENT = `
+  fragment ChannelMutationFields on Channel {
       id
       type
       createdAt
@@ -374,6 +437,13 @@ const UPDATE_CHANNEL_MUTATION = `
           disableUntilCron
           disableUntilTimezone
         }
+        scheduledDisable {
+          disableCron
+          disableTimezone
+          reenableMode
+          reenableCron
+          reenableTimezone
+        }
       }
       supportedModels
       autoSyncSupportedModels
@@ -382,6 +452,7 @@ const UPDATE_CHANNEL_MUTATION = `
       tags
       defaultTestModel
       settings {
+        realtime { enabled protocol baseURL path handshakeTimeoutMs clientEventsPerSecond }
         extraModelPrefix
         modelMappings {
           from
@@ -391,6 +462,7 @@ const UPDATE_CHANNEL_MUTATION = `
         hideOriginalModels
         hideMappedModels
         lowercaseModelId
+        syncModelPrices
         quotaRoutingMode
         proxy {
           type
@@ -402,16 +474,26 @@ const UPDATE_CHANNEL_MUTATION = `
         transformOptions {
           forceArrayInstructions
           forceArrayInputs
+          forceArrayStop
           replaceDeveloperRoleWithSystem
           reasoningEffortMapping { from to }
         }
         passThroughUserAgent
+        preferResponsesWebSocket
         passThroughBody
+        responseTimeout {
+          mode
+          streamFirstEventTimeoutSeconds
+          nonStreamResponseTimeoutSeconds
+        }
         retryableStatusCodes
+        apiKeyStrategy
+        apiKeyRoundRobinSwitchAfter
         retryableErrorPatterns {
           pattern
           regex
         }
+        maxSingleChannelRetries
         modelProtocols {
           model
           apiFormats
@@ -434,13 +516,32 @@ const UPDATE_CHANNEL_MUTATION = `
         path
         baseURL
         transport
+        handshakeTimeoutMs
       }
       endpoints {
         apiFormat
         path
         baseURL
         transport
+        handshakeTimeoutMs
       }
+  }
+`;
+
+const UPDATE_CHANNEL_MUTATION = `${CHANNEL_FIELDS_FRAGMENT}
+  mutation UpdateChannel($id: ID!, $input: UpdateChannelInput!) {
+    updateChannel(id: $id, input: $input) {
+      ...ChannelMutationFields
+    }
+  }
+`;
+
+// Server-side settings patch: absent fields keep their stored values, so the
+// caller does not need to refetch and re-submit the whole settings object.
+const UPDATE_CHANNEL_SETTINGS_MUTATION = `${CHANNEL_FIELDS_FRAGMENT}
+  mutation UpdateChannelSettings($id: ID!, $input: UpdateChannelSettingsInput!) {
+    updateChannelSettings(id: $id, input: $input) {
+      ...ChannelMutationFields
     }
   }
 `;
@@ -507,12 +608,14 @@ const SAVE_CHANNEL_ENDPOINTS_MUTATION = `
         path
         baseURL
         transport
+        handshakeTimeoutMs
       }
       endpoints {
         apiFormat
         path
         baseURL
         transport
+        handshakeTimeoutMs
       }
     }
   }
@@ -598,14 +701,17 @@ const BULK_IMPORT_CHANNELS_MUTATION = `
           path
           baseURL
           transport
+          handshakeTimeoutMs
         }
         endpoints {
           apiFormat
           path
           baseURL
           transport
+          handshakeTimeoutMs
         }
         settings {
+        realtime { enabled protocol baseURL path handshakeTimeoutMs clientEventsPerSecond }
           extraModelPrefix
           modelMappings {
             from
@@ -615,20 +721,31 @@ const BULK_IMPORT_CHANNELS_MUTATION = `
           hideOriginalModels
           hideMappedModels
           lowercaseModelId
+          syncModelPrices
           quotaRoutingMode
           transformOptions {
             forceArrayInstructions
             forceArrayInputs
+            forceArrayStop
             replaceDeveloperRoleWithSystem
             reasoningEffortMapping { from to }
           }
           passThroughUserAgent
+          preferResponsesWebSocket
           passThroughBody
+          responseTimeout {
+            mode
+            streamFirstEventTimeoutSeconds
+            nonStreamResponseTimeoutSeconds
+          }
           retryableStatusCodes
+          apiKeyStrategy
+          apiKeyRoundRobinSwitchAfter
           retryableErrorPatterns {
             pattern
             regex
           }
+          maxSingleChannelRetries
           modelProtocols {
             model
             apiFormats
@@ -693,6 +810,7 @@ const GET_CHANNEL_DISABLED_API_KEYS_QUERY = `
           errorCode
           reason
           expiresAt
+          quotaDisabled
         }
       }
     }
@@ -837,14 +955,17 @@ const BULK_UPDATE_CHANNEL_ORDERING_MUTATION = `
           path
           baseURL
           transport
+          handshakeTimeoutMs
         }
         endpoints {
           apiFormat
           path
           baseURL
           transport
+          handshakeTimeoutMs
         }
         settings {
+        realtime { enabled protocol baseURL path handshakeTimeoutMs clientEventsPerSecond }
           extraModelPrefix
           modelMappings {
             from
@@ -854,20 +975,31 @@ const BULK_UPDATE_CHANNEL_ORDERING_MUTATION = `
           hideOriginalModels
           hideMappedModels
           lowercaseModelId
+          syncModelPrices
           quotaRoutingMode
           transformOptions {
             forceArrayInstructions
             forceArrayInputs
+            forceArrayStop
             replaceDeveloperRoleWithSystem
             reasoningEffortMapping { from to }
           }
           passThroughUserAgent
+          preferResponsesWebSocket
           passThroughBody
+          responseTimeout {
+            mode
+            streamFirstEventTimeoutSeconds
+            nonStreamResponseTimeoutSeconds
+          }
           retryableStatusCodes
+          apiKeyStrategy
+          apiKeyRoundRobinSwitchAfter
           retryableErrorPatterns {
             pattern
             regex
           }
+          maxSingleChannelRetries
           modelProtocols {
             model
             apiFormats
@@ -897,11 +1029,20 @@ const ALL_CHANNEL_SUMMARYS_QUERY = `
       baseURL
       orderingWeight
       tags
+      settings {
+        quotaRoutingMode
+        realtime {
+          enabled
+          protocol
+          baseURL
+        }
+      }
       endpoints {
         apiFormat
         path
         baseURL
         transport
+        handshakeTimeoutMs
       }
       allModelEntries {
         requestModel
@@ -927,6 +1068,13 @@ const CHANNEL_AUTO_DISABLE_COPY_SOURCES_QUERY = `
           disableDurationMinutes
           disableUntilCron
           disableUntilTimezone
+        }
+        scheduledDisable {
+          disableCron
+          disableTimezone
+          reenableMode
+          reenableCron
+          reenableTimezone
         }
       }
     }
@@ -954,6 +1102,13 @@ const BULK_UPDATE_CHANNEL_AUTO_DISABLE_MUTATION = `
             disableUntilCron
             disableUntilTimezone
           }
+          scheduledDisable {
+            disableCron
+            disableTimezone
+            reenableMode
+            reenableCron
+            reenableTimezone
+          }
         }
       }
     }
@@ -965,8 +1120,31 @@ const FETCH_MODELS_QUERY = `
     fetchModels(input: $input) {
       models {
         id
+        pricing {
+          items {
+            itemCode
+            pricing {
+              mode
+              usagePerUnit
+            }
+            promptWriteCacheVariants {
+              variantCode
+              pricing {
+                mode
+                usagePerUnit
+              }
+            }
+          }
+        }
       }
       error
+      fallback
+      fallbackReason
+      codexCatalogVersion {
+        version
+        source
+      }
+      codexCatalogSkippedReason
     }
   }
 `;
@@ -1048,10 +1226,29 @@ const CHANNEL_QUERY_FULL_NODE_SELECTION = `
               disableUntilCron
               disableUntilTimezone
             }
+            scheduledDisable {
+              disableCron
+              disableTimezone
+              reenableMode
+              reenableCron
+              reenableTimezone
+            }
           }
           credentials {
+            isOAuth
             apiKey
             apiKeys
+            vertexApiKeys {
+              projectID
+              apiKey
+              region
+            }
+            vertexServiceAccounts {
+              credentialRef
+              projectID
+              region
+              jsonData
+            }
             gcp {
               region
               projectID
@@ -1065,6 +1262,7 @@ const CHANNEL_QUERY_FULL_NODE_SELECTION = `
           tags
           defaultTestModel
           settings {
+        realtime { enabled protocol baseURL path handshakeTimeoutMs clientEventsPerSecond }
             extraModelPrefix
             modelMappings {
               from
@@ -1074,6 +1272,7 @@ const CHANNEL_QUERY_FULL_NODE_SELECTION = `
             hideOriginalModels
             hideMappedModels
             lowercaseModelId
+            syncModelPrices
             quotaRoutingMode
             bodyOverrideOperations {
               op
@@ -1113,11 +1312,18 @@ const CHANNEL_QUERY_FULL_NODE_SELECTION = `
             transformOptions {
               forceArrayInstructions
               forceArrayInputs
+              forceArrayStop
               replaceDeveloperRoleWithSystem
               reasoningEffortMapping { from to }
             }
             passThroughUserAgent
+            preferResponsesWebSocket
             passThroughBody
+            responseTimeout {
+              mode
+              streamFirstEventTimeoutSeconds
+              nonStreamResponseTimeoutSeconds
+            }
             rateLimit {
               rpm
               tpm
@@ -1126,10 +1332,13 @@ const CHANNEL_QUERY_FULL_NODE_SELECTION = `
               queueTimeoutMs
             }
             retryableStatusCodes
+            apiKeyStrategy
+            apiKeyRoundRobinSwitchAfter
             retryableErrorPatterns {
               pattern
               regex
             }
+            maxSingleChannelRetries
             modelProtocols {
               model
               apiFormats
@@ -1152,12 +1361,14 @@ const CHANNEL_QUERY_FULL_NODE_SELECTION = `
             path
             baseURL
             transport
+            handshakeTimeoutMs
           }
           endpoints {
             apiFormat
             path
             baseURL
             transport
+            handshakeTimeoutMs
           }
           disabledAPIKeys {
             key
@@ -1165,6 +1376,7 @@ const CHANNEL_QUERY_FULL_NODE_SELECTION = `
             errorCode
             reason
             expiresAt
+            quotaDisabled
           }
           liveLimiterStats {
             inFlight
@@ -1198,12 +1410,15 @@ const CHANNEL_QUERY_LIST_NODE_BASE_SELECTION = `
             errorCode
             reason
             expiresAt
+            quotaDisabled
            }
 `;
 
 const CHANNEL_QUERY_ROUTING_STATUS_SELECTION = `
            settings {
+        realtime { enabled protocol baseURL path handshakeTimeoutMs clientEventsPerSecond }
              quotaRoutingMode
+             syncModelPrices
            }
            providerQuotaStatus {
              status
@@ -1223,7 +1438,9 @@ const CHANNEL_QUERY_TAGS_SELECTION = `
 
 const CHANNEL_QUERY_PROXY_SELECTION = `
           settings {
+        realtime { enabled protocol baseURL path handshakeTimeoutMs clientEventsPerSecond }
             quotaRoutingMode
+            syncModelPrices
             proxy {
               type
               url
@@ -1264,12 +1481,14 @@ const CHANNEL_QUERY_ENDPOINTS_SELECTION = `
             path
             baseURL
             transport
+            handshakeTimeoutMs
           }
           endpoints {
             apiFormat
             path
             baseURL
             transport
+            handshakeTimeoutMs
           }
 `;
 
@@ -1495,6 +1714,7 @@ export function useCreateChannel() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       toast.success(t('channels.messages.createSuccess'));
     },
     onError: (error) => {
@@ -1515,6 +1735,7 @@ export function useDuplicateChannel() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       toast.success(t('common.success.duplicated'));
     },
     onError: (error) => {
@@ -1555,6 +1776,7 @@ export function useBulkCreateChannels() {
     },
     onSuccess: (channels) => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       toast.success(t('channels.messages.batchCreateSuccess', { count: channels.length }));
     },
   });
@@ -1563,6 +1785,14 @@ export function useBulkCreateChannels() {
 async function updateChannelRequest(id: string, input: UpdateChannelInput): Promise<Channel> {
   const data = await graphqlRequest<{ updateChannel: Channel }>(UPDATE_CHANNEL_MUTATION, { id, input });
   return channelSchema.parse(data.updateChannel);
+}
+
+async function updateChannelSettingsRequest(id: string, patch: Partial<ChannelSettings>): Promise<Channel> {
+  const data = await graphqlRequest<{ updateChannelSettings: Channel }>(UPDATE_CHANNEL_SETTINGS_MUTATION, {
+    id,
+    input: patch,
+  });
+  return channelSchema.parse(data.updateChannelSettings);
 }
 
 async function fetchLatestChannel(channelID: string): Promise<Channel> {
@@ -1611,6 +1841,7 @@ export function useUpdateChannel() {
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
       queryClient.invalidateQueries({ queryKey: ['channel', data.id] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       toast.success(t('channels.messages.updateSuccess'));
     },
     onError: (error) => {
@@ -1629,6 +1860,19 @@ export interface UpdateChannelSettingsMutationInput {
  * Updates one settings patch against the latest server snapshot. Mutations for
  * the same channel are serialized so a stale dialog cannot overwrite a patch
  * that was committed immediately before it.
+ *
+ * Without other channel fields, the patch is sent to the server-side
+ * updateChannelSettings mutation, which merges it onto the stored settings
+ * under an expected-version guard: no refetch round trip, no risk of a stale
+ * client snapshot wiping settings the caller did not touch, and concurrent
+ * settings-only edits no longer replace each other. When other channel
+ * fields are included, they must be committed atomically with the settings
+ * patch (e.g. endpoints together with model protocol overrides), so the
+ * combined update goes through updateChannel with a client-side merge onto
+ * the latest snapshot. Patches that carry an explicit null meant to clear a
+ * stored value also take that path: the GraphQL patch input cannot
+ * distinguish null from absence, so the null clear must be applied by the
+ * client-side merge.
  */
 export function useUpdateChannelSettings() {
   const queryClient = useQueryClient();
@@ -1638,15 +1882,31 @@ export function useUpdateChannelSettings() {
   return useMutation({
     mutationFn: ({ id, patch, input }: UpdateChannelSettingsMutationInput) =>
       enqueueChannelSettingsUpdate(id, async () => {
+        // Settings-only edits go through the server-side patch mutation, which
+        // merges under an expected-version guard and retries on conflict. An
+        // input object with no channel fields (callers may pass an empty
+        // object after pruning fields) is settings-only too.
+        const hasChannelFields = Object.values(input ?? {}).some((value) => value !== undefined);
+        // The GraphQL patch input cannot distinguish an explicit null from an
+        // absent field, so patches that use null to clear a stored value
+        // (e.g. rateLimit: null, providerQuota: null) must keep the
+        // clear-capable full-update path, where the client-side merge applies
+        // the null.
+        const hasExplicitNullClear = Object.values(patch ?? {}).some((value) => value === null);
+        if (!hasChannelFields && !hasExplicitNullClear) {
+          return updateChannelSettingsRequest(id, patch);
+        }
+
         const latest = await fetchLatestChannel(id);
         return updateChannelRequest(id, {
-          ...input,
+          ...input!,
           settings: mergeChannelSettingsForUpdate(latest.settings, patch),
         });
       }),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
       queryClient.invalidateQueries({ queryKey: ['channel', data.id] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       queryClient.invalidateQueries({ queryKey: ['provider-quotas'] });
     },
     onError: (error) => {
@@ -1657,7 +1917,7 @@ export function useUpdateChannelSettings() {
 
 export interface SaveChannelEndpointsInput {
   channelID: string;
-  endpoints: Array<{ apiFormat: string; path?: string; baseURL?: string; transport?: string }>;
+  endpoints: Array<{ apiFormat: string; path?: string; baseURL?: string; transport?: string; handshakeTimeoutMs?: number | null }>;
 }
 
 export function useSaveChannelEndpoints() {
@@ -1672,6 +1932,7 @@ export function useSaveChannelEndpoints() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       queryClient.invalidateQueries({ queryKey: ['channel', variables.channelID] });
       toast.success(t('channels.messages.updateSuccess'));
     },
@@ -1757,6 +2018,7 @@ export function useUpdateChannelStatus() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       const statusText =
         variables.status === 'enabled'
           ? t('channels.status.enabled')
@@ -1788,6 +2050,7 @@ export function useBulkArchiveChannels() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       toast.success(t('channels.messages.bulkArchiveSuccess', { count: variables.length }));
     },
   });
@@ -1810,6 +2073,7 @@ export function useBulkDisableChannels() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       toast.success(t('channels.messages.bulkDisableSuccess', { count: variables.length }));
     },
   });
@@ -1832,6 +2096,7 @@ export function useBulkEnableChannels() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       toast.success(t('channels.messages.bulkEnableSuccess', { count: variables.length }));
     },
   });
@@ -1854,6 +2119,7 @@ export function useBulkRecoverChannels() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       queryClient.invalidateQueries({ queryKey: ['errorChannelsCount'] });
       toast.success(t('channels.messages.bulkRecoverSuccess', { count: variables.length }));
     },
@@ -1877,6 +2143,7 @@ export function useDeleteChannel() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       toast.success(t('channels.messages.deleteSuccess'));
     },
   });
@@ -1899,6 +2166,7 @@ export function useBulkDeleteChannels() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       toast.success(t('channels.messages.bulkDeleteSuccess', { count: variables.length }));
     },
   });
@@ -2050,6 +2318,7 @@ export function useBulkImportChannels() {
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
 
       if (data.success) {
         toast.success(
@@ -2184,14 +2453,35 @@ const SYNC_CHANNEL_MODELS_MUTATION = `
       channelID
       supportedModels
       manualModels
+      fallback
+      codexCatalogVersion {
+        version
+        source
+      }
+      codexCatalogSkippedReason
     }
   }
 `;
+
+const codexCatalogVersionSchema = z.object({
+  version: z.string(),
+  source: z.enum(['channel_version', 'channel_user_agent', 'npm', 'cache', 'builtin']),
+});
+
+export type CodexCatalogVersion = z.infer<typeof codexCatalogVersionSchema>;
+
+const codexCatalogSkippedReasonSchema = z.enum(['no_credentials', 'unsupported_url']);
+export type CodexCatalogSkippedReason = z.infer<typeof codexCatalogSkippedReasonSchema>;
+
+export type ModelCatalogFallbackReason = 'NO_CREDENTIALS' | 'AUTHORIZATION' | 'UNAVAILABLE';
 
 const syncChannelModelsPayloadSchema = z.object({
   channelID: z.string(),
   supportedModels: z.array(z.string()),
   manualModels: z.array(z.string()),
+  fallback: z.boolean(),
+  codexCatalogVersion: codexCatalogVersionSchema.nullable(),
+  codexCatalogSkippedReason: codexCatalogSkippedReasonSchema.nullable(),
 });
 
 export function useSyncChannelModels() {
@@ -2200,18 +2490,37 @@ export function useSyncChannelModels() {
   const { handleError } = useErrorHandler();
 
   return useMutation({
-    mutationFn: async (input: { channelID: string; pattern?: string }) => {
+    mutationFn: async ({ channelID, pattern }: { channelID: string; channelType: string; pattern?: string }) => {
       try {
-        const data = await graphqlRequest<{ syncChannelModels: unknown }>(SYNC_CHANNEL_MODELS_MUTATION, input);
+        const data = await graphqlRequest<{ syncChannelModels: unknown }>(SYNC_CHANNEL_MODELS_MUTATION, { channelID, pattern });
         return syncChannelModelsPayloadSchema.parse(data.syncChannelModels);
       } catch (error) {
         handleError(error, { context: 'Sync Channel Models' });
         throw error;
       }
     },
-    onSuccess: () => {
+    onSuccess: ({ fallback, codexCatalogVersion, codexCatalogSkippedReason }, input) => {
+      if (fallback && input.channelType === 'claudecode') {
+        toast.info(t('channels.messages.claudeCatalogManualSync'));
+        return;
+      }
+      if (codexCatalogSkippedReason) {
+        toast.info(t(`channels.messages.codexCatalogSyncSkipped.${codexCatalogSkippedReason}`));
+        return;
+      }
+      if (fallback) {
+        toast.warning(t('channels.messages.codexCatalogSyncFallback'));
+        return;
+      }
+      const description = codexCatalogVersion
+        ? t('channels.messages.codexCatalogVersion', {
+            version: codexCatalogVersion.version,
+            source: t(`channels.messages.codexCatalogVersionSources.${codexCatalogVersion.source}`),
+          })
+        : undefined;
       queryClient.invalidateQueries({ queryKey: ['channels'] });
-      toast.success(t('channels.messages.syncModelsSuccess'));
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
+      toast.success(t('channels.messages.syncModelsSuccess'), { description });
     },
   });
 }
@@ -2221,12 +2530,24 @@ export function useFetchModels() {
   const { handleError } = useErrorHandler();
 
   return useMutation({
-    mutationFn: async (input: { channelType: string; baseURL: string; apiKey?: string; channelID?: string }) => {
+    mutationFn: async (input: {
+      channelType: string;
+      baseURL: string;
+      proxy?: ProxyConfig;
+      apiKey?: string;
+      projectID?: string;
+      region?: string;
+      channelID?: string;
+    }) => {
       try {
         const data = await graphqlRequest<{
           fetchModels: {
-            models: Array<{ id: string }>;
+            models: Array<{ id: string; pricing?: ModelPrice | null }>;
             error?: string | null;
+            fallback: boolean;
+            fallbackReason: ModelCatalogFallbackReason | null;
+            codexCatalogVersion: CodexCatalogVersion | null;
+            codexCatalogSkippedReason: CodexCatalogSkippedReason | null;
           };
         }>(FETCH_MODELS_QUERY, { input });
         return data.fetchModels;
@@ -2235,10 +2556,10 @@ export function useFetchModels() {
         throw error;
       }
     },
-    onSuccess: (data) => {
+    onSuccess: (data, input) => {
       if (data.error) {
         toast.error(t('common.errors.internalServerError'));
-      } else {
+      } else if (!(data.fallback && (input.channelType === 'codex' || input.channelType === 'claudecode'))) {
         const count = data.models.length;
         if (count > 100) {
           toast.success(t('channels.messages.fetchModelsSuccessLarge', { count }));
@@ -2412,6 +2733,7 @@ export function useChannelDisabledAPIKeys(channelId: string, options?: { enabled
               errorCode: number;
               reason?: string | null;
               expiresAt?: string | null;
+              quotaDisabled?: boolean;
             }>;
           };
         }>(GET_CHANNEL_DISABLED_API_KEYS_QUERY, { id: channelId });
@@ -2446,6 +2768,8 @@ export function useDisableChannelAPIKey() {
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['channelDisabledAPIKeys', variables.channelID] });
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      // Key eligibility feeds the quota popover, so its cache is stale too.
+      queryClient.invalidateQueries({ queryKey: ['provider-quotas'] });
       toast.success(t('channels.messages.disableAPIKeySuccess'));
     },
   });
@@ -2472,6 +2796,8 @@ export function useEnableChannelAPIKey() {
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['channelDisabledAPIKeys', variables.channelID] });
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      // Key eligibility feeds the quota popover, so its cache is stale too.
+      queryClient.invalidateQueries({ queryKey: ['provider-quotas'] });
       toast.success(t('channels.messages.enableAPIKeySuccess'));
     },
   });
@@ -2497,6 +2823,8 @@ export function useEnableAllChannelAPIKeys() {
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['channelDisabledAPIKeys', variables.channelID] });
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      // Key eligibility feeds the quota popover, so its cache is stale too.
+      queryClient.invalidateQueries({ queryKey: ['provider-quotas'] });
       toast.success(t('channels.messages.enableAllAPIKeysSuccess'));
     },
   });
@@ -2523,6 +2851,8 @@ export function useEnableSelectedChannelAPIKeys() {
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['channelDisabledAPIKeys', variables.channelID] });
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      // Key eligibility feeds the quota popover, so its cache is stale too.
+      queryClient.invalidateQueries({ queryKey: ['provider-quotas'] });
       toast.success(t('channels.messages.enableSelectedAPIKeysSuccess'));
     },
   });
@@ -2549,6 +2879,8 @@ export function useDeleteDisabledChannelAPIKeys() {
     onSuccess: (data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['channelDisabledAPIKeys', variables.channelID] });
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      // Key eligibility feeds the quota popover, so its cache is stale too.
+      queryClient.invalidateQueries({ queryKey: ['provider-quotas'] });
 
       // Show appropriate message based on the result
       if (data.message === 'ONE_KEY_PRESERVED') {

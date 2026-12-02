@@ -21,7 +21,7 @@ Welcome to the AxonHub documentation center! This index will help you quickly fi
 | [Permissions](guides/permissions.md) | Enterprise RBAC access control configuration |
 | [Load Balancing](guides/load-balance.md) | Smart routing and failover settings |
 | [Cost Tracking](guides/cost-tracking.md) | Real-time monitoring and usage analytics |
-| [Request Tracing](guides/tracing.md) | Complete request traceability |
+| [Request Tracing](guides/tracing.md) | Complete request traceability and database request body deduplication |
 | [Request Override](guides/request-override.md) | Dynamically modify request parameters |
 | [Security](guides/security.md) | IP access control, IP blocklist, and API key IP restriction |
 | [Prompt Protection Rules](guides/prompt-protection-rules.md) | Sensitive information filtering and protection |
@@ -45,6 +45,7 @@ Welcome to the AxonHub documentation center! This index will help you quickly fi
 | [Image Generation API](api-reference/image-generation.md) | Image generation interface documentation |
 | [Embedding API](api-reference/embedding-api.md) | Vector embedding interface documentation |
 | [Rerank API](api-reference/rerank-api.md) | Reranking interface documentation |
+| [Realtime API](api-reference/realtime.md) | WebSocket endpoints, examples, and channel configuration |
 | [System One API](api-reference/systemone-api.md) | Native decision inference interface documentation |
 
 ### 🛠️ Development
@@ -52,10 +53,12 @@ Welcome to the AxonHub documentation center! This index will help you quickly fi
 | Document | Description |
 |----------|-------------|
 | [Development Guide](development/development.md) | Local development setup and contribution guidelines |
+| [Request Body Replay](development/request-body-replay.md) | Reproduce storage, byte reuse, and write latency measurements |
 | [Git Workflow](development/git-workflow.md) | Git branching and commit conventions |
 | [Entity Relationship Diagram](development/erd.md) | Database model relationship diagrams |
 | [Transformation Flow](development/transformation-flow.md) | Request/response transformation process |
 | [Authz Coding Guidelines](development/authz-coding-guidelines.md) | Guidelines for writing authorization code |
+| [Plugins](development/plugins.md) | Write plugin packages, hooks, and pages |
 
 ### ❓ FAQ
 

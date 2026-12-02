@@ -27,6 +27,8 @@ import (
 	"github.com/looplj/axonhub/internal/pkg/xerrors"
 	"github.com/looplj/axonhub/internal/pkg/xregexp"
 	"github.com/looplj/axonhub/internal/pkg/xtime"
+	"github.com/looplj/axonhub/internal/scopes"
+	"github.com/looplj/axonhub/internal/server/safeguards"
 	"github.com/looplj/axonhub/llm/httpclient"
 )
 
@@ -47,7 +49,7 @@ const (
 	// SystemKeySecretKey is the key used to store the secret key in the system table.
 	//
 	//nolint:gosec // Not a secret.
-	SystemKeySecretKey = "system_jwt_secret_key"
+	SystemKeySecretKey = scopes.SystemJWTSecretKey
 
 	// SystemKeyBrandName is the key for the brand name.
 	SystemKeyBrandName = "system_brand_name"
@@ -669,8 +671,9 @@ func (p *ProbeFrequency) UnmarshalGQL(v any) error {
 type SystemServiceParams struct {
 	fx.In
 
-	CacheConfig xcache.Config
-	Ent         *ent.Client
+	SafeguardsConfig safeguards.Config `optional:"true"`
+	CacheConfig      xcache.Config
+	Ent              *ent.Client
 }
 
 func NewSystemService(params SystemServiceParams) *SystemService {
@@ -678,26 +681,28 @@ func NewSystemService(params SystemServiceParams) *SystemService {
 		AbstractService: &AbstractService{
 			db: params.Ent,
 		},
-		CacheConfig: params.CacheConfig,
-		Cache:       xcache.NewFromConfig[ent.System](params.CacheConfig),
+		safeguardsDefaults: params.SafeguardsConfig,
+		CacheConfig:        params.CacheConfig,
+		Cache:              xcache.NewFromConfig[ent.System](params.CacheConfig),
 	}
 }
 
 type SystemService struct {
 	*AbstractService
 
+	safeguardsDefaults safeguards.Config
+
 	CacheConfig xcache.Config
 	Cache       xcache.Cache[ent.System]
 
 	mu           sync.RWMutex
 	timeLocation *time.Location
+
+	missing missingSystemValues
 }
 
 func (s *SystemService) IsInitialized(ctx context.Context) (bool, error) {
-	ctx = authz.WithSystemBypass(ctx, "system-is-initialized")
-	client := s.entFromContext(ctx)
-
-	sys, err := client.System.Query().Where(system.KeyEQ(SystemKeyInitialized)).Only(ctx)
+	sys, err := s.querySystemRow(ctx, SystemKeyInitialized)
 	if err != nil {
 		if ent.IsNotFound(err) {
 			return false, nil
@@ -750,7 +755,9 @@ func (s *SystemService) Initialize(ctx context.Context, params *InitializeSystem
 		}
 	}()
 
-	ctx = ent.NewContext(ctx, tx.Client())
+	// Expose the transaction itself, not only its client, so after-commit work such as cache
+	// invalidation runs once setup commits.
+	ctx = ent.NewContext(ent.NewTxContext(ctx, tx), tx.Client())
 
 	hashedPassword, err := HashPassword(params.OwnerPassword)
 	if err != nil {
@@ -845,8 +852,14 @@ func (s *SystemService) Initialize(ctx context.Context, params *InitializeSystem
 	return nil
 }
 
-// SecretKey retrieves the JWT secret key from system settings.
+// SecretKey retrieves the JWT signing key for a System principal only.
+// Authorization runs before any cache read; ordinary settings scopes and privacy
+// Allow decisions do not grant access to this internal credential.
 func (s *SystemService) SecretKey(ctx context.Context) (string, error) {
+	if err := authz.RequireSystemPrincipal(ctx); err != nil {
+		return "", err
+	}
+
 	value, err := s.getSystemValue(ctx, SystemKeySecretKey)
 	if err != nil {
 		if ent.IsNotFound(err) {
@@ -876,10 +889,7 @@ func (s *SystemService) StoreChunks(ctx context.Context) (bool, error) {
 
 // BrandName retrieves the brand name.
 func (s *SystemService) BrandName(ctx context.Context) (string, error) {
-	ctx = authz.WithSystemBypass(ctx, "system-brand-name")
-	client := s.entFromContext(ctx)
-
-	sys, err := client.System.Query().Where(system.KeyEQ(SystemKeyBrandName)).Only(ctx)
+	sys, err := s.querySystemRow(ctx, SystemKeyBrandName)
 	if err != nil {
 		if ent.IsNotFound(err) {
 			return "", nil
@@ -898,10 +908,7 @@ func (s *SystemService) SetBrandName(ctx context.Context, brandName string) erro
 
 // BrandLogo retrieves the brand logo (base64 encoded).
 func (s *SystemService) BrandLogo(ctx context.Context) (string, error) {
-	ctx = authz.WithSystemBypass(ctx, "system-brand-logo")
-	client := s.entFromContext(ctx)
-
-	sys, err := client.System.Query().Where(system.KeyEQ(SystemKeyBrandLogo)).Only(ctx)
+	sys, err := s.querySystemRow(ctx, SystemKeyBrandLogo)
 	if err != nil {
 		if ent.IsNotFound(err) {
 			return "", nil
@@ -920,10 +927,7 @@ func (s *SystemService) SetBrandLogo(ctx context.Context, brandLogo string) erro
 
 // Title retrieves the browser page title.
 func (s *SystemService) Title(ctx context.Context) (string, error) {
-	ctx = authz.WithSystemBypass(ctx, "system-title")
-	client := s.entFromContext(ctx)
-
-	sys, err := client.System.Query().Where(system.KeyEQ(SystemKeyTitle)).Only(ctx)
+	sys, err := s.querySystemRow(ctx, SystemKeyTitle)
 	if err != nil {
 		if ent.IsNotFound(err) {
 			return "", nil
@@ -940,22 +944,125 @@ func (s *SystemService) SetTitle(ctx context.Context, title string) error {
 	return s.setSystemValue(ctx, SystemKeyTitle, title)
 }
 
+// systemValueMissingTTL bounds how long another instance keeps using a default after the key is
+// saved for the first time; the instance that saves it forgets the miss immediately.
+const systemValueMissingTTL = 10 * time.Second
+
+// errSystemValueNotSet is returned for keys known to have no row; it satisfies ent.IsNotFound
+// so callers keep falling back to their defaults.
+var errSystemValueNotSet error = &ent.NotFoundError{}
+
+// missingSystemValues remembers keys that have no row yet. Most settings are never saved and fall
+// back to defaults, so without it every lookup on the request path would query the database again.
+//
+// Entries stay in process memory: a shared cache could not order a miss recorded by another
+// instance against a write made here. Within the process every write bumps generation, and a
+// lookup only records its miss if no write happened since it started, so a lookup that read
+// before a write (or before its commit) can never hide the saved value.
+type missingSystemValues struct {
+	mu         sync.Mutex
+	generation uint64
+	expiry     map[string]time.Time
+}
+
+func (m *missingSystemValues) contains(key string, now time.Time) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	expiry, ok := m.expiry[key]
+	if !ok {
+		return false
+	}
+
+	if !now.Before(expiry) {
+		delete(m.expiry, key)
+
+		return false
+	}
+
+	return true
+}
+
+// snapshot returns the write generation; take it before querying the database.
+func (m *missingSystemValues) snapshot() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return m.generation
+}
+
+// remember records a miss unless a write happened after snapshot, which would make it stale.
+func (m *missingSystemValues) remember(key string, generation uint64, now time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if generation != m.generation {
+		return
+	}
+
+	if m.expiry == nil {
+		m.expiry = make(map[string]time.Time)
+	}
+
+	m.expiry[key] = now.Add(systemValueMissingTTL)
+}
+
+// forget drops the miss for key and discards misses from lookups still in flight.
+func (m *missingSystemValues) forget(key string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.generation++
+	delete(m.expiry, key)
+}
+
+// getSystemValue is a host read: what it returns, caches, and loads on a miss does not depend on
+// who triggered it. Callers that expose a setting must authorize at their own boundary.
 func (s *SystemService) getSystemValue(ctx context.Context, key string) (string, error) {
+	// A transaction must see its own writes, which another request may have shadowed in the caches
+	// with the committed state, and what it reads may be uncommitted or an older snapshot. So it
+	// bypasses both caches and never fills them.
+	if ent.TxFromContext(ctx) != nil {
+		sys, err := s.querySystemRow(ctx, key)
+		if err != nil {
+			return "", fmt.Errorf("failed to get system value: %w", err)
+		}
+
+		return sys.Value, nil
+	}
+
 	cacheKey := "system:" + key
 	if v, err := s.Cache.Get(ctx, cacheKey); err == nil {
 		return v.Value, nil
 	}
 
-	client := s.entFromContext(ctx)
+	now := time.Now()
+	if s.missing.contains(key, now) {
+		return "", fmt.Errorf("failed to get system value: %w", errSystemValueNotSet)
+	}
 
-	sys, err := client.System.Query().Where(system.KeyEQ(key)).Only(ctx)
+	generation := s.missing.snapshot()
+
+	sys, err := s.querySystemRow(ctx, key)
 	if err != nil {
+		if ent.IsNotFound(err) {
+			s.missing.remember(key, generation, now)
+		}
+
 		return "", fmt.Errorf("failed to get system value: %w", err)
 	}
 
 	_ = s.Cache.Set(ctx, cacheKey, *sys)
 
 	return sys.Value, nil
+}
+
+// querySystemRow reads a setting row from the database, bypassing the caches, as a host read that
+// keeps the caller's transaction client.
+func (s *SystemService) querySystemRow(ctx context.Context, key string) (*ent.System, error) {
+	return authz.RunAsHost(ctx, s.entFromContext(ctx), "system-settings-read", func(hostCtx context.Context) (*ent.System, error) {
+		return ent.FromContext(hostCtx).System.Query().Where(system.KeyEQ(key)).Only(hostCtx)
+	})
 }
 
 // setSystemValue sets or updates a system key-value pair.
@@ -1063,12 +1170,7 @@ func (s *SystemService) RetryPolicy(ctx context.Context) (*RetryPolicy, error) {
 }
 
 func (s *SystemService) RetryPolicyOrDefault(ctx context.Context) *RetryPolicy {
-	// Internal callers (stream processing, error handling, channel auto-disable,
-	// load balancing) run with API-key or background contexts that carry no user
-	// principal, which the Ent privacy layer rejects with "no user in context".
-	// Reading the global retry policy is a system-scoped operation, so apply a
-	// scoped system bypass instead of silently falling back to the default.
-	policy, err := s.RetryPolicy(authz.WithSystemBypass(ctx, "retry-policy-or-default"))
+	policy, err := s.RetryPolicy(ctx)
 	if err != nil {
 		if ent.IsNotFound(err) {
 			return lo.ToPtr(defaultRetryPolicy)
@@ -1235,9 +1337,7 @@ func (s *SystemService) SetWebhookNotifierConfig(ctx context.Context, cfg *Webho
 
 // ModelSettings retrieves the model settings configuration.
 func (s *SystemService) ModelSettings(ctx context.Context) (*SystemModelSettings, error) {
-	value, err := authz.RunWithSystemBypass(ctx, "system-model-settings", func(bypassCtx context.Context) (string, error) {
-		return s.getSystemValue(bypassCtx, SystemKeyModelSettings)
-	})
+	value, err := s.getSystemValue(ctx, SystemKeyModelSettings)
 	if err != nil {
 		if ent.IsNotFound(err) {
 			return lo.ToPtr(defaultModelSettings), nil
@@ -1338,15 +1438,9 @@ func (s *SystemService) ChannelSetting(ctx context.Context) (*SystemChannelSetti
 }
 
 // ChannelTestPrompts retrieves the effective global prompts for channel tests.
-// Channel tests are authorized independently from system settings, so this read
-// uses the same restricted system bypass as other internal settings reads.
+// Channel tests are authorized independently from system settings; the read itself is a host read.
 func (s *SystemService) ChannelTestPrompts(ctx context.Context) (string, string, error) {
-	setting, err := authz.RunWithSystemBypass(ctx, "system-channel-test-prompts", func(bypassCtx context.Context) (*SystemChannelSettings, error) {
-		return s.ChannelSettingOrDefault(bypassCtx), nil
-	})
-	if err != nil {
-		return "", "", err
-	}
+	setting := s.ChannelSettingOrDefault(ctx)
 
 	return setting.TestSystemPrompt, setting.TestUserPrompt, nil
 }
@@ -1476,7 +1570,25 @@ func applySystemChannelSettingsPatch(setting *SystemChannelSettings, input Updat
 	}
 }
 
+// invalidateSystemValueCache drops the cached value and any recorded miss for key.
+//
+// GraphQL mutations run inside a transaction: until it commits, other requests still read the old
+// row (or no row) and may cache it again, so the entries are dropped once more after the commit.
+// Writers only delete entries, so concurrent writes, repeated writes to one key and rollbacks can
+// never leave an outdated value behind.
 func (s *SystemService) invalidateSystemValueCache(ctx context.Context, key string) {
+	s.dropSystemValueCache(ctx, key)
+
+	if ent.TxFromContext(ctx) != nil {
+		runAfterCommit(ctx, func(ctx context.Context) {
+			s.dropSystemValueCache(ctx, key)
+		})
+	}
+}
+
+func (s *SystemService) dropSystemValueCache(ctx context.Context, key string) {
+	s.missing.forget(key)
+
 	if err := s.Cache.Delete(ctx, "system:"+key); err != nil {
 		log.Warn(ctx, "failed to invalidate cache", log.String("key", key), log.Cause(err))
 	}

@@ -166,6 +166,9 @@ type OutboundTransformer struct {
 }
 
 func (t *OutboundTransformer) APIFormat() llm.APIFormat {
+	if t.config != nil && t.config.Transport == TransportWebSocket {
+		return llm.APIFormatOpenAIResponseWebSocket
+	}
 	return llm.APIFormatOpenAIResponse
 }
 
@@ -208,21 +211,20 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 	if llmReq == nil {
 		return nil, fmt.Errorf("chat request is nil")
 	}
-
-	originalRequestType := llmReq.RequestType
-	isImageRequest := originalRequestType == llm.RequestTypeImage
+	if t.APIFormat() == llm.APIFormatOpenAIResponseWebSocket {
+		switch llmReq.RequestType {
+		case llm.RequestTypeChat, "":
+		default:
+			return nil, fmt.Errorf("%w: WebSocket Responses requires a chat request", transformer.ErrUnsupportedConversion)
+		}
+	}
 
 	//nolint:exhaustive // Checked.
 	switch llmReq.RequestType {
 	case llm.RequestTypeCompact:
 		return t.transformCompactRequest(ctx, llmReq)
 	case llm.RequestTypeImage:
-		imageReq, err := buildImageToolRequest(llmReq)
-		if err != nil {
-			return nil, err
-		}
-
-		llmReq = imageReq
+		return nil, fmt.Errorf("%w: native Images endpoint is required for image requests", transformer.ErrInvalidRequest)
 	case llm.RequestTypeChat, "":
 		// continue
 	default:
@@ -243,9 +245,6 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 		switch item.Type {
 		case llm.ToolTypeImageGeneration:
 			tool := convertImageGenerationToTool(item)
-			if action := xmap.GetStringPtr(llmReq.TransformerMetadata, "image_generation_action"); action != nil {
-				tool.Action = *action
-			}
 			tools = append(tools, tool)
 			// Store image output format in TransformerMetadata
 			llmReq.TransformerMetadata["image_output_format"] = tool.OutputFormat
@@ -257,6 +256,11 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 			tools = append(tools, tool)
 		case "function":
 			tool := convertFunctionToTool(item)
+			// Anthropic defaults to non-strict tools, but Responses may normalize
+			// an omitted strict flag by making every property required.
+			if llmReq.APIFormat == llm.APIFormatAnthropicMessage && tool.Strict == nil {
+				tool.Strict = lo.ToPtr(false)
+			}
 			if namespace := item.Function.Namespace; namespace != "" {
 				if index, ok := namespaceIndexes[namespace]; ok {
 					tools[index].Tools = append(tools[index].Tools, tool)
@@ -273,9 +277,12 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 		}
 	}
 
+	input := convertInputFromMessages(llmReq.Messages, llmReq.TransformOptions)
+	input = ensureJSONObjectKeyword(input, llmReq.ResponseFormat)
+
 	payload := Request{
 		Model:                llmReq.Model,
-		Input:                convertInputFromMessages(llmReq.Messages, llmReq.TransformOptions),
+		Input:                input,
 		Instructions:         convertInstructionsFromMessages(llmReq.Messages),
 		Tools:                tools,
 		ParallelToolCalls:    llmReq.ParallelToolCalls,
@@ -289,7 +296,7 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 		MaxOutputTokens:      llmReq.MaxCompletionTokens,
 		TopLogprobs:          llmReq.TopLogprobs,
 		TopP:                 llmReq.TopP,
-		ToolChoice:           convertToolChoice(llmReq.ToolChoice),
+		ToolChoice:           convertToolChoice(llmReq.ToolChoice, llmReq.Tools),
 		StreamOptions:        convertStreamOptions(llmReq.StreamOptions, llmReq.TransformerMetadata),
 		Reasoning:            convertReasoning(llmReq),
 		PromptCacheKey:       llmReq.PromptCacheKey,
@@ -298,6 +305,12 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 		MaxToolCalls:         xmap.GetInt64Ptr(llmReq.TransformerMetadata, "max_tool_calls"),
 		PromptCacheRetention: xmap.GetStringPtr(llmReq.TransformerMetadata, "prompt_cache_retention"),
 		Truncation:           xmap.GetStringPtr(llmReq.TransformerMetadata, "truncation"),
+	}
+
+	// Anthropic clients expect search result links, not just an answer's citations.
+	// Ask Responses backends for their full source list whenever it is available.
+	if llmReq.APIFormat == llm.APIFormatAnthropicMessage && lo.ContainsBy(llmReq.Tools, func(tool llm.Tool) bool { return tool.Type == llm.ToolTypeWebSearch }) && !lo.Contains(payload.Include, "web_search_call.action.sources") {
+		payload.Include = append(append([]string(nil), payload.Include...), "web_search_call.action.sources")
 	}
 
 	if lo.FromPtr(payload.PromptCacheKey) == "" {
@@ -349,14 +362,10 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 			Type:   "bearer",
 			APIKey: apiKey,
 		},
-		APIFormat:             string(llm.APIFormatOpenAIResponse),
+		APIFormat:             t.APIFormat().String(),
 		TransformerMetadata:   llmReq.TransformerMetadata,
 		SkipInboundQueryMerge: true,
 		Metadata:              nil,
-	}
-
-	if isImageRequest {
-		httpReq.RequestType = originalRequestType.String()
 	}
 
 	return httpReq, nil
@@ -391,29 +400,7 @@ func (t *OutboundTransformer) TransformResponse(
 		return t.transformCompactResponse(ctx, httpResp)
 	}
 
-	if httpResp.Request != nil && httpResp.Request.RequestType == llm.RequestTypeImage.String() {
-		return t.transformImageResponse(httpResp)
-	}
-
 	return t.transformStandardResponse(ctx, httpResp)
-}
-
-func (t *OutboundTransformer) transformImageResponse(httpResp *httpclient.Response) (*llm.Response, error) {
-	if httpResp.StatusCode >= http.StatusBadRequest {
-		return nil, fmt.Errorf("HTTP error %d: %s", httpResp.StatusCode, strings.TrimSpace(string(httpResp.Body)))
-	}
-
-	var upstream Response
-	if err := json.Unmarshal(httpResp.Body, &upstream); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal responses api image response: %w", err)
-	}
-
-	metadata := map[string]any{}
-	if httpResp.Request.TransformerMetadata != nil {
-		metadata = httpResp.Request.TransformerMetadata
-	}
-
-	return BuildImageResponse(&upstream, metadata)
 }
 
 func (t *OutboundTransformer) transformStandardResponse(
@@ -468,19 +455,31 @@ func (t *OutboundTransformer) transformStandardResponse(
 		Message: &msg,
 	}
 
-	if len(msg.ToolCalls) > 0 {
-		choice.FinishReason = lo.ToPtr("tool_calls")
-	} else if resp.Status != nil {
+	// Abnormal terminal statuses take priority over tool calls: a truncated,
+	// failed or cancelled response may carry partial tool calls, and reporting
+	// "tool_calls" would make clients execute incomplete arguments. This
+	// matches the streaming path.
+	if resp.Status != nil {
 		switch *resp.Status {
 		case "completed":
 			choice.FinishReason = lo.ToPtr("stop")
 		case "failed":
 			choice.FinishReason = lo.ToPtr("error")
 		case "incomplete":
-			choice.FinishReason = lo.ToPtr("length")
+			// Distinguish truncation from content-filter rejection, matching the
+			// streaming path.
+			if resp.IncompleteDetails != nil && resp.IncompleteDetails.Reason == "content_filter" {
+				choice.FinishReason = lo.ToPtr("content_filter")
+			} else {
+				choice.FinishReason = lo.ToPtr("length")
+			}
 		case "canceled", "cancelled":
 			choice.FinishReason = lo.ToPtr("cancelled")
 		}
+	}
+
+	if len(msg.ToolCalls) > 0 && (choice.FinishReason == nil || *choice.FinishReason == "stop") {
+		choice.FinishReason = lo.ToPtr("tool_calls")
 	}
 
 	llmResp.Choices = append(llmResp.Choices, choice)

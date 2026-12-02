@@ -129,6 +129,20 @@ func (hc *HttpClient) WithRejectHTTPSDowngrade() *HttpClient {
 	}
 }
 
+// WithRejectRedirects returns a client that refuses every redirect.
+func (hc *HttpClient) WithRejectRedirects() *HttpClient {
+	client := *hc.client
+	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return fmt.Errorf("refusing redirect for credential-bearing request")
+	}
+	return &HttpClient{
+		client:               &client,
+		proxyConfig:          hc.proxyConfig,
+		opts:                 hc.opts,
+		rejectHTTPSDowngrade: hc.rejectHTTPSDowngrade,
+	}
+}
+
 func rejectHTTPSDowngrade(req *http.Request, via []*http.Request) error {
 	if len(via) > 0 && via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme == "http" {
 		return fmt.Errorf("refusing HTTPS to HTTP redirect")
@@ -363,14 +377,31 @@ func (hc *HttpClient) DoStream(ctx context.Context, request *Request) (streams.S
 	rawReq.Header.Set("Cache-Control", "no-cache")
 	rawReq.Header.Set("Connection", "keep-alive")
 
-	// Execute request
+	// Start at upstream request initiation, before waiting for headers.
+	streamCtx, activity, stop := NewStreamIdleContext(ctx)
+	rawReq = rawReq.WithContext(streamCtx)
+	streamOwned := false
+	defer func() {
+		if !streamOwned {
+			stop()
+		}
+	}()
+
 	rawResp, err := hc.client.Do(rawReq)
 	if rawResp != nil {
+		// Stop counting upstream wait as soon as response headers arrive.
+		activity()
+		SetStreamIdleWaiting(streamCtx, false)
 		request.ObserveResponseHeaders(ctx, rawResp.Header)
 	}
 	if err != nil {
+		if cause := StreamContextError(streamCtx); cause != nil {
+			err = cause
+		}
 		return nil, fmt.Errorf("HTTP stream request failed: %w", err)
 	}
+
+	rawResp.Body = &streamActivityReader{ReadCloser: rawResp.Body, ctx: streamCtx, activity: activity}
 
 	// Check for HTTP errors before creating stream
 	if rawResp.StatusCode >= 400 {
@@ -405,27 +436,28 @@ func (hc *HttpClient) DoStream(ctx context.Context, request *Request) (streams.S
 		}
 	}
 
-	// Determine content type and select appropriate decoder
-	contentType := rawResp.Header.Get("Content-Type")
-	if contentType == "" {
-		contentType = "text/event-stream" // Default to SSE
-	}
+	decoderFactory := request.StreamDecoder
+	if decoderFactory == nil {
+		contentType := rawResp.Header.Get("Content-Type")
+		var exists bool
+		if contentType == "" {
+			contentType = "text/event-stream" // Default to SSE
+		}
 
-	// Try to get a registered decoder for the content type
-	decoderFactory, exists := GetDecoder(contentType)
-	if !exists {
-		if mediaType, _, err := mime.ParseMediaType(contentType); err == nil {
-			decoderFactory, exists = GetDecoder(mediaType)
+		// Try to get a registered decoder for the content type
+		decoderFactory, exists = GetDecoder(contentType)
+		if !exists {
+			if mediaType, _, err := mime.ParseMediaType(contentType); err == nil {
+				decoderFactory, exists = GetDecoder(mediaType)
+			}
+		}
+		if !exists {
+			slog.DebugContext(ctx, "no decoder found for content type, using default SSE", slog.String("content_type", contentType))
+			decoderFactory = NewDefaultSSEDecoder
 		}
 	}
-	if !exists {
-		// Fallback to default SSE decoder
-		slog.DebugContext(ctx, "no decoder found for content type, using default SSE", slog.String("content_type", contentType))
 
-		decoderFactory = NewDefaultSSEDecoder
-	}
-
-	stream := decoderFactory(ctx, rawResp.Body)
+	stream := decoderFactory(streamCtx, rawResp.Body)
 	responseHeaders := make(http.Header)
 	if value := rawResp.Header.Get("X-Codex-Turn-State"); value != "" {
 		responseHeaders.Set("X-Codex-Turn-State", value)
@@ -439,6 +471,8 @@ func (hc *HttpClient) DoStream(ctx context.Context, request *Request) (streams.S
 		return event
 	})
 
+	stream = &idleTimeoutStream{Stream: stream, ctx: streamCtx, stop: stop}
+	streamOwned = true
 	return WithResponseHeaders(stream, MergeForwardResponseHeaders(nil, rawResp.Header)), nil
 }
 

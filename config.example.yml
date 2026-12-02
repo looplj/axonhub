@@ -10,10 +10,27 @@ server:
   # means forwarded client IP headers are ignored and the TCP peer is used.
   trusted_proxies: []            # (env: AXONHUB_SERVER_TRUSTED_PROXIES)
   name: "AxonHub"               # Server name (env: AXONHUB_SERVER_NAME)
-  base_path: ""                 # Base path for API routes (env: AXONHUB_SERVER_BASE_PATH)
+  # Mount the dashboard and all HTTP API routes under a prefix, e.g. "/axonhub".
+  # Forward the full request path through the reverse proxy. Restart to apply changes.
+  base_path: ""                 # Empty serves at the root (env: AXONHUB_SERVER_BASE_PATH)
   # pid_file: "~/.config/axonhub/axonhub.pid"  # PID file for axonhub reload (env: AXONHUB_SERVER_PID_FILE)
   request_timeout: "30s"        # Request timeout duration (env: AXONHUB_SERVER_REQUEST_TIMEOUT)
-  llm_request_timeout: "600s"   # LLM request timeout duration (env: AXONHUB_SERVER_LLM_REQUEST_TIMEOUT)
+  llm_request_timeout: "600s"   # Non-streaming LLM total timeout; 0 disables (env: AXONHUB_SERVER_LLM_REQUEST_TIMEOUT)
+  llm_stream_request_timeout: "1800s" # Streaming LLM total timeout; 0 disables (env: AXONHUB_SERVER_LLM_STREAM_REQUEST_TIMEOUT)
+  llm_stream_idle_timeout: "600s" # Upstream stream read idle timeout; 0 disables (env: AXONHUB_SERVER_LLM_STREAM_IDLE_TIMEOUT)
+  # Optional Claude Code auto-mode reviewer; empty classifier_model disables it.
+  # Select a model exposed by an existing channel, accessible to the calling API key.
+  # System Settings > Claude Code can override this entire configuration without restart.
+  # File/env changes require restart and apply only when no saved UI override exists; SIGHUP does not reload them.
+  safeguards:
+    classifier_model: ""         # e.g. "codex-auto-review" (env: AXONHUB_SERVER_SAFEGUARDS_CLASSIFIER_MODEL)
+    policy: ""                  # Replaces the full decision policy; blank uses the built-in default (env: AXONHUB_SERVER_SAFEGUARDS_POLICY)
+    escalate_on_denial: false    # Ask a backup to reassess primary denials; preserve denial if reassessment fails
+    fallback_models: []          # Ordered backups, e.g. ["gemini-3.8-flash"] (env: AXONHUB_SERVER_SAFEGUARDS_FALLBACK_MODELS, JSON array)
+    attempt_timeout: "0s"        # Per-model limit, 0 uses remaining total budget; e.g. 10s (env: AXONHUB_SERVER_SAFEGUARDS_ATTEMPT_TIMEOUT)
+    timeout: "30s"               # Overall limit including all attempts, >0, <=2m (env: AXONHUB_SERVER_SAFEGUARDS_TIMEOUT)
+    max_tokens: 4096              # 1..16384 (env: AXONHUB_SERVER_SAFEGUARDS_MAX_TOKENS)
+    transcript_char_budget: 24000 # UTF-8 bytes, 1..1000000 (env: AXONHUB_SERVER_SAFEGUARDS_TRANSCRIPT_CHAR_BUDGET)
   sse_keep_alive:
     enabled: false               # Send API-compatible heartbeats while an SSE stream is idle (env: AXONHUB_SERVER_SSE_KEEP_ALIVE_ENABLED)
     interval: "15s"              # Idle duration between heartbeats (env: AXONHUB_SERVER_SSE_KEEP_ALIVE_INTERVAL)
@@ -32,6 +49,12 @@ server:
   # Accepts plain bytes or K/M/G suffixes: "32M", "512MB", "1G", "536870912".
   # Default: "32M" (env: AXONHUB_SERVER_MAX_MULTIPART_MEMORY)
   max_multipart_memory: "32M"
+  # Go runtime profiling (heap, CPU, goroutines) for diagnosing memory or CPU use.
+  # Served on a separate listener that must bind a loopback IP; never on the API port.
+  # Usage: go tool pprof http://127.0.0.1:6060/debug/pprof/heap
+  pprof:
+    enabled: false              # (env: AXONHUB_SERVER_PPROF_ENABLED)
+    addr: "127.0.0.1:6060"      # Loopback IP and port only (env: AXONHUB_SERVER_PPROF_ADDR)
   cors:
     enabled: true               # Enable CORS middleware (env: AXONHUB_SERVER_CORS_ENABLED)
     debug: false                # Enable CORS debug logging (env: AXONHUB_SERVER_CORS_DEBUG)

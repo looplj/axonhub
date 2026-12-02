@@ -89,10 +89,10 @@ type AnalyticsDimensionStat struct {
 // Filter input for analytics queries. All fields are optional and support multi-select.
 // When multiple dimensions are specified, they are combined with AND logic.
 type AnalyticsFilter struct {
-	// Start date (inclusive, YYYY-MM-DD, parsed in system timezone)
-	StartTime *string `json:"startTime,omitempty"`
-	// End date (inclusive, YYYY-MM-DD, parsed in system timezone)
-	EndTime *string `json:"endTime,omitempty"`
+	// Start of the range (inclusive), as an RFC3339 timestamp
+	StartTime *time.Time `json:"startTime,omitempty"`
+	// End of the range (inclusive), as an RFC3339 timestamp
+	EndTime *time.Time `json:"endTime,omitempty"`
 	// Filter by project IDs
 	ProjectIDs []*objects.GUID `json:"projectIDs,omitempty"`
 	// Filter by channel IDs
@@ -107,8 +107,8 @@ type AnalyticsFilter struct {
 
 // Metadata for the analytics page (independent of filters)
 type AnalyticsMetadata struct {
-	// Earliest usage log date (YYYY-MM-DD), null if no data
-	EarliestDate *string `json:"earliestDate,omitempty"`
+	// Timestamp of the earliest usage log, null if no data
+	EarliestTime *time.Time `json:"earliestTime,omitempty"`
 }
 
 // Overview statistics for the analytics page
@@ -193,6 +193,11 @@ type ChannelLimiterStats struct {
 	QueueSize int `json:"queueSize"`
 }
 
+type ChannelModelPreviewInput struct {
+	SupportedModels []string                 `json:"supportedModels"`
+	Settings        *objects.ChannelSettings `json:"settings,omitempty"`
+}
+
 // Performance statistics for a specific channel on a given date
 type ChannelPerformanceStat struct {
 	Date         string   `json:"date"`
@@ -237,6 +242,19 @@ type ClearChannelOverrideTemplatesPayload struct {
 	Success  bool           `json:"success"`
 	Updated  int            `json:"updated"`
 	Channels []*ent.Channel `json:"channels"`
+}
+
+type CodexCatalogChannel struct {
+	ID     int            `json:"id"`
+	Name   string         `json:"name"`
+	Status channel.Status `json:"status"`
+}
+
+type CodexCatalogTestResult struct {
+	Success        bool    `json:"success"`
+	ModelCount     int     `json:"modelCount"`
+	UpstreamStatus *int    `json:"upstreamStatus,omitempty"`
+	Error          *string `json:"error,omitempty"`
 }
 
 type CompleteAutoDisableChannelOnboardingInput struct {
@@ -316,8 +334,12 @@ type FastestModel struct {
 }
 
 type FetchModelsPayload struct {
-	Models []*biz.ModelIdentify `json:"models"`
-	Error  *string              `json:"error,omitempty"`
+	Models                    []*biz.ModelIdentify            `json:"models"`
+	Error                     *string                         `json:"error,omitempty"`
+	Fallback                  bool                            `json:"fallback"`
+	FallbackReason            *biz.ModelCatalogFallbackReason `json:"fallbackReason,omitempty"`
+	CodexCatalogVersion       *biz.CodexCatalogVersion        `json:"codexCatalogVersion,omitempty"`
+	CodexCatalogSkippedReason *string                         `json:"codexCatalogSkippedReason,omitempty"`
 }
 
 type GetCacheDiagnosticsInput struct {
@@ -389,6 +411,24 @@ type OnboardingInfo struct {
 
 type PassThroughSettings struct {
 	Enabled bool `json:"enabled"`
+}
+
+type PluginTaskExecution struct {
+	ID          int        `json:"id"`
+	ScheduledAt *time.Time `json:"scheduledAt,omitempty"`
+	StartedAt   time.Time  `json:"startedAt"`
+	FinishedAt  *time.Time `json:"finishedAt,omitempty"`
+	Status      string     `json:"status"`
+}
+
+type PluginTaskState struct {
+	Key        string                 `json:"key"`
+	Cron       string                 `json:"cron"`
+	Timezone   string                 `json:"timezone"`
+	Overridden bool                   `json:"overridden"`
+	Paused     bool                   `json:"paused"`
+	NextRunAt  *time.Time             `json:"nextRunAt,omitempty"`
+	Runs       []*PluginTaskExecution `json:"runs"`
 }
 
 type PromptProtectionRulePreviewInput struct {
@@ -471,9 +511,12 @@ type SignInPayload struct {
 }
 
 type SyncChannelModelsPayload struct {
-	ChannelID       objects.GUID `json:"channelID"`
-	SupportedModels []string     `json:"supportedModels"`
-	ManualModels    []string     `json:"manualModels"`
+	ChannelID                 objects.GUID             `json:"channelID"`
+	SupportedModels           []string                 `json:"supportedModels"`
+	ManualModels              []string                 `json:"manualModels"`
+	Fallback                  bool                     `json:"fallback"`
+	CodexCatalogVersion       *biz.CodexCatalogVersion `json:"codexCatalogVersion,omitempty"`
+	CodexCatalogSkippedReason *string                  `json:"codexCatalogSkippedReason,omitempty"`
 }
 
 type SystemModelSettingOnboarding struct {
@@ -598,8 +641,7 @@ type UpdateBrandSettingsInput struct {
 }
 
 type UpdateCatalogSettingsInput struct {
-	UpstreamURL    *string `json:"upstreamURL,omitempty"`
-	RefreshSeconds *int    `json:"refreshSeconds,omitempty"`
+	UpstreamURL *string `json:"upstreamURL,omitempty"`
 }
 
 type UpdateDefaultDataStorageInput struct {
@@ -780,6 +822,69 @@ func (e *OverrideApplyMode) UnmarshalJSON(b []byte) error {
 }
 
 func (e OverrideApplyMode) MarshalJSON() ([]byte, error) {
+	var buf bytes.Buffer
+	e.MarshalGQL(&buf)
+	return buf.Bytes(), nil
+}
+
+type PluginTableCommand string
+
+const (
+	PluginTableCommandGet    PluginTableCommand = "GET"
+	PluginTableCommandList   PluginTableCommand = "LIST"
+	PluginTableCommandInsert PluginTableCommand = "INSERT"
+	PluginTableCommandUpdate PluginTableCommand = "UPDATE"
+	PluginTableCommandUpsert PluginTableCommand = "UPSERT"
+	PluginTableCommandDelete PluginTableCommand = "DELETE"
+)
+
+var AllPluginTableCommand = []PluginTableCommand{
+	PluginTableCommandGet,
+	PluginTableCommandList,
+	PluginTableCommandInsert,
+	PluginTableCommandUpdate,
+	PluginTableCommandUpsert,
+	PluginTableCommandDelete,
+}
+
+func (e PluginTableCommand) IsValid() bool {
+	switch e {
+	case PluginTableCommandGet, PluginTableCommandList, PluginTableCommandInsert, PluginTableCommandUpdate, PluginTableCommandUpsert, PluginTableCommandDelete:
+		return true
+	}
+	return false
+}
+
+func (e PluginTableCommand) String() string {
+	return string(e)
+}
+
+func (e *PluginTableCommand) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = PluginTableCommand(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid PluginTableCommand", str)
+	}
+	return nil
+}
+
+func (e PluginTableCommand) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+func (e *PluginTableCommand) UnmarshalJSON(b []byte) error {
+	s, err := strconv.Unquote(string(b))
+	if err != nil {
+		return err
+	}
+	return e.UnmarshalGQL(s)
+}
+
+func (e PluginTableCommand) MarshalJSON() ([]byte, error) {
 	var buf bytes.Buffer
 	e.MarshalGQL(&buf)
 	return buf.Bytes(), nil

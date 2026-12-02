@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/looplj/axonhub/llm/httpclient"
@@ -23,6 +25,10 @@ var (
 	// terminal event. Pipelines may retry it only before meaningful output is
 	// committed to the caller.
 	ErrStreamIncomplete = errors.New("stream ended without terminal event")
+
+	// ErrEmptyResponse means a streaming response completed without meaningful
+	// content. Pipelines may retry it before content is committed.
+	ErrEmptyResponse = errors.New("empty response detected")
 )
 
 // Request is the unified llm request model for AxonHub, to keep compatibility with major app and framework.
@@ -399,6 +405,7 @@ type Message struct {
 	// 1. Anthropic think signature： https://platform.claude.com/docs/en/build-with-claude/extended-thinking
 	// 2. Gemini thought signature：  https://ai.google.dev/gemini-api/docs/thought-signatures#model-behavior
 	// 3. OpenAI Responses encrypted content： https://platform.openai.com/docs/api-reference/responses/object#responses-object-output-reasoning-encrypted_content
+	// 4. Copilot reasoning_opaque: preserved verbatim.
 	ReasoningSignature *string `json:"reasoning_signature,omitempty"`
 
 	// ReasoningItems preserves item-scoped reasoning data when an upstream
@@ -822,14 +829,61 @@ type TopLogprob struct {
 	Bytes   []int   `json:"bytes,omitempty"`
 }
 
+type AccountingEvidence string
+
+const (
+	AccountingEvidenceUnavailable       AccountingEvidence = "unavailable"
+	AccountingEvidenceExplicitFinal     AccountingEvidence = "explicit-final"
+	AccountingEvidenceCleanEndCandidate AccountingEvidence = "clean-end-candidate"
+)
+
+type SourceEndReason string
+
+const (
+	SourceEndUnknown  SourceEndReason = "unknown"
+	SourceEndCleanEOF SourceEndReason = "clean-eof"
+	SourceEndSemantic SourceEndReason = "semantic"
+	SourceEndError    SourceEndReason = "error"
+	SourceEndCanceled SourceEndReason = "canceled"
+	SourceEndBudget   SourceEndReason = "budget"
+)
+
+func (m ResponseMeta) AccountingFinal(sourceEnd SourceEndReason) bool {
+	switch m.AccountingEvidence {
+	case AccountingEvidenceExplicitFinal:
+		return true
+	case AccountingEvidenceCleanEndCandidate:
+		return sourceEnd == SourceEndCleanEOF || sourceEnd == SourceEndSemantic
+	default:
+		return false
+	}
+}
+
 type ResponseMeta struct {
-	ID        string `json:"id"`
-	Usage     *Usage `json:"usage"`
-	Completed bool   `json:"completed,omitempty"`
+	ID                 string             `json:"id"`
+	Usage              *Usage             `json:"usage"`
+	Completed          bool               `json:"completed,omitempty"`
+	AccountingEvidence AccountingEvidence `json:"-"`
 }
 
 // Usage Represents the total token usage per request to OpenAI.
+// RealtimeUsageDetails preserves modality and cache intersections for independent billing.
+// Input modality totals include their cached subsets.
+type RealtimeUsageDetails struct {
+	UnbilledOutputTextTokens int64 `json:"unbilled_output_text_tokens,omitempty"`
+	InputTextTokens          int64 `json:"input_text_tokens"`
+	InputAudioTokens         int64 `json:"input_audio_tokens"`
+	InputImageTokens         int64 `json:"input_image_tokens"`
+	CachedInputTextTokens    int64 `json:"cached_input_text_tokens"`
+	CachedInputAudioTokens   int64 `json:"cached_input_audio_tokens"`
+	CachedInputImageTokens   int64 `json:"cached_input_image_tokens"`
+	OutputTextTokens         int64 `json:"output_text_tokens"`
+	OutputAudioTokens        int64 `json:"output_audio_tokens"`
+}
+
 type Usage struct {
+	Realtime *RealtimeUsageDetails `json:"realtime_details,omitempty"`
+
 	// Number of tokens in the prompt, including cached tokens.
 	PromptTokens int64 `json:"prompt_tokens"`
 
@@ -858,6 +912,63 @@ type Usage struct {
 	Cost *float64 `json:"cost,omitempty"`
 }
 
+// UnmarshalJSON tolerates both numeric and structured (object) cost values.
+// Some OpenAI-compatible providers (e.g. Mogick) return usage.cost as
+// {"currency":"CNY","amount":"0.001"} while AxonHub's unified Usage.Cost is a
+// plain number. Parse the amount when present and ignore unknown shapes.
+func (u *Usage) UnmarshalJSON(data []byte) error {
+	type usageAlias Usage
+	aux := struct {
+		*usageAlias
+		Cost json.RawMessage `json:"cost"`
+	}{usageAlias: (*usageAlias)(u)}
+
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+
+	u.Cost = nil
+	if len(aux.Cost) == 0 || string(aux.Cost) == "null" {
+		return nil
+	}
+
+	var raw any
+	if err := json.Unmarshal(aux.Cost, &raw); err != nil {
+		return nil
+	}
+
+	switch v := raw.(type) {
+	case float64:
+		u.Cost = &v
+	case string:
+		u.Cost = parseFiniteCost(v)
+	case map[string]any:
+		amount, ok := v["amount"]
+		if !ok {
+			return nil
+		}
+		switch a := amount.(type) {
+		case string:
+			u.Cost = parseFiniteCost(a)
+		case float64:
+			u.Cost = &a
+		}
+	}
+
+	return nil
+}
+
+// parseFiniteCost parses a numeric cost string and rejects non-finite values
+// such as "NaN" and "Infinity", which json.Marshal cannot encode.
+func parseFiniteCost(value string) *float64 {
+	f, err := strconv.ParseFloat(value, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return nil
+	}
+
+	return &f
+}
+
 func (u *Usage) GetCompletionTokens() *int64 {
 	if u == nil {
 		return nil
@@ -872,6 +983,28 @@ func (u *Usage) GetPromptTokens() *int64 {
 	}
 
 	return &u.PromptTokens
+}
+
+// HasRealCounts reports whether the usage object carries actual token counts
+// rather than being an all-zero placeholder.
+//
+// Some OpenAI-compatible providers stream a zeroed usage object on every chunk
+// and report the real counts only in the trailing usage-only chunk. Others put
+// the real counts on the finish_reason chunk and never send a usage-only chunk.
+// Callers that decide "the stream is complete" from a usage object can use this
+// to tell the two apart without keying on the shape of `choices`.
+//
+// The question answered here is "did upstream report anything?", not "are all
+// fields final?". A response that was filtered or produced no output
+// legitimately reports a zero completion total, so requiring a positive count
+// on both fields would delay the terminal event until the stream drains — the
+// very symptom this guard exists to prevent.
+func (u *Usage) HasRealCounts() bool {
+	if u == nil {
+		return false
+	}
+
+	return u.PromptTokens > 0 || u.CompletionTokens > 0
 }
 
 // CompletionTokensDetails Breakdown of tokens used in a completion.
@@ -906,8 +1039,9 @@ type PromptTokensDetails struct {
 
 // ResponseError represents an error response.
 type ResponseError struct {
-	StatusCode int         `json:"-"`
-	Detail     ErrorDetail `json:"error"`
+	StatusCode         int         `json:"-"`
+	Detail             ErrorDetail `json:"error"`
+	SuppressStatusText bool        `json:"-"`
 
 	// Cause keeps the underlying error (for example a transport failure) so callers
 	// can still match it with errors.Is / errors.As after classification.
@@ -924,7 +1058,7 @@ func (e *ResponseError) Unwrap() error {
 
 func (e ResponseError) Error() string {
 	sb := strings.Builder{}
-	if e.StatusCode != 0 {
+	if e.StatusCode != 0 && !e.SuppressStatusText {
 		fmt.Fprintf(&sb, "Request failed: %s, ", http.StatusText(e.StatusCode))
 	}
 

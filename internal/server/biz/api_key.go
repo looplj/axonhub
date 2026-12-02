@@ -18,9 +18,11 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/looplj/axonhub/internal/authz"
+	"github.com/looplj/axonhub/internal/authz/identity"
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/apikey"
+	"github.com/looplj/axonhub/internal/ent/privacy"
 	"github.com/looplj/axonhub/internal/ent/project"
 	"github.com/looplj/axonhub/internal/ent/schema/schematype"
 	"github.com/looplj/axonhub/internal/ent/user"
@@ -192,7 +194,7 @@ func GenerateAPIKey(prefix string) (string, error) {
 // Concurrent name operations in one project are serialized, including operations
 // by the same creator. SQLite serializes writers itself, so the lock is a no-op.
 //
-// The project row is read with a system bypass because some write callers (e.g.
+// The project row is read as a host operation because some write callers (e.g.
 // the OpenAPI service-account principal) may lack project read scope, and it runs
 // on the transaction's connection so the lock is held for the rest of the tx.
 func (s *APIKeyService) lockProjectForAPIKeyName(ctx context.Context, projectID int) error {
@@ -204,16 +206,16 @@ func (s *APIKeyService) lockProjectForAPIKeyName(ctx context.Context, projectID 
 		return nil
 	}
 
-	bypassCtx := authz.WithSystemBypass(ctx, "api key name uniqueness lock")
-
-	var ids []int
-
-	err := client.Project.Query().
-		Where(project.IDEQ(projectID)).
-		Modify(func(s *sql.Selector) {
-			s.Select(s.C(project.FieldID)).ForUpdate()
-		}).
-		Scan(bypassCtx, &ids)
+	_, err := authz.RunAsHost(ctx, client, "api key name uniqueness lock", func(hostCtx context.Context) (struct{}, error) {
+		var ids []int
+		err := client.Project.Query().
+			Where(project.IDEQ(projectID)).
+			Modify(func(s *sql.Selector) {
+				s.Select(s.C(project.FieldID)).ForUpdate()
+			}).
+			Scan(hostCtx, &ids)
+		return struct{}{}, err
+	})
 	if err != nil {
 		return fmt.Errorf("failed to lock project for api key name uniqueness: %w", err)
 	}
@@ -263,11 +265,13 @@ func (s *APIKeyService) CreateLLMAPIKey(ctx context.Context, owner *ent.APIKey, 
 
 		// Service-account callers cannot read personal keys, so duplicate
 		// responses must only depend on non-personal keys in their project.
-		dupCount, err := client.APIKey.Query().Where(
-			apikey.NameEQ(name),
-			apikey.ProjectIDEQ(owner.ProjectID),
-			apikey.TypeNEQ(apikey.TypePersonal),
-		).Count(authz.WithSystemBypass(ctx, "api key name uniqueness"))
+		dupCount, err := authz.RunAsHost(ctx, client, "api key name uniqueness", func(hostCtx context.Context) (int, error) {
+			return client.APIKey.Query().Where(
+				apikey.NameEQ(name),
+				apikey.ProjectIDEQ(owner.ProjectID),
+				apikey.TypeNEQ(apikey.TypePersonal),
+			).Count(hostCtx)
+		})
 		if err != nil {
 			return fmt.Errorf("failed to check api key name uniqueness: %w", err)
 		}
@@ -304,6 +308,15 @@ func (s *APIKeyService) CreateAPIKey(ctx context.Context, input ent.CreateAPIKey
 	}
 	if apiKeyType == apikey.TypeUser {
 		if err := s.requireProjectAdmin(ctx, user.ID, input.ProjectID); err != nil {
+			return nil, err
+		}
+	}
+
+	// Service-account keys carry caller-supplied scopes. API key scopes are
+	// enforced without a project dimension, so the caller must be able to grant
+	// every requested scope at the level it is declared for.
+	if apiKeyType == apikey.TypeServiceAccount {
+		if err := s.requireServiceAccountScopeGrant(ctx, user.ID, input.ProjectID, input.Scopes); err != nil {
 			return nil, err
 		}
 	}
@@ -355,13 +368,15 @@ func (s *APIKeyService) CreateAPIKey(ctx context.Context, input ent.CreateAPIKey
 			return fmt.Errorf("failed to create API key: %w", err)
 		}
 
-		// Save runs the mutation policy before the bypassed uniqueness query;
+		// Save runs the mutation policy before the host uniqueness query;
 		// returning an error rolls the insert back with this transaction.
-		dupCount, err := client.APIKey.Query().Where(
-			apikey.NameEQ(input.Name),
-			apikey.ProjectIDEQ(input.ProjectID),
-			apikey.Or(apikey.TypeNEQ(apikey.TypePersonal), apikey.UserIDEQ(user.ID)),
-		).Count(authz.WithSystemBypass(ctx, "api key name uniqueness"))
+		dupCount, err := authz.RunAsHost(ctx, client, "api key name uniqueness", func(hostCtx context.Context) (int, error) {
+			return client.APIKey.Query().Where(
+				apikey.NameEQ(input.Name),
+				apikey.ProjectIDEQ(input.ProjectID),
+				apikey.Or(apikey.TypeNEQ(apikey.TypePersonal), apikey.UserIDEQ(user.ID)),
+			).Count(hostCtx)
+		})
 		if err != nil {
 			return fmt.Errorf("failed to check API key name uniqueness: %w", err)
 		}
@@ -380,14 +395,23 @@ func (s *APIKeyService) CreateAPIKey(ctx context.Context, input ent.CreateAPIKey
 	return apiKey, nil
 }
 
-func (s *APIKeyService) requireProjectAdmin(ctx context.Context, userID, projectID int) error {
-	currentUser, err := authz.RunWithSystemBypass(ctx, "api-key-project-permission", func(bypassCtx context.Context) (*ent.User, error) {
+// loadUserPermissions reloads the user together with the edges the permission
+// validator needs. The JWT middleware already loads them, but the API key
+// services are also reachable from tests and internal callers, so reload under
+// a host context instead of relying on the shape of the context user. Authorization
+// still runs on the caller context, whose delegated user view remains pinned.
+func (s *APIKeyService) loadUserPermissions(ctx context.Context, userID int) (*ent.User, error) {
+	return authz.RunAsHost(ctx, s.entFromContext(ctx), "api-key-scope-permission", func(bypassCtx context.Context) (*ent.User, error) {
 		return s.entFromContext(bypassCtx).User.Query().
 			Where(user.IDEQ(userID)).
 			WithRoles().
 			WithProjectUsers().
 			Only(bypassCtx)
 	})
+}
+
+func (s *APIKeyService) requireProjectAdmin(ctx context.Context, userID, projectID int) error {
+	currentUser, err := s.loadUserPermissions(ctx, userID)
 	if err != nil {
 		return fmt.Errorf("failed to load API key creator permissions: %w", err)
 	}
@@ -401,6 +425,54 @@ func (s *APIKeyService) requireProjectAdmin(ctx context.Context, userID, project
 	}
 
 	return nil
+}
+
+// requireServiceAccountScopeGrant rejects service-account scope grants the
+// caller could not make themselves. It is the API-key counterpart of the guard
+// role and project-membership writes already use.
+func (s *APIKeyService) requireServiceAccountScopeGrant(ctx context.Context, userID, projectID int, scopesToGrant []string) error {
+	if len(scopesToGrant) == 0 {
+		return nil
+	}
+
+	currentUser, err := s.loadUserPermissions(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("failed to load API key creator permissions: %w", err)
+	}
+
+	if err := NewPermissionValidator().CanGrantAPIKeyScopes(ctx, currentUser, scopesToGrant, projectID); err != nil {
+		return fmt.Errorf("insufficient permissions to grant the requested API key scopes: %w", err)
+	}
+
+	return nil
+}
+
+// resultingServiceAccountScopes returns the scope set a service-account update
+// would leave on the key, mirroring the SetScopes/AppendScopes/ClearScopes
+// handling below. The boolean reports whether the update grants scopes at all;
+// clearing scopes never needs a grant check.
+func resultingServiceAccountScopes(apiKey *ent.APIKey, input ent.UpdateAPIKeyInput) ([]string, bool) {
+	// ClearScopes is applied last below, so an update that clears never grants
+	// anything even when scopes are also supplied.
+	if input.ClearScopes {
+		return nil, false
+	}
+
+	switch {
+	case len(input.Scopes) > 0:
+		// Ent applies SetScopes and AppendScopes in the same UPDATE, and the
+		// persisted result depends on the dialect (the append may be evaluated
+		// against the existing value, dropping the replacement). Validate every
+		// scope that could survive instead of only the replacement.
+		merged := append(append([]string{}, apiKey.Scopes...), input.Scopes...)
+		merged = append(merged, input.AppendScopes...)
+
+		return lo.Uniq(merged), true
+	case len(input.AppendScopes) > 0:
+		return lo.Uniq(append(append([]string{}, apiKey.Scopes...), input.AppendScopes...)), true
+	default:
+		return nil, false
+	}
 }
 
 // UpdateAPIKey updates an existing API key.
@@ -423,6 +495,20 @@ func (s *APIKeyService) UpdateAPIKey(ctx context.Context, id int, input ent.Upda
 
 		if apiKey.Type == apikey.TypeNoauth {
 			return fmt.Errorf("noauth type API key cannot be updated")
+		}
+
+		if apiKey.Type == apikey.TypeServiceAccount {
+			user, ok := contexts.GetUser(ctx)
+			if !ok {
+				return fmt.Errorf("user not found in context")
+			}
+
+			resultingScopes, changed := resultingServiceAccountScopes(apiKey, input)
+			if changed {
+				if err := s.requireServiceAccountScopeGrant(ctx, user.ID, apiKey.ProjectID, resultingScopes); err != nil {
+					return err
+				}
+			}
 		}
 
 		if apiKey.Type == apikey.TypePersonal {
@@ -487,11 +573,13 @@ func (s *APIKeyService) UpdateAPIKey(ctx context.Context, id int, input ent.Upda
 			} else if user, ok := contexts.GetUser(ctx); ok {
 				nameScope = apikey.Or(nameScope, apikey.UserIDEQ(user.ID))
 			}
-			duplicateCount, err := client.APIKey.Query().Where(
-				apikey.NameEQ(*input.Name),
-				apikey.ProjectIDEQ(apiKey.ProjectID),
-				nameScope,
-			).Count(authz.WithSystemBypass(ctx, "api key name uniqueness"))
+			duplicateCount, err := authz.RunAsHost(ctx, client, "api key name uniqueness", func(hostCtx context.Context) (int, error) {
+				return client.APIKey.Query().Where(
+					apikey.NameEQ(*input.Name),
+					apikey.ProjectIDEQ(apiKey.ProjectID),
+					nameScope,
+				).Count(hostCtx)
+			})
 			if err != nil {
 				return fmt.Errorf("failed to check api key name uniqueness: %w", err)
 			}
@@ -556,34 +644,34 @@ func (s *APIKeyService) updatePersonalAPIKeyStatusByUser(
 	toStatus apikey.Status,
 	action string,
 ) error {
-	ctx = authz.WithSystemBypass(ctx, "update-user-personal-api-key-status")
 	client := s.entFromContext(ctx)
-	predicate := apikey.And(
-		apikey.UserIDEQ(userID),
-		apikey.TypeEQ(apikey.TypePersonal),
-		apikey.StatusIn(fromStatuses...),
-	)
-
-	apiKeys, err := client.APIKey.Query().
-		Where(predicate).
-		All(ctx)
+	// The user mutation was authorized by its own policy. Maintain only that
+	// user's personal keys using the same transaction client.
+	keys, err := authz.RunAsHost(ctx, client, "update-user-personal-api-key-status", func(hostCtx context.Context) ([]string, error) {
+		predicate := apikey.And(
+			apikey.UserIDEQ(userID),
+			apikey.TypeEQ(apikey.TypePersonal),
+			apikey.StatusIn(fromStatuses...),
+		)
+		apiKeys, err := client.APIKey.Query().Where(predicate).All(hostCtx)
+		if err != nil {
+			return nil, fmt.Errorf("failed to query user personal API keys: %w", err)
+		}
+		if len(apiKeys) == 0 {
+			return nil, nil
+		}
+		if _, err := client.APIKey.Update().Where(predicate).SetStatus(toStatus).Save(hostCtx); err != nil {
+			return nil, fmt.Errorf("failed to %s user personal API keys: %w", action, err)
+		}
+		return lo.Map(apiKeys, func(apiKey *ent.APIKey, _ int) string { return apiKey.Key }), nil
+	})
 	if err != nil {
-		return fmt.Errorf("failed to query user personal API keys: %w", err)
+		return err
 	}
-
-	if len(apiKeys) == 0 {
+	if len(keys) == 0 {
 		return nil
 	}
-
-	_, err = client.APIKey.Update().
-		Where(predicate).
-		SetStatus(toStatus).
-		Save(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to %s user personal API keys: %w", action, err)
-	}
-
-	keys := lo.Map(apiKeys, func(apiKey *ent.APIKey, _ int) string { return apiKey.Key })
+	// Keep transaction hooks on the original context; RunAsHost does not carry them.
 	runAfterCommit(ctx, func(ctx context.Context) {
 		for _, key := range keys {
 			s.APIKeyCache.Invalidate(buildAPIKeyCacheKey(key))
@@ -938,7 +1026,6 @@ func (s *APIKeyService) GetAPIKey(ctx context.Context, key string) (*ent.APIKey,
 	cacheKey := buildAPIKeyCacheKey(key)
 
 	cached, err := s.APIKeyCache.Get(ctx, cacheKey)
-
 	if err != nil {
 		if errors.Is(err, live.ErrKeyNotFound) {
 			return nil, fmt.Errorf("%w: failed to get api key: %w", ErrInvalidAPIKey, err)
@@ -1104,10 +1191,49 @@ func (s *APIKeyService) BulkArchiveAPIKeys(ctx context.Context, ids []int) error
 	return s.bulkUpdateAPIKeyStatus(ctx, ids, apikey.StatusArchived, "archive")
 }
 
+// RevealAPIKey renders the credential of an APIKey visible to the caller.
+func (s *APIKeyService) RevealAPIKey(ctx context.Context, key *ent.APIKey) (string, error) {
+	if err := authz.RequireDirectUser(ctx); err != nil {
+		return "", nil
+	}
+	caller, _ := contexts.GetUser(ctx)
+	isOwner := scopes.IsDirectOwner(ctx)
+
+	// GraphQL can pass a partial Ent row, with no creator, type or scopes selected.
+	if key.Type == "" || (key.Type == apikey.TypePersonal && key.UserID == 0) ||
+		(key.Type == apikey.TypeServiceAccount && !isOwner) {
+		var err error
+		key, err = s.entFromContext(ctx).APIKey.Get(ctx, key.ID)
+		if err != nil {
+			return "", err
+		}
+	}
+
+	switch key.Type {
+	case apikey.TypeUser:
+		return key.Key, nil
+	case apikey.TypePersonal:
+		if caller.ID == key.UserID {
+			return key.Key, nil
+		}
+	case apikey.TypeServiceAccount:
+		if isOwner || (caller.ID == key.UserID &&
+			NewPermissionValidator().CanGrantAPIKeyScopes(ctx, caller, key.Scopes, key.ProjectID) == nil) {
+			return key.Key, nil
+		}
+	case apikey.TypeNoauth:
+		if isOwner {
+			return key.Key, nil
+		}
+	}
+	return "", nil
+}
+
 // RotateAPIKey rotates an API key by generating a new key value while preserving all other properties.
 // This is useful when a key is compromised or when an employee leaves, without losing usage statistics.
 func (s *APIKeyService) RotateAPIKey(ctx context.Context, id int) (*ent.APIKey, error) {
-	existing, err := s.db.APIKey.Get(ctx, id)
+	client := s.entFromContext(ctx)
+	existing, err := client.APIKey.Get(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get API key: %w", err)
 	}
@@ -1117,13 +1243,22 @@ func (s *APIKeyService) RotateAPIKey(ctx context.Context, id int) (*ent.APIKey, 
 		return nil, fmt.Errorf("noauth type API key cannot be rotated")
 	}
 
-	if existing.Type == apikey.TypePersonal {
-		user, ok := contexts.GetUser(ctx)
-		if !ok {
-			return nil, fmt.Errorf("user not found in context")
+	caller, ok := contexts.GetUser(ctx)
+	if identity.IsPlugin(ctx) || !ok || caller == nil {
+		return nil, privacy.Denyf("only a direct user can rotate an API key")
+	}
+	switch existing.Type {
+	case apikey.TypePersonal:
+		if existing.UserID != caller.ID {
+			return nil, privacy.Denyf("only the personal API key creator can rotate it")
 		}
-		if existing.UserID != user.ID && !user.IsOwner {
-			return nil, fmt.Errorf("personal API key can only be rotated by its creator or a system owner")
+	case apikey.TypeServiceAccount:
+		// The caller must be able to grant the scopes on the returned credential.
+		if err := s.requireServiceAccountScopeGrant(ctx, caller.ID, existing.ProjectID, existing.Scopes); err != nil {
+			return nil, err
+		}
+		if !scopes.IsDirectOwner(ctx) && existing.UserID != caller.ID {
+			return nil, privacy.Denyf("only the service account API key creator or a system owner can rotate it")
 		}
 	}
 
@@ -1136,15 +1271,17 @@ func (s *APIKeyService) RotateAPIKey(ctx context.Context, id int) (*ent.APIKey, 
 	oldKey := existing.Key
 
 	// Update the key field directly using Ent
-	rotated, err := s.db.APIKey.UpdateOneID(id).
+	rotated, err := client.APIKey.UpdateOneID(id).
+		Where(apikey.KeyEQ(oldKey)).
 		SetKey(newKey).
 		Save(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to rotate API key: %w", err)
 	}
 
-	// Invalidate caches for both old and new keys
-	s.invalidateAPIKeyCaches(ctx, oldKey, newKey)
+	runAfterCommit(ctx, func(ctx context.Context) {
+		s.invalidateAPIKeyCaches(ctx, oldKey, newKey)
+	})
 
 	return rotated, nil
 }
@@ -1182,7 +1319,13 @@ func (s *APIKeyService) EnsureNoAuthAPIKey(ctx context.Context) (*ent.APIKey, er
 		SetScopes([]string{string(scopes.ScopeWriteRequests), string(scopes.ScopeReadChannels)}).
 		Save(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create noauth api key: %w", err)
+		if !ent.IsConstraintError(err) {
+			return nil, fmt.Errorf("failed to create noauth api key: %w", err)
+		}
+		apiKey, err = client.APIKey.Query().Where(apikey.KeyEQ(NoAuthAPIKeyValue)).Only(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create noauth api key: %w", err)
+		}
 	}
 
 	// DO NOT CACHE PROJECT

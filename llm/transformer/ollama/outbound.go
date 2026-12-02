@@ -48,6 +48,8 @@ type ChatRequest struct {
 	Stream   *bool                  `json:"stream,omitempty"`
 	Options  *Options               `json:"options,omitempty"`
 	Tools    []ollamaToolDefinition `json:"tools,omitempty"`
+	// Format is either the string "json" or a JSON schema object.
+	Format json.RawMessage `json:"format,omitempty"`
 }
 
 type ChatMessage struct {
@@ -86,6 +88,10 @@ type Options struct {
 	NumCtx      *int     `json:"num_ctx,omitempty"`
 	NumPredict  *int     `json:"num_predict,omitempty"`
 	Stop        []string `json:"stop,omitempty"`
+
+	Seed             *int     `json:"seed,omitempty"`
+	FrequencyPenalty *float64 `json:"frequency_penalty,omitempty"`
+	PresencePenalty  *float64 `json:"presence_penalty,omitempty"`
 }
 
 type ChatResponse struct {
@@ -101,6 +107,10 @@ type ChatResponse struct {
 	PromptEvalDuration int64 `json:"prompt_eval_duration,omitempty"`
 	EvalCount          int64 `json:"eval_count,omitempty"`
 	EvalDuration       int64 `json:"eval_duration,omitempty"`
+
+	// Error is set when Ollama reports a failure as a JSON body (or as a
+	// line of a streaming response) instead of an HTTP error status.
+	Error string `json:"error,omitempty"`
 }
 
 func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.Request) (*httpclient.Request, error) {
@@ -182,6 +192,7 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 	}
 
 	ollamaReq.Options = t.buildOptions(llmReq)
+	ollamaReq.Format = buildFormat(llmReq.ResponseFormat)
 
 	body, err := json.Marshal(ollamaReq)
 	if err != nil {
@@ -190,7 +201,6 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 
 	headers := make(http.Header)
 	headers.Set("Content-Type", "application/json")
-	headers.Set("Accept", "application/json")
 
 	var authConfig *httpclient.AuthConfig
 
@@ -214,14 +224,23 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 
 	url := base + path
 
-	return &httpclient.Request{
+	req := &httpclient.Request{
 		Method:    http.MethodPost,
 		URL:       url,
 		Headers:   headers,
 		Body:      body,
 		Auth:      authConfig,
 		APIFormat: string(llm.APIFormatOllamaChat),
-	}, nil
+	}
+	if *stream {
+		// ollama.com serves NDJSON even when the response is labeled application/json.
+		headers.Set("Accept", "application/x-ndjson")
+		req.StreamDecoder = NewNDJSONDecoder
+	} else {
+		headers.Set("Accept", "application/json")
+	}
+
+	return req, nil
 }
 
 func getContentString(content llm.MessageContent) string {
@@ -292,12 +311,42 @@ func (t *OutboundTransformer) buildOptions(llmReq *llm.Request) *Options {
 		opts.TopP = llmReq.TopP
 	}
 
-	if llmReq.MaxTokens != nil {
+	if llmReq.Seed != nil {
 		if opts == nil {
 			opts = &Options{}
 		}
 
-		numPredict := int(*llmReq.MaxTokens)
+		seed := int(*llmReq.Seed)
+		opts.Seed = &seed
+	}
+
+	if llmReq.FrequencyPenalty != nil {
+		if opts == nil {
+			opts = &Options{}
+		}
+
+		opts.FrequencyPenalty = llmReq.FrequencyPenalty
+	}
+
+	if llmReq.PresencePenalty != nil {
+		if opts == nil {
+			opts = &Options{}
+		}
+
+		opts.PresencePenalty = llmReq.PresencePenalty
+	}
+
+	maxTokens := llmReq.MaxTokens
+	if maxTokens == nil {
+		maxTokens = llmReq.MaxCompletionTokens
+	}
+
+	if maxTokens != nil {
+		if opts == nil {
+			opts = &Options{}
+		}
+
+		numPredict := int(*maxTokens)
 		opts.NumPredict = &numPredict
 	}
 
@@ -321,14 +370,49 @@ func (t *OutboundTransformer) buildOptions(llmReq *llm.Request) *Options {
 	return opts
 }
 
+func buildFormat(rf *llm.ResponseFormat) json.RawMessage {
+	if rf == nil {
+		return nil
+	}
+
+	switch rf.Type {
+	case "json_object":
+		return json.RawMessage(`"json"`)
+	case "json_schema":
+		var wrapper struct {
+			Schema json.RawMessage `json:"schema"`
+		}
+		if len(rf.JSONSchema) > 0 && json.Unmarshal(rf.JSONSchema, &wrapper) == nil && len(wrapper.Schema) > 0 && string(wrapper.Schema) != "null" {
+			return wrapper.Schema
+		}
+
+		// No usable schema: still ask for JSON rather than free text.
+		return json.RawMessage(`"json"`)
+	default:
+		return nil
+	}
+}
+
+func decodeChatResponse(data []byte) (*ChatResponse, error) {
+	var ollamaResp ChatResponse
+	if err := json.Unmarshal(data, &ollamaResp); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal ollama response: %w", err)
+	}
+	if ollamaResp.Error != "" {
+		return nil, fmt.Errorf("ollama upstream error: %s", ollamaResp.Error)
+	}
+
+	return &ollamaResp, nil
+}
+
 func (t *OutboundTransformer) TransformResponse(ctx context.Context, httpResp *httpclient.Response) (*llm.Response, error) {
 	if httpResp == nil {
 		return nil, fmt.Errorf("response is nil")
 	}
 
-	var ollamaResp ChatResponse
-	if err := json.Unmarshal(httpResp.Body, &ollamaResp); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal ollama response: %w", err)
+	ollamaResp, err := decodeChatResponse(httpResp.Body)
+	if err != nil {
+		return nil, err
 	}
 
 	content := ""
@@ -400,19 +484,29 @@ func (t *OutboundTransformer) TransformResponse(ctx context.Context, httpResp *h
 }
 
 func (t *OutboundTransformer) TransformStream(ctx context.Context, req *httpclient.Request, stream streams.Stream[*httpclient.StreamEvent]) (streams.Stream[*llm.Response], error) {
+	// Ollama sends each tool call complete, possibly spread over several chunks.
+	// Keep a per-stream counter so calls from different chunks get distinct index/ID.
+	toolCallOffset := 0
+
 	return streams.MapErr(stream, func(event *httpclient.StreamEvent) (*llm.Response, error) {
-		return t.TransformStreamChunk(ctx, event)
+		return t.transformStreamChunk(ctx, event, &toolCallOffset)
 	}), nil
 }
 
 func (t *OutboundTransformer) TransformStreamChunk(ctx context.Context, event *httpclient.StreamEvent) (*llm.Response, error) {
+	offset := 0
+
+	return t.transformStreamChunk(ctx, event, &offset)
+}
+
+func (t *OutboundTransformer) transformStreamChunk(_ context.Context, event *httpclient.StreamEvent, toolCallOffset *int) (*llm.Response, error) {
 	if event == nil || len(event.Data) == 0 {
 		return nil, nil
 	}
 
-	var ollamaResp ChatResponse
-	if err := json.Unmarshal(event.Data, &ollamaResp); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal ollama stream chunk: %w", err)
+	ollamaResp, err := decodeChatResponse(event.Data)
+	if err != nil {
+		return nil, err
 	}
 
 	// Extract content and thinking from the message
@@ -429,7 +523,10 @@ func (t *OutboundTransformer) TransformStreamChunk(ctx context.Context, event *h
 
 		if len(ollamaResp.Message.ToolCalls) > 0 {
 			toolCalls = make([]llm.ToolCall, 0, len(ollamaResp.Message.ToolCalls))
-			for i, tc := range ollamaResp.Message.ToolCalls {
+			for _, tc := range ollamaResp.Message.ToolCalls {
+				i := *toolCallOffset
+				*toolCallOffset++
+
 				args, _ := json.Marshal(tc.Function.Arguments)
 				if string(args) == "null" {
 					args = []byte("{}")
@@ -463,21 +560,24 @@ func (t *OutboundTransformer) TransformStreamChunk(ctx context.Context, event *h
 					ToolCalls:        toolCalls,
 				},
 				FinishReason: func() *string {
-					if len(toolCalls) > 0 {
+					if !ollamaResp.Done {
+						return nil
+					}
+
+					// Ollama reports done_reason "stop" even when the stream carried
+					// tool calls (possibly in an earlier chunk), so use the counter.
+					if *toolCallOffset > 0 {
 						reason := "tool_calls"
 						return &reason
 					}
 
-					if ollamaResp.Done && ollamaResp.DoneReason != "" {
+					if ollamaResp.DoneReason != "" {
 						return &ollamaResp.DoneReason
 					}
 
-					if ollamaResp.Done {
-						reason := "stop"
-						return &reason
-					}
+					reason := "stop"
 
-					return nil
+					return &reason
 				}(),
 			},
 		},
@@ -518,12 +618,12 @@ func (t *OutboundTransformer) AggregateStreamChunks(ctx context.Context, _ *http
 	var model string
 	var promptEvalCount, evalCount int64
 	var finishReason string
-	var lastToolCalls []ollamaToolCall
+	var allToolCalls []ollamaToolCall
 
 	for _, chunk := range chunks {
-		var ollamaResp ChatResponse
-		if err := json.Unmarshal(chunk.Data, &ollamaResp); err != nil {
-			return nil, llm.ResponseMeta{}, fmt.Errorf("failed to unmarshal ollama chunk: %w", err)
+		ollamaResp, err := decodeChatResponse(chunk.Data)
+		if err != nil {
+			return nil, llm.ResponseMeta{}, err
 		}
 
 		if ollamaResp.Model != "" {
@@ -535,7 +635,7 @@ func (t *OutboundTransformer) AggregateStreamChunks(ctx context.Context, _ *http
 			fullThinking.WriteString(ollamaResp.Message.Thinking)
 
 			if len(ollamaResp.Message.ToolCalls) > 0 {
-				lastToolCalls = ollamaResp.Message.ToolCalls
+				allToolCalls = append(allToolCalls, ollamaResp.Message.ToolCalls...)
 			}
 		}
 
@@ -564,9 +664,9 @@ func (t *OutboundTransformer) AggregateStreamChunks(ctx context.Context, _ *http
 	}
 
 	var toolCalls []llm.ToolCall
-	if len(lastToolCalls) > 0 {
-		toolCalls = make([]llm.ToolCall, 0, len(lastToolCalls))
-		for i, tc := range lastToolCalls {
+	if len(allToolCalls) > 0 {
+		toolCalls = make([]llm.ToolCall, 0, len(allToolCalls))
+		for i, tc := range allToolCalls {
 			args, _ := json.Marshal(tc.Function.Arguments)
 			if string(args) == "null" {
 				args = []byte("{}")

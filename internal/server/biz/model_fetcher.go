@@ -19,11 +19,12 @@ import (
 	"github.com/looplj/axonhub/internal/ent/channel"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/llm/httpclient"
-	"github.com/looplj/axonhub/llm/transformer/anthropic/claudecode"
+	"github.com/looplj/axonhub/llm/oauth"
 	"github.com/looplj/axonhub/llm/transformer/cline"
 	"github.com/looplj/axonhub/llm/transformer/gemini/vertex"
 	"github.com/looplj/axonhub/llm/transformer/openai/codex"
 	"github.com/looplj/axonhub/llm/transformer/openai/copilot"
+	openairt "github.com/looplj/axonhub/llm/transformer/openai/realtime"
 	"github.com/looplj/axonhub/llm/transformer/xai/subscription"
 )
 
@@ -159,18 +160,39 @@ func NewModelFetcher(httpClient *httpclient.HttpClient, channelService *ChannelS
 
 // FetchModelsInput represents the input for fetching models.
 type FetchModelsInput struct {
+	Proxy       *objects.ProxyConfig
 	ChannelType string
 	BaseURL     string
 	//nolint:gosec // G117: Field name contains "APIKey" but this is input data, not a hardcoded secret
 	APIKey    *string
+	ProjectID *string
+	Region    *string
 	ChannelID *int
 }
 
 // FetchModelsResult represents the result of fetching models.
+// CodexCatalogVersion is set only when Models came from a catalog queried with it.
 type FetchModelsResult struct {
-	Models   []ModelIdentify
-	Error    *string
-	Fallback bool
+	Models                    []ModelIdentify
+	Error                     *string
+	Fallback                  bool
+	FallbackReason            *ModelCatalogFallbackReason
+	CodexCatalogVersion       *CodexCatalogVersion
+	CodexCatalogSkippedReason *string
+}
+
+const (
+	codexCatalogNoCredentials  = "no_credentials"
+	codexCatalogUnsupportedURL = "unsupported_url"
+)
+
+func staticModelResult(models []ModelIdentify, typ channel.Type, codexSkippedReason string) *FetchModelsResult {
+	result := &FetchModelsResult{Models: models}
+	if typ == channel.TypeCodex {
+		result.Fallback = true
+		result.CodexCatalogSkippedReason = &codexSkippedReason
+	}
+	return result
 }
 
 var qiniuFallbackModels = []ModelIdentify{{ID: "deepseek-v3"}}
@@ -210,7 +232,7 @@ func (f *ModelFetcher) getDefaultModelsByType(ctx context.Context, typ channel.T
 	case channel.TypeCodex:
 		return lo.Map(codex.DefaultModels(), func(id string, _ int) ModelIdentify { return ModelIdentify{ID: id} })
 	case channel.TypeClaudecode:
-		return lo.Map(claudecode.DefaultModels(), func(id string, _ int) ModelIdentify { return ModelIdentify{ID: id} })
+		return defaultClaudeCodeModels()
 	case channel.TypeXaiSubscription:
 		return lo.Map(subscription.DefaultModels(), func(id string, _ int) ModelIdentify { return ModelIdentify{ID: id} })
 	case channel.TypeGithubCopilot:
@@ -319,7 +341,7 @@ func (f *ModelFetcher) fetchClineRecommendedModels(ctx context.Context, httpClie
 	usedFallback := !hasUsableClineModel(response.ClinePass)
 	if usedFallback {
 		fallbackEntries := lo.Map(fallback, func(model ModelIdentify, _ int) clineRecommendedModel {
-			return clineRecommendedModel(model)
+			return clineRecommendedModel{ID: model.ID}
 		})
 		models = appendUniqueClineModels(models, seen, fallbackEntries)
 	}
@@ -357,7 +379,33 @@ func fetchModelsInputMatchesChannel(input FetchModelsInput, ch *ent.Channel) boo
 		strings.TrimRight(input.BaseURL, "/") == strings.TrimRight(ch.BaseURL, "/")
 }
 
+// 仅显式保存的 OpenAI Realtime 地址可授权复用密钥，连接默认值不参与匹配。
+func fetchModelsInputMatchesOpenAIRealtime(input FetchModelsInput, ch *ent.Channel) bool {
+	if ch == nil || ch.Type != channel.TypeOpenai || input.ChannelType != ch.Type.String() || ch.Settings == nil {
+		return false
+	}
+	cfg := ch.Settings.Realtime
+	if cfg == nil || !cfg.Enabled || cfg.BaseURL == "" || ValidateChannelRealtime(ch.Type, cfg) != nil {
+		return false
+	}
+	base, err := openairt.ModelsBaseURL(cfg.BaseURL, cfg.Path)
+	return err == nil && input.BaseURL == base
+}
+
+type modelFetchMode int
+
+const (
+	previewModels modelFetchMode = iota
+	syncModelsNow
+	syncModelsPeriodically
+)
+
 func (f *ModelFetcher) FetchModels(ctx context.Context, input FetchModelsInput) (*FetchModelsResult, error) {
+	return f.fetchModels(ctx, input, previewModels)
+}
+
+//nolint:maintidx // Handles every channel type in one pass and is hard to split.
+func (f *ModelFetcher) fetchModels(ctx context.Context, input FetchModelsInput, mode modelFetchMode) (*FetchModelsResult, error) {
 	if input.ChannelType == channel.TypeAntigravity.String() {
 		models, err := f.fetchAntigravityModels(ctx, input)
 		if err != nil {
@@ -399,6 +447,7 @@ func (f *ModelFetcher) FetchModels(ctx context.Context, input FetchModelsInput) 
 		proxyConfig       *httpclient.ProxyConfig
 		headerOverrideOps []objects.OverrideOperation
 		codexChannel      *ent.Channel
+		savedChannel      *ent.Channel
 	)
 
 	if input.APIKey != nil && *input.APIKey != "" {
@@ -414,17 +463,24 @@ func (f *ModelFetcher) FetchModels(ctx context.Context, input FetchModelsInput) 
 			}, nil
 		}
 
-		if ch.Credentials.IsOAuth() && (ch.Type != channel.TypeCodex ||
+		savedChannel = ch
+		if ch.Type == channel.TypeClaudecode && apiKey == "" &&
+			ch.Credentials.IsOAuth() && fetchModelsInputMatchesChannel(input, ch) {
+			return f.claudeCodeCatalog(ctx, input, "", ch, mode), nil
+		}
+
+		if input.ChannelType != channel.TypeClaudecode.String() && ch.Type != channel.TypeClaudecode && ch.Credentials.IsOAuth() && (ch.Type != channel.TypeCodex ||
 			(apiKey == "" && fetchModelsInputMatchesChannel(input, ch))) {
 			if ch.Type == channel.TypeCodex && codex.SupportsModelCatalog(ch.BaseURL) {
 				codexChannel = ch
 			} else if models := f.getDefaultModelsByType(ctx, ch.Type); models != nil {
-				return &FetchModelsResult{Models: models}, nil
+				return staticModelResult(models, ch.Type, codexCatalogUnsupportedURL), nil
 			}
 		}
 
 		if apiKey == "" {
-			if !fetchModelsInputMatchesChannel(input, ch) {
+			matchesChannel := fetchModelsInputMatchesChannel(input, ch)
+			if !matchesChannel && !fetchModelsInputMatchesOpenAIRealtime(input, ch) {
 				return &FetchModelsResult{
 					Models: []ModelIdentify{},
 					Error:  lo.ToPtr("API key is required when channel type or base URL is changed"),
@@ -435,25 +491,43 @@ func (f *ModelFetcher) FetchModels(ctx context.Context, input FetchModelsInput) 
 			if apiKey == "" && len(ch.Credentials.APIKeys) > 0 {
 				apiKey = ch.Credentials.APIKeys[0]
 			}
+			if apiKey == "" && ch.Type == channel.TypeGeminiVertex && len(ch.Credentials.VertexAPIKeys) > 0 {
+				apiKey = ch.Credentials.VertexAPIKeys[0].APIKey
+			}
 			input.ChannelType = ch.Type.String()
-			input.BaseURL = ch.BaseURL
+			if matchesChannel {
+				input.BaseURL = ch.BaseURL
+			}
+		}
+
+		if ch.Type == channel.TypeGeminiVertex {
+			if credential, ok := ch.Credentials.VertexAPIKey(apiKey); ok {
+				if input.ProjectID == nil || strings.TrimSpace(*input.ProjectID) == "" {
+					input.ProjectID = lo.ToPtr(credential.ProjectID)
+				}
+				if input.Region == nil || strings.TrimSpace(*input.Region) == "" {
+					input.Region = lo.ToPtr(credential.Region)
+				}
+			}
 		}
 
 		if ch.Settings != nil {
 			proxyConfig = ch.Settings.Proxy
 
-			// The new schema field takes precedence; the legacy OverrideHeaders list is
-			// converted when the new field is absent (same precedence as
-			// (*Channel).GetHeaderOverrideOperations).
-			if ch.Settings.HeaderOverrideOperations != nil {
-				headerOverrideOps = ch.Settings.HeaderOverrideOperations
-			} else {
-				headerOverrideOps = objects.HeaderEntriesToOverrideOperations(ch.Settings.OverrideHeaders)
-			}
+			headerOverrideOps = channelHeaderOverrideOperations(ch)
 		}
 	}
 
 	channelType := channel.Type(input.ChannelType)
+	if channelType == channel.TypeClaudecode {
+		if apiKey == "" {
+			return claudeCodePreset(catalogNoCredentials), nil
+		}
+		if isClaudeCodeCatalogCredential(apiKey) {
+			return f.claudeCodeCatalog(ctx, input, apiKey, savedChannel, mode), nil
+		}
+	}
+	thirdPartyCodexCatalog := channelType == channel.TypeCodex && codexChannel == nil && !isOAuthJSON(apiKey)
 
 	if apiKey == "" && codexChannel == nil {
 		if isQiniuChannelType(channelType) {
@@ -463,7 +537,7 @@ func (f *ModelFetcher) FetchModels(ctx context.Context, input FetchModelsInput) 
 		}
 		if isOfficialOnlyType(channelType) {
 			if models := f.getDefaultModelsByType(ctx, channelType); models != nil {
-				return &FetchModelsResult{Models: models}, nil
+				return staticModelResult(models, channelType, codexCatalogNoCredentials), nil
 			}
 		}
 		return &FetchModelsResult{
@@ -479,7 +553,7 @@ func (f *ModelFetcher) FetchModels(ctx context.Context, input FetchModelsInput) 
 				Credentials: objects.ChannelCredentials{APIKey: apiKey},
 			}
 		} else if models := f.getDefaultModelsByType(ctx, channelType); models != nil {
-			return &FetchModelsResult{Models: models}, nil
+			return staticModelResult(models, channelType, codexCatalogUnsupportedURL), nil
 		}
 	}
 
@@ -499,7 +573,7 @@ func (f *ModelFetcher) FetchModels(ctx context.Context, input FetchModelsInput) 
 		}
 	}
 
-	modelsURL, authHeaders := f.prepareModelsEndpoint(channelType, input.BaseURL)
+	modelsURL, authHeaders := f.prepareModelsEndpointWithVertexBinding(channelType, input.BaseURL, input.ProjectID, input.Region)
 
 	// GitHub Copilot uses cached provider conf instead of API endpoint
 	if channelType == channel.TypeGithubCopilot {
@@ -525,21 +599,53 @@ func (f *ModelFetcher) FetchModels(ctx context.Context, input FetchModelsInput) 
 	if proxyConfig != nil {
 		httpClient = httpClient.WithProxy(proxyConfig)
 	}
-	if isCommandCodeChannelType(channelType) || codexChannel != nil {
+	if isCommandCodeChannelType(channelType) || codexChannel != nil || thirdPartyCodexCatalog {
 		httpClient = httpClient.WithRejectHTTPSDowngrade()
 	}
 
-	parse := f.parseModelsResponse
+	var catalogBaseURL string
+	if thirdPartyCodexCatalog {
+		httpClient = httpClient.WithRejectRedirects()
+		catalogBaseURL = httpModelsBaseURL(input.BaseURL)
+		parsedCatalogURL, err := url.Parse(strings.TrimRight(catalogBaseURL, "/#"))
+		if err != nil || (parsedCatalogURL.Scheme != "http" && parsedCatalogURL.Scheme != "https") || parsedCatalogURL.Host == "" {
+			return &FetchModelsResult{
+				Models: []ModelIdentify{},
+				Error:  lo.ToPtr("failed to prepare Codex models request: Codex catalog URL must use HTTP or HTTPS"),
+			}, nil
+		}
+	}
+
+	var catalogVersion *CodexCatalogVersion
+	if codexChannel != nil || thirdPartyCodexCatalog {
+		if mode != syncModelsPeriodically && f.channelService != nil {
+			f.channelService.refreshCodexRelease(ctx)
+		}
+		version := f.channelService.resolveCodexClientVersion(headerOverrideOps)
+		catalogVersion = &version
+	}
+	parse := func(body []byte) ([]ModelIdentify, error) {
+		return f.parseModelsResponse(channelType, body)
+	}
 	if codexChannel != nil {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
 		var err error
-		req, err = f.prepareCodexModelsRequest(ctx, codexChannel, httpClient)
+		req, err = f.prepareCodexModelsRequest(ctx, codexChannel, httpClient, catalogVersion.Version)
 		if err != nil {
 			return &FetchModelsResult{Models: f.getDefaultModelsByType(ctx, channel.TypeCodex), Fallback: true}, nil
 		}
 		parse = parseCodexModels
+	} else if thirdPartyCodexCatalog {
+		var err error
+		req, err = codex.ModelsRequest(ctx, oauth.NewAPIKeyTokenProvider(func(context.Context) string {
+			return apiKey
+		}), catalogBaseURL, catalogVersion.Version)
+		if err != nil {
+			return &FetchModelsResult{Models: []ModelIdentify{}, Error: lo.ToPtr(fmt.Sprintf("failed to prepare Codex models request: %v", err))}, nil
+		}
+		parse = parseThirdPartyCodexModels
 	} else if isCommandCodeChannelType(channelType) {
 		// Command Code authenticates with a Bearer API key, never X-Api-Key.
 		req.Headers.Set("Authorization", "Bearer "+apiKey)
@@ -557,6 +663,13 @@ func (f *ModelFetcher) FetchModels(ctx context.Context, input FetchModelsInput) 
 	// Channel header overrides win over the standard auth headers, matching the
 	// chat/completion path.
 	ApplyModelFetchHeaderOverrides(req.Headers, headerOverrideOps)
+	if catalogVersion != nil {
+		// Keep the query and version header aligned, including after copy or rename.
+		// A deleted header remains absent.
+		if _, ok := req.Headers["Version"]; ok {
+			req.Headers.Set("Version", catalogVersion.Version)
+		}
+	}
 
 	if channelType.IsGemini() {
 		models, err := f.fetchGeminiModels(ctx, httpClient, req)
@@ -606,8 +719,9 @@ func (f *ModelFetcher) FetchModels(ctx context.Context, input FetchModelsInput) 
 	}
 
 	return &FetchModelsResult{
-		Models: models,
-		Error:  nil,
+		Models:              models,
+		Error:               nil,
+		CodexCatalogVersion: catalogVersion,
 	}, nil
 }
 
@@ -631,7 +745,7 @@ func fetchModels(
 	return lo.Uniq(models), nil
 }
 
-func (f *ModelFetcher) prepareCodexModelsRequest(ctx context.Context, ch *ent.Channel, client *httpclient.HttpClient) (*httpclient.Request, error) {
+func (f *ModelFetcher) prepareCodexModelsRequest(ctx context.Context, ch *ent.Channel, client *httpclient.HttpClient, version string) (*httpclient.Request, error) {
 	creds, err := ch.Credentials.ResolveOAuthCredentials()
 	if err != nil {
 		return nil, err
@@ -640,11 +754,19 @@ func (f *ModelFetcher) prepareCodexModelsRequest(ctx context.Context, ch *ent.Ch
 	if ch.ID != 0 {
 		params.OnRefreshed = f.channelService.onTokenRefreshed(ch)
 	}
-	return codex.ModelsRequest(ctx, codex.NewTokenProvider(params), ch.BaseURL)
+	return codex.ModelsRequest(ctx, codex.NewTokenProvider(params), ch.BaseURL, version)
 }
 
 func parseCodexModels(body []byte) ([]ModelIdentify, error) {
 	ids, err := codex.ParseModelCatalog(body)
+	if err != nil {
+		return nil, err
+	}
+	return lo.Map(ids, func(id string, _ int) ModelIdentify { return ModelIdentify{ID: id} }), nil
+}
+
+func parseThirdPartyCodexModels(body []byte) ([]ModelIdentify, error) {
+	ids, err := codex.ParseThirdPartyModelCatalog(body)
 	if err != nil {
 		return nil, err
 	}
@@ -683,7 +805,7 @@ func (f *ModelFetcher) fetchGeminiModels(ctx context.Context, httpClient *httpcl
 
 		var page geminiListModelsResponse
 		if err := json.Unmarshal(resp.Body, &page); err != nil {
-			models, parseErr := f.parseModelsResponse(resp.Body)
+			models, parseErr := f.parseModelsResponse(channel.TypeGemini, resp.Body)
 			if parseErr != nil {
 				return nil, fmt.Errorf("failed to parse models response: paginated unmarshal: %w; fallback parse: %w", err, parseErr)
 			}
@@ -734,6 +856,10 @@ func withGeminiModelsPagination(modelsURL string, pageSize int, pageToken string
 
 // prepareModelsEndpoint returns the models endpoint URL and auth headers for the given channel type.
 func (f *ModelFetcher) prepareModelsEndpoint(channelType channel.Type, baseURL string) (string, http.Header) {
+	return f.prepareModelsEndpointWithVertexBinding(channelType, baseURL, nil, nil)
+}
+
+func (f *ModelFetcher) prepareModelsEndpointWithVertexBinding(channelType channel.Type, baseURL string, projectID, region *string) (string, http.Header) {
 	headers := make(http.Header)
 
 	baseURL = strings.TrimSuffix(baseURL, "/")
@@ -817,6 +943,19 @@ func (f *ModelFetcher) prepareModelsEndpoint(channelType channel.Type, baseURL s
 		}
 
 		return baseURL + "/v1/models", headers
+	case channelType == channel.TypeGeminiVertex:
+		if projectID != nil && region != nil {
+			project := strings.TrimSpace(*projectID)
+			location := strings.TrimSpace(*region)
+			if project != "" && location != "" {
+				return fmt.Sprintf("%s/projects/%s/locations/%s/publishers/google/models", baseURL, url.PathEscape(project), url.PathEscape(location)), headers
+			}
+		}
+		if strings.HasSuffix(baseURL, "/v1") {
+			return baseURL + "/models", headers
+		}
+
+		return baseURL + "/v1/models", headers
 	case channelType.IsGemini():
 		if strings.Contains(baseURL, "/v1") {
 			return baseURL + "/models", headers
@@ -870,7 +1009,7 @@ type GeminiModelResponse struct {
 }
 
 type commonModelsResponse struct {
-	Data   []ModelIdentify       `json:"data"`
+	Data   []json.RawMessage     `json:"data"`
 	Models []GeminiModelResponse `json:"models"`
 }
 
@@ -893,28 +1032,34 @@ func ExtractJSONArray(body []byte, target any) error {
 }
 
 // parseModelsResponse parses the models response from the provider API.
-func (f *ModelFetcher) parseModelsResponse(body []byte) ([]ModelIdentify, error) {
-	// First, try to parse as direct array (e.g., GitHub Models response)
-	var directArray []ModelIdentify
-	if err := json.Unmarshal(body, &directArray); err == nil && len(directArray) > 0 {
-		return directArray, nil
+func (f *ModelFetcher) parseModelsResponse(channelType channel.Type, body []byte) ([]ModelIdentify, error) {
+	rawItems, geminiModels, err := extractRawModelResponse(body)
+	if err != nil {
+		return nil, err
 	}
 
-	var response commonModelsResponse
-	if err := json.Unmarshal(body, &response); err != nil {
-		if err := ExtractJSONArray(body, &response.Data); err != nil {
-			return nil, fmt.Errorf("failed to parse response: %w", err)
+	models := make([]ModelIdentify, 0, len(rawItems)+len(geminiModels))
+	for _, rawItem := range rawItems {
+		var model struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(rawItem, &model); err != nil {
+			return nil, fmt.Errorf("failed to parse model: %w", err)
+		}
+		models = append(models, ModelIdentify{ID: model.ID})
+	}
+
+	for _, model := range geminiModels {
+		// remove "models/" prefix for gemini.
+		models = append(models, ModelIdentify{ID: strings.TrimPrefix(model.Name, "models/")})
+	}
+
+	if supportsEndpointPricing(channelType) {
+		prices := extractModelPricingFromRawItems(rawItems, models[:len(rawItems)])
+		for i := range models {
+			models[i].Pricing = prices[models[i].ID]
 		}
 	}
 
-	if len(response.Models) > 0 {
-		for _, model := range response.Models {
-			// remove "models/" prefix for gemini.
-			response.Data = append(response.Data, ModelIdentify{
-				ID: strings.TrimPrefix(model.Name, "models/"),
-			})
-		}
-	}
-
-	return response.Data, nil
+	return models, nil
 }

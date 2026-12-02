@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import { loadChannelSchema } from '../data/load-channel-schema.mjs';
+import { toVertexServiceAccountInputs } from '../data/vertex-service-account.ts';
 
 // The create/edit dialog must expose every credential field that the channel
 // schema requires for `anthropic_gcp`. The schema has required
@@ -95,6 +97,8 @@ test('the gcp variant state is restored on both the row change and the reopen re
   const restores = source.split("initialRow.type === 'anthropic_gcp'").length - 1;
   assert.ok(restores >= 2, `expected the anthropic_gcp variant to be recalled from the row at least twice, found ${restores}`);
   assert.match(source, /setUseAnthropicGcp\(false\)/, 'the variant must be cleared when the dialog reopens without a row');
+  const snapshot = source.slice(source.indexOf('const localSettingsSnapshot'), source.indexOf('const initialLocalSettings'));
+  assert.match(snapshot, /\buseAnthropicGcp\b/, 'changing the variant alone must be recognized as an unsaved change');
 });
 
 test('the two anthropic vertex/bedrock variants stay mutually exclusive', () => {
@@ -104,10 +108,8 @@ test('the two anthropic vertex/bedrock variants stay mutually exclusive', () => 
   assert.match(gcpHandler, /setUseAnthropicAws\(false\)/, 'selecting GCP must clear the AWS Bedrock variant');
 });
 
-// The owner ruled on 2026-02-20 that gemini_vertex works with an API key and does
-// not need GCP credentials, so the gcp fields must stay scoped to anthropic_gcp.
-// This guards that ruling against a well-meaning "unify the vertex types" change.
-test('gcp credential fields are not offered for gemini_vertex', () => {
+// Gemini Vertex has its own credential controls and payload fields.
+test('Anthropic GCP credential fields are scoped to anthropic_gcp', () => {
   for (const field of requiredGcpFields) {
     const fieldIdx = source.indexOf(`name='credentials.gcp.${field}'`);
     assert.ok(fieldIdx > 0, `credentials.gcp.${field} must have a FormField`);
@@ -120,10 +122,6 @@ test('gcp credential fields are not offered for gemini_vertex', () => {
       condition,
       /selectedType === 'anthropic_gcp'/,
       `credentials.gcp.${field} must be gated on selectedType === 'anthropic_gcp'`
-    );
-    assert.ok(
-      !condition.includes('gemini_vertex'),
-      'gemini_vertex must keep using an API key, not gcp credentials'
     );
   }
 });
@@ -158,39 +156,97 @@ test('switching providers clears the variant checkboxes owned by the previous pr
   assert.match(leaveMoonshot, /setUseKimiCoding\(false\)/, 'leaving moonshot must clear the Kimi coding variant');
 });
 
-// coderabbit Minor on #2644: the provider radio stays enabled in edit mode for
-// non-OAuth channels, so editing an anthropic_gcp channel and switching the
-// provider away leaves the loaded credentials.gcp blob (region/projectID/
-// jsonData) in the form state, and it rides into updateInput.credentials. The
-// backend replaces the whole credentials object, so the stale blob lands on the
-// non-GCP channel. The edit path must strip it.
-test('editing away from anthropic_gcp strips the stale gcp blob from the update payload', () => {
-  const editCleanup = source.slice(source.indexOf('const finalChannelType'), source.indexOf('updateChannelSettings.mutateAsync'));
-  assert.match(
-    editCleanup,
-    /finalChannelType !== 'anthropic_gcp' && updateInput\.credentials\?\.gcp/,
-    'the edit path must inspect updateInput.credentials.gcp when the final type is not anthropic_gcp'
-  );
-  assert.match(
-    editCleanup,
-    /delete updateInput\.credentials\.gcp/,
-    'a stale gcp blob must be removed from the update payload'
-  );
+// Run the actual payload transformations with schema-validated synthetic credentials.
+function submitBlock(startMarker, endMarker, resultName, ...args) {
+  const start = source.indexOf(startMarker);
+  const end = source.indexOf(endMarker, start);
+  assert.ok(start >= 0 && end > start, `missing submit block starting at ${startMarker}`);
+  const { outputText } = ts.transpileModule(source.slice(start, end), {
+    compilerOptions: { target: ts.ScriptTarget.ES2023 },
+  });
+  return new Function(...args, outputText + `
+return ${resultName};`);
+}
+
+const prepareCredentials = submitBlock(
+  'const valuesForSubmit = isEdit', 'const thirdPartyCredentialError', 'credentials',
+  'values', 'isEdit', 'derivedChannelType', 'toVertexServiceAccountInputs'
+);
+const prepareUpdate = submitBlock(
+  'const updateInput = {', 'await updateChannelSettings.mutateAsync', 'updateInput',
+  'dataWithModels', 'values', 'currentRow', 'isOAuthChannel', 'keepSavedClaudeOAuth'
+);
+
+const syntheticGcp = { region: 'us-east5', projectID: 'sample-project', jsonData: '{"type":"service_account"}' };
+const model = 'claude-opus-5-5';
+const channel = {
+  baseURL: 'https://example.test',
+  name: 'Synthetic channel',
+  supportedModels: [model],
+  defaultTestModel: model,
+};
+
+function wireCredentials(credentials) {
+  return JSON.parse(JSON.stringify(credentials));
+}
+
+test('both Anthropic GCP forms reject whitespace-only credential fields', async () => {
+  const { createChannelInputSchema, updateChannelInputSchema } = await loadChannelSchema();
+  const formValues = {
+    ...channel,
+    type: 'anthropic_gcp',
+    credentials: { gcp: { region: ' ', projectID: ' ', jsonData: ' ' } },
+  };
+  for (const schema of [createChannelInputSchema, updateChannelInputSchema]) {
+    const result = schema.safeParse(formValues);
+    assert.equal(result.success, false);
+    assert.deepEqual(result.error.issues.map((issue) => issue.path.slice(-1)[0]).sort(), [...requiredGcpFields].sort());
+  }
 });
 
-// Stripping the blob is not enough: if the cleared credentials object is then
-// dropped by the all-empty guard, the backend keeps the old credentials object
-// and the stale gcp survives. The guard must stay off right after a strip so the
-// gcp-less credentials object is still sent.
-test('the all-empty credentials guard must not swallow a just-stripped gcp blob', () => {
-  const editCleanup = source.slice(source.indexOf('const finalChannelType'), source.indexOf('updateChannelSettings.mutateAsync'));
-  assert.match(editCleanup, /clearedStaleGcpCredentials = true/, 'the edit path must remember that it stripped a stale gcp blob');
-  const guard = editCleanup.slice(
-    editCleanup.lastIndexOf('if (', editCleanup.indexOf('delete updateInput.credentials;'))
-  );
-  assert.match(
-    guard,
-    /!clearedStaleGcpCredentials/,
-    'the delete updateInput.credentials guard must be disabled when a stale gcp blob was just stripped'
-  );
+test('Anthropic GCP form credentials reach both create and update without inherited API keys', async () => {
+  const { createChannelInputSchema, updateChannelInputSchema } = await loadChannelSchema();
+  const formValues = {
+    ...channel,
+    type: 'anthropic_gcp',
+    credentials: { gcp: syntheticGcp, apiKey: 'synthetic-inherited-key', apiKeys: ['synthetic-inherited-key-list'] },
+  };
+  const createValues = createChannelInputSchema.parse(formValues);
+  const createCredentials = prepareCredentials(createValues, false, 'anthropic_gcp', toVertexServiceAccountInputs);
+  assert.deepEqual(wireCredentials(createCredentials), { gcp: syntheticGcp });
+
+  const updateValues = updateChannelInputSchema.parse(formValues);
+  const updateCredentials = prepareCredentials(updateValues, true, 'anthropic_gcp', toVertexServiceAccountInputs);
+  const update = prepareUpdate({ ...updateValues, credentials: updateCredentials }, updateValues, formValues, false, false);
+  assert.deepEqual(wireCredentials(update.credentials), { gcp: syntheticGcp });
+});
+
+test('editing away from Anthropic GCP sends a credentials replacement even with no remaining keys', async () => {
+  const { updateChannelInputSchema } = await loadChannelSchema();
+  const originalRow = { type: 'anthropic_gcp', credentials: { gcp: syntheticGcp } };
+  const values = updateChannelInputSchema.parse({ type: 'anthropic_aws', credentials: { gcp: syntheticGcp } });
+  const credentials = prepareCredentials(values, true, 'anthropic_aws', toVertexServiceAccountInputs);
+  const update = prepareUpdate({ ...values, credentials }, values, originalRow, false, false);
+  assert.deepEqual(wireCredentials(update.credentials), {});
+});
+
+test('an unrelated edit keeps existing credentials when no replacement is supplied', async () => {
+  const { updateChannelInputSchema } = await loadChannelSchema();
+  const originalRow = { type: 'anthropic_aws', credentials: { gcp: syntheticGcp } };
+  const values = updateChannelInputSchema.parse({ type: 'anthropic_aws', name: 'Renamed channel' });
+  const credentials = prepareCredentials(values, true, 'anthropic_aws', toVertexServiceAccountInputs);
+  const update = prepareUpdate({ ...values, credentials }, values, originalRow, false, false);
+  assert.equal(Object.hasOwn(update, 'credentials'), false);
+});
+
+test('copying into a Gemini Vertex channel preserves its own credentials and drops Anthropic GCP credentials', async () => {
+  const { createChannelInputSchema } = await loadChannelSchema();
+  const vertexApiKeys = [{ projectID: 'sample-project', apiKey: 'synthetic-vertex-key', region: 'global' }];
+  const values = createChannelInputSchema.parse({
+    ...channel,
+    type: 'gemini_vertex',
+    credentials: { gcp: syntheticGcp, vertexApiKeys },
+  });
+  const credentials = prepareCredentials(values, false, 'gemini_vertex', toVertexServiceAccountInputs);
+  assert.deepEqual(wireCredentials(credentials), { vertexApiKeys, vertexServiceAccounts: [] });
 });

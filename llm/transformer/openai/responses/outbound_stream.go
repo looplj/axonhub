@@ -51,6 +51,7 @@ type responsesOutboundStream struct {
 	// provider `[DONE]` marker is valid only after this becomes true.
 	responseCompleted bool
 	doneEmitted       bool
+	contentCommitted  bool
 }
 
 // outboundStreamState holds the state for a streaming session.
@@ -93,7 +94,37 @@ func newResponsesOutboundStream(stream streams.Stream[*httpclient.StreamEvent]) 
 }
 
 func (s *responsesOutboundStream) enqueue(resp *llm.Response) {
+	if responseHasMeaningfulContent(resp) {
+		s.contentCommitted = true
+	}
 	s.eventQueue = append(s.eventQueue, resp)
+}
+
+func responseHasMeaningfulContent(resp *llm.Response) bool {
+	if resp == nil {
+		return false
+	}
+
+	for _, choice := range resp.Choices {
+		if choice.Delta == nil {
+			continue
+		}
+
+		message := choice.Delta
+		if message.Content.Content != nil && *message.Content.Content != "" {
+			return true
+		}
+		if len(message.Content.MultipleContent) > 0 || len(message.ToolCalls) > 0 || message.Refusal != "" {
+			return true
+		}
+		if (message.ReasoningContent != nil && *message.ReasoningContent != "") ||
+			(message.Reasoning != nil && *message.Reasoning != "") ||
+			(message.ReasoningSignature != nil && *message.ReasoningSignature != "") {
+			return true
+		}
+	}
+
+	return false
 }
 
 func (s *responsesOutboundStream) Next() bool {
@@ -116,6 +147,9 @@ func (s *responsesOutboundStream) Next() bool {
 		}
 		return false
 	}
+	if s.err != nil {
+		return false
+	}
 
 	// Try to get the next chunk from source
 	if !s.stream.Next() {
@@ -130,7 +164,7 @@ func (s *responsesOutboundStream) Next() bool {
 	err := s.transformStreamChunk(event)
 	if err != nil {
 		s.err = err
-		return false
+		return s.Next()
 	}
 
 	// Continue to the next event if no events were enqueued
@@ -165,6 +199,10 @@ func (s *responsesOutboundStream) transformStreamChunk(event *httpclient.StreamE
 
 	err := json.Unmarshal(event.Data, &streamEvent)
 	if err != nil {
+		if errorEvent := newErrorEventResponseError(event.Data, event.Type); errorEvent != nil {
+			return errorEvent
+		}
+
 		return fmt.Errorf("failed to unmarshal responses api stream event: %w", err)
 	}
 	if streamEvent.Type == "" && event.Type == string(StreamEventTypeResponseMetadata) {
@@ -196,6 +234,27 @@ func (s *responsesOutboundStream) transformStreamChunk(event *httpclient.StreamE
 		resp.TransformerMetadata[responseMetadataTransformerMetadataKey] = json.RawMessage(append([]byte(nil), event.Data...))
 		s.enqueue(resp)
 		return nil
+	}
+
+	// A terminal snapshot may be the first place final sources appear, even
+	// when the answer is truncated, cancelled, or fails after emitting content.
+	switch streamEvent.Type {
+	case StreamEventTypeResponseCompleted, StreamEventTypeResponseIncomplete,
+		StreamEventTypeResponseFailed, StreamEventTypeResponseCancelled:
+		if !s.responseCompleted {
+			if streamEvent.Response != nil {
+				for _, item := range streamEvent.Response.Output {
+					if item.Type == "web_search_call" {
+						appendResponseWebSearchCallMetadata(s.state.transformerMetadata, item)
+						s.state.transformerMetadataEmitted = false
+					}
+				}
+			}
+			if len(s.state.transformerMetadata) > 0 && !s.state.transformerMetadataEmitted {
+				resp.TransformerMetadata = s.state.transformerMetadata
+				s.state.transformerMetadataEmitted = true
+			}
+		}
 	}
 
 	//nolint:exhaustive //Only process events we care about.
@@ -260,6 +319,10 @@ func (s *responsesOutboundStream) transformStreamChunk(event *httpclient.StreamE
 			// final blob replaces the provisional one instead of being concatenated.
 			s.state.pendingReasoningEncryptedContent[item.ID] = shared.EncodeOpenAIEncryptedContent(item.EncryptedContent)
 			return nil
+
+		case "web_search_call":
+			appendResponseWebSearchCallMetadata(s.state.transformerMetadata, *item)
+			resp.TransformerMetadata = map[string]any{responsesWebSearchCallsTransformerMetadataKey: s.state.transformerMetadata[responsesWebSearchCallsTransformerMetadataKey]}
 
 		case "function_call":
 			// Initialize tool call tracking
@@ -382,15 +445,15 @@ func (s *responsesOutboundStream) transformStreamChunk(event *httpclient.StreamE
 			return nil // Intentionally skip an unknown tool call.
 		}
 
-		identityChanged := false
-		if streamEvent.Name != "" && streamEvent.Name != tc.Function.Name {
+		nameChanged := streamEvent.Name != "" && streamEvent.Name != tc.Function.Name
+		if nameChanged {
 			tc.Function.Name = streamEvent.Name
-			identityChanged = true
 		}
-		if streamEvent.Namespace != "" && streamEvent.Namespace != tc.Function.Namespace {
+		namespaceChanged := streamEvent.Namespace != "" && streamEvent.Namespace != tc.Function.Namespace
+		if namespaceChanged {
 			tc.Function.Namespace = streamEvent.Namespace
-			identityChanged = true
 		}
+		identityChanged := nameChanged || namespaceChanged
 
 		// Some upstreams provide the complete JSON arguments only in the done event.
 		// Preserve arguments already emitted through delta events and forward only the
@@ -422,23 +485,26 @@ func (s *responsesOutboundStream) transformStreamChunk(event *httpclient.StreamE
 			}
 		}
 
-		toolCallIdx := s.state.toolCallIndex[callID]
+		// output_item.added already sent the id and type. Chat Completions clients join string
+		// fields across deltas, so repeat neither, and send the name only when it changed (#2648).
+		// The namespace is replaced rather than joined downstream, and a new name needs it to
+		// flatten to namespace__name, so send it whenever the identity changed.
+		delta := llm.ToolCall{
+			Index:    s.state.toolCallIndex[callID],
+			Function: llm.FunctionCall{Arguments: missingArgs},
+		}
+		if nameChanged {
+			delta.Function.Name = tc.Function.Name
+		}
+		if identityChanged {
+			delta.Function.Namespace = tc.Function.Namespace
+		}
+
 		resp.Choices = []llm.Choice{
 			{
 				Index: 0,
 				Delta: &llm.Message{
-					ToolCalls: []llm.ToolCall{
-						{
-							ID:    tc.ID,
-							Type:  tc.Type,
-							Index: toolCallIdx,
-							Function: llm.FunctionCall{
-								Name:      tc.Function.Name,
-								Namespace: tc.Function.Namespace,
-								Arguments: missingArgs,
-							},
-						},
-					},
+					ToolCalls: []llm.ToolCall{delta},
 				},
 			},
 		}
@@ -578,7 +644,8 @@ func (s *responsesOutboundStream) transformStreamChunk(event *httpclient.StreamE
 		}
 		if streamEvent.Item.Type == "web_search_call" {
 			appendResponseWebSearchCallMetadata(s.state.transformerMetadata, *streamEvent.Item)
-			return nil // Intentionally skip this event
+			resp.TransformerMetadata = map[string]any{responsesWebSearchCallsTransformerMetadataKey: s.state.transformerMetadata[responsesWebSearchCallsTransformerMetadataKey]}
+			break
 		}
 		if streamEvent.Item.Type == "reasoning" {
 			if streamEvent.Item.ID == "" {
@@ -647,10 +714,6 @@ func (s *responsesOutboundStream) transformStreamChunk(event *httpclient.StreamE
 			s.state.previousResponseID = streamEvent.Response.PreviousResponseID
 			resp.PreviousResponseID = s.state.previousResponseID
 		}
-		if len(s.state.transformerMetadata) > 0 && !s.state.transformerMetadataEmitted {
-			resp.TransformerMetadata = s.state.transformerMetadata
-			s.state.transformerMetadataEmitted = true
-		}
 
 		// Some compatible providers report abnormal outcomes in response.completed
 		// instead of a separate terminal event. Preserve those statuses too.
@@ -697,6 +760,22 @@ func (s *responsesOutboundStream) transformStreamChunk(event *httpclient.StreamE
 		if s.responseCompleted {
 			return nil
 		}
+		if !s.contentCommitted && streamEvent.Response != nil && streamEvent.Response.Error != nil &&
+			streamEvent.Response.Error.Code != "" {
+			if streamEvent.Response.Usage != nil {
+				s.state.usage = streamEvent.Response.Usage.ToUsage()
+				s.enqueue(&llm.Response{
+					Object:             "chat.completion.chunk",
+					ID:                 s.state.responseID,
+					Model:              s.state.responseModel,
+					Created:            s.state.created,
+					PreviousResponseID: s.state.previousResponseID,
+					Choices:            []llm.Choice{},
+					Usage:              s.state.usage,
+				})
+			}
+			return responseFailedError(streamEvent)
+		}
 		// Response failed
 		s.responseCompleted = true
 		finishReason := "error"
@@ -740,30 +819,12 @@ func (s *responsesOutboundStream) transformStreamChunk(event *httpclient.StreamE
 		}
 
 	case StreamEventTypeError:
-		detail := llm.ErrorDetail{
-			Code:    streamEvent.Code,
-			Message: streamEvent.Message,
-			Type:    string(streamEvent.Type),
-			Param:   lo.FromPtr(streamEvent.Param),
+		errorEvent := newErrorEventResponseError(event.Data, event.Type)
+		if errorEvent == nil {
+			return fmt.Errorf("failed to decode websocket error event")
 		}
-		if streamEvent.Error != nil {
-			if streamEvent.Error.Type != "" {
-				detail.Type = streamEvent.Error.Type
-			}
-			if streamEvent.Error.Code != "" {
-				detail.Code = streamEvent.Error.Code
-			}
-			if streamEvent.Error.Message != "" {
-				detail.Message = streamEvent.Error.Message
-			}
-			if streamEvent.Error.Param != "" {
-				detail.Param = streamEvent.Error.Param
-			}
-		}
-		return &llm.ResponseError{
-			StatusCode: streamEvent.Status,
-			Detail:     detail,
-		}
+
+		return errorEvent
 
 	case StreamEventTypeImageGenerationPartialImage,
 		StreamEventTypeImageGenerationGenerating,
@@ -831,6 +892,33 @@ func (s *responsesOutboundStream) transformStreamChunk(event *httpclient.StreamE
 	}
 
 	return nil
+}
+
+func responseFailedError(streamEvent StreamEvent) *llm.ResponseError {
+	detail := llm.ErrorDetail{}
+	if streamEvent.Response != nil && streamEvent.Response.Error != nil {
+		detail = llm.ErrorDetail{
+			Code:    streamEvent.Response.Error.Code,
+			Message: streamEvent.Response.Error.Message,
+			Type:    streamEvent.Response.Error.Type,
+			Param:   streamEvent.Response.Error.Param,
+		}
+	}
+
+	return &llm.ResponseError{
+		StatusCode:         failedResponseStatus(streamEvent.Status),
+		Detail:             detail,
+		SuppressStatusText: true,
+		Cause:              llm.ErrEmptyResponse,
+	}
+}
+
+func failedResponseStatus(status int) int {
+	if status >= http.StatusBadRequest && status < 600 {
+		return status
+	}
+
+	return http.StatusBadGateway
 }
 
 func (s *responsesOutboundStream) reconcileCustomToolCallInput(

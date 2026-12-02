@@ -8,7 +8,7 @@ import (
 
 // ErrEmptyResponse indicates the response contains no meaningful content.
 // This error triggers channel retry when empty response detection is enabled.
-var ErrEmptyResponse = errors.New("empty response detected")
+var ErrEmptyResponse = llm.ErrEmptyResponse
 
 // ErrStreamFirstEventTimeout indicates a streaming response did not produce the first event in time.
 var ErrStreamFirstEventTimeout = errors.New("stream first event timeout")
@@ -148,6 +148,13 @@ func hasResponseContent(resp *llm.Response) bool {
 	}
 
 	for _, choice := range resp.Choices {
+		// A moderation block is a protocol-legal terminal result even when the
+		// provider returns no assistant text. Treating it as empty would retry a
+		// request the upstream already refused.
+		if choice.FinishReason != nil && *choice.FinishReason == "content_filter" {
+			return true
+		}
+
 		if hasMessageContent(choice.Delta) || hasMessageContent(choice.Message) {
 			return true
 		}

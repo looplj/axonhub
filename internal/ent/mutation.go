@@ -22,12 +22,20 @@ import (
 	"github.com/looplj/axonhub/internal/ent/invitation"
 	"github.com/looplj/axonhub/internal/ent/model"
 	"github.com/looplj/axonhub/internal/ent/oidcidentity"
+	"github.com/looplj/axonhub/internal/ent/plugin"
+	"github.com/looplj/axonhub/internal/ent/pluginschedule"
+	"github.com/looplj/axonhub/internal/ent/pluginschedulerun"
+	"github.com/looplj/axonhub/internal/ent/pluginstorage"
+	"github.com/looplj/axonhub/internal/ent/plugintableoperation"
+	"github.com/looplj/axonhub/internal/ent/plugintablestorage"
 	"github.com/looplj/axonhub/internal/ent/predicate"
 	"github.com/looplj/axonhub/internal/ent/project"
 	"github.com/looplj/axonhub/internal/ent/prompt"
 	"github.com/looplj/axonhub/internal/ent/promptprotectionrule"
 	"github.com/looplj/axonhub/internal/ent/providerquotastatus"
 	"github.com/looplj/axonhub/internal/ent/request"
+	"github.com/looplj/axonhub/internal/ent/requestbodychunk"
+	"github.com/looplj/axonhub/internal/ent/requestbodychunkref"
 	"github.com/looplj/axonhub/internal/ent/requestexecution"
 	"github.com/looplj/axonhub/internal/ent/role"
 	"github.com/looplj/axonhub/internal/ent/system"
@@ -60,11 +68,19 @@ const (
 	TypeInvitation               = "Invitation"
 	TypeModel                    = "Model"
 	TypeOIDCIdentity             = "OIDCIdentity"
+	TypePlugin                   = "Plugin"
+	TypePluginSchedule           = "PluginSchedule"
+	TypePluginScheduleRun        = "PluginScheduleRun"
+	TypePluginStorage            = "PluginStorage"
+	TypePluginTableOperation     = "PluginTableOperation"
+	TypePluginTableStorage       = "PluginTableStorage"
 	TypeProject                  = "Project"
 	TypePrompt                   = "Prompt"
 	TypePromptProtectionRule     = "PromptProtectionRule"
 	TypeProviderQuotaStatus      = "ProviderQuotaStatus"
 	TypeRequest                  = "Request"
+	TypeRequestBodyChunk         = "RequestBodyChunk"
+	TypeRequestBodyChunkRef      = "RequestBodyChunkRef"
 	TypeRequestExecution         = "RequestExecution"
 	TypeRole                     = "Role"
 	TypeSystem                   = "System"
@@ -12014,6 +12030,4850 @@ func (m *OIDCIdentityMutation) ResetEdge(name string) error {
 	return fmt.Errorf("unknown OIDCIdentity edge %s", name)
 }
 
+// PluginMutation represents an operation that mutates the Plugin nodes in the graph.
+type PluginMutation struct {
+	config
+	op                        Op
+	typ                       string
+	id                        *int
+	created_at                *time.Time
+	updated_at                *time.Time
+	deleted_at                *int
+	adddeleted_at             *int
+	plugin_id                 *string
+	name                      *string
+	version                   *string
+	description               *string
+	manifest                  *objects.PluginManifest
+	_package                  *[]byte
+	package_sha256            *string
+	enabled                   *bool
+	priority                  *int
+	addpriority               *int
+	granted_permissions       *[]string
+	appendgranted_permissions []string
+	granted_network           *[]string
+	appendgranted_network     []string
+	_config                   *map[string]interface{}
+	clearedFields             map[string]struct{}
+	done                      bool
+	oldValue                  func(context.Context) (*Plugin, error)
+	predicates                []predicate.Plugin
+}
+
+var _ ent.Mutation = (*PluginMutation)(nil)
+
+// pluginOption allows management of the mutation configuration using functional options.
+type pluginOption func(*PluginMutation)
+
+// newPluginMutation creates new mutation for the Plugin entity.
+func newPluginMutation(c config, op Op, opts ...pluginOption) *PluginMutation {
+	m := &PluginMutation{
+		config:        c,
+		op:            op,
+		typ:           TypePlugin,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withPluginID sets the ID field of the mutation.
+func withPluginID(id int) pluginOption {
+	return func(m *PluginMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *Plugin
+		)
+		m.oldValue = func(ctx context.Context) (*Plugin, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().Plugin.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withPlugin sets the old Plugin of the mutation.
+func withPlugin(node *Plugin) pluginOption {
+	return func(m *PluginMutation) {
+		m.oldValue = func(context.Context) (*Plugin, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m PluginMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m PluginMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *PluginMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *PluginMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().Plugin.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *PluginMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *PluginMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the Plugin entity.
+// If the Plugin object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *PluginMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// SetUpdatedAt sets the "updated_at" field.
+func (m *PluginMutation) SetUpdatedAt(t time.Time) {
+	m.updated_at = &t
+}
+
+// UpdatedAt returns the value of the "updated_at" field in the mutation.
+func (m *PluginMutation) UpdatedAt() (r time.Time, exists bool) {
+	v := m.updated_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpdatedAt returns the old "updated_at" field's value of the Plugin entity.
+// If the Plugin object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginMutation) OldUpdatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpdatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpdatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpdatedAt: %w", err)
+	}
+	return oldValue.UpdatedAt, nil
+}
+
+// ResetUpdatedAt resets all changes to the "updated_at" field.
+func (m *PluginMutation) ResetUpdatedAt() {
+	m.updated_at = nil
+}
+
+// SetDeletedAt sets the "deleted_at" field.
+func (m *PluginMutation) SetDeletedAt(i int) {
+	m.deleted_at = &i
+	m.adddeleted_at = nil
+}
+
+// DeletedAt returns the value of the "deleted_at" field in the mutation.
+func (m *PluginMutation) DeletedAt() (r int, exists bool) {
+	v := m.deleted_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDeletedAt returns the old "deleted_at" field's value of the Plugin entity.
+// If the Plugin object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginMutation) OldDeletedAt(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDeletedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDeletedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDeletedAt: %w", err)
+	}
+	return oldValue.DeletedAt, nil
+}
+
+// AddDeletedAt adds i to the "deleted_at" field.
+func (m *PluginMutation) AddDeletedAt(i int) {
+	if m.adddeleted_at != nil {
+		*m.adddeleted_at += i
+	} else {
+		m.adddeleted_at = &i
+	}
+}
+
+// AddedDeletedAt returns the value that was added to the "deleted_at" field in this mutation.
+func (m *PluginMutation) AddedDeletedAt() (r int, exists bool) {
+	v := m.adddeleted_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetDeletedAt resets all changes to the "deleted_at" field.
+func (m *PluginMutation) ResetDeletedAt() {
+	m.deleted_at = nil
+	m.adddeleted_at = nil
+}
+
+// SetPluginID sets the "plugin_id" field.
+func (m *PluginMutation) SetPluginID(s string) {
+	m.plugin_id = &s
+}
+
+// PluginID returns the value of the "plugin_id" field in the mutation.
+func (m *PluginMutation) PluginID() (r string, exists bool) {
+	v := m.plugin_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPluginID returns the old "plugin_id" field's value of the Plugin entity.
+// If the Plugin object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginMutation) OldPluginID(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPluginID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPluginID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPluginID: %w", err)
+	}
+	return oldValue.PluginID, nil
+}
+
+// ResetPluginID resets all changes to the "plugin_id" field.
+func (m *PluginMutation) ResetPluginID() {
+	m.plugin_id = nil
+}
+
+// SetName sets the "name" field.
+func (m *PluginMutation) SetName(s string) {
+	m.name = &s
+}
+
+// Name returns the value of the "name" field in the mutation.
+func (m *PluginMutation) Name() (r string, exists bool) {
+	v := m.name
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldName returns the old "name" field's value of the Plugin entity.
+// If the Plugin object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginMutation) OldName(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldName is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldName requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldName: %w", err)
+	}
+	return oldValue.Name, nil
+}
+
+// ClearName clears the value of the "name" field.
+func (m *PluginMutation) ClearName() {
+	m.name = nil
+	m.clearedFields[plugin.FieldName] = struct{}{}
+}
+
+// NameCleared returns if the "name" field was cleared in this mutation.
+func (m *PluginMutation) NameCleared() bool {
+	_, ok := m.clearedFields[plugin.FieldName]
+	return ok
+}
+
+// ResetName resets all changes to the "name" field.
+func (m *PluginMutation) ResetName() {
+	m.name = nil
+	delete(m.clearedFields, plugin.FieldName)
+}
+
+// SetVersion sets the "version" field.
+func (m *PluginMutation) SetVersion(s string) {
+	m.version = &s
+}
+
+// Version returns the value of the "version" field in the mutation.
+func (m *PluginMutation) Version() (r string, exists bool) {
+	v := m.version
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldVersion returns the old "version" field's value of the Plugin entity.
+// If the Plugin object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginMutation) OldVersion(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldVersion is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldVersion requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldVersion: %w", err)
+	}
+	return oldValue.Version, nil
+}
+
+// ClearVersion clears the value of the "version" field.
+func (m *PluginMutation) ClearVersion() {
+	m.version = nil
+	m.clearedFields[plugin.FieldVersion] = struct{}{}
+}
+
+// VersionCleared returns if the "version" field was cleared in this mutation.
+func (m *PluginMutation) VersionCleared() bool {
+	_, ok := m.clearedFields[plugin.FieldVersion]
+	return ok
+}
+
+// ResetVersion resets all changes to the "version" field.
+func (m *PluginMutation) ResetVersion() {
+	m.version = nil
+	delete(m.clearedFields, plugin.FieldVersion)
+}
+
+// SetDescription sets the "description" field.
+func (m *PluginMutation) SetDescription(s string) {
+	m.description = &s
+}
+
+// Description returns the value of the "description" field in the mutation.
+func (m *PluginMutation) Description() (r string, exists bool) {
+	v := m.description
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDescription returns the old "description" field's value of the Plugin entity.
+// If the Plugin object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginMutation) OldDescription(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDescription is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDescription requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDescription: %w", err)
+	}
+	return oldValue.Description, nil
+}
+
+// ClearDescription clears the value of the "description" field.
+func (m *PluginMutation) ClearDescription() {
+	m.description = nil
+	m.clearedFields[plugin.FieldDescription] = struct{}{}
+}
+
+// DescriptionCleared returns if the "description" field was cleared in this mutation.
+func (m *PluginMutation) DescriptionCleared() bool {
+	_, ok := m.clearedFields[plugin.FieldDescription]
+	return ok
+}
+
+// ResetDescription resets all changes to the "description" field.
+func (m *PluginMutation) ResetDescription() {
+	m.description = nil
+	delete(m.clearedFields, plugin.FieldDescription)
+}
+
+// SetManifest sets the "manifest" field.
+func (m *PluginMutation) SetManifest(om objects.PluginManifest) {
+	m.manifest = &om
+}
+
+// Manifest returns the value of the "manifest" field in the mutation.
+func (m *PluginMutation) Manifest() (r objects.PluginManifest, exists bool) {
+	v := m.manifest
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldManifest returns the old "manifest" field's value of the Plugin entity.
+// If the Plugin object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginMutation) OldManifest(ctx context.Context) (v objects.PluginManifest, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldManifest is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldManifest requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldManifest: %w", err)
+	}
+	return oldValue.Manifest, nil
+}
+
+// ClearManifest clears the value of the "manifest" field.
+func (m *PluginMutation) ClearManifest() {
+	m.manifest = nil
+	m.clearedFields[plugin.FieldManifest] = struct{}{}
+}
+
+// ManifestCleared returns if the "manifest" field was cleared in this mutation.
+func (m *PluginMutation) ManifestCleared() bool {
+	_, ok := m.clearedFields[plugin.FieldManifest]
+	return ok
+}
+
+// ResetManifest resets all changes to the "manifest" field.
+func (m *PluginMutation) ResetManifest() {
+	m.manifest = nil
+	delete(m.clearedFields, plugin.FieldManifest)
+}
+
+// SetPackage sets the "package" field.
+func (m *PluginMutation) SetPackage(b []byte) {
+	m._package = &b
+}
+
+// Package returns the value of the "package" field in the mutation.
+func (m *PluginMutation) Package() (r []byte, exists bool) {
+	v := m._package
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPackage returns the old "package" field's value of the Plugin entity.
+// If the Plugin object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginMutation) OldPackage(ctx context.Context) (v []byte, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPackage is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPackage requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPackage: %w", err)
+	}
+	return oldValue.Package, nil
+}
+
+// ClearPackage clears the value of the "package" field.
+func (m *PluginMutation) ClearPackage() {
+	m._package = nil
+	m.clearedFields[plugin.FieldPackage] = struct{}{}
+}
+
+// PackageCleared returns if the "package" field was cleared in this mutation.
+func (m *PluginMutation) PackageCleared() bool {
+	_, ok := m.clearedFields[plugin.FieldPackage]
+	return ok
+}
+
+// ResetPackage resets all changes to the "package" field.
+func (m *PluginMutation) ResetPackage() {
+	m._package = nil
+	delete(m.clearedFields, plugin.FieldPackage)
+}
+
+// SetPackageSha256 sets the "package_sha256" field.
+func (m *PluginMutation) SetPackageSha256(s string) {
+	m.package_sha256 = &s
+}
+
+// PackageSha256 returns the value of the "package_sha256" field in the mutation.
+func (m *PluginMutation) PackageSha256() (r string, exists bool) {
+	v := m.package_sha256
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPackageSha256 returns the old "package_sha256" field's value of the Plugin entity.
+// If the Plugin object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginMutation) OldPackageSha256(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPackageSha256 is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPackageSha256 requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPackageSha256: %w", err)
+	}
+	return oldValue.PackageSha256, nil
+}
+
+// ClearPackageSha256 clears the value of the "package_sha256" field.
+func (m *PluginMutation) ClearPackageSha256() {
+	m.package_sha256 = nil
+	m.clearedFields[plugin.FieldPackageSha256] = struct{}{}
+}
+
+// PackageSha256Cleared returns if the "package_sha256" field was cleared in this mutation.
+func (m *PluginMutation) PackageSha256Cleared() bool {
+	_, ok := m.clearedFields[plugin.FieldPackageSha256]
+	return ok
+}
+
+// ResetPackageSha256 resets all changes to the "package_sha256" field.
+func (m *PluginMutation) ResetPackageSha256() {
+	m.package_sha256 = nil
+	delete(m.clearedFields, plugin.FieldPackageSha256)
+}
+
+// SetEnabled sets the "enabled" field.
+func (m *PluginMutation) SetEnabled(b bool) {
+	m.enabled = &b
+}
+
+// Enabled returns the value of the "enabled" field in the mutation.
+func (m *PluginMutation) Enabled() (r bool, exists bool) {
+	v := m.enabled
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldEnabled returns the old "enabled" field's value of the Plugin entity.
+// If the Plugin object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginMutation) OldEnabled(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldEnabled is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldEnabled requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldEnabled: %w", err)
+	}
+	return oldValue.Enabled, nil
+}
+
+// ResetEnabled resets all changes to the "enabled" field.
+func (m *PluginMutation) ResetEnabled() {
+	m.enabled = nil
+}
+
+// SetPriority sets the "priority" field.
+func (m *PluginMutation) SetPriority(i int) {
+	m.priority = &i
+	m.addpriority = nil
+}
+
+// Priority returns the value of the "priority" field in the mutation.
+func (m *PluginMutation) Priority() (r int, exists bool) {
+	v := m.priority
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPriority returns the old "priority" field's value of the Plugin entity.
+// If the Plugin object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginMutation) OldPriority(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPriority is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPriority requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPriority: %w", err)
+	}
+	return oldValue.Priority, nil
+}
+
+// AddPriority adds i to the "priority" field.
+func (m *PluginMutation) AddPriority(i int) {
+	if m.addpriority != nil {
+		*m.addpriority += i
+	} else {
+		m.addpriority = &i
+	}
+}
+
+// AddedPriority returns the value that was added to the "priority" field in this mutation.
+func (m *PluginMutation) AddedPriority() (r int, exists bool) {
+	v := m.addpriority
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetPriority resets all changes to the "priority" field.
+func (m *PluginMutation) ResetPriority() {
+	m.priority = nil
+	m.addpriority = nil
+}
+
+// SetGrantedPermissions sets the "granted_permissions" field.
+func (m *PluginMutation) SetGrantedPermissions(s []string) {
+	m.granted_permissions = &s
+	m.appendgranted_permissions = nil
+}
+
+// GrantedPermissions returns the value of the "granted_permissions" field in the mutation.
+func (m *PluginMutation) GrantedPermissions() (r []string, exists bool) {
+	v := m.granted_permissions
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldGrantedPermissions returns the old "granted_permissions" field's value of the Plugin entity.
+// If the Plugin object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginMutation) OldGrantedPermissions(ctx context.Context) (v []string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldGrantedPermissions is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldGrantedPermissions requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldGrantedPermissions: %w", err)
+	}
+	return oldValue.GrantedPermissions, nil
+}
+
+// AppendGrantedPermissions adds s to the "granted_permissions" field.
+func (m *PluginMutation) AppendGrantedPermissions(s []string) {
+	m.appendgranted_permissions = append(m.appendgranted_permissions, s...)
+}
+
+// AppendedGrantedPermissions returns the list of values that were appended to the "granted_permissions" field in this mutation.
+func (m *PluginMutation) AppendedGrantedPermissions() ([]string, bool) {
+	if len(m.appendgranted_permissions) == 0 {
+		return nil, false
+	}
+	return m.appendgranted_permissions, true
+}
+
+// ClearGrantedPermissions clears the value of the "granted_permissions" field.
+func (m *PluginMutation) ClearGrantedPermissions() {
+	m.granted_permissions = nil
+	m.appendgranted_permissions = nil
+	m.clearedFields[plugin.FieldGrantedPermissions] = struct{}{}
+}
+
+// GrantedPermissionsCleared returns if the "granted_permissions" field was cleared in this mutation.
+func (m *PluginMutation) GrantedPermissionsCleared() bool {
+	_, ok := m.clearedFields[plugin.FieldGrantedPermissions]
+	return ok
+}
+
+// ResetGrantedPermissions resets all changes to the "granted_permissions" field.
+func (m *PluginMutation) ResetGrantedPermissions() {
+	m.granted_permissions = nil
+	m.appendgranted_permissions = nil
+	delete(m.clearedFields, plugin.FieldGrantedPermissions)
+}
+
+// SetGrantedNetwork sets the "granted_network" field.
+func (m *PluginMutation) SetGrantedNetwork(s []string) {
+	m.granted_network = &s
+	m.appendgranted_network = nil
+}
+
+// GrantedNetwork returns the value of the "granted_network" field in the mutation.
+func (m *PluginMutation) GrantedNetwork() (r []string, exists bool) {
+	v := m.granted_network
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldGrantedNetwork returns the old "granted_network" field's value of the Plugin entity.
+// If the Plugin object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginMutation) OldGrantedNetwork(ctx context.Context) (v []string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldGrantedNetwork is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldGrantedNetwork requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldGrantedNetwork: %w", err)
+	}
+	return oldValue.GrantedNetwork, nil
+}
+
+// AppendGrantedNetwork adds s to the "granted_network" field.
+func (m *PluginMutation) AppendGrantedNetwork(s []string) {
+	m.appendgranted_network = append(m.appendgranted_network, s...)
+}
+
+// AppendedGrantedNetwork returns the list of values that were appended to the "granted_network" field in this mutation.
+func (m *PluginMutation) AppendedGrantedNetwork() ([]string, bool) {
+	if len(m.appendgranted_network) == 0 {
+		return nil, false
+	}
+	return m.appendgranted_network, true
+}
+
+// ClearGrantedNetwork clears the value of the "granted_network" field.
+func (m *PluginMutation) ClearGrantedNetwork() {
+	m.granted_network = nil
+	m.appendgranted_network = nil
+	m.clearedFields[plugin.FieldGrantedNetwork] = struct{}{}
+}
+
+// GrantedNetworkCleared returns if the "granted_network" field was cleared in this mutation.
+func (m *PluginMutation) GrantedNetworkCleared() bool {
+	_, ok := m.clearedFields[plugin.FieldGrantedNetwork]
+	return ok
+}
+
+// ResetGrantedNetwork resets all changes to the "granted_network" field.
+func (m *PluginMutation) ResetGrantedNetwork() {
+	m.granted_network = nil
+	m.appendgranted_network = nil
+	delete(m.clearedFields, plugin.FieldGrantedNetwork)
+}
+
+// SetConfig sets the "config" field.
+func (m *PluginMutation) SetConfig(value map[string]interface{}) {
+	m._config = &value
+}
+
+// Config returns the value of the "config" field in the mutation.
+func (m *PluginMutation) Config() (r map[string]interface{}, exists bool) {
+	v := m._config
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldConfig returns the old "config" field's value of the Plugin entity.
+// If the Plugin object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginMutation) OldConfig(ctx context.Context) (v map[string]interface{}, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldConfig is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldConfig requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldConfig: %w", err)
+	}
+	return oldValue.Config, nil
+}
+
+// ClearConfig clears the value of the "config" field.
+func (m *PluginMutation) ClearConfig() {
+	m._config = nil
+	m.clearedFields[plugin.FieldConfig] = struct{}{}
+}
+
+// ConfigCleared returns if the "config" field was cleared in this mutation.
+func (m *PluginMutation) ConfigCleared() bool {
+	_, ok := m.clearedFields[plugin.FieldConfig]
+	return ok
+}
+
+// ResetConfig resets all changes to the "config" field.
+func (m *PluginMutation) ResetConfig() {
+	m._config = nil
+	delete(m.clearedFields, plugin.FieldConfig)
+}
+
+// Where appends a list predicates to the PluginMutation builder.
+func (m *PluginMutation) Where(ps ...predicate.Plugin) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the PluginMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *PluginMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.Plugin, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *PluginMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *PluginMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (Plugin).
+func (m *PluginMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *PluginMutation) Fields() []string {
+	fields := make([]string, 0, 15)
+	if m.created_at != nil {
+		fields = append(fields, plugin.FieldCreatedAt)
+	}
+	if m.updated_at != nil {
+		fields = append(fields, plugin.FieldUpdatedAt)
+	}
+	if m.deleted_at != nil {
+		fields = append(fields, plugin.FieldDeletedAt)
+	}
+	if m.plugin_id != nil {
+		fields = append(fields, plugin.FieldPluginID)
+	}
+	if m.name != nil {
+		fields = append(fields, plugin.FieldName)
+	}
+	if m.version != nil {
+		fields = append(fields, plugin.FieldVersion)
+	}
+	if m.description != nil {
+		fields = append(fields, plugin.FieldDescription)
+	}
+	if m.manifest != nil {
+		fields = append(fields, plugin.FieldManifest)
+	}
+	if m._package != nil {
+		fields = append(fields, plugin.FieldPackage)
+	}
+	if m.package_sha256 != nil {
+		fields = append(fields, plugin.FieldPackageSha256)
+	}
+	if m.enabled != nil {
+		fields = append(fields, plugin.FieldEnabled)
+	}
+	if m.priority != nil {
+		fields = append(fields, plugin.FieldPriority)
+	}
+	if m.granted_permissions != nil {
+		fields = append(fields, plugin.FieldGrantedPermissions)
+	}
+	if m.granted_network != nil {
+		fields = append(fields, plugin.FieldGrantedNetwork)
+	}
+	if m._config != nil {
+		fields = append(fields, plugin.FieldConfig)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *PluginMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case plugin.FieldCreatedAt:
+		return m.CreatedAt()
+	case plugin.FieldUpdatedAt:
+		return m.UpdatedAt()
+	case plugin.FieldDeletedAt:
+		return m.DeletedAt()
+	case plugin.FieldPluginID:
+		return m.PluginID()
+	case plugin.FieldName:
+		return m.Name()
+	case plugin.FieldVersion:
+		return m.Version()
+	case plugin.FieldDescription:
+		return m.Description()
+	case plugin.FieldManifest:
+		return m.Manifest()
+	case plugin.FieldPackage:
+		return m.Package()
+	case plugin.FieldPackageSha256:
+		return m.PackageSha256()
+	case plugin.FieldEnabled:
+		return m.Enabled()
+	case plugin.FieldPriority:
+		return m.Priority()
+	case plugin.FieldGrantedPermissions:
+		return m.GrantedPermissions()
+	case plugin.FieldGrantedNetwork:
+		return m.GrantedNetwork()
+	case plugin.FieldConfig:
+		return m.Config()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *PluginMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case plugin.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	case plugin.FieldUpdatedAt:
+		return m.OldUpdatedAt(ctx)
+	case plugin.FieldDeletedAt:
+		return m.OldDeletedAt(ctx)
+	case plugin.FieldPluginID:
+		return m.OldPluginID(ctx)
+	case plugin.FieldName:
+		return m.OldName(ctx)
+	case plugin.FieldVersion:
+		return m.OldVersion(ctx)
+	case plugin.FieldDescription:
+		return m.OldDescription(ctx)
+	case plugin.FieldManifest:
+		return m.OldManifest(ctx)
+	case plugin.FieldPackage:
+		return m.OldPackage(ctx)
+	case plugin.FieldPackageSha256:
+		return m.OldPackageSha256(ctx)
+	case plugin.FieldEnabled:
+		return m.OldEnabled(ctx)
+	case plugin.FieldPriority:
+		return m.OldPriority(ctx)
+	case plugin.FieldGrantedPermissions:
+		return m.OldGrantedPermissions(ctx)
+	case plugin.FieldGrantedNetwork:
+		return m.OldGrantedNetwork(ctx)
+	case plugin.FieldConfig:
+		return m.OldConfig(ctx)
+	}
+	return nil, fmt.Errorf("unknown Plugin field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *PluginMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case plugin.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	case plugin.FieldUpdatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpdatedAt(v)
+		return nil
+	case plugin.FieldDeletedAt:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDeletedAt(v)
+		return nil
+	case plugin.FieldPluginID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPluginID(v)
+		return nil
+	case plugin.FieldName:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetName(v)
+		return nil
+	case plugin.FieldVersion:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetVersion(v)
+		return nil
+	case plugin.FieldDescription:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDescription(v)
+		return nil
+	case plugin.FieldManifest:
+		v, ok := value.(objects.PluginManifest)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetManifest(v)
+		return nil
+	case plugin.FieldPackage:
+		v, ok := value.([]byte)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPackage(v)
+		return nil
+	case plugin.FieldPackageSha256:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPackageSha256(v)
+		return nil
+	case plugin.FieldEnabled:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetEnabled(v)
+		return nil
+	case plugin.FieldPriority:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPriority(v)
+		return nil
+	case plugin.FieldGrantedPermissions:
+		v, ok := value.([]string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetGrantedPermissions(v)
+		return nil
+	case plugin.FieldGrantedNetwork:
+		v, ok := value.([]string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetGrantedNetwork(v)
+		return nil
+	case plugin.FieldConfig:
+		v, ok := value.(map[string]interface{})
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetConfig(v)
+		return nil
+	}
+	return fmt.Errorf("unknown Plugin field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *PluginMutation) AddedFields() []string {
+	var fields []string
+	if m.adddeleted_at != nil {
+		fields = append(fields, plugin.FieldDeletedAt)
+	}
+	if m.addpriority != nil {
+		fields = append(fields, plugin.FieldPriority)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *PluginMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case plugin.FieldDeletedAt:
+		return m.AddedDeletedAt()
+	case plugin.FieldPriority:
+		return m.AddedPriority()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *PluginMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case plugin.FieldDeletedAt:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddDeletedAt(v)
+		return nil
+	case plugin.FieldPriority:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddPriority(v)
+		return nil
+	}
+	return fmt.Errorf("unknown Plugin numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *PluginMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(plugin.FieldName) {
+		fields = append(fields, plugin.FieldName)
+	}
+	if m.FieldCleared(plugin.FieldVersion) {
+		fields = append(fields, plugin.FieldVersion)
+	}
+	if m.FieldCleared(plugin.FieldDescription) {
+		fields = append(fields, plugin.FieldDescription)
+	}
+	if m.FieldCleared(plugin.FieldManifest) {
+		fields = append(fields, plugin.FieldManifest)
+	}
+	if m.FieldCleared(plugin.FieldPackage) {
+		fields = append(fields, plugin.FieldPackage)
+	}
+	if m.FieldCleared(plugin.FieldPackageSha256) {
+		fields = append(fields, plugin.FieldPackageSha256)
+	}
+	if m.FieldCleared(plugin.FieldGrantedPermissions) {
+		fields = append(fields, plugin.FieldGrantedPermissions)
+	}
+	if m.FieldCleared(plugin.FieldGrantedNetwork) {
+		fields = append(fields, plugin.FieldGrantedNetwork)
+	}
+	if m.FieldCleared(plugin.FieldConfig) {
+		fields = append(fields, plugin.FieldConfig)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *PluginMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *PluginMutation) ClearField(name string) error {
+	switch name {
+	case plugin.FieldName:
+		m.ClearName()
+		return nil
+	case plugin.FieldVersion:
+		m.ClearVersion()
+		return nil
+	case plugin.FieldDescription:
+		m.ClearDescription()
+		return nil
+	case plugin.FieldManifest:
+		m.ClearManifest()
+		return nil
+	case plugin.FieldPackage:
+		m.ClearPackage()
+		return nil
+	case plugin.FieldPackageSha256:
+		m.ClearPackageSha256()
+		return nil
+	case plugin.FieldGrantedPermissions:
+		m.ClearGrantedPermissions()
+		return nil
+	case plugin.FieldGrantedNetwork:
+		m.ClearGrantedNetwork()
+		return nil
+	case plugin.FieldConfig:
+		m.ClearConfig()
+		return nil
+	}
+	return fmt.Errorf("unknown Plugin nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *PluginMutation) ResetField(name string) error {
+	switch name {
+	case plugin.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	case plugin.FieldUpdatedAt:
+		m.ResetUpdatedAt()
+		return nil
+	case plugin.FieldDeletedAt:
+		m.ResetDeletedAt()
+		return nil
+	case plugin.FieldPluginID:
+		m.ResetPluginID()
+		return nil
+	case plugin.FieldName:
+		m.ResetName()
+		return nil
+	case plugin.FieldVersion:
+		m.ResetVersion()
+		return nil
+	case plugin.FieldDescription:
+		m.ResetDescription()
+		return nil
+	case plugin.FieldManifest:
+		m.ResetManifest()
+		return nil
+	case plugin.FieldPackage:
+		m.ResetPackage()
+		return nil
+	case plugin.FieldPackageSha256:
+		m.ResetPackageSha256()
+		return nil
+	case plugin.FieldEnabled:
+		m.ResetEnabled()
+		return nil
+	case plugin.FieldPriority:
+		m.ResetPriority()
+		return nil
+	case plugin.FieldGrantedPermissions:
+		m.ResetGrantedPermissions()
+		return nil
+	case plugin.FieldGrantedNetwork:
+		m.ResetGrantedNetwork()
+		return nil
+	case plugin.FieldConfig:
+		m.ResetConfig()
+		return nil
+	}
+	return fmt.Errorf("unknown Plugin field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *PluginMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *PluginMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *PluginMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *PluginMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *PluginMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *PluginMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *PluginMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown Plugin unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *PluginMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown Plugin edge %s", name)
+}
+
+// PluginScheduleMutation represents an operation that mutates the PluginSchedule nodes in the graph.
+type PluginScheduleMutation struct {
+	config
+	op                 Op
+	typ                string
+	id                 *int
+	installation_id    *int
+	addinstallation_id *int
+	key                *string
+	override_cron      *string
+	override_timezone  *string
+	paused             *bool
+	last_slot          *int64
+	addlast_slot       *int64
+	active_run_id      *int
+	addactive_run_id   *int
+	lease_until        *int64
+	addlease_until     *int64
+	clearedFields      map[string]struct{}
+	done               bool
+	oldValue           func(context.Context) (*PluginSchedule, error)
+	predicates         []predicate.PluginSchedule
+}
+
+var _ ent.Mutation = (*PluginScheduleMutation)(nil)
+
+// pluginscheduleOption allows management of the mutation configuration using functional options.
+type pluginscheduleOption func(*PluginScheduleMutation)
+
+// newPluginScheduleMutation creates new mutation for the PluginSchedule entity.
+func newPluginScheduleMutation(c config, op Op, opts ...pluginscheduleOption) *PluginScheduleMutation {
+	m := &PluginScheduleMutation{
+		config:        c,
+		op:            op,
+		typ:           TypePluginSchedule,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withPluginScheduleID sets the ID field of the mutation.
+func withPluginScheduleID(id int) pluginscheduleOption {
+	return func(m *PluginScheduleMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *PluginSchedule
+		)
+		m.oldValue = func(ctx context.Context) (*PluginSchedule, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().PluginSchedule.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withPluginSchedule sets the old PluginSchedule of the mutation.
+func withPluginSchedule(node *PluginSchedule) pluginscheduleOption {
+	return func(m *PluginScheduleMutation) {
+		m.oldValue = func(context.Context) (*PluginSchedule, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m PluginScheduleMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m PluginScheduleMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *PluginScheduleMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *PluginScheduleMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().PluginSchedule.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetInstallationID sets the "installation_id" field.
+func (m *PluginScheduleMutation) SetInstallationID(i int) {
+	m.installation_id = &i
+	m.addinstallation_id = nil
+}
+
+// InstallationID returns the value of the "installation_id" field in the mutation.
+func (m *PluginScheduleMutation) InstallationID() (r int, exists bool) {
+	v := m.installation_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldInstallationID returns the old "installation_id" field's value of the PluginSchedule entity.
+// If the PluginSchedule object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginScheduleMutation) OldInstallationID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldInstallationID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldInstallationID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldInstallationID: %w", err)
+	}
+	return oldValue.InstallationID, nil
+}
+
+// AddInstallationID adds i to the "installation_id" field.
+func (m *PluginScheduleMutation) AddInstallationID(i int) {
+	if m.addinstallation_id != nil {
+		*m.addinstallation_id += i
+	} else {
+		m.addinstallation_id = &i
+	}
+}
+
+// AddedInstallationID returns the value that was added to the "installation_id" field in this mutation.
+func (m *PluginScheduleMutation) AddedInstallationID() (r int, exists bool) {
+	v := m.addinstallation_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetInstallationID resets all changes to the "installation_id" field.
+func (m *PluginScheduleMutation) ResetInstallationID() {
+	m.installation_id = nil
+	m.addinstallation_id = nil
+}
+
+// SetKey sets the "key" field.
+func (m *PluginScheduleMutation) SetKey(s string) {
+	m.key = &s
+}
+
+// Key returns the value of the "key" field in the mutation.
+func (m *PluginScheduleMutation) Key() (r string, exists bool) {
+	v := m.key
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldKey returns the old "key" field's value of the PluginSchedule entity.
+// If the PluginSchedule object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginScheduleMutation) OldKey(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldKey is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldKey requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldKey: %w", err)
+	}
+	return oldValue.Key, nil
+}
+
+// ResetKey resets all changes to the "key" field.
+func (m *PluginScheduleMutation) ResetKey() {
+	m.key = nil
+}
+
+// SetOverrideCron sets the "override_cron" field.
+func (m *PluginScheduleMutation) SetOverrideCron(s string) {
+	m.override_cron = &s
+}
+
+// OverrideCron returns the value of the "override_cron" field in the mutation.
+func (m *PluginScheduleMutation) OverrideCron() (r string, exists bool) {
+	v := m.override_cron
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOverrideCron returns the old "override_cron" field's value of the PluginSchedule entity.
+// If the PluginSchedule object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginScheduleMutation) OldOverrideCron(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOverrideCron is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOverrideCron requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOverrideCron: %w", err)
+	}
+	return oldValue.OverrideCron, nil
+}
+
+// ResetOverrideCron resets all changes to the "override_cron" field.
+func (m *PluginScheduleMutation) ResetOverrideCron() {
+	m.override_cron = nil
+}
+
+// SetOverrideTimezone sets the "override_timezone" field.
+func (m *PluginScheduleMutation) SetOverrideTimezone(s string) {
+	m.override_timezone = &s
+}
+
+// OverrideTimezone returns the value of the "override_timezone" field in the mutation.
+func (m *PluginScheduleMutation) OverrideTimezone() (r string, exists bool) {
+	v := m.override_timezone
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOverrideTimezone returns the old "override_timezone" field's value of the PluginSchedule entity.
+// If the PluginSchedule object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginScheduleMutation) OldOverrideTimezone(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOverrideTimezone is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOverrideTimezone requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOverrideTimezone: %w", err)
+	}
+	return oldValue.OverrideTimezone, nil
+}
+
+// ResetOverrideTimezone resets all changes to the "override_timezone" field.
+func (m *PluginScheduleMutation) ResetOverrideTimezone() {
+	m.override_timezone = nil
+}
+
+// SetPaused sets the "paused" field.
+func (m *PluginScheduleMutation) SetPaused(b bool) {
+	m.paused = &b
+}
+
+// Paused returns the value of the "paused" field in the mutation.
+func (m *PluginScheduleMutation) Paused() (r bool, exists bool) {
+	v := m.paused
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPaused returns the old "paused" field's value of the PluginSchedule entity.
+// If the PluginSchedule object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginScheduleMutation) OldPaused(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPaused is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPaused requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPaused: %w", err)
+	}
+	return oldValue.Paused, nil
+}
+
+// ResetPaused resets all changes to the "paused" field.
+func (m *PluginScheduleMutation) ResetPaused() {
+	m.paused = nil
+}
+
+// SetLastSlot sets the "last_slot" field.
+func (m *PluginScheduleMutation) SetLastSlot(i int64) {
+	m.last_slot = &i
+	m.addlast_slot = nil
+}
+
+// LastSlot returns the value of the "last_slot" field in the mutation.
+func (m *PluginScheduleMutation) LastSlot() (r int64, exists bool) {
+	v := m.last_slot
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLastSlot returns the old "last_slot" field's value of the PluginSchedule entity.
+// If the PluginSchedule object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginScheduleMutation) OldLastSlot(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLastSlot is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLastSlot requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLastSlot: %w", err)
+	}
+	return oldValue.LastSlot, nil
+}
+
+// AddLastSlot adds i to the "last_slot" field.
+func (m *PluginScheduleMutation) AddLastSlot(i int64) {
+	if m.addlast_slot != nil {
+		*m.addlast_slot += i
+	} else {
+		m.addlast_slot = &i
+	}
+}
+
+// AddedLastSlot returns the value that was added to the "last_slot" field in this mutation.
+func (m *PluginScheduleMutation) AddedLastSlot() (r int64, exists bool) {
+	v := m.addlast_slot
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetLastSlot resets all changes to the "last_slot" field.
+func (m *PluginScheduleMutation) ResetLastSlot() {
+	m.last_slot = nil
+	m.addlast_slot = nil
+}
+
+// SetActiveRunID sets the "active_run_id" field.
+func (m *PluginScheduleMutation) SetActiveRunID(i int) {
+	m.active_run_id = &i
+	m.addactive_run_id = nil
+}
+
+// ActiveRunID returns the value of the "active_run_id" field in the mutation.
+func (m *PluginScheduleMutation) ActiveRunID() (r int, exists bool) {
+	v := m.active_run_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldActiveRunID returns the old "active_run_id" field's value of the PluginSchedule entity.
+// If the PluginSchedule object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginScheduleMutation) OldActiveRunID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldActiveRunID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldActiveRunID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldActiveRunID: %w", err)
+	}
+	return oldValue.ActiveRunID, nil
+}
+
+// AddActiveRunID adds i to the "active_run_id" field.
+func (m *PluginScheduleMutation) AddActiveRunID(i int) {
+	if m.addactive_run_id != nil {
+		*m.addactive_run_id += i
+	} else {
+		m.addactive_run_id = &i
+	}
+}
+
+// AddedActiveRunID returns the value that was added to the "active_run_id" field in this mutation.
+func (m *PluginScheduleMutation) AddedActiveRunID() (r int, exists bool) {
+	v := m.addactive_run_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetActiveRunID resets all changes to the "active_run_id" field.
+func (m *PluginScheduleMutation) ResetActiveRunID() {
+	m.active_run_id = nil
+	m.addactive_run_id = nil
+}
+
+// SetLeaseUntil sets the "lease_until" field.
+func (m *PluginScheduleMutation) SetLeaseUntil(i int64) {
+	m.lease_until = &i
+	m.addlease_until = nil
+}
+
+// LeaseUntil returns the value of the "lease_until" field in the mutation.
+func (m *PluginScheduleMutation) LeaseUntil() (r int64, exists bool) {
+	v := m.lease_until
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLeaseUntil returns the old "lease_until" field's value of the PluginSchedule entity.
+// If the PluginSchedule object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginScheduleMutation) OldLeaseUntil(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLeaseUntil is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLeaseUntil requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLeaseUntil: %w", err)
+	}
+	return oldValue.LeaseUntil, nil
+}
+
+// AddLeaseUntil adds i to the "lease_until" field.
+func (m *PluginScheduleMutation) AddLeaseUntil(i int64) {
+	if m.addlease_until != nil {
+		*m.addlease_until += i
+	} else {
+		m.addlease_until = &i
+	}
+}
+
+// AddedLeaseUntil returns the value that was added to the "lease_until" field in this mutation.
+func (m *PluginScheduleMutation) AddedLeaseUntil() (r int64, exists bool) {
+	v := m.addlease_until
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetLeaseUntil resets all changes to the "lease_until" field.
+func (m *PluginScheduleMutation) ResetLeaseUntil() {
+	m.lease_until = nil
+	m.addlease_until = nil
+}
+
+// Where appends a list predicates to the PluginScheduleMutation builder.
+func (m *PluginScheduleMutation) Where(ps ...predicate.PluginSchedule) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the PluginScheduleMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *PluginScheduleMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.PluginSchedule, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *PluginScheduleMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *PluginScheduleMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (PluginSchedule).
+func (m *PluginScheduleMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *PluginScheduleMutation) Fields() []string {
+	fields := make([]string, 0, 8)
+	if m.installation_id != nil {
+		fields = append(fields, pluginschedule.FieldInstallationID)
+	}
+	if m.key != nil {
+		fields = append(fields, pluginschedule.FieldKey)
+	}
+	if m.override_cron != nil {
+		fields = append(fields, pluginschedule.FieldOverrideCron)
+	}
+	if m.override_timezone != nil {
+		fields = append(fields, pluginschedule.FieldOverrideTimezone)
+	}
+	if m.paused != nil {
+		fields = append(fields, pluginschedule.FieldPaused)
+	}
+	if m.last_slot != nil {
+		fields = append(fields, pluginschedule.FieldLastSlot)
+	}
+	if m.active_run_id != nil {
+		fields = append(fields, pluginschedule.FieldActiveRunID)
+	}
+	if m.lease_until != nil {
+		fields = append(fields, pluginschedule.FieldLeaseUntil)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *PluginScheduleMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case pluginschedule.FieldInstallationID:
+		return m.InstallationID()
+	case pluginschedule.FieldKey:
+		return m.Key()
+	case pluginschedule.FieldOverrideCron:
+		return m.OverrideCron()
+	case pluginschedule.FieldOverrideTimezone:
+		return m.OverrideTimezone()
+	case pluginschedule.FieldPaused:
+		return m.Paused()
+	case pluginschedule.FieldLastSlot:
+		return m.LastSlot()
+	case pluginschedule.FieldActiveRunID:
+		return m.ActiveRunID()
+	case pluginschedule.FieldLeaseUntil:
+		return m.LeaseUntil()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *PluginScheduleMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case pluginschedule.FieldInstallationID:
+		return m.OldInstallationID(ctx)
+	case pluginschedule.FieldKey:
+		return m.OldKey(ctx)
+	case pluginschedule.FieldOverrideCron:
+		return m.OldOverrideCron(ctx)
+	case pluginschedule.FieldOverrideTimezone:
+		return m.OldOverrideTimezone(ctx)
+	case pluginschedule.FieldPaused:
+		return m.OldPaused(ctx)
+	case pluginschedule.FieldLastSlot:
+		return m.OldLastSlot(ctx)
+	case pluginschedule.FieldActiveRunID:
+		return m.OldActiveRunID(ctx)
+	case pluginschedule.FieldLeaseUntil:
+		return m.OldLeaseUntil(ctx)
+	}
+	return nil, fmt.Errorf("unknown PluginSchedule field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *PluginScheduleMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case pluginschedule.FieldInstallationID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetInstallationID(v)
+		return nil
+	case pluginschedule.FieldKey:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetKey(v)
+		return nil
+	case pluginschedule.FieldOverrideCron:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOverrideCron(v)
+		return nil
+	case pluginschedule.FieldOverrideTimezone:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOverrideTimezone(v)
+		return nil
+	case pluginschedule.FieldPaused:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPaused(v)
+		return nil
+	case pluginschedule.FieldLastSlot:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLastSlot(v)
+		return nil
+	case pluginschedule.FieldActiveRunID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetActiveRunID(v)
+		return nil
+	case pluginschedule.FieldLeaseUntil:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLeaseUntil(v)
+		return nil
+	}
+	return fmt.Errorf("unknown PluginSchedule field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *PluginScheduleMutation) AddedFields() []string {
+	var fields []string
+	if m.addinstallation_id != nil {
+		fields = append(fields, pluginschedule.FieldInstallationID)
+	}
+	if m.addlast_slot != nil {
+		fields = append(fields, pluginschedule.FieldLastSlot)
+	}
+	if m.addactive_run_id != nil {
+		fields = append(fields, pluginschedule.FieldActiveRunID)
+	}
+	if m.addlease_until != nil {
+		fields = append(fields, pluginschedule.FieldLeaseUntil)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *PluginScheduleMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case pluginschedule.FieldInstallationID:
+		return m.AddedInstallationID()
+	case pluginschedule.FieldLastSlot:
+		return m.AddedLastSlot()
+	case pluginschedule.FieldActiveRunID:
+		return m.AddedActiveRunID()
+	case pluginschedule.FieldLeaseUntil:
+		return m.AddedLeaseUntil()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *PluginScheduleMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case pluginschedule.FieldInstallationID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddInstallationID(v)
+		return nil
+	case pluginschedule.FieldLastSlot:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddLastSlot(v)
+		return nil
+	case pluginschedule.FieldActiveRunID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddActiveRunID(v)
+		return nil
+	case pluginschedule.FieldLeaseUntil:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddLeaseUntil(v)
+		return nil
+	}
+	return fmt.Errorf("unknown PluginSchedule numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *PluginScheduleMutation) ClearedFields() []string {
+	return nil
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *PluginScheduleMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *PluginScheduleMutation) ClearField(name string) error {
+	return fmt.Errorf("unknown PluginSchedule nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *PluginScheduleMutation) ResetField(name string) error {
+	switch name {
+	case pluginschedule.FieldInstallationID:
+		m.ResetInstallationID()
+		return nil
+	case pluginschedule.FieldKey:
+		m.ResetKey()
+		return nil
+	case pluginschedule.FieldOverrideCron:
+		m.ResetOverrideCron()
+		return nil
+	case pluginschedule.FieldOverrideTimezone:
+		m.ResetOverrideTimezone()
+		return nil
+	case pluginschedule.FieldPaused:
+		m.ResetPaused()
+		return nil
+	case pluginschedule.FieldLastSlot:
+		m.ResetLastSlot()
+		return nil
+	case pluginschedule.FieldActiveRunID:
+		m.ResetActiveRunID()
+		return nil
+	case pluginschedule.FieldLeaseUntil:
+		m.ResetLeaseUntil()
+		return nil
+	}
+	return fmt.Errorf("unknown PluginSchedule field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *PluginScheduleMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *PluginScheduleMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *PluginScheduleMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *PluginScheduleMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *PluginScheduleMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *PluginScheduleMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *PluginScheduleMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown PluginSchedule unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *PluginScheduleMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown PluginSchedule edge %s", name)
+}
+
+// PluginScheduleRunMutation represents an operation that mutates the PluginScheduleRun nodes in the graph.
+type PluginScheduleRunMutation struct {
+	config
+	op             Op
+	typ            string
+	id             *int
+	schedule_id    *int
+	addschedule_id *int
+	scheduled_at   *time.Time
+	started_at     *time.Time
+	finished_at    *time.Time
+	status         *string
+	clearedFields  map[string]struct{}
+	done           bool
+	oldValue       func(context.Context) (*PluginScheduleRun, error)
+	predicates     []predicate.PluginScheduleRun
+}
+
+var _ ent.Mutation = (*PluginScheduleRunMutation)(nil)
+
+// pluginschedulerunOption allows management of the mutation configuration using functional options.
+type pluginschedulerunOption func(*PluginScheduleRunMutation)
+
+// newPluginScheduleRunMutation creates new mutation for the PluginScheduleRun entity.
+func newPluginScheduleRunMutation(c config, op Op, opts ...pluginschedulerunOption) *PluginScheduleRunMutation {
+	m := &PluginScheduleRunMutation{
+		config:        c,
+		op:            op,
+		typ:           TypePluginScheduleRun,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withPluginScheduleRunID sets the ID field of the mutation.
+func withPluginScheduleRunID(id int) pluginschedulerunOption {
+	return func(m *PluginScheduleRunMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *PluginScheduleRun
+		)
+		m.oldValue = func(ctx context.Context) (*PluginScheduleRun, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().PluginScheduleRun.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withPluginScheduleRun sets the old PluginScheduleRun of the mutation.
+func withPluginScheduleRun(node *PluginScheduleRun) pluginschedulerunOption {
+	return func(m *PluginScheduleRunMutation) {
+		m.oldValue = func(context.Context) (*PluginScheduleRun, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m PluginScheduleRunMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m PluginScheduleRunMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *PluginScheduleRunMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *PluginScheduleRunMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().PluginScheduleRun.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetScheduleID sets the "schedule_id" field.
+func (m *PluginScheduleRunMutation) SetScheduleID(i int) {
+	m.schedule_id = &i
+	m.addschedule_id = nil
+}
+
+// ScheduleID returns the value of the "schedule_id" field in the mutation.
+func (m *PluginScheduleRunMutation) ScheduleID() (r int, exists bool) {
+	v := m.schedule_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldScheduleID returns the old "schedule_id" field's value of the PluginScheduleRun entity.
+// If the PluginScheduleRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginScheduleRunMutation) OldScheduleID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldScheduleID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldScheduleID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldScheduleID: %w", err)
+	}
+	return oldValue.ScheduleID, nil
+}
+
+// AddScheduleID adds i to the "schedule_id" field.
+func (m *PluginScheduleRunMutation) AddScheduleID(i int) {
+	if m.addschedule_id != nil {
+		*m.addschedule_id += i
+	} else {
+		m.addschedule_id = &i
+	}
+}
+
+// AddedScheduleID returns the value that was added to the "schedule_id" field in this mutation.
+func (m *PluginScheduleRunMutation) AddedScheduleID() (r int, exists bool) {
+	v := m.addschedule_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetScheduleID resets all changes to the "schedule_id" field.
+func (m *PluginScheduleRunMutation) ResetScheduleID() {
+	m.schedule_id = nil
+	m.addschedule_id = nil
+}
+
+// SetScheduledAt sets the "scheduled_at" field.
+func (m *PluginScheduleRunMutation) SetScheduledAt(t time.Time) {
+	m.scheduled_at = &t
+}
+
+// ScheduledAt returns the value of the "scheduled_at" field in the mutation.
+func (m *PluginScheduleRunMutation) ScheduledAt() (r time.Time, exists bool) {
+	v := m.scheduled_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldScheduledAt returns the old "scheduled_at" field's value of the PluginScheduleRun entity.
+// If the PluginScheduleRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginScheduleRunMutation) OldScheduledAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldScheduledAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldScheduledAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldScheduledAt: %w", err)
+	}
+	return oldValue.ScheduledAt, nil
+}
+
+// ClearScheduledAt clears the value of the "scheduled_at" field.
+func (m *PluginScheduleRunMutation) ClearScheduledAt() {
+	m.scheduled_at = nil
+	m.clearedFields[pluginschedulerun.FieldScheduledAt] = struct{}{}
+}
+
+// ScheduledAtCleared returns if the "scheduled_at" field was cleared in this mutation.
+func (m *PluginScheduleRunMutation) ScheduledAtCleared() bool {
+	_, ok := m.clearedFields[pluginschedulerun.FieldScheduledAt]
+	return ok
+}
+
+// ResetScheduledAt resets all changes to the "scheduled_at" field.
+func (m *PluginScheduleRunMutation) ResetScheduledAt() {
+	m.scheduled_at = nil
+	delete(m.clearedFields, pluginschedulerun.FieldScheduledAt)
+}
+
+// SetStartedAt sets the "started_at" field.
+func (m *PluginScheduleRunMutation) SetStartedAt(t time.Time) {
+	m.started_at = &t
+}
+
+// StartedAt returns the value of the "started_at" field in the mutation.
+func (m *PluginScheduleRunMutation) StartedAt() (r time.Time, exists bool) {
+	v := m.started_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStartedAt returns the old "started_at" field's value of the PluginScheduleRun entity.
+// If the PluginScheduleRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginScheduleRunMutation) OldStartedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStartedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStartedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStartedAt: %w", err)
+	}
+	return oldValue.StartedAt, nil
+}
+
+// ResetStartedAt resets all changes to the "started_at" field.
+func (m *PluginScheduleRunMutation) ResetStartedAt() {
+	m.started_at = nil
+}
+
+// SetFinishedAt sets the "finished_at" field.
+func (m *PluginScheduleRunMutation) SetFinishedAt(t time.Time) {
+	m.finished_at = &t
+}
+
+// FinishedAt returns the value of the "finished_at" field in the mutation.
+func (m *PluginScheduleRunMutation) FinishedAt() (r time.Time, exists bool) {
+	v := m.finished_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldFinishedAt returns the old "finished_at" field's value of the PluginScheduleRun entity.
+// If the PluginScheduleRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginScheduleRunMutation) OldFinishedAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldFinishedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldFinishedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldFinishedAt: %w", err)
+	}
+	return oldValue.FinishedAt, nil
+}
+
+// ClearFinishedAt clears the value of the "finished_at" field.
+func (m *PluginScheduleRunMutation) ClearFinishedAt() {
+	m.finished_at = nil
+	m.clearedFields[pluginschedulerun.FieldFinishedAt] = struct{}{}
+}
+
+// FinishedAtCleared returns if the "finished_at" field was cleared in this mutation.
+func (m *PluginScheduleRunMutation) FinishedAtCleared() bool {
+	_, ok := m.clearedFields[pluginschedulerun.FieldFinishedAt]
+	return ok
+}
+
+// ResetFinishedAt resets all changes to the "finished_at" field.
+func (m *PluginScheduleRunMutation) ResetFinishedAt() {
+	m.finished_at = nil
+	delete(m.clearedFields, pluginschedulerun.FieldFinishedAt)
+}
+
+// SetStatus sets the "status" field.
+func (m *PluginScheduleRunMutation) SetStatus(s string) {
+	m.status = &s
+}
+
+// Status returns the value of the "status" field in the mutation.
+func (m *PluginScheduleRunMutation) Status() (r string, exists bool) {
+	v := m.status
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStatus returns the old "status" field's value of the PluginScheduleRun entity.
+// If the PluginScheduleRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginScheduleRunMutation) OldStatus(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStatus is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStatus requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStatus: %w", err)
+	}
+	return oldValue.Status, nil
+}
+
+// ResetStatus resets all changes to the "status" field.
+func (m *PluginScheduleRunMutation) ResetStatus() {
+	m.status = nil
+}
+
+// Where appends a list predicates to the PluginScheduleRunMutation builder.
+func (m *PluginScheduleRunMutation) Where(ps ...predicate.PluginScheduleRun) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the PluginScheduleRunMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *PluginScheduleRunMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.PluginScheduleRun, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *PluginScheduleRunMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *PluginScheduleRunMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (PluginScheduleRun).
+func (m *PluginScheduleRunMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *PluginScheduleRunMutation) Fields() []string {
+	fields := make([]string, 0, 5)
+	if m.schedule_id != nil {
+		fields = append(fields, pluginschedulerun.FieldScheduleID)
+	}
+	if m.scheduled_at != nil {
+		fields = append(fields, pluginschedulerun.FieldScheduledAt)
+	}
+	if m.started_at != nil {
+		fields = append(fields, pluginschedulerun.FieldStartedAt)
+	}
+	if m.finished_at != nil {
+		fields = append(fields, pluginschedulerun.FieldFinishedAt)
+	}
+	if m.status != nil {
+		fields = append(fields, pluginschedulerun.FieldStatus)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *PluginScheduleRunMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case pluginschedulerun.FieldScheduleID:
+		return m.ScheduleID()
+	case pluginschedulerun.FieldScheduledAt:
+		return m.ScheduledAt()
+	case pluginschedulerun.FieldStartedAt:
+		return m.StartedAt()
+	case pluginschedulerun.FieldFinishedAt:
+		return m.FinishedAt()
+	case pluginschedulerun.FieldStatus:
+		return m.Status()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *PluginScheduleRunMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case pluginschedulerun.FieldScheduleID:
+		return m.OldScheduleID(ctx)
+	case pluginschedulerun.FieldScheduledAt:
+		return m.OldScheduledAt(ctx)
+	case pluginschedulerun.FieldStartedAt:
+		return m.OldStartedAt(ctx)
+	case pluginschedulerun.FieldFinishedAt:
+		return m.OldFinishedAt(ctx)
+	case pluginschedulerun.FieldStatus:
+		return m.OldStatus(ctx)
+	}
+	return nil, fmt.Errorf("unknown PluginScheduleRun field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *PluginScheduleRunMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case pluginschedulerun.FieldScheduleID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetScheduleID(v)
+		return nil
+	case pluginschedulerun.FieldScheduledAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetScheduledAt(v)
+		return nil
+	case pluginschedulerun.FieldStartedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStartedAt(v)
+		return nil
+	case pluginschedulerun.FieldFinishedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetFinishedAt(v)
+		return nil
+	case pluginschedulerun.FieldStatus:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStatus(v)
+		return nil
+	}
+	return fmt.Errorf("unknown PluginScheduleRun field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *PluginScheduleRunMutation) AddedFields() []string {
+	var fields []string
+	if m.addschedule_id != nil {
+		fields = append(fields, pluginschedulerun.FieldScheduleID)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *PluginScheduleRunMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case pluginschedulerun.FieldScheduleID:
+		return m.AddedScheduleID()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *PluginScheduleRunMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case pluginschedulerun.FieldScheduleID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddScheduleID(v)
+		return nil
+	}
+	return fmt.Errorf("unknown PluginScheduleRun numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *PluginScheduleRunMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(pluginschedulerun.FieldScheduledAt) {
+		fields = append(fields, pluginschedulerun.FieldScheduledAt)
+	}
+	if m.FieldCleared(pluginschedulerun.FieldFinishedAt) {
+		fields = append(fields, pluginschedulerun.FieldFinishedAt)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *PluginScheduleRunMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *PluginScheduleRunMutation) ClearField(name string) error {
+	switch name {
+	case pluginschedulerun.FieldScheduledAt:
+		m.ClearScheduledAt()
+		return nil
+	case pluginschedulerun.FieldFinishedAt:
+		m.ClearFinishedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown PluginScheduleRun nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *PluginScheduleRunMutation) ResetField(name string) error {
+	switch name {
+	case pluginschedulerun.FieldScheduleID:
+		m.ResetScheduleID()
+		return nil
+	case pluginschedulerun.FieldScheduledAt:
+		m.ResetScheduledAt()
+		return nil
+	case pluginschedulerun.FieldStartedAt:
+		m.ResetStartedAt()
+		return nil
+	case pluginschedulerun.FieldFinishedAt:
+		m.ResetFinishedAt()
+		return nil
+	case pluginschedulerun.FieldStatus:
+		m.ResetStatus()
+		return nil
+	}
+	return fmt.Errorf("unknown PluginScheduleRun field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *PluginScheduleRunMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *PluginScheduleRunMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *PluginScheduleRunMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *PluginScheduleRunMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *PluginScheduleRunMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *PluginScheduleRunMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *PluginScheduleRunMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown PluginScheduleRun unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *PluginScheduleRunMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown PluginScheduleRun edge %s", name)
+}
+
+// PluginStorageMutation represents an operation that mutates the PluginStorage nodes in the graph.
+type PluginStorageMutation struct {
+	config
+	op                 Op
+	typ                string
+	id                 *int
+	created_at         *time.Time
+	updated_at         *time.Time
+	installation_id    *int
+	addinstallation_id *int
+	namespace          *string
+	key                *string
+	value              *string
+	expires_at         *time.Time
+	clearedFields      map[string]struct{}
+	done               bool
+	oldValue           func(context.Context) (*PluginStorage, error)
+	predicates         []predicate.PluginStorage
+}
+
+var _ ent.Mutation = (*PluginStorageMutation)(nil)
+
+// pluginstorageOption allows management of the mutation configuration using functional options.
+type pluginstorageOption func(*PluginStorageMutation)
+
+// newPluginStorageMutation creates new mutation for the PluginStorage entity.
+func newPluginStorageMutation(c config, op Op, opts ...pluginstorageOption) *PluginStorageMutation {
+	m := &PluginStorageMutation{
+		config:        c,
+		op:            op,
+		typ:           TypePluginStorage,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withPluginStorageID sets the ID field of the mutation.
+func withPluginStorageID(id int) pluginstorageOption {
+	return func(m *PluginStorageMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *PluginStorage
+		)
+		m.oldValue = func(ctx context.Context) (*PluginStorage, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().PluginStorage.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withPluginStorage sets the old PluginStorage of the mutation.
+func withPluginStorage(node *PluginStorage) pluginstorageOption {
+	return func(m *PluginStorageMutation) {
+		m.oldValue = func(context.Context) (*PluginStorage, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m PluginStorageMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m PluginStorageMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *PluginStorageMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *PluginStorageMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().PluginStorage.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *PluginStorageMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *PluginStorageMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the PluginStorage entity.
+// If the PluginStorage object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginStorageMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *PluginStorageMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// SetUpdatedAt sets the "updated_at" field.
+func (m *PluginStorageMutation) SetUpdatedAt(t time.Time) {
+	m.updated_at = &t
+}
+
+// UpdatedAt returns the value of the "updated_at" field in the mutation.
+func (m *PluginStorageMutation) UpdatedAt() (r time.Time, exists bool) {
+	v := m.updated_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpdatedAt returns the old "updated_at" field's value of the PluginStorage entity.
+// If the PluginStorage object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginStorageMutation) OldUpdatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpdatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpdatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpdatedAt: %w", err)
+	}
+	return oldValue.UpdatedAt, nil
+}
+
+// ResetUpdatedAt resets all changes to the "updated_at" field.
+func (m *PluginStorageMutation) ResetUpdatedAt() {
+	m.updated_at = nil
+}
+
+// SetInstallationID sets the "installation_id" field.
+func (m *PluginStorageMutation) SetInstallationID(i int) {
+	m.installation_id = &i
+	m.addinstallation_id = nil
+}
+
+// InstallationID returns the value of the "installation_id" field in the mutation.
+func (m *PluginStorageMutation) InstallationID() (r int, exists bool) {
+	v := m.installation_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldInstallationID returns the old "installation_id" field's value of the PluginStorage entity.
+// If the PluginStorage object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginStorageMutation) OldInstallationID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldInstallationID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldInstallationID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldInstallationID: %w", err)
+	}
+	return oldValue.InstallationID, nil
+}
+
+// AddInstallationID adds i to the "installation_id" field.
+func (m *PluginStorageMutation) AddInstallationID(i int) {
+	if m.addinstallation_id != nil {
+		*m.addinstallation_id += i
+	} else {
+		m.addinstallation_id = &i
+	}
+}
+
+// AddedInstallationID returns the value that was added to the "installation_id" field in this mutation.
+func (m *PluginStorageMutation) AddedInstallationID() (r int, exists bool) {
+	v := m.addinstallation_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetInstallationID resets all changes to the "installation_id" field.
+func (m *PluginStorageMutation) ResetInstallationID() {
+	m.installation_id = nil
+	m.addinstallation_id = nil
+}
+
+// SetNamespace sets the "namespace" field.
+func (m *PluginStorageMutation) SetNamespace(s string) {
+	m.namespace = &s
+}
+
+// Namespace returns the value of the "namespace" field in the mutation.
+func (m *PluginStorageMutation) Namespace() (r string, exists bool) {
+	v := m.namespace
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldNamespace returns the old "namespace" field's value of the PluginStorage entity.
+// If the PluginStorage object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginStorageMutation) OldNamespace(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldNamespace is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldNamespace requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldNamespace: %w", err)
+	}
+	return oldValue.Namespace, nil
+}
+
+// ResetNamespace resets all changes to the "namespace" field.
+func (m *PluginStorageMutation) ResetNamespace() {
+	m.namespace = nil
+}
+
+// SetKey sets the "key" field.
+func (m *PluginStorageMutation) SetKey(s string) {
+	m.key = &s
+}
+
+// Key returns the value of the "key" field in the mutation.
+func (m *PluginStorageMutation) Key() (r string, exists bool) {
+	v := m.key
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldKey returns the old "key" field's value of the PluginStorage entity.
+// If the PluginStorage object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginStorageMutation) OldKey(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldKey is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldKey requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldKey: %w", err)
+	}
+	return oldValue.Key, nil
+}
+
+// ResetKey resets all changes to the "key" field.
+func (m *PluginStorageMutation) ResetKey() {
+	m.key = nil
+}
+
+// SetValue sets the "value" field.
+func (m *PluginStorageMutation) SetValue(s string) {
+	m.value = &s
+}
+
+// Value returns the value of the "value" field in the mutation.
+func (m *PluginStorageMutation) Value() (r string, exists bool) {
+	v := m.value
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldValue returns the old "value" field's value of the PluginStorage entity.
+// If the PluginStorage object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginStorageMutation) OldValue(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldValue is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldValue requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldValue: %w", err)
+	}
+	return oldValue.Value, nil
+}
+
+// ResetValue resets all changes to the "value" field.
+func (m *PluginStorageMutation) ResetValue() {
+	m.value = nil
+}
+
+// SetExpiresAt sets the "expires_at" field.
+func (m *PluginStorageMutation) SetExpiresAt(t time.Time) {
+	m.expires_at = &t
+}
+
+// ExpiresAt returns the value of the "expires_at" field in the mutation.
+func (m *PluginStorageMutation) ExpiresAt() (r time.Time, exists bool) {
+	v := m.expires_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldExpiresAt returns the old "expires_at" field's value of the PluginStorage entity.
+// If the PluginStorage object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginStorageMutation) OldExpiresAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldExpiresAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldExpiresAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldExpiresAt: %w", err)
+	}
+	return oldValue.ExpiresAt, nil
+}
+
+// ClearExpiresAt clears the value of the "expires_at" field.
+func (m *PluginStorageMutation) ClearExpiresAt() {
+	m.expires_at = nil
+	m.clearedFields[pluginstorage.FieldExpiresAt] = struct{}{}
+}
+
+// ExpiresAtCleared returns if the "expires_at" field was cleared in this mutation.
+func (m *PluginStorageMutation) ExpiresAtCleared() bool {
+	_, ok := m.clearedFields[pluginstorage.FieldExpiresAt]
+	return ok
+}
+
+// ResetExpiresAt resets all changes to the "expires_at" field.
+func (m *PluginStorageMutation) ResetExpiresAt() {
+	m.expires_at = nil
+	delete(m.clearedFields, pluginstorage.FieldExpiresAt)
+}
+
+// Where appends a list predicates to the PluginStorageMutation builder.
+func (m *PluginStorageMutation) Where(ps ...predicate.PluginStorage) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the PluginStorageMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *PluginStorageMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.PluginStorage, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *PluginStorageMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *PluginStorageMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (PluginStorage).
+func (m *PluginStorageMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *PluginStorageMutation) Fields() []string {
+	fields := make([]string, 0, 7)
+	if m.created_at != nil {
+		fields = append(fields, pluginstorage.FieldCreatedAt)
+	}
+	if m.updated_at != nil {
+		fields = append(fields, pluginstorage.FieldUpdatedAt)
+	}
+	if m.installation_id != nil {
+		fields = append(fields, pluginstorage.FieldInstallationID)
+	}
+	if m.namespace != nil {
+		fields = append(fields, pluginstorage.FieldNamespace)
+	}
+	if m.key != nil {
+		fields = append(fields, pluginstorage.FieldKey)
+	}
+	if m.value != nil {
+		fields = append(fields, pluginstorage.FieldValue)
+	}
+	if m.expires_at != nil {
+		fields = append(fields, pluginstorage.FieldExpiresAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *PluginStorageMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case pluginstorage.FieldCreatedAt:
+		return m.CreatedAt()
+	case pluginstorage.FieldUpdatedAt:
+		return m.UpdatedAt()
+	case pluginstorage.FieldInstallationID:
+		return m.InstallationID()
+	case pluginstorage.FieldNamespace:
+		return m.Namespace()
+	case pluginstorage.FieldKey:
+		return m.Key()
+	case pluginstorage.FieldValue:
+		return m.Value()
+	case pluginstorage.FieldExpiresAt:
+		return m.ExpiresAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *PluginStorageMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case pluginstorage.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	case pluginstorage.FieldUpdatedAt:
+		return m.OldUpdatedAt(ctx)
+	case pluginstorage.FieldInstallationID:
+		return m.OldInstallationID(ctx)
+	case pluginstorage.FieldNamespace:
+		return m.OldNamespace(ctx)
+	case pluginstorage.FieldKey:
+		return m.OldKey(ctx)
+	case pluginstorage.FieldValue:
+		return m.OldValue(ctx)
+	case pluginstorage.FieldExpiresAt:
+		return m.OldExpiresAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown PluginStorage field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *PluginStorageMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case pluginstorage.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	case pluginstorage.FieldUpdatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpdatedAt(v)
+		return nil
+	case pluginstorage.FieldInstallationID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetInstallationID(v)
+		return nil
+	case pluginstorage.FieldNamespace:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetNamespace(v)
+		return nil
+	case pluginstorage.FieldKey:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetKey(v)
+		return nil
+	case pluginstorage.FieldValue:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetValue(v)
+		return nil
+	case pluginstorage.FieldExpiresAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetExpiresAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown PluginStorage field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *PluginStorageMutation) AddedFields() []string {
+	var fields []string
+	if m.addinstallation_id != nil {
+		fields = append(fields, pluginstorage.FieldInstallationID)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *PluginStorageMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case pluginstorage.FieldInstallationID:
+		return m.AddedInstallationID()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *PluginStorageMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case pluginstorage.FieldInstallationID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddInstallationID(v)
+		return nil
+	}
+	return fmt.Errorf("unknown PluginStorage numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *PluginStorageMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(pluginstorage.FieldExpiresAt) {
+		fields = append(fields, pluginstorage.FieldExpiresAt)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *PluginStorageMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *PluginStorageMutation) ClearField(name string) error {
+	switch name {
+	case pluginstorage.FieldExpiresAt:
+		m.ClearExpiresAt()
+		return nil
+	}
+	return fmt.Errorf("unknown PluginStorage nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *PluginStorageMutation) ResetField(name string) error {
+	switch name {
+	case pluginstorage.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	case pluginstorage.FieldUpdatedAt:
+		m.ResetUpdatedAt()
+		return nil
+	case pluginstorage.FieldInstallationID:
+		m.ResetInstallationID()
+		return nil
+	case pluginstorage.FieldNamespace:
+		m.ResetNamespace()
+		return nil
+	case pluginstorage.FieldKey:
+		m.ResetKey()
+		return nil
+	case pluginstorage.FieldValue:
+		m.ResetValue()
+		return nil
+	case pluginstorage.FieldExpiresAt:
+		m.ResetExpiresAt()
+		return nil
+	}
+	return fmt.Errorf("unknown PluginStorage field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *PluginStorageMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *PluginStorageMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *PluginStorageMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *PluginStorageMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *PluginStorageMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *PluginStorageMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *PluginStorageMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown PluginStorage unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *PluginStorageMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown PluginStorage edge %s", name)
+}
+
+// PluginTableOperationMutation represents an operation that mutates the PluginTableOperation nodes in the graph.
+type PluginTableOperationMutation struct {
+	config
+	op            Op
+	typ           string
+	id            *int
+	storage_id    *int
+	addstorage_id *int
+	kind          *string
+	tables        *map[string]objects.PluginTableSpec
+	names         *map[string]string
+	package_sha   *string
+	last_error    *string
+	retry_at      *int64
+	addretry_at   *int64
+	clearedFields map[string]struct{}
+	done          bool
+	oldValue      func(context.Context) (*PluginTableOperation, error)
+	predicates    []predicate.PluginTableOperation
+}
+
+var _ ent.Mutation = (*PluginTableOperationMutation)(nil)
+
+// plugintableoperationOption allows management of the mutation configuration using functional options.
+type plugintableoperationOption func(*PluginTableOperationMutation)
+
+// newPluginTableOperationMutation creates new mutation for the PluginTableOperation entity.
+func newPluginTableOperationMutation(c config, op Op, opts ...plugintableoperationOption) *PluginTableOperationMutation {
+	m := &PluginTableOperationMutation{
+		config:        c,
+		op:            op,
+		typ:           TypePluginTableOperation,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withPluginTableOperationID sets the ID field of the mutation.
+func withPluginTableOperationID(id int) plugintableoperationOption {
+	return func(m *PluginTableOperationMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *PluginTableOperation
+		)
+		m.oldValue = func(ctx context.Context) (*PluginTableOperation, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().PluginTableOperation.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withPluginTableOperation sets the old PluginTableOperation of the mutation.
+func withPluginTableOperation(node *PluginTableOperation) plugintableoperationOption {
+	return func(m *PluginTableOperationMutation) {
+		m.oldValue = func(context.Context) (*PluginTableOperation, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m PluginTableOperationMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m PluginTableOperationMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *PluginTableOperationMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *PluginTableOperationMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().PluginTableOperation.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetStorageID sets the "storage_id" field.
+func (m *PluginTableOperationMutation) SetStorageID(i int) {
+	m.storage_id = &i
+	m.addstorage_id = nil
+}
+
+// StorageID returns the value of the "storage_id" field in the mutation.
+func (m *PluginTableOperationMutation) StorageID() (r int, exists bool) {
+	v := m.storage_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStorageID returns the old "storage_id" field's value of the PluginTableOperation entity.
+// If the PluginTableOperation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginTableOperationMutation) OldStorageID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStorageID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStorageID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStorageID: %w", err)
+	}
+	return oldValue.StorageID, nil
+}
+
+// AddStorageID adds i to the "storage_id" field.
+func (m *PluginTableOperationMutation) AddStorageID(i int) {
+	if m.addstorage_id != nil {
+		*m.addstorage_id += i
+	} else {
+		m.addstorage_id = &i
+	}
+}
+
+// AddedStorageID returns the value that was added to the "storage_id" field in this mutation.
+func (m *PluginTableOperationMutation) AddedStorageID() (r int, exists bool) {
+	v := m.addstorage_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetStorageID resets all changes to the "storage_id" field.
+func (m *PluginTableOperationMutation) ResetStorageID() {
+	m.storage_id = nil
+	m.addstorage_id = nil
+}
+
+// SetKind sets the "kind" field.
+func (m *PluginTableOperationMutation) SetKind(s string) {
+	m.kind = &s
+}
+
+// Kind returns the value of the "kind" field in the mutation.
+func (m *PluginTableOperationMutation) Kind() (r string, exists bool) {
+	v := m.kind
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldKind returns the old "kind" field's value of the PluginTableOperation entity.
+// If the PluginTableOperation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginTableOperationMutation) OldKind(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldKind is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldKind requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldKind: %w", err)
+	}
+	return oldValue.Kind, nil
+}
+
+// ResetKind resets all changes to the "kind" field.
+func (m *PluginTableOperationMutation) ResetKind() {
+	m.kind = nil
+}
+
+// SetTables sets the "tables" field.
+func (m *PluginTableOperationMutation) SetTables(mts map[string]objects.PluginTableSpec) {
+	m.tables = &mts
+}
+
+// Tables returns the value of the "tables" field in the mutation.
+func (m *PluginTableOperationMutation) Tables() (r map[string]objects.PluginTableSpec, exists bool) {
+	v := m.tables
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTables returns the old "tables" field's value of the PluginTableOperation entity.
+// If the PluginTableOperation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginTableOperationMutation) OldTables(ctx context.Context) (v map[string]objects.PluginTableSpec, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTables is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTables requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTables: %w", err)
+	}
+	return oldValue.Tables, nil
+}
+
+// ResetTables resets all changes to the "tables" field.
+func (m *PluginTableOperationMutation) ResetTables() {
+	m.tables = nil
+}
+
+// SetNames sets the "names" field.
+func (m *PluginTableOperationMutation) SetNames(value map[string]string) {
+	m.names = &value
+}
+
+// Names returns the value of the "names" field in the mutation.
+func (m *PluginTableOperationMutation) Names() (r map[string]string, exists bool) {
+	v := m.names
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldNames returns the old "names" field's value of the PluginTableOperation entity.
+// If the PluginTableOperation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginTableOperationMutation) OldNames(ctx context.Context) (v map[string]string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldNames is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldNames requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldNames: %w", err)
+	}
+	return oldValue.Names, nil
+}
+
+// ResetNames resets all changes to the "names" field.
+func (m *PluginTableOperationMutation) ResetNames() {
+	m.names = nil
+}
+
+// SetPackageSha sets the "package_sha" field.
+func (m *PluginTableOperationMutation) SetPackageSha(s string) {
+	m.package_sha = &s
+}
+
+// PackageSha returns the value of the "package_sha" field in the mutation.
+func (m *PluginTableOperationMutation) PackageSha() (r string, exists bool) {
+	v := m.package_sha
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPackageSha returns the old "package_sha" field's value of the PluginTableOperation entity.
+// If the PluginTableOperation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginTableOperationMutation) OldPackageSha(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPackageSha is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPackageSha requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPackageSha: %w", err)
+	}
+	return oldValue.PackageSha, nil
+}
+
+// ResetPackageSha resets all changes to the "package_sha" field.
+func (m *PluginTableOperationMutation) ResetPackageSha() {
+	m.package_sha = nil
+}
+
+// SetLastError sets the "last_error" field.
+func (m *PluginTableOperationMutation) SetLastError(s string) {
+	m.last_error = &s
+}
+
+// LastError returns the value of the "last_error" field in the mutation.
+func (m *PluginTableOperationMutation) LastError() (r string, exists bool) {
+	v := m.last_error
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLastError returns the old "last_error" field's value of the PluginTableOperation entity.
+// If the PluginTableOperation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginTableOperationMutation) OldLastError(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLastError is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLastError requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLastError: %w", err)
+	}
+	return oldValue.LastError, nil
+}
+
+// ResetLastError resets all changes to the "last_error" field.
+func (m *PluginTableOperationMutation) ResetLastError() {
+	m.last_error = nil
+}
+
+// SetRetryAt sets the "retry_at" field.
+func (m *PluginTableOperationMutation) SetRetryAt(i int64) {
+	m.retry_at = &i
+	m.addretry_at = nil
+}
+
+// RetryAt returns the value of the "retry_at" field in the mutation.
+func (m *PluginTableOperationMutation) RetryAt() (r int64, exists bool) {
+	v := m.retry_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRetryAt returns the old "retry_at" field's value of the PluginTableOperation entity.
+// If the PluginTableOperation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginTableOperationMutation) OldRetryAt(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRetryAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRetryAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRetryAt: %w", err)
+	}
+	return oldValue.RetryAt, nil
+}
+
+// AddRetryAt adds i to the "retry_at" field.
+func (m *PluginTableOperationMutation) AddRetryAt(i int64) {
+	if m.addretry_at != nil {
+		*m.addretry_at += i
+	} else {
+		m.addretry_at = &i
+	}
+}
+
+// AddedRetryAt returns the value that was added to the "retry_at" field in this mutation.
+func (m *PluginTableOperationMutation) AddedRetryAt() (r int64, exists bool) {
+	v := m.addretry_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetRetryAt resets all changes to the "retry_at" field.
+func (m *PluginTableOperationMutation) ResetRetryAt() {
+	m.retry_at = nil
+	m.addretry_at = nil
+}
+
+// Where appends a list predicates to the PluginTableOperationMutation builder.
+func (m *PluginTableOperationMutation) Where(ps ...predicate.PluginTableOperation) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the PluginTableOperationMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *PluginTableOperationMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.PluginTableOperation, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *PluginTableOperationMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *PluginTableOperationMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (PluginTableOperation).
+func (m *PluginTableOperationMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *PluginTableOperationMutation) Fields() []string {
+	fields := make([]string, 0, 7)
+	if m.storage_id != nil {
+		fields = append(fields, plugintableoperation.FieldStorageID)
+	}
+	if m.kind != nil {
+		fields = append(fields, plugintableoperation.FieldKind)
+	}
+	if m.tables != nil {
+		fields = append(fields, plugintableoperation.FieldTables)
+	}
+	if m.names != nil {
+		fields = append(fields, plugintableoperation.FieldNames)
+	}
+	if m.package_sha != nil {
+		fields = append(fields, plugintableoperation.FieldPackageSha)
+	}
+	if m.last_error != nil {
+		fields = append(fields, plugintableoperation.FieldLastError)
+	}
+	if m.retry_at != nil {
+		fields = append(fields, plugintableoperation.FieldRetryAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *PluginTableOperationMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case plugintableoperation.FieldStorageID:
+		return m.StorageID()
+	case plugintableoperation.FieldKind:
+		return m.Kind()
+	case plugintableoperation.FieldTables:
+		return m.Tables()
+	case plugintableoperation.FieldNames:
+		return m.Names()
+	case plugintableoperation.FieldPackageSha:
+		return m.PackageSha()
+	case plugintableoperation.FieldLastError:
+		return m.LastError()
+	case plugintableoperation.FieldRetryAt:
+		return m.RetryAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *PluginTableOperationMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case plugintableoperation.FieldStorageID:
+		return m.OldStorageID(ctx)
+	case plugintableoperation.FieldKind:
+		return m.OldKind(ctx)
+	case plugintableoperation.FieldTables:
+		return m.OldTables(ctx)
+	case plugintableoperation.FieldNames:
+		return m.OldNames(ctx)
+	case plugintableoperation.FieldPackageSha:
+		return m.OldPackageSha(ctx)
+	case plugintableoperation.FieldLastError:
+		return m.OldLastError(ctx)
+	case plugintableoperation.FieldRetryAt:
+		return m.OldRetryAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown PluginTableOperation field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *PluginTableOperationMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case plugintableoperation.FieldStorageID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStorageID(v)
+		return nil
+	case plugintableoperation.FieldKind:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetKind(v)
+		return nil
+	case plugintableoperation.FieldTables:
+		v, ok := value.(map[string]objects.PluginTableSpec)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTables(v)
+		return nil
+	case plugintableoperation.FieldNames:
+		v, ok := value.(map[string]string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetNames(v)
+		return nil
+	case plugintableoperation.FieldPackageSha:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPackageSha(v)
+		return nil
+	case plugintableoperation.FieldLastError:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLastError(v)
+		return nil
+	case plugintableoperation.FieldRetryAt:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRetryAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown PluginTableOperation field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *PluginTableOperationMutation) AddedFields() []string {
+	var fields []string
+	if m.addstorage_id != nil {
+		fields = append(fields, plugintableoperation.FieldStorageID)
+	}
+	if m.addretry_at != nil {
+		fields = append(fields, plugintableoperation.FieldRetryAt)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *PluginTableOperationMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case plugintableoperation.FieldStorageID:
+		return m.AddedStorageID()
+	case plugintableoperation.FieldRetryAt:
+		return m.AddedRetryAt()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *PluginTableOperationMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case plugintableoperation.FieldStorageID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddStorageID(v)
+		return nil
+	case plugintableoperation.FieldRetryAt:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddRetryAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown PluginTableOperation numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *PluginTableOperationMutation) ClearedFields() []string {
+	return nil
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *PluginTableOperationMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *PluginTableOperationMutation) ClearField(name string) error {
+	return fmt.Errorf("unknown PluginTableOperation nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *PluginTableOperationMutation) ResetField(name string) error {
+	switch name {
+	case plugintableoperation.FieldStorageID:
+		m.ResetStorageID()
+		return nil
+	case plugintableoperation.FieldKind:
+		m.ResetKind()
+		return nil
+	case plugintableoperation.FieldTables:
+		m.ResetTables()
+		return nil
+	case plugintableoperation.FieldNames:
+		m.ResetNames()
+		return nil
+	case plugintableoperation.FieldPackageSha:
+		m.ResetPackageSha()
+		return nil
+	case plugintableoperation.FieldLastError:
+		m.ResetLastError()
+		return nil
+	case plugintableoperation.FieldRetryAt:
+		m.ResetRetryAt()
+		return nil
+	}
+	return fmt.Errorf("unknown PluginTableOperation field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *PluginTableOperationMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *PluginTableOperationMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *PluginTableOperationMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *PluginTableOperationMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *PluginTableOperationMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *PluginTableOperationMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *PluginTableOperationMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown PluginTableOperation unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *PluginTableOperationMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown PluginTableOperation edge %s", name)
+}
+
+// PluginTableStorageMutation represents an operation that mutates the PluginTableStorage nodes in the graph.
+type PluginTableStorageMutation struct {
+	config
+	op               Op
+	typ              string
+	id               *int
+	plugin_id        *string
+	active_plugin_id *string
+	tables           *map[string]objects.PluginTableSpec
+	names            *map[string]string
+	revision         *int
+	addrevision      *int
+	clearedFields    map[string]struct{}
+	done             bool
+	oldValue         func(context.Context) (*PluginTableStorage, error)
+	predicates       []predicate.PluginTableStorage
+}
+
+var _ ent.Mutation = (*PluginTableStorageMutation)(nil)
+
+// plugintablestorageOption allows management of the mutation configuration using functional options.
+type plugintablestorageOption func(*PluginTableStorageMutation)
+
+// newPluginTableStorageMutation creates new mutation for the PluginTableStorage entity.
+func newPluginTableStorageMutation(c config, op Op, opts ...plugintablestorageOption) *PluginTableStorageMutation {
+	m := &PluginTableStorageMutation{
+		config:        c,
+		op:            op,
+		typ:           TypePluginTableStorage,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withPluginTableStorageID sets the ID field of the mutation.
+func withPluginTableStorageID(id int) plugintablestorageOption {
+	return func(m *PluginTableStorageMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *PluginTableStorage
+		)
+		m.oldValue = func(ctx context.Context) (*PluginTableStorage, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().PluginTableStorage.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withPluginTableStorage sets the old PluginTableStorage of the mutation.
+func withPluginTableStorage(node *PluginTableStorage) plugintablestorageOption {
+	return func(m *PluginTableStorageMutation) {
+		m.oldValue = func(context.Context) (*PluginTableStorage, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m PluginTableStorageMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m PluginTableStorageMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *PluginTableStorageMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *PluginTableStorageMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().PluginTableStorage.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetPluginID sets the "plugin_id" field.
+func (m *PluginTableStorageMutation) SetPluginID(s string) {
+	m.plugin_id = &s
+}
+
+// PluginID returns the value of the "plugin_id" field in the mutation.
+func (m *PluginTableStorageMutation) PluginID() (r string, exists bool) {
+	v := m.plugin_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPluginID returns the old "plugin_id" field's value of the PluginTableStorage entity.
+// If the PluginTableStorage object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginTableStorageMutation) OldPluginID(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPluginID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPluginID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPluginID: %w", err)
+	}
+	return oldValue.PluginID, nil
+}
+
+// ResetPluginID resets all changes to the "plugin_id" field.
+func (m *PluginTableStorageMutation) ResetPluginID() {
+	m.plugin_id = nil
+}
+
+// SetActivePluginID sets the "active_plugin_id" field.
+func (m *PluginTableStorageMutation) SetActivePluginID(s string) {
+	m.active_plugin_id = &s
+}
+
+// ActivePluginID returns the value of the "active_plugin_id" field in the mutation.
+func (m *PluginTableStorageMutation) ActivePluginID() (r string, exists bool) {
+	v := m.active_plugin_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldActivePluginID returns the old "active_plugin_id" field's value of the PluginTableStorage entity.
+// If the PluginTableStorage object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginTableStorageMutation) OldActivePluginID(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldActivePluginID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldActivePluginID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldActivePluginID: %w", err)
+	}
+	return oldValue.ActivePluginID, nil
+}
+
+// ClearActivePluginID clears the value of the "active_plugin_id" field.
+func (m *PluginTableStorageMutation) ClearActivePluginID() {
+	m.active_plugin_id = nil
+	m.clearedFields[plugintablestorage.FieldActivePluginID] = struct{}{}
+}
+
+// ActivePluginIDCleared returns if the "active_plugin_id" field was cleared in this mutation.
+func (m *PluginTableStorageMutation) ActivePluginIDCleared() bool {
+	_, ok := m.clearedFields[plugintablestorage.FieldActivePluginID]
+	return ok
+}
+
+// ResetActivePluginID resets all changes to the "active_plugin_id" field.
+func (m *PluginTableStorageMutation) ResetActivePluginID() {
+	m.active_plugin_id = nil
+	delete(m.clearedFields, plugintablestorage.FieldActivePluginID)
+}
+
+// SetTables sets the "tables" field.
+func (m *PluginTableStorageMutation) SetTables(mts map[string]objects.PluginTableSpec) {
+	m.tables = &mts
+}
+
+// Tables returns the value of the "tables" field in the mutation.
+func (m *PluginTableStorageMutation) Tables() (r map[string]objects.PluginTableSpec, exists bool) {
+	v := m.tables
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTables returns the old "tables" field's value of the PluginTableStorage entity.
+// If the PluginTableStorage object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginTableStorageMutation) OldTables(ctx context.Context) (v map[string]objects.PluginTableSpec, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTables is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTables requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTables: %w", err)
+	}
+	return oldValue.Tables, nil
+}
+
+// ResetTables resets all changes to the "tables" field.
+func (m *PluginTableStorageMutation) ResetTables() {
+	m.tables = nil
+}
+
+// SetNames sets the "names" field.
+func (m *PluginTableStorageMutation) SetNames(value map[string]string) {
+	m.names = &value
+}
+
+// Names returns the value of the "names" field in the mutation.
+func (m *PluginTableStorageMutation) Names() (r map[string]string, exists bool) {
+	v := m.names
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldNames returns the old "names" field's value of the PluginTableStorage entity.
+// If the PluginTableStorage object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginTableStorageMutation) OldNames(ctx context.Context) (v map[string]string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldNames is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldNames requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldNames: %w", err)
+	}
+	return oldValue.Names, nil
+}
+
+// ResetNames resets all changes to the "names" field.
+func (m *PluginTableStorageMutation) ResetNames() {
+	m.names = nil
+}
+
+// SetRevision sets the "revision" field.
+func (m *PluginTableStorageMutation) SetRevision(i int) {
+	m.revision = &i
+	m.addrevision = nil
+}
+
+// Revision returns the value of the "revision" field in the mutation.
+func (m *PluginTableStorageMutation) Revision() (r int, exists bool) {
+	v := m.revision
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRevision returns the old "revision" field's value of the PluginTableStorage entity.
+// If the PluginTableStorage object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginTableStorageMutation) OldRevision(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRevision is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRevision requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRevision: %w", err)
+	}
+	return oldValue.Revision, nil
+}
+
+// AddRevision adds i to the "revision" field.
+func (m *PluginTableStorageMutation) AddRevision(i int) {
+	if m.addrevision != nil {
+		*m.addrevision += i
+	} else {
+		m.addrevision = &i
+	}
+}
+
+// AddedRevision returns the value that was added to the "revision" field in this mutation.
+func (m *PluginTableStorageMutation) AddedRevision() (r int, exists bool) {
+	v := m.addrevision
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetRevision resets all changes to the "revision" field.
+func (m *PluginTableStorageMutation) ResetRevision() {
+	m.revision = nil
+	m.addrevision = nil
+}
+
+// Where appends a list predicates to the PluginTableStorageMutation builder.
+func (m *PluginTableStorageMutation) Where(ps ...predicate.PluginTableStorage) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the PluginTableStorageMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *PluginTableStorageMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.PluginTableStorage, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *PluginTableStorageMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *PluginTableStorageMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (PluginTableStorage).
+func (m *PluginTableStorageMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *PluginTableStorageMutation) Fields() []string {
+	fields := make([]string, 0, 5)
+	if m.plugin_id != nil {
+		fields = append(fields, plugintablestorage.FieldPluginID)
+	}
+	if m.active_plugin_id != nil {
+		fields = append(fields, plugintablestorage.FieldActivePluginID)
+	}
+	if m.tables != nil {
+		fields = append(fields, plugintablestorage.FieldTables)
+	}
+	if m.names != nil {
+		fields = append(fields, plugintablestorage.FieldNames)
+	}
+	if m.revision != nil {
+		fields = append(fields, plugintablestorage.FieldRevision)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *PluginTableStorageMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case plugintablestorage.FieldPluginID:
+		return m.PluginID()
+	case plugintablestorage.FieldActivePluginID:
+		return m.ActivePluginID()
+	case plugintablestorage.FieldTables:
+		return m.Tables()
+	case plugintablestorage.FieldNames:
+		return m.Names()
+	case plugintablestorage.FieldRevision:
+		return m.Revision()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *PluginTableStorageMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case plugintablestorage.FieldPluginID:
+		return m.OldPluginID(ctx)
+	case plugintablestorage.FieldActivePluginID:
+		return m.OldActivePluginID(ctx)
+	case plugintablestorage.FieldTables:
+		return m.OldTables(ctx)
+	case plugintablestorage.FieldNames:
+		return m.OldNames(ctx)
+	case plugintablestorage.FieldRevision:
+		return m.OldRevision(ctx)
+	}
+	return nil, fmt.Errorf("unknown PluginTableStorage field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *PluginTableStorageMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case plugintablestorage.FieldPluginID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPluginID(v)
+		return nil
+	case plugintablestorage.FieldActivePluginID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetActivePluginID(v)
+		return nil
+	case plugintablestorage.FieldTables:
+		v, ok := value.(map[string]objects.PluginTableSpec)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTables(v)
+		return nil
+	case plugintablestorage.FieldNames:
+		v, ok := value.(map[string]string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetNames(v)
+		return nil
+	case plugintablestorage.FieldRevision:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRevision(v)
+		return nil
+	}
+	return fmt.Errorf("unknown PluginTableStorage field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *PluginTableStorageMutation) AddedFields() []string {
+	var fields []string
+	if m.addrevision != nil {
+		fields = append(fields, plugintablestorage.FieldRevision)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *PluginTableStorageMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case plugintablestorage.FieldRevision:
+		return m.AddedRevision()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *PluginTableStorageMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case plugintablestorage.FieldRevision:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddRevision(v)
+		return nil
+	}
+	return fmt.Errorf("unknown PluginTableStorage numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *PluginTableStorageMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(plugintablestorage.FieldActivePluginID) {
+		fields = append(fields, plugintablestorage.FieldActivePluginID)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *PluginTableStorageMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *PluginTableStorageMutation) ClearField(name string) error {
+	switch name {
+	case plugintablestorage.FieldActivePluginID:
+		m.ClearActivePluginID()
+		return nil
+	}
+	return fmt.Errorf("unknown PluginTableStorage nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *PluginTableStorageMutation) ResetField(name string) error {
+	switch name {
+	case plugintablestorage.FieldPluginID:
+		m.ResetPluginID()
+		return nil
+	case plugintablestorage.FieldActivePluginID:
+		m.ResetActivePluginID()
+		return nil
+	case plugintablestorage.FieldTables:
+		m.ResetTables()
+		return nil
+	case plugintablestorage.FieldNames:
+		m.ResetNames()
+		return nil
+	case plugintablestorage.FieldRevision:
+		m.ResetRevision()
+		return nil
+	}
+	return fmt.Errorf("unknown PluginTableStorage field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *PluginTableStorageMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *PluginTableStorageMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *PluginTableStorageMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *PluginTableStorageMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *PluginTableStorageMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *PluginTableStorageMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *PluginTableStorageMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown PluginTableStorage unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *PluginTableStorageMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown PluginTableStorage edge %s", name)
+}
+
 // ProjectMutation represents an operation that mutates the Project nodes in the graph.
 type ProjectMutation struct {
 	config
@@ -16389,6 +21249,7 @@ type RequestMutation struct {
 	appendrequest_headers             objects.JSONRawMessage
 	request_body                      *objects.JSONRawMessage
 	appendrequest_body                objects.JSONRawMessage
+	request_body_chunked              *bool
 	response_headers                  *objects.JSONRawMessage
 	appendresponse_headers            objects.JSONRawMessage
 	response_body                     *objects.JSONRawMessage
@@ -16412,6 +21273,9 @@ type RequestMutation struct {
 	content_storage_key               *string
 	content_saved_at                  *time.Time
 	clearedFields                     map[string]struct{}
+	request_body_chunks               map[int]struct{}
+	removedrequest_body_chunks        map[int]struct{}
+	clearedrequest_body_chunks        bool
 	api_key                           *int
 	clearedapi_key                    bool
 	project                           *int
@@ -17127,6 +21991,42 @@ func (m *RequestMutation) AppendedRequestBody() (objects.JSONRawMessage, bool) {
 func (m *RequestMutation) ResetRequestBody() {
 	m.request_body = nil
 	m.appendrequest_body = nil
+}
+
+// SetRequestBodyChunked sets the "request_body_chunked" field.
+func (m *RequestMutation) SetRequestBodyChunked(b bool) {
+	m.request_body_chunked = &b
+}
+
+// RequestBodyChunked returns the value of the "request_body_chunked" field in the mutation.
+func (m *RequestMutation) RequestBodyChunked() (r bool, exists bool) {
+	v := m.request_body_chunked
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRequestBodyChunked returns the old "request_body_chunked" field's value of the Request entity.
+// If the Request object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestMutation) OldRequestBodyChunked(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRequestBodyChunked is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRequestBodyChunked requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRequestBodyChunked: %w", err)
+	}
+	return oldValue.RequestBodyChunked, nil
+}
+
+// ResetRequestBodyChunked resets all changes to the "request_body_chunked" field.
+func (m *RequestMutation) ResetRequestBodyChunked() {
+	m.request_body_chunked = nil
 }
 
 // SetResponseHeaders sets the "response_headers" field.
@@ -17980,6 +22880,60 @@ func (m *RequestMutation) ResetContentSavedAt() {
 	delete(m.clearedFields, request.FieldContentSavedAt)
 }
 
+// AddRequestBodyChunkIDs adds the "request_body_chunks" edge to the RequestBodyChunkRef entity by ids.
+func (m *RequestMutation) AddRequestBodyChunkIDs(ids ...int) {
+	if m.request_body_chunks == nil {
+		m.request_body_chunks = make(map[int]struct{})
+	}
+	for i := range ids {
+		m.request_body_chunks[ids[i]] = struct{}{}
+	}
+}
+
+// ClearRequestBodyChunks clears the "request_body_chunks" edge to the RequestBodyChunkRef entity.
+func (m *RequestMutation) ClearRequestBodyChunks() {
+	m.clearedrequest_body_chunks = true
+}
+
+// RequestBodyChunksCleared reports if the "request_body_chunks" edge to the RequestBodyChunkRef entity was cleared.
+func (m *RequestMutation) RequestBodyChunksCleared() bool {
+	return m.clearedrequest_body_chunks
+}
+
+// RemoveRequestBodyChunkIDs removes the "request_body_chunks" edge to the RequestBodyChunkRef entity by IDs.
+func (m *RequestMutation) RemoveRequestBodyChunkIDs(ids ...int) {
+	if m.removedrequest_body_chunks == nil {
+		m.removedrequest_body_chunks = make(map[int]struct{})
+	}
+	for i := range ids {
+		delete(m.request_body_chunks, ids[i])
+		m.removedrequest_body_chunks[ids[i]] = struct{}{}
+	}
+}
+
+// RemovedRequestBodyChunks returns the removed IDs of the "request_body_chunks" edge to the RequestBodyChunkRef entity.
+func (m *RequestMutation) RemovedRequestBodyChunksIDs() (ids []int) {
+	for id := range m.removedrequest_body_chunks {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// RequestBodyChunksIDs returns the "request_body_chunks" edge IDs in the mutation.
+func (m *RequestMutation) RequestBodyChunksIDs() (ids []int) {
+	for id := range m.request_body_chunks {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// ResetRequestBodyChunks resets all changes to the "request_body_chunks" edge.
+func (m *RequestMutation) ResetRequestBodyChunks() {
+	m.request_body_chunks = nil
+	m.clearedrequest_body_chunks = false
+	m.removedrequest_body_chunks = nil
+}
+
 // ClearAPIKey clears the "api_key" edge to the APIKey entity.
 func (m *RequestMutation) ClearAPIKey() {
 	m.clearedapi_key = true
@@ -18257,7 +23211,7 @@ func (m *RequestMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *RequestMutation) Fields() []string {
-	fields := make([]string, 0, 29)
+	fields := make([]string, 0, 30)
 	if m.created_at != nil {
 		fields = append(fields, request.FieldCreatedAt)
 	}
@@ -18296,6 +23250,9 @@ func (m *RequestMutation) Fields() []string {
 	}
 	if m.request_body != nil {
 		fields = append(fields, request.FieldRequestBody)
+	}
+	if m.request_body_chunked != nil {
+		fields = append(fields, request.FieldRequestBodyChunked)
 	}
 	if m.response_headers != nil {
 		fields = append(fields, request.FieldResponseHeaders)
@@ -18379,6 +23336,8 @@ func (m *RequestMutation) Field(name string) (ent.Value, bool) {
 		return m.RequestHeaders()
 	case request.FieldRequestBody:
 		return m.RequestBody()
+	case request.FieldRequestBodyChunked:
+		return m.RequestBodyChunked()
 	case request.FieldResponseHeaders:
 		return m.ResponseHeaders()
 	case request.FieldResponseBody:
@@ -18446,6 +23405,8 @@ func (m *RequestMutation) OldField(ctx context.Context, name string) (ent.Value,
 		return m.OldRequestHeaders(ctx)
 	case request.FieldRequestBody:
 		return m.OldRequestBody(ctx)
+	case request.FieldRequestBodyChunked:
+		return m.OldRequestBodyChunked(ctx)
 	case request.FieldResponseHeaders:
 		return m.OldResponseHeaders(ctx)
 	case request.FieldResponseBody:
@@ -18577,6 +23538,13 @@ func (m *RequestMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetRequestBody(v)
+		return nil
+	case request.FieldRequestBodyChunked:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRequestBodyChunked(v)
 		return nil
 	case request.FieldResponseHeaders:
 		v, ok := value.(objects.JSONRawMessage)
@@ -18946,6 +23914,9 @@ func (m *RequestMutation) ResetField(name string) error {
 	case request.FieldRequestBody:
 		m.ResetRequestBody()
 		return nil
+	case request.FieldRequestBodyChunked:
+		m.ResetRequestBodyChunked()
+		return nil
 	case request.FieldResponseHeaders:
 		m.ResetResponseHeaders()
 		return nil
@@ -19000,7 +23971,10 @@ func (m *RequestMutation) ResetField(name string) error {
 
 // AddedEdges returns all edge names that were set/added in this mutation.
 func (m *RequestMutation) AddedEdges() []string {
-	edges := make([]string, 0, 7)
+	edges := make([]string, 0, 8)
+	if m.request_body_chunks != nil {
+		edges = append(edges, request.EdgeRequestBodyChunks)
+	}
 	if m.api_key != nil {
 		edges = append(edges, request.EdgeAPIKey)
 	}
@@ -19029,6 +24003,12 @@ func (m *RequestMutation) AddedEdges() []string {
 // name in this mutation.
 func (m *RequestMutation) AddedIDs(name string) []ent.Value {
 	switch name {
+	case request.EdgeRequestBodyChunks:
+		ids := make([]ent.Value, 0, len(m.request_body_chunks))
+		for id := range m.request_body_chunks {
+			ids = append(ids, id)
+		}
+		return ids
 	case request.EdgeAPIKey:
 		if id := m.api_key; id != nil {
 			return []ent.Value{*id}
@@ -19067,7 +24047,10 @@ func (m *RequestMutation) AddedIDs(name string) []ent.Value {
 
 // RemovedEdges returns all edge names that were removed in this mutation.
 func (m *RequestMutation) RemovedEdges() []string {
-	edges := make([]string, 0, 7)
+	edges := make([]string, 0, 8)
+	if m.removedrequest_body_chunks != nil {
+		edges = append(edges, request.EdgeRequestBodyChunks)
+	}
 	if m.removedexecutions != nil {
 		edges = append(edges, request.EdgeExecutions)
 	}
@@ -19081,6 +24064,12 @@ func (m *RequestMutation) RemovedEdges() []string {
 // the given name in this mutation.
 func (m *RequestMutation) RemovedIDs(name string) []ent.Value {
 	switch name {
+	case request.EdgeRequestBodyChunks:
+		ids := make([]ent.Value, 0, len(m.removedrequest_body_chunks))
+		for id := range m.removedrequest_body_chunks {
+			ids = append(ids, id)
+		}
+		return ids
 	case request.EdgeExecutions:
 		ids := make([]ent.Value, 0, len(m.removedexecutions))
 		for id := range m.removedexecutions {
@@ -19099,7 +24088,10 @@ func (m *RequestMutation) RemovedIDs(name string) []ent.Value {
 
 // ClearedEdges returns all edge names that were cleared in this mutation.
 func (m *RequestMutation) ClearedEdges() []string {
-	edges := make([]string, 0, 7)
+	edges := make([]string, 0, 8)
+	if m.clearedrequest_body_chunks {
+		edges = append(edges, request.EdgeRequestBodyChunks)
+	}
 	if m.clearedapi_key {
 		edges = append(edges, request.EdgeAPIKey)
 	}
@@ -19128,6 +24120,8 @@ func (m *RequestMutation) ClearedEdges() []string {
 // was cleared in this mutation.
 func (m *RequestMutation) EdgeCleared(name string) bool {
 	switch name {
+	case request.EdgeRequestBodyChunks:
+		return m.clearedrequest_body_chunks
 	case request.EdgeAPIKey:
 		return m.clearedapi_key
 	case request.EdgeProject:
@@ -19173,6 +24167,9 @@ func (m *RequestMutation) ClearEdge(name string) error {
 // It returns an error if the edge is not defined in the schema.
 func (m *RequestMutation) ResetEdge(name string) error {
 	switch name {
+	case request.EdgeRequestBodyChunks:
+		m.ResetRequestBodyChunks()
+		return nil
 	case request.EdgeAPIKey:
 		m.ResetAPIKey()
 		return nil
@@ -19198,6 +24195,1334 @@ func (m *RequestMutation) ResetEdge(name string) error {
 	return fmt.Errorf("unknown Request edge %s", name)
 }
 
+// RequestBodyChunkMutation represents an operation that mutates the RequestBodyChunk nodes in the graph.
+type RequestBodyChunkMutation struct {
+	config
+	op                Op
+	typ               string
+	id                *int
+	project_id        *int
+	addproject_id     *int
+	hash              *string
+	data              *[]byte
+	created_at        *time.Time
+	clearedFields     map[string]struct{}
+	references        map[int]struct{}
+	removedreferences map[int]struct{}
+	clearedreferences bool
+	done              bool
+	oldValue          func(context.Context) (*RequestBodyChunk, error)
+	predicates        []predicate.RequestBodyChunk
+}
+
+var _ ent.Mutation = (*RequestBodyChunkMutation)(nil)
+
+// requestbodychunkOption allows management of the mutation configuration using functional options.
+type requestbodychunkOption func(*RequestBodyChunkMutation)
+
+// newRequestBodyChunkMutation creates new mutation for the RequestBodyChunk entity.
+func newRequestBodyChunkMutation(c config, op Op, opts ...requestbodychunkOption) *RequestBodyChunkMutation {
+	m := &RequestBodyChunkMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeRequestBodyChunk,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withRequestBodyChunkID sets the ID field of the mutation.
+func withRequestBodyChunkID(id int) requestbodychunkOption {
+	return func(m *RequestBodyChunkMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *RequestBodyChunk
+		)
+		m.oldValue = func(ctx context.Context) (*RequestBodyChunk, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().RequestBodyChunk.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withRequestBodyChunk sets the old RequestBodyChunk of the mutation.
+func withRequestBodyChunk(node *RequestBodyChunk) requestbodychunkOption {
+	return func(m *RequestBodyChunkMutation) {
+		m.oldValue = func(context.Context) (*RequestBodyChunk, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m RequestBodyChunkMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m RequestBodyChunkMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *RequestBodyChunkMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *RequestBodyChunkMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().RequestBodyChunk.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetProjectID sets the "project_id" field.
+func (m *RequestBodyChunkMutation) SetProjectID(i int) {
+	m.project_id = &i
+	m.addproject_id = nil
+}
+
+// ProjectID returns the value of the "project_id" field in the mutation.
+func (m *RequestBodyChunkMutation) ProjectID() (r int, exists bool) {
+	v := m.project_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldProjectID returns the old "project_id" field's value of the RequestBodyChunk entity.
+// If the RequestBodyChunk object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestBodyChunkMutation) OldProjectID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldProjectID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldProjectID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldProjectID: %w", err)
+	}
+	return oldValue.ProjectID, nil
+}
+
+// AddProjectID adds i to the "project_id" field.
+func (m *RequestBodyChunkMutation) AddProjectID(i int) {
+	if m.addproject_id != nil {
+		*m.addproject_id += i
+	} else {
+		m.addproject_id = &i
+	}
+}
+
+// AddedProjectID returns the value that was added to the "project_id" field in this mutation.
+func (m *RequestBodyChunkMutation) AddedProjectID() (r int, exists bool) {
+	v := m.addproject_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetProjectID resets all changes to the "project_id" field.
+func (m *RequestBodyChunkMutation) ResetProjectID() {
+	m.project_id = nil
+	m.addproject_id = nil
+}
+
+// SetHash sets the "hash" field.
+func (m *RequestBodyChunkMutation) SetHash(s string) {
+	m.hash = &s
+}
+
+// Hash returns the value of the "hash" field in the mutation.
+func (m *RequestBodyChunkMutation) Hash() (r string, exists bool) {
+	v := m.hash
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldHash returns the old "hash" field's value of the RequestBodyChunk entity.
+// If the RequestBodyChunk object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestBodyChunkMutation) OldHash(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldHash is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldHash requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldHash: %w", err)
+	}
+	return oldValue.Hash, nil
+}
+
+// ResetHash resets all changes to the "hash" field.
+func (m *RequestBodyChunkMutation) ResetHash() {
+	m.hash = nil
+}
+
+// SetData sets the "data" field.
+func (m *RequestBodyChunkMutation) SetData(b []byte) {
+	m.data = &b
+}
+
+// Data returns the value of the "data" field in the mutation.
+func (m *RequestBodyChunkMutation) Data() (r []byte, exists bool) {
+	v := m.data
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldData returns the old "data" field's value of the RequestBodyChunk entity.
+// If the RequestBodyChunk object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestBodyChunkMutation) OldData(ctx context.Context) (v []byte, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldData is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldData requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldData: %w", err)
+	}
+	return oldValue.Data, nil
+}
+
+// ResetData resets all changes to the "data" field.
+func (m *RequestBodyChunkMutation) ResetData() {
+	m.data = nil
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *RequestBodyChunkMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *RequestBodyChunkMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the RequestBodyChunk entity.
+// If the RequestBodyChunk object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestBodyChunkMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *RequestBodyChunkMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// AddReferenceIDs adds the "references" edge to the RequestBodyChunkRef entity by ids.
+func (m *RequestBodyChunkMutation) AddReferenceIDs(ids ...int) {
+	if m.references == nil {
+		m.references = make(map[int]struct{})
+	}
+	for i := range ids {
+		m.references[ids[i]] = struct{}{}
+	}
+}
+
+// ClearReferences clears the "references" edge to the RequestBodyChunkRef entity.
+func (m *RequestBodyChunkMutation) ClearReferences() {
+	m.clearedreferences = true
+}
+
+// ReferencesCleared reports if the "references" edge to the RequestBodyChunkRef entity was cleared.
+func (m *RequestBodyChunkMutation) ReferencesCleared() bool {
+	return m.clearedreferences
+}
+
+// RemoveReferenceIDs removes the "references" edge to the RequestBodyChunkRef entity by IDs.
+func (m *RequestBodyChunkMutation) RemoveReferenceIDs(ids ...int) {
+	if m.removedreferences == nil {
+		m.removedreferences = make(map[int]struct{})
+	}
+	for i := range ids {
+		delete(m.references, ids[i])
+		m.removedreferences[ids[i]] = struct{}{}
+	}
+}
+
+// RemovedReferences returns the removed IDs of the "references" edge to the RequestBodyChunkRef entity.
+func (m *RequestBodyChunkMutation) RemovedReferencesIDs() (ids []int) {
+	for id := range m.removedreferences {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// ReferencesIDs returns the "references" edge IDs in the mutation.
+func (m *RequestBodyChunkMutation) ReferencesIDs() (ids []int) {
+	for id := range m.references {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// ResetReferences resets all changes to the "references" edge.
+func (m *RequestBodyChunkMutation) ResetReferences() {
+	m.references = nil
+	m.clearedreferences = false
+	m.removedreferences = nil
+}
+
+// Where appends a list predicates to the RequestBodyChunkMutation builder.
+func (m *RequestBodyChunkMutation) Where(ps ...predicate.RequestBodyChunk) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the RequestBodyChunkMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *RequestBodyChunkMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.RequestBodyChunk, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *RequestBodyChunkMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *RequestBodyChunkMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (RequestBodyChunk).
+func (m *RequestBodyChunkMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *RequestBodyChunkMutation) Fields() []string {
+	fields := make([]string, 0, 4)
+	if m.project_id != nil {
+		fields = append(fields, requestbodychunk.FieldProjectID)
+	}
+	if m.hash != nil {
+		fields = append(fields, requestbodychunk.FieldHash)
+	}
+	if m.data != nil {
+		fields = append(fields, requestbodychunk.FieldData)
+	}
+	if m.created_at != nil {
+		fields = append(fields, requestbodychunk.FieldCreatedAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *RequestBodyChunkMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case requestbodychunk.FieldProjectID:
+		return m.ProjectID()
+	case requestbodychunk.FieldHash:
+		return m.Hash()
+	case requestbodychunk.FieldData:
+		return m.Data()
+	case requestbodychunk.FieldCreatedAt:
+		return m.CreatedAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *RequestBodyChunkMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case requestbodychunk.FieldProjectID:
+		return m.OldProjectID(ctx)
+	case requestbodychunk.FieldHash:
+		return m.OldHash(ctx)
+	case requestbodychunk.FieldData:
+		return m.OldData(ctx)
+	case requestbodychunk.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown RequestBodyChunk field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *RequestBodyChunkMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case requestbodychunk.FieldProjectID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetProjectID(v)
+		return nil
+	case requestbodychunk.FieldHash:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetHash(v)
+		return nil
+	case requestbodychunk.FieldData:
+		v, ok := value.([]byte)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetData(v)
+		return nil
+	case requestbodychunk.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown RequestBodyChunk field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *RequestBodyChunkMutation) AddedFields() []string {
+	var fields []string
+	if m.addproject_id != nil {
+		fields = append(fields, requestbodychunk.FieldProjectID)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *RequestBodyChunkMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case requestbodychunk.FieldProjectID:
+		return m.AddedProjectID()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *RequestBodyChunkMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case requestbodychunk.FieldProjectID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddProjectID(v)
+		return nil
+	}
+	return fmt.Errorf("unknown RequestBodyChunk numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *RequestBodyChunkMutation) ClearedFields() []string {
+	return nil
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *RequestBodyChunkMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *RequestBodyChunkMutation) ClearField(name string) error {
+	return fmt.Errorf("unknown RequestBodyChunk nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *RequestBodyChunkMutation) ResetField(name string) error {
+	switch name {
+	case requestbodychunk.FieldProjectID:
+		m.ResetProjectID()
+		return nil
+	case requestbodychunk.FieldHash:
+		m.ResetHash()
+		return nil
+	case requestbodychunk.FieldData:
+		m.ResetData()
+		return nil
+	case requestbodychunk.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown RequestBodyChunk field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *RequestBodyChunkMutation) AddedEdges() []string {
+	edges := make([]string, 0, 1)
+	if m.references != nil {
+		edges = append(edges, requestbodychunk.EdgeReferences)
+	}
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *RequestBodyChunkMutation) AddedIDs(name string) []ent.Value {
+	switch name {
+	case requestbodychunk.EdgeReferences:
+		ids := make([]ent.Value, 0, len(m.references))
+		for id := range m.references {
+			ids = append(ids, id)
+		}
+		return ids
+	}
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *RequestBodyChunkMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 1)
+	if m.removedreferences != nil {
+		edges = append(edges, requestbodychunk.EdgeReferences)
+	}
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *RequestBodyChunkMutation) RemovedIDs(name string) []ent.Value {
+	switch name {
+	case requestbodychunk.EdgeReferences:
+		ids := make([]ent.Value, 0, len(m.removedreferences))
+		for id := range m.removedreferences {
+			ids = append(ids, id)
+		}
+		return ids
+	}
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *RequestBodyChunkMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 1)
+	if m.clearedreferences {
+		edges = append(edges, requestbodychunk.EdgeReferences)
+	}
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *RequestBodyChunkMutation) EdgeCleared(name string) bool {
+	switch name {
+	case requestbodychunk.EdgeReferences:
+		return m.clearedreferences
+	}
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *RequestBodyChunkMutation) ClearEdge(name string) error {
+	switch name {
+	}
+	return fmt.Errorf("unknown RequestBodyChunk unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *RequestBodyChunkMutation) ResetEdge(name string) error {
+	switch name {
+	case requestbodychunk.EdgeReferences:
+		m.ResetReferences()
+		return nil
+	}
+	return fmt.Errorf("unknown RequestBodyChunk edge %s", name)
+}
+
+// RequestBodyChunkRefMutation represents an operation that mutates the RequestBodyChunkRef nodes in the graph.
+type RequestBodyChunkRefMutation struct {
+	config
+	op               Op
+	typ              string
+	id               *int
+	position         *int
+	addposition      *int
+	clearedFields    map[string]struct{}
+	request          *int
+	clearedrequest   bool
+	execution        *int
+	clearedexecution bool
+	chunk            *int
+	clearedchunk     bool
+	done             bool
+	oldValue         func(context.Context) (*RequestBodyChunkRef, error)
+	predicates       []predicate.RequestBodyChunkRef
+}
+
+var _ ent.Mutation = (*RequestBodyChunkRefMutation)(nil)
+
+// requestbodychunkrefOption allows management of the mutation configuration using functional options.
+type requestbodychunkrefOption func(*RequestBodyChunkRefMutation)
+
+// newRequestBodyChunkRefMutation creates new mutation for the RequestBodyChunkRef entity.
+func newRequestBodyChunkRefMutation(c config, op Op, opts ...requestbodychunkrefOption) *RequestBodyChunkRefMutation {
+	m := &RequestBodyChunkRefMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeRequestBodyChunkRef,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withRequestBodyChunkRefID sets the ID field of the mutation.
+func withRequestBodyChunkRefID(id int) requestbodychunkrefOption {
+	return func(m *RequestBodyChunkRefMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *RequestBodyChunkRef
+		)
+		m.oldValue = func(ctx context.Context) (*RequestBodyChunkRef, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().RequestBodyChunkRef.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withRequestBodyChunkRef sets the old RequestBodyChunkRef of the mutation.
+func withRequestBodyChunkRef(node *RequestBodyChunkRef) requestbodychunkrefOption {
+	return func(m *RequestBodyChunkRefMutation) {
+		m.oldValue = func(context.Context) (*RequestBodyChunkRef, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m RequestBodyChunkRefMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m RequestBodyChunkRefMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *RequestBodyChunkRefMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *RequestBodyChunkRefMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().RequestBodyChunkRef.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetRequestID sets the "request_id" field.
+func (m *RequestBodyChunkRefMutation) SetRequestID(i int) {
+	m.request = &i
+}
+
+// RequestID returns the value of the "request_id" field in the mutation.
+func (m *RequestBodyChunkRefMutation) RequestID() (r int, exists bool) {
+	v := m.request
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRequestID returns the old "request_id" field's value of the RequestBodyChunkRef entity.
+// If the RequestBodyChunkRef object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestBodyChunkRefMutation) OldRequestID(ctx context.Context) (v *int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRequestID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRequestID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRequestID: %w", err)
+	}
+	return oldValue.RequestID, nil
+}
+
+// ClearRequestID clears the value of the "request_id" field.
+func (m *RequestBodyChunkRefMutation) ClearRequestID() {
+	m.request = nil
+	m.clearedFields[requestbodychunkref.FieldRequestID] = struct{}{}
+}
+
+// RequestIDCleared returns if the "request_id" field was cleared in this mutation.
+func (m *RequestBodyChunkRefMutation) RequestIDCleared() bool {
+	_, ok := m.clearedFields[requestbodychunkref.FieldRequestID]
+	return ok
+}
+
+// ResetRequestID resets all changes to the "request_id" field.
+func (m *RequestBodyChunkRefMutation) ResetRequestID() {
+	m.request = nil
+	delete(m.clearedFields, requestbodychunkref.FieldRequestID)
+}
+
+// SetExecutionID sets the "execution_id" field.
+func (m *RequestBodyChunkRefMutation) SetExecutionID(i int) {
+	m.execution = &i
+}
+
+// ExecutionID returns the value of the "execution_id" field in the mutation.
+func (m *RequestBodyChunkRefMutation) ExecutionID() (r int, exists bool) {
+	v := m.execution
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldExecutionID returns the old "execution_id" field's value of the RequestBodyChunkRef entity.
+// If the RequestBodyChunkRef object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestBodyChunkRefMutation) OldExecutionID(ctx context.Context) (v *int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldExecutionID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldExecutionID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldExecutionID: %w", err)
+	}
+	return oldValue.ExecutionID, nil
+}
+
+// ClearExecutionID clears the value of the "execution_id" field.
+func (m *RequestBodyChunkRefMutation) ClearExecutionID() {
+	m.execution = nil
+	m.clearedFields[requestbodychunkref.FieldExecutionID] = struct{}{}
+}
+
+// ExecutionIDCleared returns if the "execution_id" field was cleared in this mutation.
+func (m *RequestBodyChunkRefMutation) ExecutionIDCleared() bool {
+	_, ok := m.clearedFields[requestbodychunkref.FieldExecutionID]
+	return ok
+}
+
+// ResetExecutionID resets all changes to the "execution_id" field.
+func (m *RequestBodyChunkRefMutation) ResetExecutionID() {
+	m.execution = nil
+	delete(m.clearedFields, requestbodychunkref.FieldExecutionID)
+}
+
+// SetChunkID sets the "chunk_id" field.
+func (m *RequestBodyChunkRefMutation) SetChunkID(i int) {
+	m.chunk = &i
+}
+
+// ChunkID returns the value of the "chunk_id" field in the mutation.
+func (m *RequestBodyChunkRefMutation) ChunkID() (r int, exists bool) {
+	v := m.chunk
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldChunkID returns the old "chunk_id" field's value of the RequestBodyChunkRef entity.
+// If the RequestBodyChunkRef object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestBodyChunkRefMutation) OldChunkID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldChunkID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldChunkID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldChunkID: %w", err)
+	}
+	return oldValue.ChunkID, nil
+}
+
+// ResetChunkID resets all changes to the "chunk_id" field.
+func (m *RequestBodyChunkRefMutation) ResetChunkID() {
+	m.chunk = nil
+}
+
+// SetPosition sets the "position" field.
+func (m *RequestBodyChunkRefMutation) SetPosition(i int) {
+	m.position = &i
+	m.addposition = nil
+}
+
+// Position returns the value of the "position" field in the mutation.
+func (m *RequestBodyChunkRefMutation) Position() (r int, exists bool) {
+	v := m.position
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPosition returns the old "position" field's value of the RequestBodyChunkRef entity.
+// If the RequestBodyChunkRef object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestBodyChunkRefMutation) OldPosition(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPosition is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPosition requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPosition: %w", err)
+	}
+	return oldValue.Position, nil
+}
+
+// AddPosition adds i to the "position" field.
+func (m *RequestBodyChunkRefMutation) AddPosition(i int) {
+	if m.addposition != nil {
+		*m.addposition += i
+	} else {
+		m.addposition = &i
+	}
+}
+
+// AddedPosition returns the value that was added to the "position" field in this mutation.
+func (m *RequestBodyChunkRefMutation) AddedPosition() (r int, exists bool) {
+	v := m.addposition
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetPosition resets all changes to the "position" field.
+func (m *RequestBodyChunkRefMutation) ResetPosition() {
+	m.position = nil
+	m.addposition = nil
+}
+
+// ClearRequest clears the "request" edge to the Request entity.
+func (m *RequestBodyChunkRefMutation) ClearRequest() {
+	m.clearedrequest = true
+	m.clearedFields[requestbodychunkref.FieldRequestID] = struct{}{}
+}
+
+// RequestCleared reports if the "request" edge to the Request entity was cleared.
+func (m *RequestBodyChunkRefMutation) RequestCleared() bool {
+	return m.RequestIDCleared() || m.clearedrequest
+}
+
+// RequestIDs returns the "request" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// RequestID instead. It exists only for internal usage by the builders.
+func (m *RequestBodyChunkRefMutation) RequestIDs() (ids []int) {
+	if id := m.request; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetRequest resets all changes to the "request" edge.
+func (m *RequestBodyChunkRefMutation) ResetRequest() {
+	m.request = nil
+	m.clearedrequest = false
+}
+
+// ClearExecution clears the "execution" edge to the RequestExecution entity.
+func (m *RequestBodyChunkRefMutation) ClearExecution() {
+	m.clearedexecution = true
+	m.clearedFields[requestbodychunkref.FieldExecutionID] = struct{}{}
+}
+
+// ExecutionCleared reports if the "execution" edge to the RequestExecution entity was cleared.
+func (m *RequestBodyChunkRefMutation) ExecutionCleared() bool {
+	return m.ExecutionIDCleared() || m.clearedexecution
+}
+
+// ExecutionIDs returns the "execution" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// ExecutionID instead. It exists only for internal usage by the builders.
+func (m *RequestBodyChunkRefMutation) ExecutionIDs() (ids []int) {
+	if id := m.execution; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetExecution resets all changes to the "execution" edge.
+func (m *RequestBodyChunkRefMutation) ResetExecution() {
+	m.execution = nil
+	m.clearedexecution = false
+}
+
+// ClearChunk clears the "chunk" edge to the RequestBodyChunk entity.
+func (m *RequestBodyChunkRefMutation) ClearChunk() {
+	m.clearedchunk = true
+	m.clearedFields[requestbodychunkref.FieldChunkID] = struct{}{}
+}
+
+// ChunkCleared reports if the "chunk" edge to the RequestBodyChunk entity was cleared.
+func (m *RequestBodyChunkRefMutation) ChunkCleared() bool {
+	return m.clearedchunk
+}
+
+// ChunkIDs returns the "chunk" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// ChunkID instead. It exists only for internal usage by the builders.
+func (m *RequestBodyChunkRefMutation) ChunkIDs() (ids []int) {
+	if id := m.chunk; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetChunk resets all changes to the "chunk" edge.
+func (m *RequestBodyChunkRefMutation) ResetChunk() {
+	m.chunk = nil
+	m.clearedchunk = false
+}
+
+// Where appends a list predicates to the RequestBodyChunkRefMutation builder.
+func (m *RequestBodyChunkRefMutation) Where(ps ...predicate.RequestBodyChunkRef) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the RequestBodyChunkRefMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *RequestBodyChunkRefMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.RequestBodyChunkRef, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *RequestBodyChunkRefMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *RequestBodyChunkRefMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (RequestBodyChunkRef).
+func (m *RequestBodyChunkRefMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *RequestBodyChunkRefMutation) Fields() []string {
+	fields := make([]string, 0, 4)
+	if m.request != nil {
+		fields = append(fields, requestbodychunkref.FieldRequestID)
+	}
+	if m.execution != nil {
+		fields = append(fields, requestbodychunkref.FieldExecutionID)
+	}
+	if m.chunk != nil {
+		fields = append(fields, requestbodychunkref.FieldChunkID)
+	}
+	if m.position != nil {
+		fields = append(fields, requestbodychunkref.FieldPosition)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *RequestBodyChunkRefMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case requestbodychunkref.FieldRequestID:
+		return m.RequestID()
+	case requestbodychunkref.FieldExecutionID:
+		return m.ExecutionID()
+	case requestbodychunkref.FieldChunkID:
+		return m.ChunkID()
+	case requestbodychunkref.FieldPosition:
+		return m.Position()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *RequestBodyChunkRefMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case requestbodychunkref.FieldRequestID:
+		return m.OldRequestID(ctx)
+	case requestbodychunkref.FieldExecutionID:
+		return m.OldExecutionID(ctx)
+	case requestbodychunkref.FieldChunkID:
+		return m.OldChunkID(ctx)
+	case requestbodychunkref.FieldPosition:
+		return m.OldPosition(ctx)
+	}
+	return nil, fmt.Errorf("unknown RequestBodyChunkRef field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *RequestBodyChunkRefMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case requestbodychunkref.FieldRequestID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRequestID(v)
+		return nil
+	case requestbodychunkref.FieldExecutionID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetExecutionID(v)
+		return nil
+	case requestbodychunkref.FieldChunkID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetChunkID(v)
+		return nil
+	case requestbodychunkref.FieldPosition:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPosition(v)
+		return nil
+	}
+	return fmt.Errorf("unknown RequestBodyChunkRef field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *RequestBodyChunkRefMutation) AddedFields() []string {
+	var fields []string
+	if m.addposition != nil {
+		fields = append(fields, requestbodychunkref.FieldPosition)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *RequestBodyChunkRefMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case requestbodychunkref.FieldPosition:
+		return m.AddedPosition()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *RequestBodyChunkRefMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case requestbodychunkref.FieldPosition:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddPosition(v)
+		return nil
+	}
+	return fmt.Errorf("unknown RequestBodyChunkRef numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *RequestBodyChunkRefMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(requestbodychunkref.FieldRequestID) {
+		fields = append(fields, requestbodychunkref.FieldRequestID)
+	}
+	if m.FieldCleared(requestbodychunkref.FieldExecutionID) {
+		fields = append(fields, requestbodychunkref.FieldExecutionID)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *RequestBodyChunkRefMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *RequestBodyChunkRefMutation) ClearField(name string) error {
+	switch name {
+	case requestbodychunkref.FieldRequestID:
+		m.ClearRequestID()
+		return nil
+	case requestbodychunkref.FieldExecutionID:
+		m.ClearExecutionID()
+		return nil
+	}
+	return fmt.Errorf("unknown RequestBodyChunkRef nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *RequestBodyChunkRefMutation) ResetField(name string) error {
+	switch name {
+	case requestbodychunkref.FieldRequestID:
+		m.ResetRequestID()
+		return nil
+	case requestbodychunkref.FieldExecutionID:
+		m.ResetExecutionID()
+		return nil
+	case requestbodychunkref.FieldChunkID:
+		m.ResetChunkID()
+		return nil
+	case requestbodychunkref.FieldPosition:
+		m.ResetPosition()
+		return nil
+	}
+	return fmt.Errorf("unknown RequestBodyChunkRef field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *RequestBodyChunkRefMutation) AddedEdges() []string {
+	edges := make([]string, 0, 3)
+	if m.request != nil {
+		edges = append(edges, requestbodychunkref.EdgeRequest)
+	}
+	if m.execution != nil {
+		edges = append(edges, requestbodychunkref.EdgeExecution)
+	}
+	if m.chunk != nil {
+		edges = append(edges, requestbodychunkref.EdgeChunk)
+	}
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *RequestBodyChunkRefMutation) AddedIDs(name string) []ent.Value {
+	switch name {
+	case requestbodychunkref.EdgeRequest:
+		if id := m.request; id != nil {
+			return []ent.Value{*id}
+		}
+	case requestbodychunkref.EdgeExecution:
+		if id := m.execution; id != nil {
+			return []ent.Value{*id}
+		}
+	case requestbodychunkref.EdgeChunk:
+		if id := m.chunk; id != nil {
+			return []ent.Value{*id}
+		}
+	}
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *RequestBodyChunkRefMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 3)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *RequestBodyChunkRefMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *RequestBodyChunkRefMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 3)
+	if m.clearedrequest {
+		edges = append(edges, requestbodychunkref.EdgeRequest)
+	}
+	if m.clearedexecution {
+		edges = append(edges, requestbodychunkref.EdgeExecution)
+	}
+	if m.clearedchunk {
+		edges = append(edges, requestbodychunkref.EdgeChunk)
+	}
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *RequestBodyChunkRefMutation) EdgeCleared(name string) bool {
+	switch name {
+	case requestbodychunkref.EdgeRequest:
+		return m.clearedrequest
+	case requestbodychunkref.EdgeExecution:
+		return m.clearedexecution
+	case requestbodychunkref.EdgeChunk:
+		return m.clearedchunk
+	}
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *RequestBodyChunkRefMutation) ClearEdge(name string) error {
+	switch name {
+	case requestbodychunkref.EdgeRequest:
+		m.ClearRequest()
+		return nil
+	case requestbodychunkref.EdgeExecution:
+		m.ClearExecution()
+		return nil
+	case requestbodychunkref.EdgeChunk:
+		m.ClearChunk()
+		return nil
+	}
+	return fmt.Errorf("unknown RequestBodyChunkRef unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *RequestBodyChunkRefMutation) ResetEdge(name string) error {
+	switch name {
+	case requestbodychunkref.EdgeRequest:
+		m.ResetRequest()
+		return nil
+	case requestbodychunkref.EdgeExecution:
+		m.ResetExecution()
+		return nil
+	case requestbodychunkref.EdgeChunk:
+		m.ResetChunk()
+		return nil
+	}
+	return fmt.Errorf("unknown RequestBodyChunkRef edge %s", name)
+}
+
 // RequestExecutionMutation represents an operation that mutates the RequestExecution nodes in the graph.
 type RequestExecutionMutation struct {
 	config
@@ -19218,6 +25543,7 @@ type RequestExecutionMutation struct {
 	channel_api_key_suffix            *string
 	request_body                      *objects.JSONRawMessage
 	appendrequest_body                objects.JSONRawMessage
+	request_body_chunked              *bool
 	response_headers                  *objects.JSONRawMessage
 	appendresponse_headers            objects.JSONRawMessage
 	response_body                     *objects.JSONRawMessage
@@ -19240,6 +25566,9 @@ type RequestExecutionMutation struct {
 	request_url                       *string
 	pass_through_applied              *bool
 	clearedFields                     map[string]struct{}
+	request_body_chunks               map[int]struct{}
+	removedrequest_body_chunks        map[int]struct{}
+	clearedrequest_body_chunks        bool
 	request                           *int
 	clearedrequest                    bool
 	channel                           *int
@@ -20000,6 +26329,42 @@ func (m *RequestExecutionMutation) ResetRequestBody() {
 	m.appendrequest_body = nil
 }
 
+// SetRequestBodyChunked sets the "request_body_chunked" field.
+func (m *RequestExecutionMutation) SetRequestBodyChunked(b bool) {
+	m.request_body_chunked = &b
+}
+
+// RequestBodyChunked returns the value of the "request_body_chunked" field in the mutation.
+func (m *RequestExecutionMutation) RequestBodyChunked() (r bool, exists bool) {
+	v := m.request_body_chunked
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRequestBodyChunked returns the old "request_body_chunked" field's value of the RequestExecution entity.
+// If the RequestExecution object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestExecutionMutation) OldRequestBodyChunked(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRequestBodyChunked is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRequestBodyChunked requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRequestBodyChunked: %w", err)
+	}
+	return oldValue.RequestBodyChunked, nil
+}
+
+// ResetRequestBodyChunked resets all changes to the "request_body_chunked" field.
+func (m *RequestExecutionMutation) ResetRequestBodyChunked() {
+	m.request_body_chunked = nil
+}
+
 // SetResponseHeaders sets the "response_headers" field.
 func (m *RequestExecutionMutation) SetResponseHeaders(orm objects.JSONRawMessage) {
 	m.response_headers = &orm
@@ -20746,6 +27111,60 @@ func (m *RequestExecutionMutation) ResetPassThroughApplied() {
 	m.pass_through_applied = nil
 }
 
+// AddRequestBodyChunkIDs adds the "request_body_chunks" edge to the RequestBodyChunkRef entity by ids.
+func (m *RequestExecutionMutation) AddRequestBodyChunkIDs(ids ...int) {
+	if m.request_body_chunks == nil {
+		m.request_body_chunks = make(map[int]struct{})
+	}
+	for i := range ids {
+		m.request_body_chunks[ids[i]] = struct{}{}
+	}
+}
+
+// ClearRequestBodyChunks clears the "request_body_chunks" edge to the RequestBodyChunkRef entity.
+func (m *RequestExecutionMutation) ClearRequestBodyChunks() {
+	m.clearedrequest_body_chunks = true
+}
+
+// RequestBodyChunksCleared reports if the "request_body_chunks" edge to the RequestBodyChunkRef entity was cleared.
+func (m *RequestExecutionMutation) RequestBodyChunksCleared() bool {
+	return m.clearedrequest_body_chunks
+}
+
+// RemoveRequestBodyChunkIDs removes the "request_body_chunks" edge to the RequestBodyChunkRef entity by IDs.
+func (m *RequestExecutionMutation) RemoveRequestBodyChunkIDs(ids ...int) {
+	if m.removedrequest_body_chunks == nil {
+		m.removedrequest_body_chunks = make(map[int]struct{})
+	}
+	for i := range ids {
+		delete(m.request_body_chunks, ids[i])
+		m.removedrequest_body_chunks[ids[i]] = struct{}{}
+	}
+}
+
+// RemovedRequestBodyChunks returns the removed IDs of the "request_body_chunks" edge to the RequestBodyChunkRef entity.
+func (m *RequestExecutionMutation) RemovedRequestBodyChunksIDs() (ids []int) {
+	for id := range m.removedrequest_body_chunks {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// RequestBodyChunksIDs returns the "request_body_chunks" edge IDs in the mutation.
+func (m *RequestExecutionMutation) RequestBodyChunksIDs() (ids []int) {
+	for id := range m.request_body_chunks {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// ResetRequestBodyChunks resets all changes to the "request_body_chunks" edge.
+func (m *RequestExecutionMutation) ResetRequestBodyChunks() {
+	m.request_body_chunks = nil
+	m.clearedrequest_body_chunks = false
+	m.removedrequest_body_chunks = nil
+}
+
 // ClearRequest clears the "request" edge to the Request entity.
 func (m *RequestExecutionMutation) ClearRequest() {
 	m.clearedrequest = true
@@ -20861,7 +27280,7 @@ func (m *RequestExecutionMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *RequestExecutionMutation) Fields() []string {
-	fields := make([]string, 0, 27)
+	fields := make([]string, 0, 28)
 	if m.created_at != nil {
 		fields = append(fields, requestexecution.FieldCreatedAt)
 	}
@@ -20903,6 +27322,9 @@ func (m *RequestExecutionMutation) Fields() []string {
 	}
 	if m.request_body != nil {
 		fields = append(fields, requestexecution.FieldRequestBody)
+	}
+	if m.request_body_chunked != nil {
+		fields = append(fields, requestexecution.FieldRequestBodyChunked)
 	}
 	if m.response_headers != nil {
 		fields = append(fields, requestexecution.FieldResponseHeaders)
@@ -20979,6 +27401,8 @@ func (m *RequestExecutionMutation) Field(name string) (ent.Value, bool) {
 		return m.ChannelAPIKeySuffix()
 	case requestexecution.FieldRequestBody:
 		return m.RequestBody()
+	case requestexecution.FieldRequestBodyChunked:
+		return m.RequestBodyChunked()
 	case requestexecution.FieldResponseHeaders:
 		return m.ResponseHeaders()
 	case requestexecution.FieldResponseBody:
@@ -21042,6 +27466,8 @@ func (m *RequestExecutionMutation) OldField(ctx context.Context, name string) (e
 		return m.OldChannelAPIKeySuffix(ctx)
 	case requestexecution.FieldRequestBody:
 		return m.OldRequestBody(ctx)
+	case requestexecution.FieldRequestBodyChunked:
+		return m.OldRequestBodyChunked(ctx)
 	case requestexecution.FieldResponseHeaders:
 		return m.OldResponseHeaders(ctx)
 	case requestexecution.FieldResponseBody:
@@ -21174,6 +27600,13 @@ func (m *RequestExecutionMutation) SetField(name string, value ent.Value) error 
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetRequestBody(v)
+		return nil
+	case requestexecution.FieldRequestBodyChunked:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRequestBodyChunked(v)
 		return nil
 	case requestexecution.FieldResponseHeaders:
 		v, ok := value.(objects.JSONRawMessage)
@@ -21537,6 +27970,9 @@ func (m *RequestExecutionMutation) ResetField(name string) error {
 	case requestexecution.FieldRequestBody:
 		m.ResetRequestBody()
 		return nil
+	case requestexecution.FieldRequestBodyChunked:
+		m.ResetRequestBodyChunked()
+		return nil
 	case requestexecution.FieldResponseHeaders:
 		m.ResetResponseHeaders()
 		return nil
@@ -21582,7 +28018,10 @@ func (m *RequestExecutionMutation) ResetField(name string) error {
 
 // AddedEdges returns all edge names that were set/added in this mutation.
 func (m *RequestExecutionMutation) AddedEdges() []string {
-	edges := make([]string, 0, 3)
+	edges := make([]string, 0, 4)
+	if m.request_body_chunks != nil {
+		edges = append(edges, requestexecution.EdgeRequestBodyChunks)
+	}
 	if m.request != nil {
 		edges = append(edges, requestexecution.EdgeRequest)
 	}
@@ -21599,6 +28038,12 @@ func (m *RequestExecutionMutation) AddedEdges() []string {
 // name in this mutation.
 func (m *RequestExecutionMutation) AddedIDs(name string) []ent.Value {
 	switch name {
+	case requestexecution.EdgeRequestBodyChunks:
+		ids := make([]ent.Value, 0, len(m.request_body_chunks))
+		for id := range m.request_body_chunks {
+			ids = append(ids, id)
+		}
+		return ids
 	case requestexecution.EdgeRequest:
 		if id := m.request; id != nil {
 			return []ent.Value{*id}
@@ -21617,19 +28062,33 @@ func (m *RequestExecutionMutation) AddedIDs(name string) []ent.Value {
 
 // RemovedEdges returns all edge names that were removed in this mutation.
 func (m *RequestExecutionMutation) RemovedEdges() []string {
-	edges := make([]string, 0, 3)
+	edges := make([]string, 0, 4)
+	if m.removedrequest_body_chunks != nil {
+		edges = append(edges, requestexecution.EdgeRequestBodyChunks)
+	}
 	return edges
 }
 
 // RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
 // the given name in this mutation.
 func (m *RequestExecutionMutation) RemovedIDs(name string) []ent.Value {
+	switch name {
+	case requestexecution.EdgeRequestBodyChunks:
+		ids := make([]ent.Value, 0, len(m.removedrequest_body_chunks))
+		for id := range m.removedrequest_body_chunks {
+			ids = append(ids, id)
+		}
+		return ids
+	}
 	return nil
 }
 
 // ClearedEdges returns all edge names that were cleared in this mutation.
 func (m *RequestExecutionMutation) ClearedEdges() []string {
-	edges := make([]string, 0, 3)
+	edges := make([]string, 0, 4)
+	if m.clearedrequest_body_chunks {
+		edges = append(edges, requestexecution.EdgeRequestBodyChunks)
+	}
 	if m.clearedrequest {
 		edges = append(edges, requestexecution.EdgeRequest)
 	}
@@ -21646,6 +28105,8 @@ func (m *RequestExecutionMutation) ClearedEdges() []string {
 // was cleared in this mutation.
 func (m *RequestExecutionMutation) EdgeCleared(name string) bool {
 	switch name {
+	case requestexecution.EdgeRequestBodyChunks:
+		return m.clearedrequest_body_chunks
 	case requestexecution.EdgeRequest:
 		return m.clearedrequest
 	case requestexecution.EdgeChannel:
@@ -21677,6 +28138,9 @@ func (m *RequestExecutionMutation) ClearEdge(name string) error {
 // It returns an error if the edge is not defined in the schema.
 func (m *RequestExecutionMutation) ResetEdge(name string) error {
 	switch name {
+	case requestexecution.EdgeRequestBodyChunks:
+		m.ResetRequestBodyChunks()
+		return nil
 	case requestexecution.EdgeRequest:
 		m.ResetRequest()
 		return nil
@@ -23928,6 +30392,7 @@ type TraceMutation struct {
 	updated_at      *time.Time
 	trace_id        *string
 	status          *trace.Status
+	last_request_at *time.Time
 	clearedFields   map[string]struct{}
 	project         *int
 	clearedproject  bool
@@ -24268,6 +30733,42 @@ func (m *TraceMutation) ResetStatus() {
 	m.status = nil
 }
 
+// SetLastRequestAt sets the "last_request_at" field.
+func (m *TraceMutation) SetLastRequestAt(t time.Time) {
+	m.last_request_at = &t
+}
+
+// LastRequestAt returns the value of the "last_request_at" field in the mutation.
+func (m *TraceMutation) LastRequestAt() (r time.Time, exists bool) {
+	v := m.last_request_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLastRequestAt returns the old "last_request_at" field's value of the Trace entity.
+// If the Trace object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TraceMutation) OldLastRequestAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLastRequestAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLastRequestAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLastRequestAt: %w", err)
+	}
+	return oldValue.LastRequestAt, nil
+}
+
+// ResetLastRequestAt resets all changes to the "last_request_at" field.
+func (m *TraceMutation) ResetLastRequestAt() {
+	m.last_request_at = nil
+}
+
 // ClearProject clears the "project" edge to the Project entity.
 func (m *TraceMutation) ClearProject() {
 	m.clearedproject = true
@@ -24410,7 +30911,7 @@ func (m *TraceMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *TraceMutation) Fields() []string {
-	fields := make([]string, 0, 6)
+	fields := make([]string, 0, 7)
 	if m.created_at != nil {
 		fields = append(fields, trace.FieldCreatedAt)
 	}
@@ -24428,6 +30929,9 @@ func (m *TraceMutation) Fields() []string {
 	}
 	if m.status != nil {
 		fields = append(fields, trace.FieldStatus)
+	}
+	if m.last_request_at != nil {
+		fields = append(fields, trace.FieldLastRequestAt)
 	}
 	return fields
 }
@@ -24449,6 +30953,8 @@ func (m *TraceMutation) Field(name string) (ent.Value, bool) {
 		return m.ThreadID()
 	case trace.FieldStatus:
 		return m.Status()
+	case trace.FieldLastRequestAt:
+		return m.LastRequestAt()
 	}
 	return nil, false
 }
@@ -24470,6 +30976,8 @@ func (m *TraceMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldThreadID(ctx)
 	case trace.FieldStatus:
 		return m.OldStatus(ctx)
+	case trace.FieldLastRequestAt:
+		return m.OldLastRequestAt(ctx)
 	}
 	return nil, fmt.Errorf("unknown Trace field %s", name)
 }
@@ -24520,6 +31028,13 @@ func (m *TraceMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetStatus(v)
+		return nil
+	case trace.FieldLastRequestAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLastRequestAt(v)
 		return nil
 	}
 	return fmt.Errorf("unknown Trace field %s", name)
@@ -24599,6 +31114,9 @@ func (m *TraceMutation) ResetField(name string) error {
 		return nil
 	case trace.FieldStatus:
 		m.ResetStatus()
+		return nil
+	case trace.FieldLastRequestAt:
+		m.ResetLastRequestAt()
 		return nil
 	}
 	return fmt.Errorf("unknown Trace field %s", name)

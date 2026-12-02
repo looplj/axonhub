@@ -6,13 +6,16 @@ package llm
 func CapableAPIFormats(requestType RequestType) map[string]struct{} {
 	//nolint:exhaustive // Unknown request types have no dedicated capability set.
 	switch requestType {
+	case RequestTypeRealtime:
+		return map[string]struct{}{APIFormatQwenRealtimeWebSocket.String(): {}, APIFormatOpenAIRealtimeWebSocket.String(): {}}
 	case RequestTypeChat:
 		return map[string]struct{}{
-			APIFormatOpenAIChatCompletion.String(): {},
-			APIFormatOpenAIResponse.String():       {},
-			APIFormatAnthropicMessage.String():     {},
-			APIFormatGeminiContents.String():       {},
-			APIFormatOllamaChat.String():           {},
+			APIFormatOpenAIChatCompletion.String():    {},
+			APIFormatOpenAIResponse.String():          {},
+			APIFormatOpenAIResponseWebSocket.String(): {},
+			APIFormatAnthropicMessage.String():        {},
+			APIFormatGeminiContents.String():          {},
+			APIFormatOllamaChat.String():              {},
 		}
 	case RequestTypeCompact:
 		return map[string]struct{}{

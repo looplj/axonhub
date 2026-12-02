@@ -15,12 +15,14 @@ import (
 
 // ChannelEndpoint represents an outbound API endpoint configuration within a Channel.
 // Each endpoint specifies the upstream API format and an optional custom path override.
-// Within a single channel, api_format must be unique.
+// Within a single channel, api_format must be unique after legacy normalization.
+// Responses uses distinct HTTP/WS formats; Transport remains a legacy read/input field.
 type ChannelEndpoint struct {
-	APIFormat string `json:"api_format"`
-	Path      string `json:"path,omitempty"`
-	BaseURL   string `json:"base_url,omitempty"`
-	Transport string `json:"transport,omitempty"`
+	APIFormat          string `json:"api_format"`
+	Path               string `json:"path,omitempty"`
+	BaseURL            string `json:"base_url,omitempty"`
+	Transport          string `json:"transport,omitempty"`
+	HandshakeTimeoutMs *int64 `json:"handshake_timeout_ms,omitempty"`
 }
 
 const (
@@ -111,6 +113,12 @@ type TransformOptions struct {
 	// ForceArrayInputs forces the channel to accept array format for inputs.
 	ForceArrayInputs bool `json:"forceArrayInputs"`
 
+	// ForceArrayStop forces the outbound stop field to always be an array.
+	// OpenAI allows both "stop": "x" and "stop": ["x"], but some strict
+	// OpenAI-compatible upstreams only accept the array form and reject a
+	// plain string with HTTP 400.
+	ForceArrayStop bool `json:"forceArrayStop"`
+
 	// ReplaceDeveloperRoleWithSystem replaces developer role with system in messages for Bailian compatibility.
 	ReplaceDeveloperRoleWithSystem bool `json:"replaceDeveloperRoleWithSystem"`
 
@@ -152,6 +160,9 @@ func (m ModelProtocol) IsEnabled() bool {
 }
 
 type ChannelSettings struct {
+	// Realtime owns the provider's persistent realtime protocol independently
+	// from the generic, user-editable endpoint list.
+	Realtime *ChannelRealtimeConfig `json:"realtime,omitempty"`
 	// ExtraModelPrefix sets the channel accept the model with the extra prefix.
 	// e.g. a channel
 	// supported_modles is ["deepseek-chat", "deepseek-reasoner"]
@@ -211,6 +222,12 @@ type ChannelSettings struct {
 	// TransformOptions configures the transform options for the channel.
 	TransformOptions TransformOptions `json:"transformOptions"`
 
+	// SyncModelPrices opts into overwriting saved channel prices, including manual edits, with endpoint prices for every listed model.
+	SyncModelPrices bool `json:"syncModelPrices,omitempty"`
+
+	// PreferResponsesWebSocket prefers a WebSocket endpoint when routing would otherwise choose Responses HTTP.
+	PreferResponsesWebSocket bool `json:"preferResponsesWebSocket,omitempty"`
+
 	// PassThroughUserAgent controls whether to pass through the original User-Agent header to upstream AI providers.
 	// When set to nil, it inherits from the global system setting.
 	// When set to true/false, it overrides the global setting.
@@ -229,8 +246,9 @@ type ChannelSettings struct {
 	RateLimit *ChannelRateLimit `json:"rateLimit,omitempty"`
 
 	// RetryableStatusCodes configures additional HTTP status codes that should
-	// trigger retry for this channel. Default retryable codes (429 and 5xx) are
-	// always handled by the retry policy even when this list is empty.
+	// trigger retry for this channel. 5xx codes are retried by default; 429 is
+	// not, because a rate limit normally switches to another channel — listing
+	// 429 here asks for a same-channel retry instead.
 	RetryableStatusCodes []int `json:"retryableStatusCodes,omitempty"`
 
 	// RetryableErrorPatterns configures additional error text patterns that should
@@ -238,11 +256,36 @@ type ChannelSettings struct {
 	// case-sensitive substring of the error text.
 	RetryableErrorPatterns []RetryableErrorPattern `json:"retryableErrorPatterns,omitempty"`
 
+	// MaxSingleChannelRetries overrides the global "max single channel retries"
+	// for this channel. When nil, the channel inherits the global retry policy.
+	// Pointer so GQL emits null instead of 0 for channels that never set it.
+	MaxSingleChannelRetries *int `json:"maxSingleChannelRetries,omitempty"`
+
+	// ResponseTimeout overrides the global retry policy response timeouts for
+	// this channel. When nil (or mode inherit), the channel follows the global
+	// system settings. When mode is custom, the non-nil fields override the
+	// corresponding global values and a nil field still inherits.
+	ResponseTimeout *ChannelResponseTimeoutSettings `json:"responseTimeout,omitempty"`
+
 	// ModelProtocols force-specifies the outbound protocols for specific models of
 	// this channel. Each entry's apiFormats must reference api_formats the channel
 	// already has endpoints for. When set for a model, endpoint selection is
 	// restricted to those formats; otherwise all channel endpoints are eligible.
 	ModelProtocols []ModelProtocol `json:"modelProtocols,omitempty"`
+
+	// APIKeyStrategy selects how an API key is chosen when a channel has multiple
+	// enabled keys. Nil defaults to APIKeyStrategySticky (trace affinity + random
+	// fallback), preserving the historical behavior. Pointer so GQL emits null
+	// instead of a zero-value string for channels saved before the field existed.
+	APIKeyStrategy *string `json:"apiKeyStrategy,omitempty"`
+
+	// APIKeyRoundRobinSwitchAfter is the number of times a key is reused before
+	// round-robin advances to the next key. Only meaningful for the two
+	// round-robin strategies: APIKeyStrategyRoundRobin counts every request,
+	// APIKeyStrategyRoundRobinSuccess counts only successful ones. Values below 1
+	// are treated as 1 (switch immediately). Pointer so GQL emits null instead of
+	// 0 for legacy channels.
+	APIKeyRoundRobinSwitchAfter *int `json:"apiKeyRoundRobinSwitchAfter,omitempty"`
 
 	// ProviderQuota holds provider-specific quota collection credentials and
 	// options. Fields are sensitive (e.g. auth cookies) and only exposed to
@@ -250,6 +293,47 @@ type ChannelSettings struct {
 	ProviderQuota *ChannelProviderQuotaSettings `json:"providerQuota,omitempty"`
 
 	QuotaRoutingMode QuotaRoutingMode `json:"quotaRoutingMode,omitempty"`
+}
+
+// API key selection strategies for channels with multiple enabled keys.
+const (
+	// APIKeyStrategySticky keeps the same key for a given trace and picks randomly
+	// when there is no trace. This is the default / historical behavior.
+	APIKeyStrategySticky = "sticky"
+	// APIKeyStrategyRandom picks a key at random regardless of trace.
+	APIKeyStrategyRandom = "random"
+	// APIKeyStrategyRoundRobin advances through keys in order, reusing each key for
+	// APIKeyRoundRobinSwitchAfter consecutive requests before moving on. Every
+	// request counts, whatever its outcome.
+	APIKeyStrategyRoundRobin = "round_robin"
+	// APIKeyStrategyRoundRobinSuccess is round-robin that only counts successful
+	// calls: each key is reused until it has served APIKeyRoundRobinSwitchAfter
+	// successful requests, then the cursor moves on to the next key. Failed and
+	// canceled requests do not advance it.
+	//
+	//nolint:gosec // G101 - a strategy identifier, not a credential.
+	APIKeyStrategyRoundRobinSuccess = "round_robin_success"
+	// APIKeyStrategyPriority always uses the first selectable key. This is the
+	// historical "fixed" behavior under a new name: every call re-reads the first
+	// key, so a disabled leading key hands over to the next one immediately.
+	APIKeyStrategyPriority = "priority"
+	// APIKeyStrategyFixed remembers the key currently in use and keeps using it
+	// until that key stops being selectable (disabled or removed from the
+	// channel). It then walks the full key array forward from the remembered
+	// position, skipping disabled keys and wrapping around at the end.
+	APIKeyStrategyFixed = "fixed"
+)
+
+// IsValidAPIKeyStrategy reports whether value is a known strategy (empty is valid
+// and means the default sticky behavior).
+func IsValidAPIKeyStrategy(value string) bool {
+	switch value {
+	case "", APIKeyStrategySticky, APIKeyStrategyRandom, APIKeyStrategyRoundRobin,
+		APIKeyStrategyRoundRobinSuccess, APIKeyStrategyPriority, APIKeyStrategyFixed:
+		return true
+	default:
+		return false
+	}
 }
 
 // ChannelProviderQuotaSettings groups per-provider quota collection settings.
@@ -299,6 +383,78 @@ type RetryableErrorPattern struct {
 	Regex   bool   `json:"regex,omitempty"`
 }
 
+// ChannelResponseTimeoutMode selects whether a channel follows the global retry
+// policy response timeouts or overrides them with its own values.
+type ChannelResponseTimeoutMode string
+
+const (
+	// ChannelResponseTimeoutModeInherit keeps the global retry policy timeouts.
+	// It is the zero value so channels saved before this setting existed inherit.
+	ChannelResponseTimeoutModeInherit ChannelResponseTimeoutMode = ""
+
+	// ChannelResponseTimeoutModeCustom overrides the global timeouts with the
+	// values configured on the channel.
+	ChannelResponseTimeoutModeCustom ChannelResponseTimeoutMode = "custom"
+)
+
+// MarshalGQL writes the GraphQL enum value. The zero value maps to INHERIT.
+func (m ChannelResponseTimeoutMode) MarshalGQL(w io.Writer) {
+	value := "INHERIT"
+	if m == ChannelResponseTimeoutModeCustom {
+		value = "CUSTOM"
+	}
+
+	_, _ = io.WriteString(w, strconv.Quote(value))
+}
+
+// UnmarshalGQL reads the GraphQL enum value. INHERIT maps to the zero value.
+// The GraphQL input declares mode as nullable, so an explicit null is accepted
+// and means INHERIT rather than being rejected.
+func (m *ChannelResponseTimeoutMode) UnmarshalGQL(v any) error {
+	if v == nil {
+		*m = ChannelResponseTimeoutModeInherit
+
+		return nil
+	}
+
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("ChannelResponseTimeoutMode must be a string")
+	}
+
+	switch str {
+	case "INHERIT":
+		*m = ChannelResponseTimeoutModeInherit
+	case "CUSTOM":
+		*m = ChannelResponseTimeoutModeCustom
+	default:
+		return fmt.Errorf("invalid ChannelResponseTimeoutMode: %s", str)
+	}
+
+	return nil
+}
+
+// ChannelResponseTimeoutSettings overrides the global retry policy response
+// timeouts for a single channel.
+type ChannelResponseTimeoutSettings struct {
+	// Mode selects whether the channel inherits the global timeouts or uses the
+	// overrides below. An empty mode is treated as inherit.
+	Mode ChannelResponseTimeoutMode `json:"mode,omitempty"`
+
+	// StreamFirstEventTimeoutSeconds overrides the timeout for the first
+	// streaming response event. nil inherits the global value; 0 disables it.
+	StreamFirstEventTimeoutSeconds *int `json:"streamFirstEventTimeoutSeconds,omitempty"`
+
+	// NonStreamResponseTimeoutSeconds overrides the timeout for non-streaming
+	// responses. nil inherits the global value; 0 disables it.
+	NonStreamResponseTimeoutSeconds *int `json:"nonStreamResponseTimeoutSeconds,omitempty"`
+}
+
+// IsCustom reports whether the channel overrides the global timeouts.
+func (s *ChannelResponseTimeoutSettings) IsCustom() bool {
+	return s != nil && s.Mode == ChannelResponseTimeoutModeCustom
+}
+
 type ChannelRateLimit struct {
 	RPM           *int64 `json:"rpm,omitempty"`           // Requests Per Minute, nil = unlimited
 	TPM           *int64 `json:"tpm,omitempty"`           // Tokens Per Minute, nil = unlimited
@@ -325,6 +481,14 @@ type DisabledAPIKey struct {
 	ErrorCode  int        `json:"errorCode"`
 	Reason     string     `json:"reason,omitempty"`
 	ExpiresAt  *time.Time `json:"expiresAt,omitempty"`
+
+	// QuotaDisabled marks a disable owned by a proactive provider quota
+	// observation rather than by a manual action, a plugin or an HTTP error
+	// rule. Only records with this flag are reconciled by quota checks;
+	// missing/false — including every record written before the field existed
+	// — means the channel lifecycle owns the record. Ownership is never
+	// inferred from the reason text, the error code or the expiry.
+	QuotaDisabled bool `json:"quotaDisabled,omitempty"`
 }
 
 // IsExpired reports whether a temporary API key disable has elapsed.
@@ -344,6 +508,13 @@ type ChannelCredentials struct {
 	// When multiple keys are provided, they will be used in a round-robin fashion.
 	APIKeys []string `json:"apiKeys,omitempty"`
 
+	// VertexAPIKeys contains the project-bound credentials used by Gemini Vertex.
+	// The project and region must remain paired with the API key when keys rotate.
+	VertexAPIKeys []VertexAPIKey `json:"vertexApiKeys,omitempty"`
+
+	// VertexServiceAccounts shares Vertex credential selection with API keys.
+	VertexServiceAccounts []GCPCredential `json:"vertexServiceAccounts,omitempty"`
+
 	// ManagementAPIKey is an optional provider management/console API key used only
 	// for server-side quota checks (e.g. ZenMux). It is never attached to inference
 	// requests and never exposed to clients beyond credential write APIs.
@@ -354,6 +525,13 @@ type ChannelCredentials struct {
 
 	// GCP is the GCP credentials for the channel.
 	GCP *GCPCredential `json:"gcp,omitempty"`
+}
+
+// VertexAPIKey is a Gemini Vertex API key bound to its Google Cloud resource.
+type VertexAPIKey struct {
+	ProjectID string `json:"projectID"`
+	APIKey    string `json:"apiKey"`
+	Region    string `json:"region"`
 }
 
 // GetAllAPIKeys returns all API keys for the channel, combining APIKey and APIKeys fields.
@@ -373,6 +551,12 @@ func (c *ChannelCredentials) GetAllAPIKeys() []string {
 	// Add new APIKeys
 	keys = append(keys, c.APIKeys...)
 
+	for _, credential := range c.VertexAPIKeys {
+		if credential.APIKey != "" {
+			keys = append(keys, credential.APIKey)
+		}
+	}
+
 	return keys
 }
 
@@ -385,13 +569,9 @@ func (c *ChannelCredentials) GetAllAPIKeys() []string {
 const OAuthCredentialRef = "__oauth__"
 
 // GetAllCredentialRefs returns the identities of every credential the channel
-// can be disabled on. Key-based channels are identified by the API keys
-// themselves; an OAuth channel is represented by the single OAuthCredentialRef
-// so that auto-disable and scheduled recovery treat it as a one-key channel.
-//
-// This is deliberately separate from GetAllAPIKeys: the sentinel must never
-// reach outbound requests, credential management UI, the channel tester or
-// backups, all of which consume GetAllAPIKeys.
+// can be disabled on. API keys retain their original identities; service
+// accounts use stable signing-key references and OAuth uses its fixed sentinel.
+// References identify selections and must never be sent as authentication.
 func (c *ChannelCredentials) GetAllCredentialRefs() []string {
 	if c == nil {
 		return nil
@@ -401,7 +581,14 @@ func (c *ChannelCredentials) GetAllCredentialRefs() []string {
 		return []string{OAuthCredentialRef}
 	}
 
-	return c.GetAllAPIKeys()
+	refs := c.GetAllAPIKeys()
+	for _, credential := range c.VertexServiceAccounts {
+		if ref := credential.CredentialRef(); ref != "" {
+			refs = append(refs, ref)
+		}
+	}
+
+	return refs
 }
 
 // GetEnabledCredentialRefs returns the credential refs that are not disabled.
@@ -412,6 +599,20 @@ func (c *ChannelCredentials) GetEnabledCredentialRefs(disabledKeys []DisabledAPI
 // GetEnabledAPIKeys returns API keys that are not disabled.
 func (c *ChannelCredentials) GetEnabledAPIKeys(disabledKeys []DisabledAPIKey) []string {
 	return filterDisabled(c.GetAllAPIKeys(), disabledKeys)
+}
+
+func (c *ChannelCredentials) VertexAPIKey(apiKey string) (VertexAPIKey, bool) {
+	if c == nil {
+		return VertexAPIKey{}, false
+	}
+
+	for _, credential := range c.VertexAPIKeys {
+		if credential.APIKey == apiKey {
+			return credential, true
+		}
+	}
+
+	return VertexAPIKey{}, false
 }
 
 // filterDisabled drops every candidate that carries an active disable record.
@@ -552,6 +753,32 @@ type ChannelPolicies struct {
 	// evaluated before the global retry policy when the mode is custom, and the
 	// first match owns the failure. Unmatched custom failures fall back to global.
 	APIKeyAutoDisableRules []APIKeyAutoDisableRule `json:"apiKeyAutoDisableRules,omitempty"`
+
+	// ScheduledDisable is an operator-configured wall-clock off/on schedule.
+	// Independent of APIKeyAutoDisableRules: a disabled channel is never
+	// evaluated for failure rules, so the two mechanisms do not interact.
+	ScheduledDisable *ChannelScheduledDisable `json:"scheduledDisable,omitempty"`
+}
+
+// ChannelScheduledDisable configures a wall-clock schedule that disables the
+// channel on disableCron and, when a re-enable is configured, re-enables it.
+// Empty timezone means UTC. The disable cron is the only required field:
+// without a re-enable the channel stays disabled until an operator re-enables
+// it.
+//
+// ReenableMode selects the re-enable behavior:
+//   - "" (default): no automatic re-enable.
+//   - "cron": re-enable at the first ReenableCron occurrence after the disable.
+//   - "opposite": re-enable one hour after the last consecutive matching
+//     minute of DisableCron — i.e. when the schedule's off window ends. A cron
+//     that matches every minute has no off window, so the channel stays
+//     disabled. Re-enableCron/ReenableTimezone are ignored in this mode.
+type ChannelScheduledDisable struct {
+	DisableCron      string `json:"disableCron"`
+	DisableTimezone  string `json:"disableTimezone,omitempty"`
+	ReenableMode     string `json:"reenableMode,omitempty"`
+	ReenableCron     string `json:"reenableCron,omitempty"`
+	ReenableTimezone string `json:"reenableTimezone,omitempty"`
 }
 
 // EffectiveAutoDisableMode returns the mode used at evaluation time.
