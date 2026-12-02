@@ -3,6 +3,7 @@ package biz
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -115,15 +116,17 @@ func TestRequestService_PreviousChannelIsCachedAtSelection(t *testing.T) {
 	threadEntity, traceEntity, channelEntity := createRequestStickyScope(t, ctx, client)
 	req := createStickyRequest(t, ctx, client, traceEntity.ID, channelEntity.ID, request.StatusProcessing, time.Now())
 
-	service.AssignRequestChannel(ctx, req, channelEntity.ID)
+	service.AssignRequestChannel(ctx, req, channelEntity.ID, "upstream-model")
 
-	channelID, err := service.GetPreviousChannelID(ctx, traceEntity.ID)
+	channelID, upstreamModelID, err := service.GetPreviousRouting(ctx, traceEntity.ID)
 	require.NoError(t, err)
 	require.Equal(t, channelEntity.ID, channelID)
+	require.Equal(t, "upstream-model", upstreamModelID)
 
-	channelID, err = service.GetPreviousChannelIDByThread(ctx, threadEntity.ID)
+	channelID, upstreamModelID, err = service.GetPreviousRoutingByThread(ctx, threadEntity.ID)
 	require.NoError(t, err)
 	require.Equal(t, channelEntity.ID, channelID)
+	require.Equal(t, "upstream-model", upstreamModelID)
 }
 
 func TestRequestService_PreviousChannelCacheMissDoesNotQueryHistoricalRequests(t *testing.T) {
@@ -132,13 +135,15 @@ func TestRequestService_PreviousChannelCacheMissDoesNotQueryHistoricalRequests(t
 	threadEntity, traceEntity, channelEntity := createRequestStickyScope(t, ctx, client)
 	createStickyRequest(t, ctx, client, traceEntity.ID, channelEntity.ID, request.StatusProcessing, time.Now())
 
-	channelID, err := service.GetPreviousChannelID(ctx, traceEntity.ID)
+	channelID, upstreamModelID, err := service.GetPreviousRouting(ctx, traceEntity.ID)
 	require.NoError(t, err)
 	require.Zero(t, channelID)
+	require.Empty(t, upstreamModelID)
 
-	channelID, err = service.GetPreviousChannelIDByThread(ctx, threadEntity.ID)
+	channelID, upstreamModelID, err = service.GetPreviousRoutingByThread(ctx, threadEntity.ID)
 	require.NoError(t, err)
 	require.Zero(t, channelID)
+	require.Empty(t, upstreamModelID)
 }
 
 func TestRequestService_PreviousChannelUsesRedisCache(t *testing.T) {
@@ -154,15 +159,16 @@ func TestRequestService_PreviousChannelUsesRedisCache(t *testing.T) {
 	threadEntity, traceEntity, channelEntity := createRequestStickyScope(t, ctx, client)
 	req := createStickyRequest(t, ctx, client, traceEntity.ID, channelEntity.ID, request.StatusProcessing, time.Now())
 
-	service.AssignRequestChannel(ctx, req, channelEntity.ID)
+	service.AssignRequestChannel(ctx, req, channelEntity.ID, "upstream-model")
 	require.True(t, mr.Exists(buildPreviousTraceChannelCacheKey(traceEntity.ID)))
 	require.True(t, mr.Exists(buildPreviousThreadChannelCacheKey(threadEntity.ID)))
 	require.Equal(t, 30*time.Minute, mr.TTL(buildPreviousTraceChannelCacheKey(traceEntity.ID)))
 	require.Equal(t, 30*time.Minute, mr.TTL(buildPreviousThreadChannelCacheKey(threadEntity.ID)))
 
-	channelID, err := service.GetPreviousChannelID(ctx, traceEntity.ID)
+	channelID, upstreamModelID, err := service.GetPreviousRouting(ctx, traceEntity.ID)
 	require.NoError(t, err)
 	require.Equal(t, channelEntity.ID, channelID)
+	require.Equal(t, "upstream-model", upstreamModelID)
 }
 
 func TestRequestService_PreviousChannelCacheClearedOnRequestFailed(t *testing.T) {
@@ -171,25 +177,25 @@ func TestRequestService_PreviousChannelCacheClearedOnRequestFailed(t *testing.T)
 	threadEntity, traceEntity, channelEntity := createRequestStickyScope(t, ctx, client)
 	req := createStickyRequest(t, ctx, client, traceEntity.ID, channelEntity.ID, request.StatusProcessing, time.Now())
 
-	service.AssignRequestChannel(ctx, req, channelEntity.ID)
+	service.AssignRequestChannel(ctx, req, channelEntity.ID, "")
 
 	// Verify it is cached
-	channelID, err := service.GetPreviousChannelID(ctx, traceEntity.ID)
+	channelID, _, err := service.GetPreviousRouting(ctx, traceEntity.ID)
 	require.NoError(t, err)
 	require.Equal(t, channelEntity.ID, channelID)
 
-	channelID, err = service.GetPreviousChannelIDByThread(ctx, threadEntity.ID)
+	channelID, _, err = service.GetPreviousRoutingByThread(ctx, threadEntity.ID)
 	require.NoError(t, err)
 	require.Equal(t, channelEntity.ID, channelID)
 
 	// When request is marked failed via UpdateRequestStatusFromError, previous channel cache should be cleared
 	require.NoError(t, service.UpdateRequestStatusFromError(ctx, req, errors.New("upstream failed"), nil))
 
-	channelID, err = service.GetPreviousChannelID(ctx, traceEntity.ID)
+	channelID, _, err = service.GetPreviousRouting(ctx, traceEntity.ID)
 	require.NoError(t, err)
 	require.Zero(t, channelID)
 
-	channelID, err = service.GetPreviousChannelIDByThread(ctx, threadEntity.ID)
+	channelID, _, err = service.GetPreviousRoutingByThread(ctx, threadEntity.ID)
 	require.NoError(t, err)
 	require.Zero(t, channelID)
 }
@@ -200,23 +206,71 @@ func TestRequestService_PreviousChannelCacheClearedOnUpdateRequestFinalizedFaile
 	threadEntity, traceEntity, channelEntity := createRequestStickyScope(t, ctx, client)
 	req := createStickyRequest(t, ctx, client, traceEntity.ID, channelEntity.ID, request.StatusProcessing, time.Now())
 
-	service.AssignRequestChannel(ctx, req, channelEntity.ID)
+	service.AssignRequestChannel(ctx, req, channelEntity.ID, "")
 
 	// Verify it is cached
-	channelID, err := service.GetPreviousChannelID(ctx, traceEntity.ID)
+	channelID, _, err := service.GetPreviousRouting(ctx, traceEntity.ID)
 	require.NoError(t, err)
 	require.Equal(t, channelEntity.ID, channelID)
 
 	// When stream completes with StatusFailed via UpdateRequestFinalized (e.g. structured failure event), cache should be cleared
 	require.NoError(t, service.UpdateRequestFinalized(ctx, req, request.StatusFailed, "fail-ext", map[string]any{"error": "failed"}, nil, nil))
 
-	channelID, err = service.GetPreviousChannelID(ctx, traceEntity.ID)
+	channelID, _, err = service.GetPreviousRouting(ctx, traceEntity.ID)
 	require.NoError(t, err)
 	require.Zero(t, channelID)
 
-	channelID, err = service.GetPreviousChannelIDByThread(ctx, threadEntity.ID)
+	channelID, _, err = service.GetPreviousRoutingByThread(ctx, threadEntity.ID)
 	require.NoError(t, err)
 	require.Zero(t, channelID)
+}
+
+func TestRequestService_PreviousRoutingIgnoresLegacyIntegerEntries(t *testing.T) {
+	// A previous release cached bare channel ID integers under the v1 keys.
+	// The routing entry (channel plus upstream model) must live under its own
+	// key so neither release can read or overwrite the other's format during
+	// an upgrade or a rollback.
+	mr := miniredis.RunT(t)
+	systemCacheConfig := xcache.Config{Mode: xcache.ModeMemory}
+	requestCacheConfig := xcache.Config{
+		Mode: xcache.ModeRedis,
+		Redis: xredis.Config{
+			Addr: mr.Addr(),
+		},
+	}
+	ctx, client, service := newRequestStickyTestService(t, systemCacheConfig, requestCacheConfig)
+	threadEntity, traceEntity, channelEntity := createRequestStickyScope(t, ctx, client)
+	req := createStickyRequest(t, ctx, client, traceEntity.ID, channelEntity.ID, request.StatusProcessing, time.Now())
+
+	legacyTraceKey := fmt.Sprintf("axonhub:routing:previous-channel:v1:trace:%d", traceEntity.ID)
+	legacyThreadKey := fmt.Sprintf("axonhub:routing:previous-channel:v1:thread:%d", threadEntity.ID)
+	mr.Set(legacyTraceKey, "42")
+	mr.Set(legacyThreadKey, "42")
+
+	service.AssignRequestChannel(ctx, req, channelEntity.ID, "upstream-model")
+
+	// The new entry is readable under its own key.
+	channelID, upstreamModelID, err := service.GetPreviousRouting(ctx, traceEntity.ID)
+	require.NoError(t, err)
+	require.Equal(t, channelEntity.ID, channelID)
+	require.Equal(t, "upstream-model", upstreamModelID)
+
+	// The legacy entries are left exactly as the previous release wrote them.
+	legacyTrace, err := mr.Get(legacyTraceKey)
+	require.NoError(t, err)
+	require.Equal(t, "42", legacyTrace)
+	legacyThread, err := mr.Get(legacyThreadKey)
+	require.NoError(t, err)
+	require.Equal(t, "42", legacyThread)
+
+	// Clearing the routing on failure never touches the legacy entries either.
+	require.NoError(t, service.UpdateRequestStatusFromError(ctx, req, errors.New("upstream failed"), nil))
+	legacyTrace, err = mr.Get(legacyTraceKey)
+	require.NoError(t, err)
+	require.Equal(t, "42", legacyTrace)
+	legacyThread, err = mr.Get(legacyThreadKey)
+	require.NoError(t, err)
+	require.Equal(t, "42", legacyThread)
 }
 
 func TestRequestService_PreviousChannelCacheNotClearedIfDifferentChannelSelected(t *testing.T) {
@@ -227,12 +281,12 @@ func TestRequestService_PreviousChannelCacheNotClearedIfDifferentChannelSelected
 
 	// Simulate that another concurrent/later request in the same thread selected a healthy channel (ID: 999)
 	differentChannelID := 999
-	service.setPreviousThreadChannelID(ctx, threadEntity.ID, differentChannelID)
+	service.setPreviousThreadRouting(ctx, threadEntity.ID, previousRoutingEntry{ChannelID: differentChannelID})
 
 	// When older request fails on channelEntity.ID, it should NOT erase the newer healthy channel selection
 	require.NoError(t, service.UpdateRequestStatusFromError(ctx, req, errors.New("upstream failed"), nil))
 
-	cachedThreadChannelID, err := service.GetPreviousChannelIDByThread(ctx, threadEntity.ID)
+	cachedThreadChannelID, _, err := service.GetPreviousRoutingByThread(ctx, threadEntity.ID)
 	require.NoError(t, err)
 	require.Equal(t, differentChannelID, cachedThreadChannelID)
 }

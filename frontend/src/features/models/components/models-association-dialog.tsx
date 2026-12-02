@@ -379,6 +379,7 @@ const associationFormSchema = z.object({
   disableDeveloperSettingsInheritance: z.boolean().default(false),
   loadBalancerStrategy: z.enum(['default', 'adaptive', 'failover', 'circuit-breaker', 'round-robin']).default('default'),
   traceStickyMode: z.enum(['default', 'disabled', 'prefer_previous_channel']).default('default'),
+  modelSelectionStrategy: z.enum(['default', 'first', 'round_robin']).default('default'),
   associations: z
     .array(
       z.object({
@@ -782,6 +783,7 @@ export function ModelsAssociationDialog() {
       disableDeveloperSettingsInheritance: false,
       loadBalancerStrategy: 'default',
       traceStickyMode: 'default',
+      modelSelectionStrategy: 'default',
       associations: [],
     },
   });
@@ -885,6 +887,9 @@ export function ModelsAssociationDialog() {
         traceStickyMode: isDeveloperMode
           ? 'default'
           : normalizeModelRoutingPolicyValue(currentRow?.settings?.traceStickyMode),
+        modelSelectionStrategy: isDeveloperMode
+          ? 'default'
+          : normalizeModelRoutingPolicyValue(currentRow?.settings?.modelSelectionStrategy),
         associations: associations
           .filter((assoc) => !isDeveloperMode || assoc.type === 'channel_model' || assoc.type === 'channel_tags_model')
           .map((assoc) => modelAssociationToFormRow(assoc, isDeveloperMode)),
@@ -929,6 +934,7 @@ export function ModelsAssociationDialog() {
             associations,
             loadBalancerStrategy: data.loadBalancerStrategy,
             traceStickyMode: data.traceStickyMode,
+            modelSelectionStrategy: data.modelSelectionStrategy,
           },
         },
       });
@@ -1105,6 +1111,46 @@ export function ModelsAssociationDialog() {
                                       <SelectItem value='default'>{t('models.fields.routingSystemDefault')}</SelectItem>
                                       <SelectItem value='prefer_previous_channel'>{t('system.retry.traceStickyMode.options.preferPreviousChannel')}</SelectItem>
                                       <SelectItem value='disabled'>{t('system.retry.traceStickyMode.options.disabled')}</SelectItem>
+                                    </SelectContent>
+                                  </Select>
+                                </FormControl>
+                              </div>
+                              <FormMessage />
+                            </FormItem>
+                          );
+                        }}
+                      />
+
+                      <FormField
+                        control={form.control}
+                        name='modelSelectionStrategy'
+                        render={({ field }) => {
+                          const description = t('models.fields.modelSelectionStrategy.description');
+
+                          return (
+                            <FormItem className='space-y-0'>
+                              <div className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3'>
+                                <div className='flex items-center gap-1.5'>
+                                  <FormLabel className='text-sm font-medium'>{t('models.fields.modelSelectionStrategy')}</FormLabel>
+                                  <Tooltip>
+                                    <TooltipTrigger asChild>
+                                      <button type='button' className='text-muted-foreground hover:text-foreground inline-flex'>
+                                        <IconInfoCircle className='h-3.5 w-3.5' />
+                                        <span className='sr-only'>{description}</span>
+                                      </button>
+                                    </TooltipTrigger>
+                                    <TooltipContent className='max-w-xs text-xs'>{description}</TooltipContent>
+                                  </Tooltip>
+                                </div>
+                                <FormControl>
+                                  <Select value={field.value} onValueChange={field.onChange}>
+                                    <SelectTrigger className='w-full sm:w-[140px] sm:shrink-0'>
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      <SelectItem value='default'>{t('models.fields.modelSelectionStrategy.options.default')}</SelectItem>
+                                      <SelectItem value='first'>{t('models.fields.modelSelectionStrategy.options.first')}</SelectItem>
+                                      <SelectItem value='round_robin'>{t('models.fields.modelSelectionStrategy.options.roundRobin')}</SelectItem>
                                     </SelectContent>
                                   </Select>
                                 </FormControl>

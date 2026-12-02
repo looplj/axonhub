@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -639,6 +640,79 @@ func (p *PersistentOutboundTransformer) refreshCandidateAPIFormat(
 	candidate.APIFormat = selectEndpointAPIFormat(ctx, candidate.Channel, endpoints, req, forced)
 }
 
+// applyModelRotation reorders a candidate's sibling models so this attempt
+// starts at the channel's next rotation offset. It runs once per candidate per
+// request, right before the attempt reads Models[CurrentModelIndex]; retries on
+// the same candidate then walk the rotated ring through PrepareForRetry, and a
+// channel switch rotates the new candidate with its own cursor.
+//
+// Pressured siblings never lead. The quota gate admitted this candidate on the
+// state of its first sibling, so starting on a pressured sibling further down
+// the list would bypass backpressure. They follow the ring and stay reachable
+// by same-channel retries.
+func (p *PersistentOutboundTransformer) applyModelRotation(ctx context.Context, candidate *ChannelModelsCandidate) {
+	if candidate == nil || candidate.rotationApplied || candidate.Channel == nil {
+		return
+	}
+
+	policy := candidate.ModelRoutingPolicy
+	if policy == nil || objects.NormalizeModelSelectionStrategy(policy.ModelSelectionStrategy) != objects.ModelSelectionRoundRobin {
+		return
+	}
+
+	if len(candidate.Models) <= 1 || p.state.ModelRotation == nil {
+		return
+	}
+
+	candidate.rotationApplied = true
+
+	// A pinned Responses continuation already pointed CurrentModelIndex at the
+	// exact origin model; rotating would move that model away from the index.
+	if continuation := p.state.ResponsesContinuation; continuation != nil && continuation.pinned {
+		return
+	}
+
+	// Trace sticky pins the channel and the sibling model the previous turn
+	// used (pinStickyUpstreamModel) for prompt-cache affinity. Rotating the
+	// ring inside it would change the upstream model between turns and lose
+	// the prefix cache, so pinned candidates keep their pinned order.
+	if candidate.TraceSticky {
+		return
+	}
+
+	// The pressured flags count only when they still line up with Models.
+	pressured := candidate.pressuredSiblings
+	if len(pressured) != len(candidate.Models) {
+		pressured = nil
+	}
+
+	ring, followers := splitRing(len(candidate.Models), pressured)
+	if len(ring) == 0 {
+		return
+	}
+
+	offset := p.state.ModelRotation.NextOffset(
+		ModelRotationKey{ChannelID: candidate.Channel.ID, Priority: candidate.Priority, Model: p.state.OriginalModel},
+		len(ring),
+	)
+
+	order := rotateRing(ring, followers, offset)
+	// A permutation of the sibling indexes is sorted only when it leaves every
+	// model in place.
+	if slices.IsSorted(order) {
+		return
+	}
+
+	candidate.reorderModels(order)
+
+	log.Debug(ctx, "model rotation applied",
+		log.Int("channel_id", candidate.Channel.ID),
+		log.String("request_model", p.state.OriginalModel),
+		log.Int("offset", offset),
+		log.String("first_model", candidate.Models[0].ActualModel),
+	)
+}
+
 // APIFormat returns the API format of the transformer.
 func (p *PersistentOutboundTransformer) APIFormat() llm.APIFormat {
 	return p.wrapped.APIFormat()
@@ -674,6 +748,7 @@ func (p *PersistentOutboundTransformer) TransformRequest(ctx context.Context, ll
 	}
 
 	candidate := p.state.ChannelModelsCandidates[p.state.CurrentCandidateIndex]
+	p.applyModelRotation(ctx, candidate)
 	entry := candidate.Models[p.state.CurrentModelIndex]
 
 	p.state.CurrentCandidate = candidate

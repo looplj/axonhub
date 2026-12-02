@@ -122,7 +122,7 @@ export function ModelsActionDialog() {
       icon: '',
       group: '',
       modelCard: {},
-      settings: { associations: [], loadBalancerStrategy: 'default', traceStickyMode: 'default' },
+      settings: { associations: [], loadBalancerStrategy: 'default', traceStickyMode: 'default', modelSelectionStrategy: 'default' },
       remark: '',
     },
   });
@@ -149,6 +149,7 @@ export function ModelsActionDialog() {
           associations: currentRow.settings?.associations ?? [],
           loadBalancerStrategy: normalizeModelRoutingPolicyValue(currentRow.settings?.loadBalancerStrategy),
           traceStickyMode: normalizeModelRoutingPolicyValue(currentRow.settings?.traceStickyMode),
+          modelSelectionStrategy: normalizeModelRoutingPolicyValue(currentRow.settings?.modelSelectionStrategy),
         },
         remark: currentRow.remark || '',
       });
@@ -164,7 +165,7 @@ export function ModelsActionDialog() {
         icon: '',
         group: '',
         modelCard: {},
-        settings: { associations: [], loadBalancerStrategy: 'default', traceStickyMode: 'default' },
+        settings: { associations: [], loadBalancerStrategy: 'default', traceStickyMode: 'default', modelSelectionStrategy: 'default' },
         remark: '',
       });
       setSelectedProvider('');

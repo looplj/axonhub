@@ -290,6 +290,7 @@ export function ModelsBatchCreateDialog() {
       settings: {
         loadBalancerStrategy: 'default',
         traceStickyMode: 'default',
+        modelSelectionStrategy: 'default',
         associations: [
           {
             type: 'model',

@@ -30,6 +30,9 @@ type responsesContinuation struct {
 	firstOrigin    *shared.ResponsesOrigin
 	owner          *shared.ResponsesRecord
 	capture        *responsesCompletion
+	// pinned reports that the continuation search locked this request to the
+	// owner's origin channel and model; model rotation must not move it.
+	pinned bool
 }
 
 func newResponsesContinuation(store *responsesSessionStore, body []byte) *responsesContinuation {
@@ -185,6 +188,7 @@ func selectResponsesContinuationCandidate(ctx context.Context, p *PersistentOutb
 			p.state.CurrentModelIndex = modelIndex
 			p.state.CurrentCandidate = candidate
 			p.wrapped = selectOutboundForCandidate(candidate)
+			c.pinned = true
 			return nil
 		}
 	}
