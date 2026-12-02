@@ -8,6 +8,8 @@ package biz
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"sync"
 	"testing"
 	"time"
@@ -21,6 +23,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/channel"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/server/biz/provider_quota"
+	"github.com/looplj/axonhub/llm/httpclient"
 )
 
 type testCodexResetChecker struct {
@@ -183,6 +186,59 @@ func TestCodexResetWorkerUnknownSurvivesRestartAndManualAttempt(t *testing.T) {
 	latest, _, err := replica.codexResetAutomationOutcome(ctx, account)
 	require.NoError(t, err)
 	require.Equal(t, "redeemed", latest)
+}
+
+func TestCodexResetRateLimitReleasesClaimAndDefersRetry(t *testing.T) {
+	for _, mode := range []string{"scheduled", "manual"} {
+		t.Run(mode, func(t *testing.T) {
+			svc, ctx, ch, account, checker := setupCodexResetWorker(t)
+			require.NoError(t, svc.UpdateCodexResetAutomationSettings(ctx, UpdateCodexResetAutomationSettingsInput{
+				AccountKey: &account, Enabled: lo.ToPtr(true),
+			}))
+			checker.usage = 25
+			checker.inventory = []provider_quota.CodexResetCredit{testCodexCredit("credit", 12*time.Minute)}
+			rejectedCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			checker.onRedeem = func() error {
+				cancel()
+				return fmt.Errorf("redemption failed: %w", &httpclient.Error{
+					StatusCode: http.StatusTooManyRequests,
+					Headers:    http.Header{"Retry-After": {"600"}},
+				})
+			}
+
+			started := time.Now()
+			err := svc.checkCodexReset(rejectedCtx, checker, ch, account, 15*time.Minute)
+			require.True(t, httpclient.IsRateLimitErr(err), "got %v", err)
+			state, err := readCodexResetState(ctx, svc.db, account)
+			require.NoError(t, err)
+			require.Equal(t, "failed", state.Attempt.Outcome)
+			require.Empty(t, state.Attempt.RequestID)
+			require.False(t, state.AwaitUsage)
+			require.NotNil(t, state.Attempt.RetryAt)
+			require.False(t, state.Attempt.RetryAt.Before(started.Add(10*time.Minute)))
+
+			lists := checker.lists
+			require.NoError(t, svc.checkCodexReset(ctx, checker, ch, account, 15*time.Minute))
+			require.ErrorContains(t, svc.ResetChannelQuotaNow(ctx, ch.ID), "rate limited until")
+			require.Equal(t, lists, checker.lists)
+			require.Equal(t, []string{"credit"}, checker.posts)
+
+			state.Attempt.RetryAt = lo.ToPtr(time.Now().Add(-time.Second))
+			require.NoError(t, state.save(ctx, svc.db, account))
+			checker.onRedeem = nil
+			if mode == "manual" {
+				require.NoError(t, svc.ResetChannelQuotaNow(ctx, ch.ID))
+			} else {
+				require.NoError(t, svc.checkCodexReset(ctx, checker, ch, account, 15*time.Minute))
+			}
+			require.Equal(t, []string{"credit", "credit"}, checker.posts)
+			require.NotEqual(t, checker.requestIDs[0], checker.requestIDs[1])
+			outcome, _, err := svc.codexResetAutomationOutcome(ctx, account)
+			require.NoError(t, err)
+			require.Equal(t, "redeemed", outcome)
+		})
+	}
 }
 
 func TestCodexResetAccountAndCreditClaimsAreAtomic(t *testing.T) {

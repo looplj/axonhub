@@ -41,39 +41,36 @@ func HasRetryAfterHeader(err error) bool {
 // If Retry-After header is missing or invalid, returns DefaultRetryAfterSeconds.
 // The duration is capped at MaxRetryAfterDuration.
 func ParseRetryAfter(err error) (time.Duration, bool) {
+	now := time.Now()
+	deadline, ok := RetryAfterDeadline(err, now)
+	if !ok {
+		return 0, false
+	}
+	return min(deadline.Sub(now), MaxRetryAfterDuration), true
+}
+
+// RetryAfterDeadline returns the retry time for an HTTP 429. It uses the
+// default cooldown when the header is missing or invalid.
+func RetryAfterDeadline(err error, now time.Time) (time.Time, bool) {
 	var httpErr *Error
 	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusTooManyRequests {
-		return 0, false
+		return time.Time{}, false
 	}
 
 	value := httpErr.Headers.Get("Retry-After")
-	if value == "" {
-		return DefaultRetryAfterSeconds * time.Second, true
+	if seconds, err := strconv.ParseInt(value, 10, 64); err == nil {
+		const maxSeconds = int64((1<<63 - 1) / time.Second)
+		return now.Add(time.Duration(min(max(seconds, 0), maxSeconds)) * time.Second), true
 	}
 
-	// 1. Try to parse as integer seconds (delta-seconds)
-	if seconds, err := strconv.Atoi(value); err == nil {
-		if seconds <= 0 {
-			return 0, true
+	if deadline, err := http.ParseTime(value); err == nil {
+		if deadline.Before(now) {
+			return now, true
 		}
-
-		duration := time.Duration(seconds) * time.Second
-
-		return min(duration, MaxRetryAfterDuration), true
+		return deadline, true
 	}
 
-	// 2. Try to parse as HTTP-date
-	if t, err := http.ParseTime(value); err == nil {
-		duration := time.Until(t)
-		if duration <= 0 {
-			return 0, true
-		}
-
-		return min(duration, MaxRetryAfterDuration), true
-	}
-
-	// 3. Failed to parse, use default
-	return DefaultRetryAfterSeconds * time.Second, true
+	return now.Add(DefaultRetryAfterSeconds * time.Second), true
 }
 
 type Error struct {

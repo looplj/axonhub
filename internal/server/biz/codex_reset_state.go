@@ -19,6 +19,7 @@ import (
 
 	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/ent"
+	"github.com/looplj/axonhub/internal/ent/schema/schematype"
 	"github.com/looplj/axonhub/internal/ent/system"
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/server/biz/provider_quota"
@@ -32,11 +33,16 @@ type codexResetAttempt struct {
 	At          time.Time  `json:"at"`
 	ConfirmedAt time.Time  `json:"confirmedAt"`
 	ExpiresAt   *time.Time `json:"expiresAt"`
+	RetryAt     *time.Time `json:"retryAt,omitempty"`
 	Released    bool       `json:"released"`
 	Outcome     string     `json:"outcome"`
 }
 
 func (a codexResetAttempt) unresolved() bool { return a.Outcome == "unknown" && !a.Released }
+
+func (a codexResetAttempt) coolingDown(now time.Time) bool {
+	return a.RetryAt != nil && now.Before(*a.RetryAt)
+}
 
 type codexResetState struct {
 	// original is the compare-and-swap token. Empty means the record did not exist.
@@ -144,15 +150,46 @@ func (s *codexResetState) observeUsage(quota provider_quota.QuotaData, now time.
 // Both writes run inside the same transaction. Per-credit uniqueness also
 // protects an inventory shared with a legacy login that lacks a subject.
 func storeCodexResetClaim(ctx context.Context, db *ent.Client, account, providerAccount string, state *codexResetState) error {
-	digest := sha256.Sum256([]byte(providerAccount + "\x00" + state.Attempt.CreditID))
 	if err := state.save(ctx, db, account); err != nil {
 		return err
 	}
-	err := db.System.Create().SetKey(fmt.Sprintf("codex_reset_credit:%x", digest)).SetValue(state.Attempt.RequestID).Exec(ctx)
+	err := db.System.Create().SetKey(codexResetCreditKey(providerAccount, state.Attempt.CreditID)).SetValue(state.Attempt.RequestID).Exec(ctx)
 	if ent.IsConstraintError(err) {
 		return errCodexResetChanged
 	}
 	return err
+}
+
+func codexResetCreditKey(providerAccount, creditID string) string {
+	digest := sha256.Sum256([]byte(providerAccount + "\x00" + creditID))
+	return fmt.Sprintf("codex_reset_credit:%x", digest)
+}
+
+func (svc *ProviderQuotaService) releaseRejectedCodexReset(ctx context.Context, account, providerAccount string, state *codexResetState, retryAt time.Time) error {
+	requestID := state.Attempt.RequestID
+	state.Attempt.RequestID = ""
+	state.Attempt.RetryAt = &retryAt
+	state.Attempt.Outcome = "failed"
+	// Persist the confirmed rejection even if the caller has disconnected.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return svc.RunInTransaction(ctx, func(txCtx context.Context) error {
+		db := ent.FromContext(txCtx)
+		if err := state.save(txCtx, db, account); err != nil {
+			return err
+		}
+		// A soft-deleted row would still reserve the unique credit key.
+		deleted, err := db.System.Delete().Where(
+			system.KeyEQ(codexResetCreditKey(providerAccount, state.Attempt.CreditID)), system.ValueEQ(requestID),
+		).Exec(schematype.SkipSoftDelete(txCtx))
+		if err != nil {
+			return err
+		}
+		if deleted != 1 {
+			return errCodexResetChanged
+		}
+		return nil
+	})
 }
 
 // Reuse ordinary polling and the immediate post-reset refresh as observations.

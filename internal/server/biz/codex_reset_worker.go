@@ -5,7 +5,7 @@
 //	internal/server/biz/provider_quota.go
 //	internal/server/biz/provider_quota/codex_checker.go
 //
-// 注意事项: 已发出的请求只按原额度核对结果，不能改领其他额度。
+// 注意事项: 结果不明的请求只能核对原额度，不能改领其他额度。
 package biz
 
 import (
@@ -23,6 +23,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/channel"
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/server/biz/provider_quota"
+	"github.com/looplj/axonhub/llm/httpclient"
 )
 
 type codexResetChecker interface {
@@ -145,6 +146,9 @@ func (state *codexResetState) recordSkipped(id string, expiry *time.Time, credit
 }
 
 func (state *codexResetState) isDue(now time.Time, headroom time.Duration) bool {
+	if state.Attempt.coolingDown(now) {
+		return false
+	}
 	return !state.Discovered.Add(codexInventoryInterval).After(now) || state.Attempt.unresolved() ||
 		(state.Expiry != nil && !state.Expiry.After(now.Add(headroom)))
 }
@@ -209,6 +213,9 @@ func (svc *ProviderQuotaService) manualCodexReset(ctx context.Context, checker c
 	if err != nil {
 		return err
 	}
+	if state.Attempt.coolingDown(time.Now()) {
+		return fmt.Errorf("Codex reset is rate limited until %s", state.Attempt.RetryAt.UTC().Format(time.RFC3339))
+	}
 	credits, err := checker.ListCodexResetCredits(ctx, ch)
 	if err != nil {
 		return err
@@ -271,6 +278,7 @@ func (svc *ProviderQuotaService) sendCodexReset(ctx context.Context, checker cod
 	if err != nil {
 		return err
 	}
+	previousAwaitUsage, previousWindows := state.AwaitUsage, state.Windows
 	state.Attempt = codexResetAttempt{CreditID: credit.ID, RequestID: uuid.NewString(), At: time.Now(), ExpiresAt: credit.Expiry(), Outcome: "unknown"}
 	state.AwaitUsage = true
 	state.Windows = nil
@@ -328,6 +336,13 @@ func (svc *ProviderQuotaService) sendCodexReset(ctx context.Context, checker cod
 	}
 	_, err = checker.RedeemCodexResetCredit(postCtx, current, credit.ID, state.Attempt.RequestID)
 	if err != nil {
+		if retryAt, rateLimited := httpclient.RetryAfterDeadline(err, time.Now()); rateLimited {
+			state.AwaitUsage, state.Windows = previousAwaitUsage, previousWindows
+			if releaseErr := svc.releaseRejectedCodexReset(ctx, account, providerAccount, state, retryAt); releaseErr != nil {
+				return fmt.Errorf("record rejected Codex reset: %w", releaseErr)
+			}
+			return fmt.Errorf("Codex reset is rate limited until %s: %w", retryAt.UTC().Format(time.RFC3339), err)
+		}
 		return fmt.Errorf("Codex reset outcome is unknown: %w", err)
 	}
 	state.Attempt.Outcome = "redeemed"
