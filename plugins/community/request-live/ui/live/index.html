@@ -14,52 +14,92 @@
           <p class="updated"><span id="tick" class="tick" aria-hidden="true"></span><span id="updated"></span></p>
         </div>
         <div class="controls">
-          <label class="filter">
-            <span id="filter-label" class="sr-only">Client</span>
+          <label class="filter client">
+            <span id="filter-label" class="control-label">Client</span>
             <select id="client-filter"></select>
           </label>
           <label class="filter window">
-            <span id="window-label" class="sr-only">Window</span>
+            <span id="window-label" class="control-label">Window</span>
             <select id="window"></select>
           </label>
           <label class="filter limit">
-            <span id="limit-label" class="sr-only">Rows</span>
+            <span id="limit-label" class="control-label">Rows</span>
             <select id="limit"></select>
           </label>
-          <label class="filter refresh">
-            <span id="refresh-label" class="sr-only">Refresh</span>
-            <select id="refresh"></select>
+          <label class="filter idle-refresh">
+            <span id="idle-refresh-label" class="control-label">Idle refresh</span>
+            <select id="idle-refresh"></select>
+          </label>
+          <label class="filter busy-refresh">
+            <span id="busy-refresh-label" class="control-label">Busy refresh</span>
+            <select id="busy-refresh"></select>
           </label>
         </div>
       </header>
       <p id="hint" class="hint" role="status" hidden></p>
       <p id="status" class="status" role="status" hidden></p>
       <div id="stats-block" class="stats-block" hidden>
-        <p id="sample-note" class="sample-note"></p>
+        <p id="sample-note" class="sample-note stats-note"><span id="sample-note-text"></span><span id="stats-hint" class="stats-note-sub" hidden></span></p>
         <section id="counts" class="stats"></section>
-        <p id="stats-hint" class="sample-note"></p>
       </div>
-      <p id="overview-note" class="sample-note overview-note" role="status" hidden></p>
       <section id="focus-bar" class="focus-bar" hidden>
         <span id="focus-tag" class="focus-tag"></span>
         <p id="summary" class="summary"></p>
         <button id="clear-selection" class="clear-selection" type="button">Back to live</button>
       </section>
-      <div id="stage-scroll" class="panel stage-scroll">
-        <div id="stage" class="stage" hidden>
-          <svg id="wires" class="wires" role="group" aria-label="Request tracks"></svg>
-          <div id="col-clients" class="col"></div>
-          <div id="col-keys" class="col"></div>
-          <div id="col-hub" class="col col-hub"></div>
-          <div id="col-channels" class="col"></div>
+      <section id="flow-panel" class="panel flow-panel" hidden>
+        <div class="flow-toolbar">
+          <div id="graph-mode" class="segmented" role="group" aria-label="Flow mode"></div>
+          <label id="recent-field" class="filter recent">
+            <span id="recent-label" class="control-label">Recent</span>
+            <select id="recent"></select>
+          </label>
+          <div class="flow-toggles">
+            <label class="toggle"><input id="show-count" type="checkbox" checked><span id="show-count-label">Show counts</span></label>
+            <label class="toggle"><input id="show-cost" type="checkbox" checked><span id="show-cost-label">Show value</span></label>
+            <label class="toggle"><input id="show-failures" type="checkbox" checked><span id="show-failures-label">Show failures</span></label>
+            <label class="toggle"><input id="live-only" type="checkbox"><span id="live-only-label">Live only</span></label>
+          </div>
+          <button id="organize-layout" class="organize-layout" type="button">Organize layout</button>
+          <p id="overview-note" class="overview-note" role="status" hidden></p>
         </div>
-      </div>
+        <p id="flow-note" class="sample-note flow-note" role="status" hidden></p>
+        <div id="stage-scroll" class="stage-scroll">
+          <div id="stage" class="stage">
+            <svg id="wires" class="wires" role="group" aria-label="Request paths"></svg>
+            <div id="col-clients" class="col"></div>
+            <div id="col-reqmodels" class="col col-reqmodels"></div>
+            <div id="col-keys" class="col"></div>
+            <div id="col-hub" class="col col-hub"></div>
+            <div id="col-channels" class="col"></div>
+            <div id="col-exemodels" class="col"></div>
+          </div>
+        </div>
+        <div id="flow-legend" class="flow-legend"></div>
+        <p id="flow-detail" class="flow-detail" role="status" hidden></p>
+      </section>
       <section id="log-panel" class="panel log-panel" hidden>
         <div class="panel-head">
           <h2 id="log-title"></h2>
           <span id="log-hint" class="panel-hint"></span>
         </div>
         <div id="log-wrap" class="log-wrap"></div>
+        <div id="log-pager" class="pager" hidden>
+          <p id="pager-info" class="pager-info"></p>
+          <div class="pager-controls">
+            <label class="pager-size">
+              <span id="page-size-label" class="pager-size-label">Rows per page</span>
+              <span class="pager-select"><select id="page-size"></select></span>
+            </label>
+            <span id="pager-page" class="pager-page"></span>
+            <div class="pager-buttons">
+              <button id="page-first" class="pager-button pager-edge" type="button"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" aria-hidden="true"><path d="M7.5 3.5 3.5 7.5l4 4M11.5 3.5l-4 4 4 4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+              <button id="page-prev" class="pager-button" type="button"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" aria-hidden="true"><path d="M9 3.5 5 7.5l4 4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+              <button id="page-next" class="pager-button" type="button"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" aria-hidden="true"><path d="m6 3.5 4 4-4 4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+              <button id="page-last" class="pager-button pager-edge" type="button"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" aria-hidden="true"><path d="m3.5 3.5 4 4-4 4M7.5 3.5l4 4-4 4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            </div>
+          </div>
+        </div>
       </section>
       <div id="empty" class="panel empty" hidden>
         <svg width="28" height="28" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 12h4l2.5-6 5 12 2.5-6h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
