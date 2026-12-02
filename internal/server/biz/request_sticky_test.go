@@ -3,6 +3,7 @@ package biz
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -222,6 +223,54 @@ func TestRequestService_PreviousChannelCacheClearedOnUpdateRequestFinalizedFaile
 	channelID, _, err = service.GetPreviousRoutingByThread(ctx, threadEntity.ID)
 	require.NoError(t, err)
 	require.Zero(t, channelID)
+}
+
+func TestRequestService_PreviousRoutingIgnoresLegacyIntegerEntries(t *testing.T) {
+	// A previous release cached bare channel ID integers under the v1 keys.
+	// The routing entry (channel plus upstream model) must live under its own
+	// key so neither release can read or overwrite the other's format during
+	// an upgrade or a rollback.
+	mr := miniredis.RunT(t)
+	systemCacheConfig := xcache.Config{Mode: xcache.ModeMemory}
+	requestCacheConfig := xcache.Config{
+		Mode: xcache.ModeRedis,
+		Redis: xredis.Config{
+			Addr: mr.Addr(),
+		},
+	}
+	ctx, client, service := newRequestStickyTestService(t, systemCacheConfig, requestCacheConfig)
+	threadEntity, traceEntity, channelEntity := createRequestStickyScope(t, ctx, client)
+	req := createStickyRequest(t, ctx, client, traceEntity.ID, channelEntity.ID, request.StatusProcessing, time.Now())
+
+	legacyTraceKey := fmt.Sprintf("axonhub:routing:previous-channel:v1:trace:%d", traceEntity.ID)
+	legacyThreadKey := fmt.Sprintf("axonhub:routing:previous-channel:v1:thread:%d", threadEntity.ID)
+	mr.Set(legacyTraceKey, "42")
+	mr.Set(legacyThreadKey, "42")
+
+	service.AssignRequestChannel(ctx, req, channelEntity.ID, "upstream-model")
+
+	// The new entry is readable under its own key.
+	channelID, upstreamModelID, err := service.GetPreviousRouting(ctx, traceEntity.ID)
+	require.NoError(t, err)
+	require.Equal(t, channelEntity.ID, channelID)
+	require.Equal(t, "upstream-model", upstreamModelID)
+
+	// The legacy entries are left exactly as the previous release wrote them.
+	legacyTrace, err := mr.Get(legacyTraceKey)
+	require.NoError(t, err)
+	require.Equal(t, "42", legacyTrace)
+	legacyThread, err := mr.Get(legacyThreadKey)
+	require.NoError(t, err)
+	require.Equal(t, "42", legacyThread)
+
+	// Clearing the routing on failure never touches the legacy entries either.
+	require.NoError(t, service.UpdateRequestStatusFromError(ctx, req, errors.New("upstream failed"), nil))
+	legacyTrace, err = mr.Get(legacyTraceKey)
+	require.NoError(t, err)
+	require.Equal(t, "42", legacyTrace)
+	legacyThread, err = mr.Get(legacyThreadKey)
+	require.NoError(t, err)
+	require.Equal(t, "42", legacyThread)
 }
 
 func TestRequestService_PreviousChannelCacheNotClearedIfDifferentChannelSelected(t *testing.T) {

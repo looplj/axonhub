@@ -2192,10 +2192,15 @@ func (s *RequestService) deletePreviousChannelIfMatches(ctx context.Context, cac
 	_ = s.previousChannelCache.Delete(ctx, cacheKey)
 }
 
+// The v2 keys carry the routing entry (channel plus the upstream model it
+// used) instead of the bare channel ID integer the v1 keys carried. Keeping
+// the version segment apart means neither release can read the other's
+// values during an upgrade or a rollback; the leftover v1 entries expire
+// within the entry TTL.
 func buildPreviousTraceChannelCacheKey(traceID int) string {
-	return fmt.Sprintf("axonhub:routing:previous-channel:v1:trace:%d", traceID)
+	return fmt.Sprintf("axonhub:routing:previous-channel:v2:trace:%d", traceID)
 }
 
 func buildPreviousThreadChannelCacheKey(threadID int) string {
-	return fmt.Sprintf("axonhub:routing:previous-channel:v1:thread:%d", threadID)
+	return fmt.Sprintf("axonhub:routing:previous-channel:v2:thread:%d", threadID)
 }
