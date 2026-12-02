@@ -49,7 +49,7 @@ func TestModelRotationTrackerAdvancesOncePerAttempt(t *testing.T) {
 	tracker := NewModelRotationTracker()
 	key := ModelRotationKey{ChannelID: 7, Model: "opus"}
 
-	for want := 0; want < 4; want++ {
+	for want := range 4 {
 		require.Equal(t, want, tracker.NextOffset(key, 4))
 	}
 	require.Equal(t, 0, tracker.NextOffset(key, 4), "offset wraps around the ring")
@@ -58,7 +58,7 @@ func TestModelRotationTrackerAdvancesOncePerAttempt(t *testing.T) {
 	require.Equal(t, 0, tracker.NextOffset(other, 4), "each channel has its own cursor")
 
 	single := ModelRotationKey{ChannelID: 9, Model: "opus"}
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		require.Equal(t, 0, tracker.NextOffset(single, 1), "single-model candidates never rotate")
 	}
 	require.Equal(t, 0, tracker.NextOffset(single, 2), "single-model attempts consume no sequence number")

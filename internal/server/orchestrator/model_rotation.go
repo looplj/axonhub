@@ -15,9 +15,9 @@
 package orchestrator
 
 import (
-	"sync"
 	"sync/atomic"
 
+	"github.com/looplj/axonhub/internal/pkg/xmap"
 	"github.com/looplj/axonhub/internal/server/biz"
 )
 
@@ -38,11 +38,11 @@ type ModelRotationKey struct {
 // through PersistenceState, no eviction (the key space is bounded by channels
 // times catalog models), reset on process restart.
 type ModelRotationTracker struct {
-	counters sync.Map // ModelRotationKey -> *atomic.Uint64
+	counters *xmap.Map[ModelRotationKey, *atomic.Uint64]
 }
 
 func NewModelRotationTracker() *ModelRotationTracker {
-	return &ModelRotationTracker{}
+	return &ModelRotationTracker{counters: xmap.New[ModelRotationKey, *atomic.Uint64]()}
 }
 
 // NextOffset returns the ring offset for the next attempt over n sibling
@@ -55,9 +55,9 @@ func (t *ModelRotationTracker) NextOffset(key ModelRotationKey, n int) int {
 	}
 
 	counter, _ := t.counters.LoadOrStore(key, new(atomic.Uint64))
-	seq := counter.(*atomic.Uint64).Add(1) - 1
+	seq := counter.Add(1) - 1
 
-	return int(seq % uint64(n))
+	return int(seq % uint64(n)) //nolint:gosec // G115 - seq % uint64(n) is below n, so it always fits in int.
 }
 
 // rotateModels returns models reordered to start at offset. It always

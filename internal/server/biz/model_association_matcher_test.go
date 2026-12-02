@@ -1334,7 +1334,7 @@ func TestMatchAssociations_DeterministicModelOrder(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			for i := 0; i < 50; i++ {
+			for range 50 {
 				result := MatchConnections([]*objects.ModelAssociation{tc.association}, channels)
 
 				require.Len(t, result, 1)
