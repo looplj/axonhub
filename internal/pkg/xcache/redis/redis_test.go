@@ -219,6 +219,7 @@ func TestRedisStoreClearIsScopedToCachePrefix(t *testing.T) {
 
 type testClusterClient struct {
 	*redis.Client
+
 	nodes []*redis.Client
 }
 

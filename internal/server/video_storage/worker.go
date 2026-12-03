@@ -280,6 +280,7 @@ func openVideoStream(ctx context.Context, videoURL string) (io.ReadCloser, strin
 
 type maxBytesReadCloser struct {
 	io.ReadCloser
+
 	remaining int
 }
 

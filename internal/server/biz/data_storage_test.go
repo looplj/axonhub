@@ -3,6 +3,7 @@ package biz
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -403,7 +404,15 @@ func TestDataStorageService_GetDataStorageByID_WithRedis(t *testing.T) {
 		require.Equal(t, testDS.ID, ds.ID)
 
 		// Verify cache key exists in redis
-		cacheKey := fmt.Sprintf("datastorage:%d", testDS.ID)
+		cacheKeySuffix := fmt.Sprintf("datastorage:%d", testDS.ID)
+		var cacheKey string
+		for _, key := range mr.Keys() {
+			if strings.HasSuffix(key, cacheKeySuffix) {
+				cacheKey = key
+				break
+			}
+		}
+		require.NotEmpty(t, cacheKey)
 		exists := mr.Exists(cacheKey)
 		require.True(t, exists)
 	})
