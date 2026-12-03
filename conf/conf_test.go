@@ -114,6 +114,7 @@ server:
 }
 
 func TestGCVacuumDefaultsToDisabled(t *testing.T) {
+	t.Setenv("AXONHUB_GC_VACUUM_ENABLED", "")
 	configFile := writeTestConfig(t, "")
 
 	cfg, _, err := loadConfig(configFile)
