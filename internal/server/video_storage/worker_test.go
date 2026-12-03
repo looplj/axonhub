@@ -9,7 +9,10 @@
 package video_storage
 
 import (
+	"context"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -35,4 +38,30 @@ func TestMaxBytesReadCloserRejectsOverLimit(t *testing.T) {
 
 	_, err := io.ReadAll(reader)
 	require.ErrorIs(t, err, errVideoTooLarge)
+}
+
+func TestOpenVideoStreamAllowsConfiguredPrivateHost(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("video"))
+	}))
+	defer server.Close()
+
+	body, filename, err := openVideoStream(context.Background(), server.URL+"/video.mp4", server.Listener.Addr().String())
+	require.NoError(t, err)
+	defer body.Close()
+
+	content, err := io.ReadAll(body)
+	require.NoError(t, err)
+	require.Equal(t, "video", string(content))
+	require.Equal(t, "video.mp4", filename)
+}
+
+func TestOpenVideoStreamRejectsPrivateHostWithoutAllowlist(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("video"))
+	}))
+	defer server.Close()
+
+	_, _, err := openVideoStream(context.Background(), server.URL+"/video.mp4")
+	require.Error(t, err)
 }

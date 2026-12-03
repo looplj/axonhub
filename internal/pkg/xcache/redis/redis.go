@@ -245,11 +245,11 @@ func (gs *RedisStore[T]) Clear(ctx context.Context) error {
 	switch client := gs.client.(type) {
 	case redisClusterScanner:
 		return client.ForEachMaster(ctx, func(ctx context.Context, node *redis.Client) error {
-			return deleteByPattern(ctx, node, pattern)
+			return deleteByPattern(ctx, node, pattern, false)
 		})
 	case redisRingScanner:
 		return client.ForEachShard(ctx, func(ctx context.Context, node *redis.Client) error {
-			return deleteByPattern(ctx, node, pattern)
+			return deleteByPattern(ctx, node, pattern, false)
 		})
 	default:
 		scanner, ok := gs.client.(redisScanDeleteClient)
@@ -257,11 +257,11 @@ func (gs *RedisStore[T]) Clear(ctx context.Context) error {
 			return errors.New("redis client does not support SCAN")
 		}
 
-		return deleteByPattern(ctx, scanner, pattern)
+		return deleteByPattern(ctx, scanner, pattern, true)
 	}
 }
 
-func deleteByPattern(ctx context.Context, client redisScanDeleteClient, pattern string) error {
+func deleteByPattern(ctx context.Context, client redisScanDeleteClient, pattern string, batchDelete bool) error {
 	var cursor uint64
 	for {
 		keys, next, err := client.Scan(ctx, cursor, pattern, 100).Result()
@@ -269,8 +269,18 @@ func deleteByPattern(ctx context.Context, client redisScanDeleteClient, pattern 
 			return err
 		}
 		if len(keys) > 0 {
-			if err := client.Del(ctx, keys...).Err(); err != nil {
-				return err
+			if batchDelete {
+				if err := client.Del(ctx, keys...).Err(); err != nil {
+					return err
+				}
+			} else {
+				// Redis Cluster rejects multi-key DEL across hash slots. Ring
+				// clients also route a multi-key command to only one shard.
+				for _, key := range keys {
+					if err := client.Del(ctx, key).Err(); err != nil {
+						return err
+					}
+				}
 			}
 		}
 
@@ -278,6 +288,21 @@ func deleteByPattern(ctx context.Context, client redisScanDeleteClient, pattern 
 		if cursor == 0 {
 			return nil
 		}
+	}
+}
+
+func (gs *RedisStore[T]) deleteKeys(ctx context.Context, keys []string) error {
+	switch gs.client.(type) {
+	case redisClusterScanner, redisRingScanner:
+		for _, key := range keys {
+			if err := gs.client.Del(ctx, key).Err(); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	default:
+		return gs.client.Del(ctx, keys...).Err()
 	}
 }
 
@@ -296,7 +321,7 @@ func (gs *RedisStore[T]) Invalidate(ctx context.Context, options ...lib_store.In
 			return err
 		}
 		if len(keys) > 0 {
-			if err := gs.client.Del(ctx, keys...).Err(); err != nil {
+			if err := gs.deleteKeys(ctx, keys); err != nil {
 				return err
 			}
 		}

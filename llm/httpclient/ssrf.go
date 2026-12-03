@@ -16,6 +16,7 @@ package httpclient
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -29,10 +30,27 @@ import (
 // ErrResponseBodyTooLarge indicates that a response exceeded the configured limit.
 var ErrResponseBodyTooLarge = errors.New("response body exceeds size limit")
 
+var lookupIPAddr = net.DefaultResolver.LookupIPAddr
+
 // ValidatePublicURL rejects URLs that can target local or private services.
 // Hosts in allowedHosts are explicitly trusted, which keeps configured local
 // provider deployments and their tests working without trusting arbitrary URLs.
 func ValidatePublicURL(ctx context.Context, rawURL string, allowedHosts ...string) (*url.URL, error) {
+	validated, err := validatePublicURL(ctx, rawURL, allowedHosts...)
+	if err != nil {
+		return nil, err
+	}
+
+	return validated.url, nil
+}
+
+type validatedPublicURL struct {
+	url       *url.URL
+	publicIPs []net.IP
+	allowed   bool
+}
+
+func validatePublicURL(ctx context.Context, rawURL string, allowedHosts ...string) (*validatedPublicURL, error) {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
 		return nil, fmt.Errorf("invalid URL: %w", err)
@@ -48,24 +66,35 @@ func ValidatePublicURL(ctx context.Context, rawURL string, allowedHosts ...strin
 	}
 
 	if isAllowedHost(host, allowedHosts...) {
-		return parsed, nil
+		return &validatedPublicURL{url: parsed, allowed: true}, nil
 	}
 
-	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	ips, err := lookupPublicIPs(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+
+	return &validatedPublicURL{url: parsed, publicIPs: ips}, nil
+}
+
+func lookupPublicIPs(ctx context.Context, host string) ([]net.IP, error) {
+	addrs, err := lookupIPAddr(ctx, host)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve URL host %q: %w", host, err)
 	}
-	if len(ips) == 0 {
+	if len(addrs) == 0 {
 		return nil, fmt.Errorf("URL host %q resolved to no addresses", host)
 	}
 
-	for _, addr := range ips {
+	ips := make([]net.IP, 0, len(addrs))
+	for _, addr := range addrs {
 		if !isPublicIP(addr.IP) {
 			return nil, fmt.Errorf("URL host %q resolved to a non-public address", host)
 		}
+		ips = append(ips, addr.IP)
 	}
 
-	return parsed, nil
+	return ips, nil
 }
 
 type ssrfProxyHostContextKey struct{}
@@ -76,25 +105,127 @@ type ssrfRoundTripper struct {
 }
 
 func (t *ssrfRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	if _, err := ValidatePublicURL(req.Context(), req.URL.String(), t.allowedHosts...); err != nil {
+	validated, err := validatePublicURL(req.Context(), req.URL.String(), t.allowedHosts...)
+	if err != nil {
 		return nil, fmt.Errorf("unsafe request URL: %w", err)
+	}
+
+	transport, ok := t.base.(*http.Transport)
+	if !ok || transport.Proxy == nil {
+		return t.base.RoundTrip(req)
+	}
+
+	proxyURL, err := transport.Proxy(req)
+	if err != nil {
+		return nil, fmt.Errorf("resolve proxy: %w", err)
+	}
+	if proxyURL == nil {
+		return transport.RoundTrip(req)
+	}
+
+	proxyHost := normalizeHost(proxyURL.Hostname())
+	if proxyHost == "" {
+		return nil, errors.New("proxy host is required")
 	}
 
 	// The transport dials the proxy instead of the target host. Carry the
 	// configured proxy host to DialContext so a local or private proxy still
 	// works while public target validation remains mandatory.
-	if transport, ok := t.base.(*http.Transport); ok && transport.Proxy != nil {
-		proxyURL, err := transport.Proxy(req)
-		if err != nil {
-			return nil, fmt.Errorf("resolve proxy: %w", err)
-		}
-		if proxyURL != nil && proxyURL.Hostname() != "" {
-			ctx := context.WithValue(req.Context(), ssrfProxyHostContextKey{}, normalizeHost(proxyURL.Hostname()))
-			req = req.WithContext(ctx)
-		}
+	ctx := context.WithValue(req.Context(), ssrfProxyHostContextKey{}, proxyHost)
+	req = req.WithContext(ctx)
+	if validated.allowed {
+		return transport.RoundTrip(req)
 	}
 
-	return t.base.RoundTrip(req)
+	return roundTripThroughProxy(ctx, req, transport, proxyURL, validated)
+}
+
+func roundTripThroughProxy(
+	ctx context.Context,
+	req *http.Request,
+	transport *http.Transport,
+	proxyURL *url.URL,
+	validated *validatedPublicURL,
+) (*http.Response, error) {
+	if proxyURL.Scheme == "https" {
+		return nil, errors.New("HTTPS proxies are not supported for protected downloads")
+	}
+	if req.URL.Scheme == "http" && (proxyURL.Scheme == "http" || proxyURL.Scheme == "https") {
+		return nil, errors.New("HTTP targets cannot be proxied safely; use HTTPS or bypass the proxy")
+	}
+
+	ip := selectPublicIP(validated.publicIPs)
+	if ip == nil {
+		return nil, errors.New("URL host resolved to no usable public address")
+	}
+
+	targetURL := *req.URL
+	if port := validated.url.Port(); port != "" {
+		targetURL.Host = net.JoinHostPort(ip.String(), port)
+	} else if ip.To4() == nil {
+		targetURL.Host = "[" + ip.String() + "]"
+	} else {
+		targetURL.Host = ip.String()
+	}
+	proxiedReq := req.Clone(ctx)
+	proxiedReq.URL = &targetURL
+	if proxiedReq.Host == "" {
+		proxiedReq.Host = validated.url.Host
+	}
+
+	proxiedTransport := transport.Clone()
+	proxiedTransport.Proxy = http.ProxyURL(proxyURL)
+	if req.URL.Scheme == "https" {
+		tlsConfig := proxiedTransport.TLSClientConfig
+		if tlsConfig == nil {
+			tlsConfig = &tls.Config{}
+		} else {
+			tlsConfig = tlsConfig.Clone()
+		}
+		if tlsConfig.ServerName == "" {
+			tlsConfig.ServerName = validated.url.Hostname()
+		}
+		proxiedTransport.TLSClientConfig = tlsConfig
+	}
+
+	resp, err := proxiedTransport.RoundTrip(proxiedReq)
+	if err != nil {
+		proxiedTransport.CloseIdleConnections()
+		return nil, err
+	}
+
+	resp.Body = &closeIdleBody{
+		ReadCloser: resp.Body,
+		closeIdle:  proxiedTransport.CloseIdleConnections,
+	}
+
+	return resp, nil
+}
+
+func selectPublicIP(ips []net.IP) net.IP {
+	for _, ip := range ips {
+		if ip.To4() != nil {
+			return ip
+		}
+	}
+	if len(ips) > 0 {
+		return ips[0]
+	}
+
+	return nil
+}
+
+type closeIdleBody struct {
+	io.ReadCloser
+
+	closeIdle func()
+}
+
+func (b *closeIdleBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.closeIdle()
+
+	return err
 }
 
 func (t *ssrfRoundTripper) CloseIdleConnections() {
@@ -215,23 +346,14 @@ func safeDialContext(allowedHosts ...string) func(context.Context, string, strin
 			return dialer.DialContext(ctx, network, address)
 		}
 
-		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		ips, err := lookupPublicIPs(ctx, host)
 		if err != nil {
-			return nil, fmt.Errorf("failed to resolve URL host %q: %w", host, err)
-		}
-		if len(ips) == 0 {
-			return nil, fmt.Errorf("URL host %q resolved to no addresses", host)
-		}
-
-		for _, addr := range ips {
-			if !isPublicIP(addr.IP) {
-				return nil, fmt.Errorf("URL host %q resolved to a non-public address", host)
-			}
+			return nil, err
 		}
 
 		var lastErr error
-		for _, addr := range ips {
-			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(addr.IP.String(), port))
+		for _, ip := range ips {
+			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
 			if err == nil {
 				return conn, nil
 			}

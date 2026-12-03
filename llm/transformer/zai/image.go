@@ -204,7 +204,10 @@ func downloadImageToDataURL(ctx context.Context, imageURL string, allowedHosts .
 		return "", fmt.Errorf("failed to create request: %w", err)
 	}
 
-	resp, err := httpclient.NewSSRFSafeClient(allowedHosts...).Do(req)
+	client := httpclient.NewSSRFSafeClient(allowedHosts...)
+	defer client.CloseIdleConnections()
+
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("failed to download image: %w", err)
 	}

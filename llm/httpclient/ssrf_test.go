@@ -11,6 +11,7 @@ package httpclient
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -108,7 +109,39 @@ func TestWithSSRFProtectionValidatesInitialURL(t *testing.T) {
 	require.False(t, called)
 }
 
-func TestWithSSRFProtectionAllowsPrivateProxyForPublicTarget(t *testing.T) {
+func TestWithSSRFProtectionRejectsHTTPDomainThroughProxy(t *testing.T) {
+	const targetHost = "rebind.test"
+
+	previousLookup := lookupIPAddr
+	lookupCalls := 0
+	lookupIPAddr = func(context.Context, string) ([]net.IPAddr, error) {
+		lookupCalls++
+
+		return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
+	}
+	t.Cleanup(func() { lookupIPAddr = previousLookup })
+
+	proxyCalled := false
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyCalled = true
+		_, _ = w.Write([]byte(r.URL.Host))
+	}))
+	defer proxy.Close()
+
+	proxyURL, err := url.Parse(proxy.URL)
+	require.NoError(t, err)
+
+	base := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}}
+	response, err := WithSSRFProtection(base).Get("http://" + targetHost + "/image.png")
+	if response != nil {
+		_ = response.Body.Close()
+	}
+	require.ErrorContains(t, err, "HTTP targets cannot be proxied safely")
+	require.False(t, proxyCalled)
+	require.Equal(t, 1, lookupCalls)
+}
+
+func TestWithSSRFProtectionAllowsConfiguredHostThroughProxy(t *testing.T) {
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(r.URL.Host))
 	}))
@@ -118,7 +151,7 @@ func TestWithSSRFProtectionAllowsPrivateProxyForPublicTarget(t *testing.T) {
 	require.NoError(t, err)
 
 	base := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}}
-	response, err := WithSSRFProtection(base).Get("http://8.8.8.8/image.png")
+	response, err := WithSSRFProtection(base, "8.8.8.8").Get("http://8.8.8.8/image.png")
 	require.NoError(t, err)
 	defer response.Body.Close()
 

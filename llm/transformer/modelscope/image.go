@@ -466,6 +466,7 @@ func (t *OutboundTransformer) downloadImageBase64(ctx context.Context, imageURL 
 	} else {
 		client = httpclient.NewSSRFSafeClient(allowedHosts...)
 	}
+	defer client.CloseIdleConnections()
 
 	resp, err := client.Do(req)
 	if err != nil {
