@@ -244,11 +244,36 @@ func (w *Worker) videoProviderHosts(ctx context.Context, req *ent.Request) ([]st
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(ch.BaseURL) == "" {
-		return nil, nil
+
+	return channelProviderHosts(ch), nil
+}
+
+func channelProviderHosts(ch *ent.Channel) []string {
+	if ch == nil {
+		return nil
 	}
 
-	return []string{ch.BaseURL}, nil
+	hosts := make([]string, 0, len(ch.Endpoints)+1)
+	seen := make(map[string]struct{}, cap(hosts))
+	add := func(rawURL string) {
+		rawURL = strings.TrimSpace(rawURL)
+		if rawURL == "" {
+			return
+		}
+		if _, ok := seen[rawURL]; ok {
+			return
+		}
+
+		seen[rawURL] = struct{}{}
+		hosts = append(hosts, rawURL)
+	}
+
+	add(ch.BaseURL)
+	for _, endpoint := range ch.Endpoints {
+		add(endpoint.BaseURL)
+	}
+
+	return hosts
 }
 
 func GenerateVideoKey(projectID, requestID int, filename string) string {
