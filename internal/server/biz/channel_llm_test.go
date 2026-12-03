@@ -572,10 +572,11 @@ func (f failingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 
 func TestChannelService_AntigravityReusesPersistedOAuthWithoutReloadLoop(t *testing.T) {
 	ctx := authz.WithTestBypass(context.Background())
-	client := enttest.Open(t, "sqlite3", "file:antigravity-reload-test?mode=memory&cache=shared&_fk=1")
+	client := enttest.Open(t, "sqlite3", "file:ent?mode=memory&_fk=1")
 	defer client.Close()
 
 	svc := newTestChannelService(client)
+	defer svc.Stop()
 	svc.httpClient = httpclient.NewHttpClientWithClient(&http.Client{Transport: failingRoundTripper{t: t}})
 
 	expiresAt := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
@@ -603,9 +604,7 @@ func TestChannelService_AntigravityReusesPersistedOAuthWithoutReloadLoop(t *test
 	require.Len(t, channels, 1)
 
 	ch := channels[0]
-	t.Cleanup(func() {
-		svc.cleanupSwappedChannels([]*Channel{ch})
-	})
+	defer svc.cleanupSwappedChannels([]*Channel{ch})
 
 	req, err := ch.Outbound.TransformRequest(ctx, &llm.Request{
 		Model:    "gemini-2.5-flash",
