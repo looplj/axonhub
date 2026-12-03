@@ -88,7 +88,7 @@ func TestErrorAwareStrategy_Score_ConsecutiveFailures(t *testing.T) {
 		SetType("openai").
 		SetSupportedModels([]string{"gpt-4"}).
 		SetDefaultTestModel("gpt-4").
-		SetCredentials(objects.ChannelCredentials{APIKeys: []string{"test-key"}}).
+		SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("test-key")}).
 		Save(ctx)
 	require.NoError(t, err)
 
@@ -132,7 +132,7 @@ func TestErrorAwareStrategy_Score_RecentSuccess(t *testing.T) {
 		SetType("openai").
 		SetSupportedModels([]string{"gpt-4"}).
 		SetDefaultTestModel("gpt-4").
-		SetCredentials(objects.ChannelCredentials{APIKeys: []string{"test-key"}}).
+		SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("test-key")}).
 		Save(ctx)
 	require.NoError(t, err)
 

@@ -273,7 +273,7 @@ func TestCommandCodeQuotaChecker_SupportsChannel(t *testing.T) {
 	}))
 	require.True(t, checker.SupportsChannel(&ent.Channel{
 		Type:        channel.TypeCommandcodeAnthropic,
-		Credentials: objects.ChannelCredentials{APIKeys: []string{"", "user_key"}},
+		Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("", "user_key")},
 	}))
 	// Legacy credentials.apiKey still counts, and OAuth JSON is not an API key.
 	require.True(t, checker.SupportsChannel(&ent.Channel{
@@ -286,7 +286,7 @@ func TestCommandCodeQuotaChecker_SupportsChannel(t *testing.T) {
 	}))
 	require.True(t, checker.SupportsChannel(&ent.Channel{
 		Type:        channel.TypeCommandcode,
-		Credentials: objects.ChannelCredentials{APIKey: `{"access_token":"oauth"}`, APIKeys: []string{"user_key"}},
+		Credentials: objects.ChannelCredentials{APIKey: `{"access_token":"oauth"}`, APIKeys: objects.NewChannelAPIKeys("user_key")},
 	}))
 }
 
@@ -305,7 +305,7 @@ func TestHasCommandCodeQuotaCredentials(t *testing.T) {
 	// Whitespace-only values do not count.
 	require.False(t, HasCommandCodeQuotaCredentials(&ent.Channel{
 		Type:        channel.TypeCommandcode,
-		Credentials: objects.ChannelCredentials{APIKeys: []string{"   ", ""}},
+		Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("   ", "")},
 	}))
 	require.False(t, HasCommandCodeQuotaCredentials(&ent.Channel{
 		Type: channel.TypeCommandcode,

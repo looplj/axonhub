@@ -423,10 +423,20 @@ type ChannelRateLimit {
   queueTimeoutMs: Int
 }
 
+type ChannelAPIKey {
+  key: String!
+  name: String
+}
+
+input ChannelAPIKeyInput {
+  key: String!
+  name: String
+}
+
 type ChannelCredentials {
   isOAuth: Boolean!
   apiKey: String
-  apiKeys: [String!]
+  apiKeys: [ChannelAPIKey!]
   vertexApiKeys: [VertexAPIKey!]
   vertexServiceAccounts: [GCPCredential!]
   gcp: GCPCredential
@@ -470,7 +480,7 @@ type GCPCredential {
 
 input ChannelCredentialsInput {
   apiKey: String
-  apiKeys: [String!]
+  apiKeys: [ChannelAPIKeyInput!]
   vertexApiKeys: [VertexAPIKeyInput!]
   vertexServiceAccounts: [GCPCredentialInput!]
   gcp: GCPCredentialInput

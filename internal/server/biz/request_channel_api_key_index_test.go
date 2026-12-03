@@ -2,6 +2,7 @@ package biz
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -40,6 +41,63 @@ func newRequestServiceForAPIKeyIndex(t *testing.T, client *ent.Client) *RequestS
 		dataStorageService,
 		NewLiveStreamRegistry(),
 	)
+}
+
+func TestRequestService_CreateRequestExecution_SnapshotsChannelAPIKeyName(t *testing.T) {
+	client := enttest.NewEntClient(t, "sqlite3", "file:request_api_key_name?mode=memory&_fk=0")
+	t.Cleanup(func() { client.Close() })
+	baseCtx := authz.WithTestBypass(ent.NewContext(t.Context(), client))
+	requestService := newRequestServiceForAPIKeyIndex(t, client)
+	const key = "sk-synthetic-1111"
+	channelEntity, err := client.Channel.Create().
+		SetName("Named key channel").
+		SetType(channel.TypeOpenai).
+		SetBaseURL("https://api.openai.com").
+		SetCredentials(objects.ChannelCredentials{APIKeys: objects.ChannelAPIKeys{{Key: key, Name: "主账号"}}}).
+		SetSupportedModels([]string{"gpt-4"}).
+		SetDefaultTestModel("gpt-4").
+		Save(baseCtx)
+	require.NoError(t, err)
+
+	requestEntity, err := client.Request.Create().
+		SetModelID("gpt-4").
+		SetFormat(string(llm.APIFormatOpenAIChatCompletion)).
+		SetRequestBody([]byte(`{"model":"gpt-4"}`)).
+		SetStatus(entrequest.StatusProcessing).
+		Save(baseCtx)
+	require.NoError(t, err)
+
+	ctx := contexts.WithChannelAPIKey(contexts.EnsureContainer(baseCtx), key)
+	record := func(ch *ent.Channel) *ent.RequestExecution {
+		execution, err := requestService.CreateRequestExecution(
+			ctx, &Channel{Channel: ch}, "gpt-4", requestEntity,
+			httpclient.Request{
+				Body:      []byte(`{"model":"gpt-4"}`),
+				APIFormat: string(llm.APIFormatOpenAIChatCompletion),
+			}, llm.APIFormatOpenAIChatCompletion, false,
+		)
+		require.NoError(t, err)
+		return execution
+	}
+
+	first := record(channelEntity)
+	require.Nil(t, first.ChannelAPIKeyIndex)
+	require.NotNil(t, first.ChannelAPIKeyName)
+	require.Equal(t, "主账号", *first.ChannelAPIKeyName)
+
+	maxName := strings.Repeat("钥", objects.MaxChannelAPIKeyNameRunes)
+	renamed, err := channelEntity.Update().
+		SetCredentials(objects.ChannelCredentials{APIKeys: objects.ChannelAPIKeys{{Key: key, Name: " " + maxName + "钥 "}}}).
+		Save(baseCtx)
+	require.NoError(t, err)
+	second := record(renamed)
+	require.NotNil(t, second.ChannelAPIKeyName)
+	require.Equal(t, maxName, *second.ChannelAPIKeyName)
+
+	storedFirst, err := client.RequestExecution.Get(baseCtx, first.ID)
+	require.NoError(t, err)
+	require.NotNil(t, storedFirst.ChannelAPIKeyName)
+	require.Equal(t, "主账号", *storedFirst.ChannelAPIKeyName)
 }
 
 func TestRequestService_CreateRequestExecution_ChannelAPIKeyIndex(t *testing.T) {
@@ -99,7 +157,7 @@ func TestRequestService_CreateRequestExecution_ChannelAPIKeyIndex(t *testing.T) 
 				SetName("channel-" + tc.name).
 				SetType(channel.TypeOpenai).
 				SetBaseURL("https://api.openai.com").
-				SetCredentials(objects.ChannelCredentials{APIKeys: tc.apiKeys}).
+				SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys(tc.apiKeys...)}).
 				SetSupportedModels([]string{"gpt-4"}).
 				SetDefaultTestModel("gpt-4").
 				SetStatus(channel.StatusEnabled).
@@ -158,7 +216,7 @@ func TestRequestService_CreateRequestExecution_ChannelAPIKeyIndex_LegacySingleKe
 		SetBaseURL("https://api.openai.com").
 		SetCredentials(objects.ChannelCredentials{
 			APIKey:  "sk-legacy-1111",
-			APIKeys: []string{"sk-second-2222"},
+			APIKeys: objects.NewChannelAPIKeys("sk-second-2222"),
 		}).
 		SetSupportedModels([]string{"gpt-4"}).
 		SetDefaultTestModel("gpt-4").
@@ -210,7 +268,8 @@ func TestRequestService_CreateRequestExecution_ChannelAPIKeyIndex_OAuthChannel(t
 		SetType(channel.TypeClaudecode).
 		SetBaseURL("https://api.anthropic.com").
 		SetCredentials(objects.ChannelCredentials{
-			APIKey: `{"access_token":"sk-oauth-1111","refresh_token":"refresh-token"}`,
+			APIKey:  `{"access_token":"sk-oauth-1111","refresh_token":"refresh-token"}`,
+			APIKeys: objects.ChannelAPIKeys{{Key: "sk-oauth-1111", Name: "ignored"}},
 		}).
 		SetSupportedModels([]string{"claude-sonnet-4"}).
 		SetDefaultTestModel("claude-sonnet-4").
@@ -244,6 +303,9 @@ func TestRequestService_CreateRequestExecution_ChannelAPIKeyIndex_OAuthChannel(t
 	)
 	require.NoError(t, err)
 	require.Nil(t, exec.ChannelAPIKeyIndex)
+	require.Nil(t, exec.ChannelAPIKeyName)
+	require.NotNil(t, exec.ChannelAPIKeySuffix)
+	require.Equal(t, "1111", *exec.ChannelAPIKeySuffix)
 }
 
 // TestRequestService_CreateRequestExecution_ChannelAPIKeyIndex_RetryDifferentKeys
@@ -260,7 +322,7 @@ func TestRequestService_CreateRequestExecution_ChannelAPIKeyIndex_RetryDifferent
 		SetName("retry-channel").
 		SetType(channel.TypeOpenai).
 		SetBaseURL("https://api.openai.com").
-		SetCredentials(objects.ChannelCredentials{APIKeys: []string{"sk-first-1111", "sk-second-2222"}}).
+		SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("sk-first-1111", "sk-second-2222")}).
 		SetSupportedModels([]string{"gpt-4"}).
 		SetDefaultTestModel("gpt-4").
 		SetStatus(channel.StatusEnabled).

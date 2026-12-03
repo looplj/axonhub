@@ -216,7 +216,7 @@ func TestOrdinaryChannelIgnoresVertexCredentials(t *testing.T) {
 		SetName("Ordinary OpenAI Channel").
 		SetType(channel.TypeOpenai).
 		SetBaseURL("https://api.openai.com/v1").
-		SetCredentials(objects.ChannelCredentials{APIKeys: []string{"sk-ordinary"}}).
+		SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("sk-ordinary")}).
 		SetSupportedModels([]string{"gpt-4o"}).
 		SetDefaultTestModel("gpt-4o").
 		SaveX(ctx)

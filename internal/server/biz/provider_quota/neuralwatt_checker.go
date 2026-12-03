@@ -70,7 +70,7 @@ func NewNeuralWattQuotaChecker(httpClient *httpclient.HttpClient) *NeuralWattQuo
 func (c *NeuralWattQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (QuotaData, error) {
 	apiKey := strings.TrimSpace(ch.Credentials.APIKey)
 	if apiKey == "" && len(ch.Credentials.APIKeys) > 0 {
-		apiKey = ch.Credentials.APIKeys[0]
+		apiKey = ch.Credentials.APIKeys[0].Key
 	}
 
 	if apiKey == "" {
