@@ -141,6 +141,79 @@ func TestWithSSRFProtectionRejectsHTTPDomainThroughProxy(t *testing.T) {
 	require.Equal(t, 1, lookupCalls)
 }
 
+func TestWithSSRFProtectionPinsHTTPSProxyTarget(t *testing.T) {
+	const targetHost = "rebind.test"
+
+	previousLookup := lookupIPAddr
+	lookupIPAddr = func(context.Context, string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
+	}
+	t.Cleanup(func() { lookupIPAddr = previousLookup })
+
+	targetHosts := make(chan string, 1)
+	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHosts <- r.Host
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer target.Close()
+
+	connectHosts := make(chan string, 1)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		connectHosts <- r.Host
+
+		upstream, err := net.Dial("tcp", target.Listener.Addr().String())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+
+			return
+		}
+		defer upstream.Close()
+
+		hijacker, ok := w.(http.Hijacker)
+		if !ok {
+			http.Error(w, "hijacking unavailable", http.StatusInternalServerError)
+
+			return
+		}
+		clientConn, _, err := hijacker.Hijack()
+		if err != nil {
+			return
+		}
+		defer clientConn.Close()
+
+		_, _ = clientConn.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
+		go func() { _, _ = io.Copy(upstream, clientConn) }()
+		_, _ = io.Copy(clientConn, upstream)
+	}))
+	defer proxy.Close()
+
+	proxyURL, err := url.Parse(proxy.URL)
+	require.NoError(t, err)
+
+	targetTransport, ok := target.Client().Transport.(*http.Transport)
+	require.True(t, ok)
+	tlsConfig := targetTransport.TLSClientConfig.Clone()
+	if len(target.Certificate().DNSNames) > 0 {
+		tlsConfig.ServerName = target.Certificate().DNSNames[0]
+	} else {
+		tlsConfig.ServerName = target.Certificate().IPAddresses[0].String()
+	}
+
+	base := &http.Client{Transport: &http.Transport{
+		Proxy:           http.ProxyURL(proxyURL),
+		TLSClientConfig: tlsConfig,
+	}}
+	response, err := WithSSRFProtection(base).Get("https://" + targetHost + "/image.png")
+	require.NoError(t, err)
+	defer response.Body.Close()
+
+	body, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	require.Equal(t, "ok", string(body))
+	require.Equal(t, targetHost, <-targetHosts)
+	require.Equal(t, "93.184.216.34:443", <-connectHosts)
+}
+
 func TestWithSSRFProtectionAllowsConfiguredHostThroughProxy(t *testing.T) {
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(r.URL.Host))
