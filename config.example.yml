@@ -194,7 +194,9 @@ gc:
                                  # "0 4 1 * *"     - Monthly on 1st day at 4:00 AM
   vacuum_enabled: false          # Enable VACUUM after cleanup (env: AXONHUB_GC_VACUUM_ENABLED)
                                  # Supported for SQLite and PostgreSQL
-                                 # SQLite: Rebuilds database file to reclaim space
+                                 # SQLite: Rebuilds database file to reclaim space. Disabled by default
+                                 # because it needs free disk of about 2x the DB size and can block all
+                                 # reads on large databases; enable only for small databases.
                                  # PostgreSQL: Reclaims space from dead tuples
   vacuum_full: false             # Use VACUUM FULL for PostgreSQL (env: AXONHUB_GC_VACUUM_FULL)
                                  # true = VACUUM FULL (reclaims more space but locks tables)

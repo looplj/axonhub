@@ -113,6 +113,27 @@ server:
 	}
 }
 
+func TestGCVacuumDefaultsToDisabled(t *testing.T) {
+	configFile := writeTestConfig(t, "")
+
+	cfg, _, err := loadConfig(configFile)
+	if err != nil {
+		t.Fatalf("loadConfig() error = %v", err)
+	}
+	if cfg.GC.VacuumEnabled {
+		t.Fatal("gc.vacuum_enabled should default to false")
+	}
+
+	enabled := writeTestConfig(t, "gc:\n  vacuum_enabled: true\n")
+	cfg, _, err = loadConfig(enabled)
+	if err != nil {
+		t.Fatalf("loadConfig() error = %v", err)
+	}
+	if !cfg.GC.VacuumEnabled {
+		t.Fatal("gc.vacuum_enabled: true should enable VACUUM")
+	}
+}
+
 func TestSSEKeepAliveDefaultsToDisabled(t *testing.T) {
 	configFile := writeTestConfig(t, "")
 
