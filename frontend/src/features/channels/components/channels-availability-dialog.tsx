@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -126,19 +126,30 @@ export function ChannelsAvailabilityDialog({ open, onOpenChange, currentRow }: P
       !CRON_PRESETS.includes(schedule.reenableCron as (typeof CRON_PRESETS)[number])
   );
 
+  // The channel details query refetches on window focus (staleTime: 0), which
+  // replaces currentRow with an equal snapshot. Only re-seed the form when the
+  // dialog opens or the row changes, otherwise those refetches discard edits.
+  const initializedChannelID = useRef<string | null>(null);
+
   useEffect(() => {
-    if (open) {
-      setMode(effectiveAutoDisableMode(currentRow.policies));
-      setRules(toApiKeyAutoDisableRuleFormValues(currentRow.policies?.apiKeyAutoDisableRules));
-      const next = toScheduledDisableFormValue(currentRow.policies?.scheduledDisable);
-      setSchedule(next);
-      setCustomDisableCron(next.disableCron !== '' && !CRON_PRESETS.includes(next.disableCron as (typeof CRON_PRESETS)[number]));
-      setCustomReenableCron(
-        next.reenableMode === 'cron' &&
-          next.reenableCron !== '' &&
-          !CRON_PRESETS.includes(next.reenableCron as (typeof CRON_PRESETS)[number])
-      );
+    if (!open) {
+      initializedChannelID.current = null;
+      return;
     }
+    if (initializedChannelID.current === currentRow.id) {
+      return;
+    }
+    initializedChannelID.current = currentRow.id;
+    setMode(effectiveAutoDisableMode(currentRow.policies));
+    setRules(toApiKeyAutoDisableRuleFormValues(currentRow.policies?.apiKeyAutoDisableRules));
+    const next = toScheduledDisableFormValue(currentRow.policies?.scheduledDisable);
+    setSchedule(next);
+    setCustomDisableCron(next.disableCron !== '' && !CRON_PRESETS.includes(next.disableCron as (typeof CRON_PRESETS)[number]));
+    setCustomReenableCron(
+      next.reenableMode === 'cron' &&
+        next.reenableCron !== '' &&
+        !CRON_PRESETS.includes(next.reenableCron as (typeof CRON_PRESETS)[number])
+    );
   }, [currentRow, open]);
 
   const handleRulesChange = useCallback((next: ApiKeyAutoDisableRuleFormValue[]) => {

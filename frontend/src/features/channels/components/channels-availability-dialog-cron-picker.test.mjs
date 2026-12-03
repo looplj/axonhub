@@ -62,7 +62,7 @@ const editorExports = [
 const dialogSource = read('features/channels/components/channels-availability-dialog.tsx').replace(/^import[\s\S]*?;\n/gm, '');
 
 const moduleSource = [
-  'const { useState, useCallback, useEffect } = React;',
+  'const { useState, useCallback, useEffect, useRef } = React;',
   'function t(key, params) {',
   '  let out = LOCALES[key] ?? key;',
   '  for (const [name, value] of Object.entries(params || {})) out = out.split(`{{${name}}}`).join(String(value));',
