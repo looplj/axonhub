@@ -85,7 +85,7 @@ func TestChannelResolver_Credentials_OrdinaryChannelHasNoVertexKeys(t *testing.T
 		SetType(channel.TypeOpenai).
 		SetName("Ordinary Channel").
 		SetBaseURL("https://api.openai.com/v1").
-		SetCredentials(objects.ChannelCredentials{APIKeys: []string{"sk-one", "sk-two"}}).
+		SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("sk-one", "sk-two")}).
 		SetSupportedModels([]string{"gpt-4o"}).
 		SetDefaultTestModel("gpt-4o").
 		Save(ctx)
@@ -98,7 +98,7 @@ func TestChannelResolver_Credentials_OrdinaryChannelHasNoVertexKeys(t *testing.T
 	require.NoError(t, err)
 	require.NotNil(t, creds)
 
-	require.Equal(t, []string{"sk-one", "sk-two"}, creds.APIKeys)
+	require.Equal(t, objects.NewChannelAPIKeys("sk-one", "sk-two"), creds.APIKeys)
 	require.Empty(t, creds.VertexAPIKeys)
 	require.Empty(t, creds.APIKey)
 }
@@ -139,7 +139,7 @@ func TestChannelResolver_Credentials_DropsVertexKeysOnOtherChannelTypes(t *testi
 		SetName("OpenAI Channel").
 		SetBaseURL("https://api.openai.com/v1").
 		SetCredentials(objects.ChannelCredentials{
-			APIKeys: []string{"sk-plain"},
+			APIKeys: objects.NewChannelAPIKeys("sk-plain"),
 			VertexAPIKeys: []objects.VertexAPIKey{
 				{ProjectID: "project-alpha", APIKey: "vertex-key-alpha", Region: "global"},
 			},
@@ -159,7 +159,7 @@ func TestChannelResolver_Credentials_DropsVertexKeysOnOtherChannelTypes(t *testi
 
 	require.Empty(t, creds.VertexAPIKeys, "an ordinary channel must not surface Vertex credentials")
 	require.Empty(t, creds.VertexServiceAccounts)
-	require.Equal(t, []string{"sk-plain"}, creds.APIKeys)
+	require.Equal(t, objects.NewChannelAPIKeys("sk-plain"), creds.APIKeys)
 }
 
 func TestChannelResolver_Credentials_ServiceAccountsRequireWriteScope(t *testing.T) {

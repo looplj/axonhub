@@ -888,7 +888,7 @@ func TestFetchModelsClineWithChannelIDUsesStoredProxyWithoutCredentials(t *testi
 		SetName("cline-proxy").
 		SetType(channel.TypeCline).
 		SetBaseURL("https://api.cline.bot/api/v1").
-		SetCredentials(objects.ChannelCredentials{APIKeys: []string{"stored-secret"}}).
+		SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("stored-secret")}).
 		SetSupportedModels([]string{"cline-pass/deepseek-v4-flash"}).
 		SetDefaultTestModel("cline-pass/deepseek-v4-flash").
 		SetSettings(&objects.ChannelSettings{Proxy: &httpclient.ProxyConfig{

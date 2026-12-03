@@ -507,16 +507,19 @@ export function useRequestsColumns(options?: UseRequestsColumnsOptions): ColumnD
           },
           {
             id: 'channelAPIKeyIndex',
-            accessorFn: (row) => row.executions?.edges?.[0]?.node?.channelAPIKeyIndex ?? '',
+            accessorFn: (row) => {
+              const execution = row.executions?.edges?.[0]?.node;
+              return (
+                execution?.channelAPIKeyName?.trim() || (execution?.channelAPIKeyIndex == null ? '' : `key${execution.channelAPIKeyIndex}`)
+              );
+            },
             header: ({ column }) => <DataTableColumnHeader column={column} title={t('requests.columns.channelAPIKeyIndex')} />,
             enableSorting: false,
             enableHiding: true,
-            cell: ({ row }) => {
-              const index = row.original.executions?.edges?.[0]?.node?.channelAPIKeyIndex;
-
-              if (index == null) return <span className='text-muted-foreground font-mono text-xs'>-</span>;
-
-              return <span className='font-mono text-xs'>key{index}</span>;
+            cell: ({ getValue }) => {
+              const label = getValue<string>();
+              if (!label) return <span className='text-muted-foreground font-mono text-xs'>-</span>;
+              return <span className='font-mono text-xs'>{label}</span>;
             },
           },
         ] as ColumnDef<Request>[])

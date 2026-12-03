@@ -1,6 +1,8 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { useErrorHandler } from '@/hooks/use-error-handler';
 import { useChannels } from '../context/channels-context';
 import { useChannelDetails } from '../data/channels';
+import { type Channel } from '../data/schema';
 import { ChannelsActionDialog } from './channels-action-dialog';
 import { ChannelsAPIKeyManagementDialog } from './channels-api-key-management-dialog';
 import { ChannelsArchiveDialog } from './channels-archive-dialog';
@@ -32,32 +34,107 @@ import { ChannelsTestDialog } from './channels-test-dialog';
 import { ChannelsTestHistoryDrawer } from './channels-test-history-drawer';
 import { ChannelsTransformOptionsDialog } from './channels-transform-options-dialog';
 
+const GLOBAL_CHANNEL_DIALOGS = new Set([
+  'add',
+  'templates',
+  'channelSettings',
+  'bulkArchive',
+  'bulkDisable',
+  'bulkEnable',
+  'bulkTest',
+  'bulkDelete',
+  'bulkManageTags',
+  'bulkApplyTemplate',
+  'bulkAutoDisable',
+  'bulkClearTemplate',
+  'bulkImport',
+  'bulkOrdering',
+]);
+
+const PARTIAL_ROW_SAFE_DIALOGS = new Set(['delete', 'archive', 'status', 'errorResolved', 'testHistory']);
+
 export function ChannelsDialogs() {
   const { open, setOpen, currentRow: partialCurrentRow, setCurrentRow, selectedChannels } = useChannels();
+  const { handleError } = useErrorHandler();
+
+  const isRowDialog = Boolean(open && !GLOBAL_CHANNEL_DIALOGS.has(open));
+  const allowPartialFallback = Boolean(open && PARTIAL_ROW_SAFE_DIALOGS.has(open));
+  const target = isRowDialog && partialCurrentRow ? `${open}/${partialCurrentRow.id}` : null;
+
+  const [session, setSession] = useState<{
+    target: string | null;
+    id: number;
+    resolvedRow: Channel | null;
+  }>(() => ({
+    target,
+    id: target ? 1 : 0,
+    resolvedRow: null,
+  }));
+
+  const baseSession =
+    session.target === target
+      ? session
+      : {
+          target,
+          id: target ? session.id + 1 : session.id,
+          resolvedRow: target ? null : session.resolvedRow,
+        };
+
   const detailsQuery = useChannelDetails(partialCurrentRow?.id, {
-    enabled: Boolean(partialCurrentRow && open),
+    enabled: Boolean(target),
+    dialogSession: baseSession.id,
   });
 
-  useEffect(() => {
-    if (detailsQuery.data && partialCurrentRow?.id === detailsQuery.data.id && partialCurrentRow !== detailsQuery.data) {
-      setCurrentRow(detailsQuery.data);
-    }
-  }, [detailsQuery.data, partialCurrentRow, setCurrentRow]);
+  const loadedRow =
+    target && partialCurrentRow
+      ? detailsQuery.data?.id === partialCurrentRow.id
+        ? detailsQuery.data
+        : detailsQuery.isError && allowPartialFallback
+          ? partialCurrentRow
+          : null
+      : null;
+
+  const nextResolvedRow = !partialCurrentRow
+    ? null
+    : (loadedRow ?? (baseSession.resolvedRow?.id === partialCurrentRow.id ? baseSession.resolvedRow : null));
+
+  if (
+    session.target !== baseSession.target ||
+    session.id !== baseSession.id ||
+    session.resolvedRow !== nextResolvedRow
+  ) {
+    setSession({
+      target: baseSession.target,
+      id: baseSession.id,
+      resolvedRow: nextResolvedRow,
+    });
+  }
 
   useEffect(() => {
-    if (open || !partialCurrentRow) return;
+    if (loadedRow && partialCurrentRow?.id === loadedRow.id && partialCurrentRow !== loadedRow) {
+      setCurrentRow(loadedRow);
+    }
+  }, [loadedRow, partialCurrentRow, setCurrentRow]);
+
+  useEffect(() => {
+    if (!target || !detailsQuery.isError || allowPartialFallback) return;
+    handleError(detailsQuery.error);
+    setOpen(null);
+    setCurrentRow(null);
+  }, [allowPartialFallback, detailsQuery.error, detailsQuery.isError, handleError, setCurrentRow, setOpen, target]);
+
+  useEffect(() => {
+    if (isRowDialog || !partialCurrentRow) return;
     // Cancel delayed cleanup if a row dialog reopens during its close animation.
     const timeout = setTimeout(() => setCurrentRow(null), 500);
     return () => clearTimeout(timeout);
-  }, [open, partialCurrentRow, setCurrentRow]);
+  }, [isRowDialog, partialCurrentRow, setCurrentRow]);
 
   // List rows intentionally contain only fields required by visible columns.
-  // Delay row-scoped dialogs until the full snapshot has been loaded so hiding
-  // a column never removes data from edit/configuration dialogs.
-  const currentRow =
-    partialCurrentRow && (!open || detailsQuery.isError || detailsQuery.data === partialCurrentRow)
-      ? (detailsQuery.data ?? partialCurrentRow)
-      : null;
+  // Delay row-scoped dialogs until the current dialog session's snapshot has
+  // resolved so stale cache entries or hidden columns never leak into forms.
+  const currentRow = target ? loadedRow : nextResolvedRow;
+  const rowDialogKey = currentRow ? `${currentRow.id}-${baseSession.id}` : '';
   return (
     <>
       <ChannelsSystemSettingsDialog />
@@ -99,7 +176,7 @@ export function ChannelsDialogs() {
       {currentRow && (
         <>
           <ChannelsActionDialog
-            key={`channel-edit-${currentRow.id}`}
+            key={`channel-edit-${rowDialogKey}`}
             onOpenModelMapping={() => setOpen('modelMapping')}
             open={open === 'edit'}
             onOpenChange={(isOpen) => {
@@ -113,7 +190,7 @@ export function ChannelsDialogs() {
           />
 
           <ChannelsActionDialog
-            key={`channel-duplicate-${currentRow.id}`}
+            key={`channel-duplicate-${rowDialogKey}`}
             open={open === 'duplicate'}
             onOpenChange={(isOpen) => {
               if (isOpen) {
@@ -126,7 +203,7 @@ export function ChannelsDialogs() {
           />
 
           <ChannelsActionDialog
-            key={`channel-view-models-${currentRow.id}`}
+            key={`channel-view-models-${rowDialogKey}`}
             onOpenModelMapping={() => setOpen('modelMapping')}
             open={open === 'viewModels'}
             onOpenChange={(isOpen) => {
@@ -141,7 +218,7 @@ export function ChannelsDialogs() {
           />
 
           <ChannelsDeleteDialog
-            key={`channel-delete-${currentRow.id}`}
+            key={`channel-delete-${rowDialogKey}`}
             open={open === 'delete'}
             onOpenChange={(isOpen) => {
               if (!isOpen) {
@@ -152,7 +229,7 @@ export function ChannelsDialogs() {
           />
 
           {/* <ChannelsSettingsDialog
-            key={`channel-settings-${currentRow.id}`}
+            key={`channel-settings-${rowDialogKey}`}
             open={open === 'settings'}
             onOpenChange={() => {
               setOpen('settings')
@@ -161,7 +238,7 @@ export function ChannelsDialogs() {
           /> */}
 
           <ChannelsModelMappingDialog
-            key={`channel-model-mapping-${currentRow.id}`}
+            key={`channel-model-mapping-${rowDialogKey}`}
             open={open === 'modelMapping'}
             onOpenChange={(isOpen) => {
               if (isOpen) {
@@ -173,10 +250,10 @@ export function ChannelsDialogs() {
             currentRow={currentRow}
           />
 
-          <ChannelsModelPriceDialog />
+          <ChannelsModelPriceDialog key={`channel-price-${rowDialogKey}`} />
 
           <ChannelsOverrideDialog
-            key={`channel-overrides-${currentRow.id}`}
+            key={`channel-overrides-${rowDialogKey}`}
             open={open === 'overrides'}
             onOpenChange={(isOpen) => {
               if (!isOpen) {
@@ -187,7 +264,7 @@ export function ChannelsDialogs() {
           />
 
           <ChannelsProxyDialog
-            key={`channel-proxy-${currentRow.id}`}
+            key={`channel-proxy-${rowDialogKey}`}
             open={open === 'proxy'}
             onOpenChange={(isOpen) => {
               if (!isOpen) {
@@ -198,7 +275,7 @@ export function ChannelsDialogs() {
           />
 
           <ChannelsStatusDialog
-            key={`channel-status-${currentRow.id}`}
+            key={`channel-status-${rowDialogKey}`}
             open={open === 'status'}
             onOpenChange={(isOpen) => {
               if (isOpen) {
@@ -211,7 +288,7 @@ export function ChannelsDialogs() {
           />
 
           <ChannelsArchiveDialog
-            key={`channel-archive-${currentRow.id}`}
+            key={`channel-archive-${rowDialogKey}`}
             open={open === 'archive'}
             onOpenChange={(isOpen) => {
               if (isOpen) {
@@ -224,7 +301,7 @@ export function ChannelsDialogs() {
           />
 
           <ChannelsTestDialog
-            key={`channel-test-${currentRow.id}`}
+            key={`channel-test-${rowDialogKey}`}
             open={open === 'test'}
             onOpenChange={(isOpen: boolean) => {
               if (isOpen) {
@@ -237,7 +314,7 @@ export function ChannelsDialogs() {
           />
 
           <ChannelsTestHistoryDrawer
-            key={`channel-test-history-${currentRow.id}`}
+            key={`channel-test-history-${rowDialogKey}`}
             open={open === 'testHistory'}
             onOpenChange={(isOpen) => {
               if (isOpen) {
@@ -250,7 +327,7 @@ export function ChannelsDialogs() {
           />
 
           <ChannelsErrorResolvedDialog
-            key={`channel-error-resolved-${currentRow.id}`}
+            key={`channel-error-resolved-${rowDialogKey}`}
             open={open === 'errorResolved'}
             onOpenChange={(isOpen) => {
               if (!isOpen) {
@@ -260,7 +337,7 @@ export function ChannelsDialogs() {
           />
 
           <ChannelsTransformOptionsDialog
-            key={`channel-transform-options-${currentRow.id}`}
+            key={`channel-transform-options-${rowDialogKey}`}
             open={open === 'transformOptions'}
             onOpenChange={(isOpen) => {
               if (!isOpen) {
@@ -271,7 +348,7 @@ export function ChannelsDialogs() {
           />
 
           <ChannelsRateLimitDialog
-            key={`channel-rate-limit-${currentRow.id}`}
+            key={`channel-rate-limit-${rowDialogKey}`}
             open={open === 'rateLimit'}
             onOpenChange={(isOpen) => {
               if (!isOpen) {
@@ -282,7 +359,7 @@ export function ChannelsDialogs() {
           />
 
           <ChannelsEndpointsDialog
-            key={`channel-endpoints-${currentRow.id}`}
+            key={`channel-endpoints-${rowDialogKey}`}
             open={open === 'endpoints'}
             onOpenChange={(isOpen) => {
               if (!isOpen) {
@@ -293,17 +370,18 @@ export function ChannelsDialogs() {
           />
 
           <ChannelsDisabledAPIKeysDialog
-            key={`channel-disabled-api-keys-${currentRow.id}`}
+            key={`channel-disabled-api-keys-${rowDialogKey}`}
             open={open === 'disabledAPIKeys'}
             onOpenChange={(isOpen) => {
               if (!isOpen) {
                 setOpen(null);
               }
             }}
+            currentRow={currentRow}
           />
 
           <ChannelsAvailabilityDialog
-            key={`channel-availability-${currentRow.id}`}
+            key={`channel-availability-${rowDialogKey}`}
             open={open === 'availability'}
             onOpenChange={(isOpen) => {
               if (!isOpen) {
@@ -314,13 +392,14 @@ export function ChannelsDialogs() {
           />
 
           <ChannelsAPIKeyManagementDialog
-            key={`channel-key-management-${currentRow.id}`}
+            key={`channel-key-management-${rowDialogKey}`}
             open={open === 'keyManagement'}
             onOpenChange={(isOpen) => {
               if (!isOpen) {
                 setOpen(null);
               }
             }}
+            currentRow={currentRow}
           />
         </>
       )}

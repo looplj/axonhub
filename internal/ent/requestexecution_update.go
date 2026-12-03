@@ -477,6 +477,9 @@ func (_u *RequestExecutionUpdate) sqlSave(ctx context.Context) (_node int, err e
 	if _u.mutation.ChannelAPIKeySuffixCleared() {
 		_spec.ClearField(requestexecution.FieldChannelAPIKeySuffix, field.TypeString)
 	}
+	if _u.mutation.ChannelAPIKeyNameCleared() {
+		_spec.ClearField(requestexecution.FieldChannelAPIKeyName, field.TypeString)
+	}
 	if value, ok := _u.mutation.RequestBodyChunked(); ok {
 		_spec.SetField(requestexecution.FieldRequestBodyChunked, field.TypeBool, value)
 	}
@@ -1119,6 +1122,9 @@ func (_u *RequestExecutionUpdateOne) sqlSave(ctx context.Context) (_node *Reques
 	}
 	if _u.mutation.ChannelAPIKeySuffixCleared() {
 		_spec.ClearField(requestexecution.FieldChannelAPIKeySuffix, field.TypeString)
+	}
+	if _u.mutation.ChannelAPIKeyNameCleared() {
+		_spec.ClearField(requestexecution.FieldChannelAPIKeyName, field.TypeString)
 	}
 	if value, ok := _u.mutation.RequestBodyChunked(); ok {
 		_spec.SetField(requestexecution.FieldRequestBodyChunked, field.TypeBool, value)

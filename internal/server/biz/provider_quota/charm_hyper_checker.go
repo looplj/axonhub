@@ -121,7 +121,7 @@ func (c *CharmHyperQuotaChecker) extractAPIKey(ch *ent.Channel) string {
 		return apiKey
 	}
 	if len(ch.Credentials.APIKeys) > 0 {
-		return strings.TrimSpace(ch.Credentials.APIKeys[0])
+		return strings.TrimSpace(ch.Credentials.APIKeys[0].Key)
 	}
 	return ""
 }

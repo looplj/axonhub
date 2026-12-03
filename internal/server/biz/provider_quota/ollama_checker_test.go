@@ -567,7 +567,7 @@ func TestOllama_CheckQuota_BalanceSkipsDisabledKey(t *testing.T) {
 	})
 
 	ch := ollamaAPIKeyChannel("", "")
-	ch.Credentials = objects.ChannelCredentials{APIKeys: []string{"revoked-key", "good-key"}}
+	ch.Credentials = objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("revoked-key", "good-key")}
 	ch.DisabledAPIKeys = []objects.DisabledAPIKey{{Key: "revoked-key"}}
 
 	quota, err := checker.CheckQuota(context.Background(), ch)
@@ -629,7 +629,7 @@ func TestOllama_CheckQuota_BalanceRejectsHTTPSDowngrade(t *testing.T) {
 // needs the trimmed form, so both identities must be consulted.
 func TestOllamaAPIKey_HonorsDisableRecordsStoredWithConfiguredWhitespace(t *testing.T) {
 	ch := &ent.Channel{
-		Credentials: objects.ChannelCredentials{APIKeys: []string{"  padded-key  ", "next-key"}},
+		Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("  padded-key  ", "next-key")},
 		DisabledAPIKeys: []objects.DisabledAPIKey{{
 			Key:        "  padded-key  ",
 			DisabledAt: time.Now(),

@@ -146,7 +146,7 @@ func TestDeepSeek_CheckQuota_AnyFundedKeyKeepsChannelAvailable(t *testing.T) {
 	quota, err := checker.CheckQuota(context.Background(), &ent.Channel{
 		Type: channel.TypeDeepseek,
 		Credentials: objects.ChannelCredentials{
-			APIKeys: []string{"empty-0001", "funded-0002"},
+			APIKeys: objects.NewChannelAPIKeys("empty-0001", "funded-0002"),
 		},
 	})
 	require.NoError(t, err)
@@ -182,7 +182,7 @@ func TestDeepSeek_CheckQuota_DisabledKeyIsDisplayOnly(t *testing.T) {
 	quota, err := checker.CheckQuota(context.Background(), &ent.Channel{
 		Type: channel.TypeDeepseek,
 		Credentials: objects.ChannelCredentials{
-			APIKeys: []string{"disabled-0001", "serving-0002"},
+			APIKeys: objects.NewChannelAPIKeys("disabled-0001", "serving-0002"),
 		},
 		DisabledAPIKeys: []objects.DisabledAPIKey{{Key: "disabled-0001"}},
 	})

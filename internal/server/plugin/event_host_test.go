@@ -394,7 +394,7 @@ func createEventChannel(t *testing.T, client *ent.Client, name string, keys []st
 		SetName(name).
 		SetType(channel.TypeOpenai).
 		SetBaseURL("https://api.openai.com/v1").
-		SetCredentials(objects.ChannelCredentials{APIKeys: keys}).
+		SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys(keys...)}).
 		SetSupportedModels([]string{"gpt-5"}).
 		SetDefaultTestModel("gpt-5").
 		SetStatus(channel.StatusEnabled).

@@ -15,6 +15,57 @@ test.describe('Admin Channels Management', () => {
     await channelsTable.waitFor({ state: 'visible', timeout: 15000 })
   })
 
+  test('can save, clear, or cancel channel API key names', async ({ page }) => {
+    const suffix = uniqueSuffix()
+    const name = `pw-named-keys-${suffix}`
+    const firstKey = `sk-primary-${suffix}`
+    const secondKey = `sk-spare-${suffix}`
+    const seeded = await seedChannel(page, {
+      type: 'openai',
+      name,
+      baseURL: 'https://api.openai.com/v1',
+      credentials: { apiKeys: [{ key: firstKey, name: '主账号' }, { key: secondKey, name: '备用账号' }] },
+      supportedModels: ['gpt-4o'],
+      defaultTestModel: 'gpt-4o',
+    })
+    const row = await showChannel(page, name)
+
+    const draft = await openEditDialog(page, row)
+    await draft.getByTestId('channel-api-keys-panel-trigger').click()
+    const draftNames = draft.getByTestId('channel-api-key-name-input')
+    await expect(draftNames.nth(0)).toHaveValue('主账号')
+    await draftNames.nth(0).fill('未保存')
+    await draft.getByRole('button', { name: /^(Cancel|取消)$/ }).click()
+    await expect(draft).not.toBeVisible()
+
+    const edit = await openEditDialog(page, row)
+    await edit.getByTestId('channel-api-keys-panel-trigger').click()
+    const names = edit.getByTestId('channel-api-key-name-input')
+    const search = edit.getByTestId('channel-api-key-search')
+    await search.fill('主账号')
+    await expect(names).toHaveCount(1)
+    await expect(names.nth(0)).toHaveValue('主账号')
+    await names.nth(0).fill('  生产账号  ')
+    await expect(names.nth(0)).toHaveValue('  生产账号  ')
+    await search.clear()
+    await names.nth(1).clear()
+    const saved = await captureGraphQL(page, 'UpdateChannel', () => edit.getByTestId('channel-submit-button').click())
+    expect(saved.variables.input.credentials.apiKeys).toEqual([{ key: firstKey, name: '生产账号' }, { key: secondKey }])
+    await expect(edit).not.toBeVisible()
+
+    const result = await adminGraphQL<{ node: { credentials: { apiKeys: { key: string; name: string | null }[] } } }>(page, `
+      query NamedChannelKeys($id: ID!) {
+        node(id: $id) {
+          ... on Channel { credentials { apiKeys { key name } } }
+        }
+      }
+    `, { id: seeded.id })
+    expect(result.node.credentials.apiKeys.map(({ key, name }) => ({ key, name: name || '' }))).toEqual([
+      { key: firstKey, name: '生产账号' },
+      { key: secondKey, name: '' },
+    ])
+  })
+
   test('can create, edit, and archive a channel', async ({ page }) => {
     const uniqueSuffix = Date.now().toString().slice(-6)
     const name = `pw-test-Channel ${uniqueSuffix}`
@@ -42,6 +93,7 @@ test.describe('Admin Channels Management', () => {
 
     // Fill in API Key
     const apiKeyInput = createDialog.getByTestId('channel-api-key-input')
+    await expect(createDialog.getByTestId('channel-api-keys-panel-trigger')).toHaveCount(0)
     await apiKeyInput.fill('  sk-test-key-' + uniqueSuffix + '  ')
     await createDialog.getByTestId('channel-name-input').click()
     await expect(createDialog.getByTestId('channel-name-input')).toBeFocused()
@@ -1293,7 +1345,7 @@ test.describe('Admin Channels Management', () => {
         type: 'codex',
         name,
         baseURL: legacyBaseURL,
-        credentials: { apiKeys: [`sk-synthetic-${suffix}`] },
+        credentials: { apiKeys: [{ key: `sk-synthetic-${suffix}` }] },
         supportedModels: [CODEX_MODEL],
         defaultTestModel: CODEX_MODEL,
       })
@@ -1346,7 +1398,7 @@ test.describe('Admin Channels Management', () => {
         type: 'codex',
         name,
         baseURL: `https://gateway-${suffix}.example.com:9443/api`,
-        credentials: { apiKeys: [`sk-synthetic-${suffix}`] },
+        credentials: { apiKeys: [{ key: `sk-synthetic-${suffix}` }] },
         supportedModels: [CODEX_MODEL, 'gpt-6-luna'],
         defaultTestModel: CODEX_MODEL,
         endpoints: [
@@ -1455,7 +1507,7 @@ test.describe('Admin Channels Management', () => {
         type: 'codex',
         name,
         baseURL: `https://visual-${suffix}.example.com/v1`,
-        credentials: { apiKeys: [`sk-synthetic-${suffix}`] },
+        credentials: { apiKeys: [{ key: `sk-synthetic-${suffix}` }] },
         supportedModels: [CODEX_MODEL],
         defaultTestModel: CODEX_MODEL,
         endpoints: [{ apiFormat: RESPONSES }, { apiFormat: RESPONSES_WS }],

@@ -15,6 +15,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { copyTextToClipboard } from '@/lib/clipboard';
+import { useErrorHandler } from '@/hooks/use-error-handler';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -25,6 +26,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useChannels } from '../context/channels-context';
 import {
+  fetchLatestChannel,
   useChannelDisabledAPIKeys,
   useDeleteDisabledChannelAPIKeys,
   useDisableChannelAPIKey,
@@ -32,10 +34,11 @@ import {
   useTestChannelAPIKey,
   useUpdateChannel,
 } from '../data/channels';
-import { ChannelCredentials, TestAPIKeyResult } from '../data/schema';
+import { Channel, ChannelAPIKey, ChannelCredentials, TestAPIKeyResult, UpdateChannelInput } from '../data/schema';
 import { getVertexServiceAccountIdentity, maskVertexCredentialRef, toVertexServiceAccountInputs } from '../data/vertex-service-account';
 
 interface ChannelsAPIKeyManagementDialogProps {
+  currentRow: Channel;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
@@ -47,6 +50,36 @@ function maskAPIKey(key: string) {
   return `${key.slice(0, 4)}****${key.slice(-4)}`;
 }
 
+function buildCredentialsInput(credentials: ChannelCredentials): NonNullable<UpdateChannelInput['credentials']> {
+  return {
+    apiKey: credentials.apiKey ?? undefined,
+    apiKeys: credentials.apiKeys ?? undefined,
+    vertexApiKeys: credentials.vertexApiKeys ?? undefined,
+    vertexServiceAccounts: credentials.vertexServiceAccounts ? toVertexServiceAccountInputs(credentials.vertexServiceAccounts) : undefined,
+    managementApiKey: credentials.managementApiKey ?? undefined,
+    gcp: credentials.gcp ?? undefined,
+  };
+}
+
+function countEnabledCredentials(credentials: ChannelCredentials, disabledKeys: ReadonlySet<string>) {
+  const keys = new Set(credentials.apiKeys?.map(({ key }) => key.trim()));
+  for (const { apiKey } of credentials.vertexApiKeys ?? []) {
+    keys.add(apiKey.trim());
+  }
+  for (const { credentialRef } of credentials.vertexServiceAccounts ?? []) {
+    if (credentialRef) keys.add(credentialRef);
+  }
+  keys.delete('');
+  for (const key of disabledKeys) {
+    keys.delete(key);
+  }
+  return keys.size;
+}
+
+function countUsableCredentials(credentials: ChannelCredentials) {
+  return countEnabledCredentials(credentials, new Set());
+}
+
 /**
  * 统一密钥管理弹窗：
  * - 始终可从行操作菜单进入（无论 1 个还是多个 key）
@@ -54,9 +87,10 @@ function maskAPIKey(key: string) {
  * - 单个/批量：测试、复制、禁用/启用、删除
  * - 密钥状态（正常 / 已禁用 / 测试中 / 测试结果）实时动态更新
  */
-export function ChannelsAPIKeyManagementDialog({ open, onOpenChange }: ChannelsAPIKeyManagementDialogProps) {
+export function ChannelsAPIKeyManagementDialog({ currentRow, open, onOpenChange }: ChannelsAPIKeyManagementDialogProps) {
   const { t } = useTranslation();
-  const { currentRow, setOpen } = useChannels();
+  const { handleError } = useErrorHandler();
+  const { setOpen } = useChannels();
   const [bulkImportText, setBulkImportText] = useState('');
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [testingKey, setTestingKey] = useState<string | null>(null);
@@ -66,9 +100,10 @@ export function ChannelsAPIKeyManagementDialog({ open, onOpenChange }: ChannelsA
   const [confirmEnableKey, setConfirmEnableKey] = useState<string | null>(null);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [confirmDeleteSelected, setConfirmDeleteSelected] = useState(false);
+  const [isRefreshingCredentials, setIsRefreshingCredentials] = useState(false);
   // 本弹窗独立的 key 列表：基于 currentRow 快照初始化，导入/删除后本地更新，
   // 避免依赖不会随 query 刷新而更新的 currentRow 快照。
-  const [localKeys, setLocalKeys] = useState<string[]>([]);
+  const [localKeys, setLocalKeys] = useState<ChannelAPIKey[]>([]);
   // Vertex 密钥是项目绑定的三元组：列表里展示 apiKey，但每次提交都必须把绑定原样带回，
   // 否则后端整体替换 credentials 时会丢掉 projectID/region。
   const [vertexBindings, setVertexBindings] = useState<NonNullable<ChannelCredentials['vertexApiKeys']>>([]);
@@ -85,11 +120,13 @@ export function ChannelsAPIKeyManagementDialog({ open, onOpenChange }: ChannelsA
   const updateChannel = useUpdateChannel();
   const deleteDisabledAPIKeys = useDeleteDisabledChannelAPIKeys();
 
-  const validKeys = useMemo(() => localKeys.filter((key) => key.trim().length > 0), [localKeys]);
+  const validEntries = useMemo<ChannelAPIKey[]>(
+    () => [...localKeys, ...vertexBindings.map(({ apiKey }) => ({ key: apiKey }))].filter(({ key }) => key.trim().length > 0),
+    [localKeys, vertexBindings]
+  );
+  const validKeys = useMemo(() => validEntries.map(({ key }) => key), [validEntries]);
   // 服务端实时禁用的 key 集合（所有 disable/enable mutation 都会 invalidate 此 query）
-  const { data: disabledKeys = [], isLoading: disabledLoading } = useChannelDisabledAPIKeys(currentRow?.id || '', {
-    enabled: open && !!currentRow?.id,
-  });
+  const { data: disabledKeys = [], isLoading: disabledLoading } = useChannelDisabledAPIKeys(currentRow.id, { enabled: open });
   const disabledKeySet = useMemo(() => new Set(disabledKeys.map((item) => item.key)), [disabledKeys]);
 
   // 本弹窗内测试后得到的"已禁用"结果（测试接口会动态反馈真实状态）
@@ -108,7 +145,7 @@ export function ChannelsAPIKeyManagementDialog({ open, onOpenChange }: ChannelsA
     () => validKeys.filter((key) => !effectivelyDisabledSet.has(key)).length,
     [validKeys, effectivelyDisabledSet]
   );
-  const isVertexChannel = currentRow?.type === 'gemini_vertex';
+  const isVertexChannel = currentRow.type === 'gemini_vertex';
   const enabledServiceAccountCount = serviceAccounts.filter(
     (account) => !!account.credentialRef && !effectivelyDisabledSet.has(account.credentialRef)
   ).length;
@@ -118,19 +155,19 @@ export function ChannelsAPIKeyManagementDialog({ open, onOpenChange }: ChannelsA
   const isLastKey = validKeys.length + serviceAccounts.length <= 1;
 
   const isPending =
-    testingKey !== null || disableAPIKey.isPending || enableAPIKey.isPending || updateChannel.isPending || deleteDisabledAPIKeys.isPending;
+    testingKey !== null || isRefreshingCredentials || disableAPIKey.isPending || enableAPIKey.isPending ||
+    updateChannel.isPending || deleteDisabledAPIKeys.isPending;
+
+  const setCredentialSnapshot = (credentials?: ChannelCredentials | null) => {
+    setLocalKeys(credentials?.apiKeys ?? []);
+    setVertexBindings(credentials?.vertexApiKeys ?? []);
+    setServiceAccounts(credentials?.vertexServiceAccounts ?? []);
+  };
 
   useEffect(() => {
     if (open) {
       setBulkImportText('');
-      // Vertex 渠道的三元组密钥存在 vertexApiKeys,平铺密钥存在 apiKeys;
-      // 普通渠道只用平铺 apiKeys。初始化时两个来源都读,避免批量导入时
-      // 只读绑定 key 导致平铺 key 从列表消失。
-      const flatKeys = currentRow?.credentials?.apiKeys ?? [];
-      const boundKeys = (currentRow?.credentials?.vertexApiKeys ?? []).map((binding) => binding.apiKey);
-      setLocalKeys([...flatKeys, ...boundKeys]);
-      setVertexBindings(currentRow?.credentials?.vertexApiKeys ?? []);
-      setServiceAccounts(currentRow?.credentials?.vertexServiceAccounts ?? []);
+      setCredentialSnapshot(currentRow.credentials);
       setConfirmDeleteServiceAccount(null);
       setSelectedKeys(new Set());
       setTestingKey(null);
@@ -145,27 +182,50 @@ export function ChannelsAPIKeyManagementDialog({ open, onOpenChange }: ChannelsA
     // 仅在弹窗打开或切换渠道时初始化一次 localKeys；
     // 依赖 currentRow.credentials.apiKeys 会导致导入/删除后的本地更新被覆盖。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, currentRow?.id]);
+  }, [open, currentRow.id]);
 
-  if (!currentRow) {
-    return null;
-  }
-
-  // Vertex 密钥只能作为三元组提交：平铺进 apiKeys 会变成没有项目绑定的密钥，
-  // 所以列表里的 Vertex 密钥要从 apiKeys 里排除，绑定则按存活的 key 过滤后原样带回。
-  const buildCredentials = (keys: string[], accounts = serviceAccounts) => {
-    if (!isVertexChannel) {
-      return { apiKeys: keys };
+  const fetchCredentialSnapshot = async (reportError = true) => {
+    setIsRefreshingCredentials(true);
+    try {
+      const latestChannel = await fetchLatestChannel(currentRow.id);
+      const { credentials } = latestChannel;
+      if (!credentials || credentials.isOAuth || latestChannel.type === 'antigravity') {
+        throw new Error(t('common.errors.internalServerError'));
+      }
+      return { type: latestChannel.type, credentials, disabledAPIKeys: latestChannel.disabledAPIKeys ?? [] };
+    } catch (error) {
+      if (reportError) handleError(error);
+      throw error;
+    } finally {
+      setIsRefreshingCredentials(false);
     }
-    const boundKeys = new Set(vertexBindings.map((binding) => binding.apiKey));
-    const keptKeys = new Set(keys);
-    return {
-      apiKeys: keys.filter((key) => !boundKeys.has(key)),
-      vertexApiKeys: vertexBindings.filter((binding) => keptKeys.has(binding.apiKey)),
-      // Both Vertex lists are replaced wholesale on save, so the untouched list has to
-      // be echoed back; credentialRef stays server-owned and is never submitted.
-      vertexServiceAccounts: toVertexServiceAccountInputs(accounts),
-    };
+  };
+
+  const saveCredentials = async (credentials: ChannelCredentials) => {
+    try {
+      await updateChannel.mutateAsync({
+        id: currentRow.id,
+        input: { credentials: buildCredentialsInput(credentials) },
+      });
+    } catch (error) {
+      await fetchCredentialSnapshot(false).then(({ credentials }) => setCredentialSnapshot(credentials)).catch(() => {});
+      throw error;
+    }
+    setCredentialSnapshot(credentials);
+  };
+
+  const canSaveDeletedCredentials = (latest: Awaited<ReturnType<typeof fetchCredentialSnapshot>>, credentials: ChannelCredentials) => {
+    const now = Date.now();
+    const activeDisabledKeySet = new Set(
+      latest.disabledAPIKeys.filter(({ expiresAt }) => !expiresAt || new Date(expiresAt).getTime() > now).map(({ key }) => key.trim())
+    );
+    const previousEnabledCount = countEnabledCredentials(latest.credentials, activeDisabledKeySet);
+    if (countUsableCredentials(credentials) < 1 || (previousEnabledCount > 0 && countEnabledCredentials(credentials, activeDisabledKeySet) < 1)) {
+      setCredentialSnapshot(latest.credentials);
+      handleError(new Error(t('channels.dialogs.fields.apiKey.mustKeepOne')));
+      return false;
+    }
+    return true;
   };
 
   const handleClose = () => {
@@ -197,55 +257,53 @@ export function ChannelsAPIKeyManagementDialog({ open, onOpenChange }: ChannelsA
       return;
     }
 
-    const existing = new Set(validKeys);
-    // 先对输入自身去重（同一 key 粘贴多行时只保留一个）
-    const deduped = [...new Set(newKeys)].filter((k) => !existing.has(k));
-    if (deduped.length === 0) {
-      setBulkImportText('');
-      return;
-    }
-
     try {
-      await updateChannel.mutateAsync({
-        id: currentRow.id,
-        input: {
-          credentials: buildCredentials([...validKeys, ...deduped]),
-        },
-      });
-      // 本地同步更新，避免依赖不会刷新的 currentRow 快照
-      setLocalKeys((prev) => [...prev, ...deduped]);
+      const latest = await fetchCredentialSnapshot();
+      if (latest.type === 'gemini_vertex') {
+        return;
+      }
+      const keys = latest.credentials.apiKeys ?? [];
+      const existing = new Set(keys.map(({ key }) => key.trim()));
+      const deduped = [...new Set(newKeys)].filter((key) => !existing.has(key)).map((key) => ({ key }));
+      if (deduped.length > 0) {
+        await saveCredentials({ ...latest.credentials, apiKeys: [...keys, ...deduped] });
+      } else {
+        setCredentialSnapshot(latest.credentials);
+      }
       setBulkImportText('');
     } catch {
       // handled by hook
     }
   };
 
-  /** 删除 key（活动 key 从 credentials 移除；已禁用 key 走 deleteDisabledAPIKeys） */
+  /** 删除 key，并通过 deleteDisabledAPIKeys 一并清理禁用记录。 */
   const deleteKeys = async (keysToDelete: string[]) => {
     if (keysToDelete.length === 0) {
       return;
     }
 
-    const disabled = keysToDelete.filter((key) => effectivelyDisabledSet.has(key));
-    const active = keysToDelete.filter((key) => !effectivelyDisabledSet.has(key));
+    const latest = await fetchCredentialSnapshot();
+    const { credentials } = latest;
+    const removed = new Set(keysToDelete);
+    const nextCredentials = {
+      ...credentials,
+      apiKeys: credentials.apiKeys?.filter(({ key }) => !removed.has(key)),
+      vertexApiKeys: credentials.vertexApiKeys?.filter(({ apiKey }) => !removed.has(apiKey)),
+    };
+    if (!canSaveDeletedCredentials(latest, nextCredentials)) {
+      return;
+    }
 
-    if (disabled.length > 0) {
-      await deleteDisabledAPIKeys.mutateAsync({ channelID: currentRow.id, keys: disabled });
+    const disabledRecordKeys = new Set(latest.disabledAPIKeys.map(({ key }) => key));
+    const disabledToDelete = keysToDelete.filter((key) => disabledRecordKeys.has(key));
+    if (disabledToDelete.length > 0) {
+      await deleteDisabledAPIKeys.mutateAsync({ channelID: currentRow.id, keys: disabledToDelete });
     }
-    // 注意：remainingKeys 必须同时过滤 active 与 disabled，
-    // 避免把上面 deleteDisabledAPIKeys 已从 credentials 移除的 disabled key 写回去。
-    const removed = new Set([...active, ...disabled]);
-    const remainingKeys = validKeys.filter((key) => !removed.has(key));
-    if (active.length > 0) {
-      await updateChannel.mutateAsync({
-        id: currentRow.id,
-        input: { credentials: buildCredentials(remainingKeys) },
-      });
+    if (disabledToDelete.length < keysToDelete.length) {
+      await saveCredentials(nextCredentials);
+    } else {
+      setCredentialSnapshot(nextCredentials);
     }
-    // 本地同步更新（disabled 删除走 deleteDisabledAPIKeys 不触发 updateChannel，
-    // 但同样要从弹窗列表里移除）
-    setLocalKeys(remainingKeys);
-    setVertexBindings((prev) => prev.filter((binding) => !removed.has(binding.apiKey)));
   };
 
   const handleDeleteSingle = async (key: string) => {
@@ -360,13 +418,18 @@ export function ChannelsAPIKeyManagementDialog({ open, onOpenChange }: ChannelsA
 
   /** Removes one service account row; disabled records for its ref are pruned server-side. */
   const handleDeleteServiceAccount = async (credentialRef: string) => {
-    const remaining = serviceAccounts.filter((account) => account.credentialRef !== credentialRef);
     try {
-      await updateChannel.mutateAsync({
-        id: currentRow.id,
-        input: { credentials: buildCredentials(validKeys, remaining) },
-      });
-      setServiceAccounts(remaining);
+      const latest = await fetchCredentialSnapshot();
+      if (latest.type === 'gemini_vertex') {
+        const { credentials } = latest;
+        const nextCredentials = {
+          ...credentials,
+          vertexServiceAccounts: credentials.vertexServiceAccounts?.filter((account) => account.credentialRef !== credentialRef),
+        };
+        if (canSaveDeletedCredentials(latest, nextCredentials)) {
+          await saveCredentials(nextCredentials);
+        }
+      }
       setConfirmDeleteServiceAccount(null);
     } catch {
       // handled by hook
@@ -500,7 +563,7 @@ export function ChannelsAPIKeyManagementDialog({ open, onOpenChange }: ChannelsA
                       </TableCell>
                     </TableRow>
                   ) : (
-                    validKeys.map((key) => {
+                    validEntries.map(({ key, name }) => {
                       const isTesting = testingKey === key;
                       const isDisabled = isKeyDisabled(key);
                       const disabledKey = disabledKeys.find((item) => item.key === key);
@@ -538,6 +601,7 @@ export function ChannelsAPIKeyManagementDialog({ open, onOpenChange }: ChannelsA
                               <code className='bg-muted rounded px-2 py-0.5 font-mono text-sm'>
                                 {result ? result.keyPrefix : maskAPIKey(key)}
                               </code>
+                              {name?.trim() && <span className='text-sm font-medium'>{name.trim()}</span>}
                             </div>
                             {isQuotaDisabled && (
                               <div className='mt-1 text-xs text-muted-foreground'>

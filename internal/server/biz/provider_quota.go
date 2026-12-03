@@ -1615,7 +1615,7 @@ func hasCredentialsForProvider(ch *ent.Channel) bool {
 			return true
 		}
 		for _, apiKey := range ch.Credentials.APIKeys {
-			if strings.TrimSpace(apiKey) != "" {
+			if strings.TrimSpace(apiKey.Key) != "" {
 				return true
 			}
 		}

@@ -659,6 +659,15 @@ func (s *RequestService) CreateRequestExecution(
 			if len(runes) > 4 {
 				mut = mut.SetChannelAPIKeySuffix(string(runes[len(runes)-4:]))
 			}
+			if !channel.Credentials.IsOAuth() && apiKey != "" {
+				if name := channel.Credentials.APIKeyName(apiKey); name != "" {
+					nameRunes := []rune(name)
+					if len(nameRunes) > objects.MaxChannelAPIKeyNameRunes {
+						name = string(nameRunes[:objects.MaxChannelAPIKeyNameRunes])
+					}
+					mut = mut.SetChannelAPIKeyName(name)
+				}
+			}
 
 			// The 1-based position is derived here rather than resolved from the
 			// stored suffix later: a lookup would drift as soon as keys are

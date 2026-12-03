@@ -2,7 +2,9 @@ package biz
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
@@ -14,6 +16,146 @@ import (
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/llm/transformer/xai/subscription"
 )
+
+func TestChannelService_NormalizesAPIKeyNamesOnCreateAndUpdate(t *testing.T) {
+	svc, client := setupTestChannelService(t)
+	t.Cleanup(func() { client.Close() })
+	ctx := authz.WithTestBypass(ent.NewContext(t.Context(), client))
+	maxName := strings.Repeat("钥", objects.MaxChannelAPIKeyNameRunes)
+
+	input := ent.CreateChannelInput{
+		Type:             channel.TypeOpenai,
+		Name:             "Channel with named keys",
+		BaseURL:          lo.ToPtr("https://api.openai.com/v1"),
+		SupportedModels:  []string{"test-model"},
+		DefaultTestModel: "test-model",
+		Credentials: objects.ChannelCredentials{APIKeys: objects.ChannelAPIKeys{
+			{Key: " first ", Name: " " + maxName + " "},
+			{Key: "first", Name: "duplicate"},
+			{Key: "second", Name: maxName},
+			{Key: " ", Name: "ignored"},
+			{Key: "third", Name: " "},
+		}},
+	}
+	created, err := svc.CreateChannel(ctx, input)
+	require.NoError(t, err)
+	require.Equal(t, objects.ChannelAPIKeys{
+		{Key: "first", Name: maxName}, {Key: "second", Name: maxName}, {Key: "third"},
+	}, created.Credentials.APIKeys)
+
+	invalid := objects.ChannelCredentials{APIKeys: objects.ChannelAPIKeys{{Key: "first", Name: maxName + "钥"}}}
+	_, err = svc.UpdateChannel(ctx, created.ID, &ent.UpdateChannelInput{Credentials: &invalid})
+	require.ErrorContains(t, err, "API key name must be at most 64 characters")
+	input.Name = "Channel with an invalid key name"
+	input.Credentials = invalid
+	_, err = svc.CreateChannel(ctx, input)
+	require.ErrorContains(t, err, "API key name must be at most 64 characters")
+
+	valid := objects.ChannelCredentials{APIKeys: objects.ChannelAPIKeys{{Key: "first", Name: " 生产 "}, {Key: "second", Name: " "}}}
+	updated, err := svc.UpdateChannel(ctx, created.ID, &ent.UpdateChannelInput{Credentials: &valid})
+	require.NoError(t, err)
+	require.Equal(t, objects.ChannelAPIKeys{{Key: "first", Name: "生产"}, {Key: "second"}}, updated.Credentials.APIKeys)
+}
+
+func TestNormalizeChannelAPIKeys_OmitsNamesForUnsupportedCredentials(t *testing.T) {
+	for _, tt := range []struct {
+		typ    channel.Type
+		apiKey string
+	}{
+		{typ: channel.TypeAntigravity, apiKey: "rt|proj"},
+		{typ: channel.TypeGeminiVertex},
+		{typ: channel.TypeClaudecode, apiKey: `{"access_token":"oauth"}`},
+	} {
+		t.Run(string(tt.typ), func(t *testing.T) {
+			creds := objects.ChannelCredentials{
+				APIKey: tt.apiKey,
+				APIKeys: objects.ChannelAPIKeys{{
+					Key:  " test-key ",
+					Name: strings.Repeat("x", objects.MaxChannelAPIKeyNameRunes+1),
+				}},
+			}
+			require.NoError(t, NormalizeChannelAPIKeys(tt.typ, &creds))
+			require.Equal(t, objects.NewChannelAPIKeys("test-key"), creds.APIKeys)
+			require.Equal(t, tt.apiKey, creds.APIKey)
+		})
+	}
+}
+
+func TestNormalizeChannelAPIKeys_LegacyAndVertexDeduplication(t *testing.T) {
+	legacy := objects.ChannelCredentials{
+		APIKey: " legacy ",
+		APIKeys: objects.ChannelAPIKeys{
+			{Key: "ordinary"},
+			{Key: " legacy ", Name: " Primary "},
+			{Key: "ordinary", Name: "Ignored duplicate"},
+		},
+	}
+	require.NoError(t, NormalizeChannelAPIKeys(channel.TypeOpenai, &legacy))
+	require.Empty(t, legacy.APIKey)
+	require.Equal(t, objects.ChannelAPIKeys{{Key: "legacy", Name: "Primary"}, {Key: "ordinary"}}, legacy.APIKeys)
+
+	firstMatch := objects.ChannelCredentials{
+		APIKey: "sk-A",
+		APIKeys: objects.ChannelAPIKeys{
+			{Key: "sk-A"},
+			{Key: " sk-A ", Name: strings.Repeat("x", objects.MaxChannelAPIKeyNameRunes+1)},
+		},
+	}
+	require.NoError(t, NormalizeChannelAPIKeys(channel.TypeOpenai, &firstMatch))
+	require.Empty(t, firstMatch.APIKey)
+	require.Equal(t, objects.NewChannelAPIKeys("sk-A"), firstMatch.APIKeys)
+
+	vertex := objects.ChannelCredentials{
+		APIKey:        " vk-1 ",
+		APIKeys:       objects.ChannelAPIKeys{{Key: " vk-1 ", Name: "Dup"}},
+		VertexAPIKeys: []objects.VertexAPIKey{{APIKey: " vk-1 ", ProjectID: "proj", Region: "global"}},
+	}
+	require.NoError(t, NormalizeChannelAPIKeys(channel.TypeGeminiVertex, &vertex))
+	require.Empty(t, vertex.APIKey)
+	require.Empty(t, vertex.APIKeys)
+	binding, ok := vertex.VertexAPIKey("vk-1")
+	require.True(t, ok)
+	require.Equal(t, objects.VertexAPIKey{APIKey: "vk-1", ProjectID: "proj", Region: "global"}, binding)
+}
+
+func TestChannelService_UpdateChannelCanonicalizesDisabledAPIKeys(t *testing.T) {
+	now := time.Now()
+	refs := (&objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("sk-A", "sk-B")}).GetAllCredentialRefs()
+	expired := objects.DisabledAPIKey{Key: " sk-A ", ExpiresAt: new(now.Add(-time.Hour)), Reason: "expired"}
+	permanent := objects.DisabledAPIKey{Key: "sk-A", Reason: "permanent"}
+	merged, changed := CanonicalizeDisabledAPIKeys([]objects.DisabledAPIKey{expired, permanent}, refs)
+	require.True(t, changed)
+	require.Equal(t, []objects.DisabledAPIKey{permanent}, merged)
+
+	longer := objects.DisabledAPIKey{Key: " sk-A ", ExpiresAt: new(now.Add(time.Hour)), QuotaDisabled: true, Reason: "quota"}
+	shorter := objects.DisabledAPIKey{Key: "sk-A", ExpiresAt: new(now.Add(30 * time.Minute)), Reason: "manual"}
+	unrelated := objects.DisabledAPIKey{Key: " no-current-credential ", Reason: "unchanged"}
+	merged, changed = CanonicalizeDisabledAPIKeys([]objects.DisabledAPIKey{longer, unrelated, shorter}, refs)
+	require.True(t, changed)
+	require.Equal(t, []objects.DisabledAPIKey{{Key: "sk-A", ExpiresAt: longer.ExpiresAt, Reason: "quota"}, unrelated}, merged)
+	_, changed = CanonicalizeDisabledAPIKeys(merged, refs)
+	require.False(t, changed)
+
+	svc, client := setupTestChannelService(t)
+	t.Cleanup(func() { client.Close() })
+	ctx := authz.WithTestBypass(ent.NewContext(t.Context(), client))
+	stored, err := client.Channel.Create().
+		SetType(channel.TypeOpenai).
+		SetName("Legacy disabled key").
+		SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys(" sk-A ", "sk-B")}).
+		SetDisabledAPIKeys([]objects.DisabledAPIKey{{Key: " sk-A ", Reason: "original"}, {Key: "sk-A", Reason: "duplicate"}}).
+		SetSupportedModels([]string{"test-model"}).
+		SetDefaultTestModel("test-model").
+		Save(ctx)
+	require.NoError(t, err)
+
+	updated, err := svc.UpdateChannel(ctx, stored.ID, &ent.UpdateChannelInput{
+		Credentials: &objects.ChannelCredentials{APIKeys: objects.ChannelAPIKeys{{Key: " sk-A ", Name: "Renamed"}, {Key: "sk-B"}}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, []objects.DisabledAPIKey{{Key: "sk-A", Reason: "original"}}, updated.DisabledAPIKeys)
+	require.Equal(t, []string{"sk-B"}, updated.Credentials.GetEnabledCredentialRefs(updated.DisabledAPIKeys))
+}
 
 func TestChannelService_ListModels(t *testing.T) {
 	svc, client := setupTestChannelService(t)
@@ -344,7 +486,7 @@ func TestChannelService_CreateChannel(t *testing.T) {
 				Name:    "Test OpenAI Channel",
 				BaseURL: lo.ToPtr("https://api.openai.com/v1"),
 				Credentials: objects.ChannelCredentials{
-					APIKeys: []string{"test-api-key"},
+					APIKeys: objects.NewChannelAPIKeys("test-api-key"),
 				},
 				SupportedModels:  []string{"gpt-4", "gpt-3.5-turbo"},
 				DefaultTestModel: "gpt-3.5-turbo",

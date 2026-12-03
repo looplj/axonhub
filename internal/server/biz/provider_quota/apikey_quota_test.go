@@ -89,7 +89,7 @@ func TestAPIKeyQuota_OpenCodeGoCollectsEveryKey(t *testing.T) {
 
 	quota, err := checker.CheckQuota(context.Background(), &ent.Channel{
 		Type:        channel.TypeOpencodeGo,
-		Credentials: objects.ChannelCredentials{APIKeys: []string{"aaaa-aaaa-1001", "bbbb-bbbb-2002"}},
+		Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("aaaa-aaaa-1001", "bbbb-bbbb-2002")},
 	})
 	require.NoError(t, err)
 
@@ -167,7 +167,7 @@ func TestAPIKeyQuota_AllKeysExhausted(t *testing.T) {
 
 	quota, err := checker.CheckQuota(context.Background(), &ent.Channel{
 		Type:        channel.TypeOpencodeGo,
-		Credentials: objects.ChannelCredentials{APIKeys: []string{"aaaa-aaaa-1001", "bbbb-bbbb-2002"}},
+		Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("aaaa-aaaa-1001", "bbbb-bbbb-2002")},
 	})
 	require.NoError(t, err)
 	require.Equal(t, "exhausted", quota.Status)
@@ -185,7 +185,7 @@ func TestAPIKeyQuota_PartialFailureKeepsHealthyKey(t *testing.T) {
 
 	quota, err := checker.CheckQuota(context.Background(), &ent.Channel{
 		Type:        channel.TypeOpencodeGo,
-		Credentials: objects.ChannelCredentials{APIKeys: []string{"aaaa-aaaa-1001", "bbbb-bbbb-2002"}},
+		Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("aaaa-aaaa-1001", "bbbb-bbbb-2002")},
 	})
 	require.NoError(t, err, "a partial failure is not a channel-wide failure")
 
@@ -215,7 +215,7 @@ func TestAPIKeyQuota_ExhaustedPlusUnknownStaysUnknown(t *testing.T) {
 
 	quota, err := checker.CheckQuota(context.Background(), &ent.Channel{
 		Type:        channel.TypeOpencodeGo,
-		Credentials: objects.ChannelCredentials{APIKeys: []string{"aaaa-aaaa-1001", "bbbb-bbbb-2002"}},
+		Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("aaaa-aaaa-1001", "bbbb-bbbb-2002")},
 	})
 	require.NoError(t, err)
 	require.Equal(t, "unknown", quota.Status, "an unreadable alternative is unknown, never exhausted")
@@ -238,7 +238,7 @@ func TestAPIKeyQuota_AllFailuresReturnRowsAndError(t *testing.T) {
 
 	quota, err := checker.CheckQuota(context.Background(), &ent.Channel{
 		Type:        channel.TypeOpencodeGo,
-		Credentials: objects.ChannelCredentials{APIKeys: []string{"aaaa-aaaa-1001", "bbbb-bbbb-2002"}},
+		Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("aaaa-aaaa-1001", "bbbb-bbbb-2002")},
 	})
 	require.Error(t, err, "an all-key failure keeps the caller's error backoff")
 	require.Contains(t, err.Error(), "failed for all 2 keys")
@@ -272,7 +272,7 @@ func TestAPIKeyQuota_DuplicateBlankAndLegacyKeys(t *testing.T) {
 		Type: channel.TypeOpencodeGo,
 		Credentials: objects.ChannelCredentials{
 			APIKey:  "legacy-1111",
-			APIKeys: []string{"legacy-1111", "", "   ", "second-2222"},
+			APIKeys: objects.NewChannelAPIKeys("legacy-1111", "", "   ", "second-2222"),
 		},
 	})
 	require.NoError(t, err)
@@ -292,7 +292,7 @@ func TestAPIKeyQuota_CollidingSuffixesAndShortKeys(t *testing.T) {
 
 	quota, err := checker.CheckQuota(context.Background(), &ent.Channel{
 		Type:        channel.TypeOpencodeGo,
-		Credentials: objects.ChannelCredentials{APIKeys: []string{"aaaa-1234", "bbbb-1234", "abc"}},
+		Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("aaaa-1234", "bbbb-1234", "abc")},
 	})
 	require.NoError(t, err)
 
@@ -311,7 +311,7 @@ func TestAPIKeyQuota_ManualDisabledFundedKeyDoesNotKeepChannelRoutable(t *testin
 
 	quota, err := checker.CheckQuota(context.Background(), &ent.Channel{
 		Type:        channel.TypeOpencodeGo,
-		Credentials: objects.ChannelCredentials{APIKeys: []string{"funded-1001", "exhausted-2002"}},
+		Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("funded-1001", "exhausted-2002")},
 		DisabledAPIKeys: []objects.DisabledAPIKey{{
 			Key:        "funded-1001",
 			DisabledAt: time.Now(),
@@ -341,7 +341,7 @@ func TestAPIKeyQuota_ZhipuKeepsPerKeyCredits(t *testing.T) {
 
 	quota, err := checker.CheckQuota(context.Background(), &ent.Channel{
 		Type:        channel.TypeZhipu,
-		Credentials: objects.ChannelCredentials{APIKeys: []string{"aaaa-account-0001", "bbbb-account-0002"}},
+		Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("aaaa-account-0001", "bbbb-account-0002")},
 	})
 	require.NoError(t, err)
 
@@ -408,7 +408,7 @@ func TestAPIKeyQuota_DeepSeekNeverInventsTokenLimits(t *testing.T) {
 
 	quota, err := NewDeepSeekQuotaChecker(client).CheckQuota(context.Background(), &ent.Channel{
 		Type:        channel.TypeDeepseek,
-		Credentials: objects.ChannelCredentials{APIKeys: []string{"empty-0001", "unreadable-0002"}},
+		Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("empty-0001", "unreadable-0002")},
 	})
 	require.NoError(t, err)
 	require.Equal(t, "unknown", quota.Status, "one empty and one unreadable key is unknown capacity")
@@ -434,7 +434,7 @@ func TestAPIKeyQuota_BindingLimitKeepsPeriodStartForBackpressure(t *testing.T) {
 
 	quota, err := checker.CheckQuota(context.Background(), &ent.Channel{
 		Type:        channel.TypeOpencodeGo,
-		Credentials: objects.ChannelCredentials{APIKeys: []string{"first-1001", "second-2002"}},
+		Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("first-1001", "second-2002")},
 	})
 	require.NoError(t, err)
 	require.Len(t, quota.Limits, 2)
@@ -465,7 +465,7 @@ func TestAPIKeyQuota_SerializedAccountsExposeNoKey(t *testing.T) {
 		"Bearer secret-value-1001": opencodeUsagePayload(time.Date(2099, 6, 25, 15, 0, 0, 0, time.UTC), 10, 10, 10),
 	}, nil)).CheckQuota(context.Background(), &ent.Channel{
 		Type:        channel.TypeOpencodeGo,
-		Credentials: objects.ChannelCredentials{APIKeys: []string{"secret-value-1001"}},
+		Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("secret-value-1001")},
 	})
 	require.NoError(t, err)
 

@@ -56,7 +56,7 @@ func TestValidateVertexAPIKeys(t *testing.T) {
 		{
 			name:        "no vertex keys is not this validator's concern",
 			channelType: channel.TypeGeminiVertex,
-			credentials: objects.ChannelCredentials{APIKeys: []string{"plain-key"}},
+			credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("plain-key")},
 		},
 		{
 			name:        "rejects a missing api key",

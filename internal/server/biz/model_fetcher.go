@@ -489,7 +489,7 @@ func (f *ModelFetcher) fetchModels(ctx context.Context, input FetchModelsInput, 
 
 			apiKey = ch.Credentials.APIKey
 			if apiKey == "" && len(ch.Credentials.APIKeys) > 0 {
-				apiKey = ch.Credentials.APIKeys[0]
+				apiKey = ch.Credentials.APIKeys[0].Key
 			}
 			if apiKey == "" && ch.Type == channel.TypeGeminiVertex && len(ch.Credentials.VertexAPIKeys) > 0 {
 				apiKey = ch.Credentials.VertexAPIKeys[0].APIKey

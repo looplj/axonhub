@@ -41,7 +41,8 @@ function buildRequestsQuery(permissions: { canViewApiKeys: boolean; canViewChann
                     id
                     name
                   }
-                  channelAPIKeyIndex`
+                  channelAPIKeyIndex
+                  channelAPIKeyName`
     : '';
 
   return `
@@ -237,7 +238,8 @@ function buildRequestExecutionsQuery(permissions: { canViewChannels: boolean }) 
                   baseURL
               }
               channelAPIKeySuffix
-              channelAPIKeyIndex`
+              channelAPIKeyIndex
+              channelAPIKeyName`
     : '';
 
   return `

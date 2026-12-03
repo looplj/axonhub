@@ -73,7 +73,7 @@ func TestKeySelectionState_AttachedByRealChannelBuild(t *testing.T) {
 			ID:          i + 1,
 			Type:        channel.TypeOpenai,
 			BaseURL:     "https://api.openai.com",
-			Credentials: objects.ChannelCredentials{APIKeys: []string{"k1", "k2"}},
+			Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("k1", "k2")},
 			Settings:    &objects.ChannelSettings{APIKeyStrategy: &strategy},
 		}
 

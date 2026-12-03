@@ -4589,7 +4589,8 @@ func (c *RequestExecutionClient) Hooks() []Hook {
 
 // Interceptors returns the client interceptors.
 func (c *RequestExecutionClient) Interceptors() []Interceptor {
-	return c.inters.RequestExecution
+	inters := c.inters.RequestExecution
+	return append(inters[:len(inters):len(inters)], requestexecution.Interceptors[:]...)
 }
 
 func (c *RequestExecutionClient) mutate(ctx context.Context, m *RequestExecutionMutation) (Value, error) {

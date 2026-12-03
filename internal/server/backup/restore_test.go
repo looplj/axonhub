@@ -3,6 +3,7 @@ package backup
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/shopspring/decimal"
@@ -18,6 +19,46 @@ import (
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/server/biz"
 )
+
+func TestBackupService_Restore_NormalizesChannelAPIKeys(t *testing.T) {
+	client, service, ctx := setupBackupTest(t)
+	defer client.Close()
+
+	existing := createBackupTestChannel(t, client, ctx, "Existing Vertex", channel.TypeGeminiVertex)
+	_, err := existing.Update().
+		SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys(" synthetic ")}).
+		SetDisabledAPIKeys([]objects.DisabledAPIKey{{Key: " synthetic ", Reason: "legacy disable"}}).
+		Save(ctx)
+	require.NoError(t, err)
+
+	restore := func(ch *BackupChannel) error {
+		data, err := json.Marshal(BackupData{Version: BackupVersion, Channels: []*BackupChannel{ch}})
+		require.NoError(t, err)
+		return service.Restore(ctx, bytes.NewReader(data), RestoreOptions{
+			IncludeChannels: true, ChannelConflictStrategy: ConflictStrategyOverwrite,
+		})
+	}
+	require.NoError(t, restore(&BackupChannel{
+		Name: existing.Name, Type: channel.TypeOpenai, Status: channel.StatusEnabled,
+		SupportedModels: []string{"test-model"}, DefaultTestModel: "test-model",
+		Credentials: objects.ChannelCredentials{APIKeys: objects.ChannelAPIKeys{
+			{Key: " synthetic ", Name: "Primary"},
+		}},
+	}))
+	updated, err := client.Channel.Get(ctx, existing.ID)
+	require.NoError(t, err)
+	require.Equal(t, channel.TypeGeminiVertex, updated.Type)
+	require.Equal(t, objects.NewChannelAPIKeys("synthetic"), updated.Credentials.APIKeys)
+	require.Equal(t, []objects.DisabledAPIKey{{Key: "synthetic", Reason: "legacy disable"}}, updated.DisabledAPIKeys)
+	require.Empty(t, updated.Credentials.GetEnabledCredentialRefs(updated.DisabledAPIKeys))
+
+	require.ErrorContains(t, restore(&BackupChannel{
+		Name: "Invalid key name", Type: channel.TypeOpenai, Status: channel.StatusEnabled,
+		Credentials: objects.ChannelCredentials{APIKeys: objects.ChannelAPIKeys{{
+			Key: "synthetic", Name: strings.Repeat("钥", objects.MaxChannelAPIKeyNameRunes+1),
+		}}},
+	}), "invalid restored channel credentials for Invalid key name: API key name must be at most 64 characters")
+}
 
 func TestBackupService_Restore_SystemConfigs(t *testing.T) {
 	client, service, ctx := setupBackupTest(t)
