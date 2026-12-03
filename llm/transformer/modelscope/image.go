@@ -24,6 +24,7 @@ const (
 	defaultImageTaskPollInterval = 2 * time.Second
 	defaultImageTaskTimeout      = 15 * time.Minute
 	defaultImageDownloadTimeout  = 2 * time.Minute
+	maxImageDownloadBytes        = 32 << 20
 
 	// defaultImageSize replaces the OpenAI "auto" size, which ModelScope does
 	// not accept. It is the resolution the gateway asks for when the caller does
@@ -445,20 +446,13 @@ func (t *OutboundTransformer) downloadImageBase64(ctx context.Context, imageURL 
 	downloadCtx, cancel := context.WithTimeout(ctx, defaultImageDownloadTimeout)
 	defer cancel()
 
-	if t.httpClient != nil {
-		resp, err := t.httpClient.Do(downloadCtx, &httpclient.Request{
-			Method: http.MethodGet,
-			URL:    imageURL,
-		})
-		if err != nil {
-			return "", fmt.Errorf("failed to download ModelScope output image: %w", err)
-		}
+	var allowedHosts []string
+	if baseURL, err := url.Parse(t.baseURL); err == nil && baseURL.Hostname() != "" {
+		allowedHosts = append(allowedHosts, baseURL.Hostname())
+	}
 
-		if len(resp.Body) == 0 {
-			return "", fmt.Errorf("downloaded ModelScope output image is empty")
-		}
-
-		return base64.StdEncoding.EncodeToString(resp.Body), nil
+	if _, err := httpclient.ValidatePublicURL(downloadCtx, imageURL, allowedHosts...); err != nil {
+		return "", fmt.Errorf("unsafe ModelScope output image URL: %w", err)
 	}
 
 	req, err := http.NewRequestWithContext(downloadCtx, http.MethodGet, imageURL, nil)
@@ -466,7 +460,15 @@ func (t *OutboundTransformer) downloadImageBase64(ctx context.Context, imageURL 
 		return "", fmt.Errorf("failed to create image download request: %w", err)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	var client *http.Client
+	if t.httpClient != nil {
+		client = httpclient.WithSSRFProtection(t.httpClient.GetNativeClient(), allowedHosts...)
+	} else {
+		client = httpclient.NewSSRFSafeClient(allowedHosts...)
+	}
+	defer client.CloseIdleConnections()
+
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("failed to download ModelScope output image: %w", err)
 	}
@@ -476,7 +478,11 @@ func (t *OutboundTransformer) downloadImageBase64(ctx context.Context, imageURL 
 		return "", fmt.Errorf("failed to download ModelScope output image: HTTP %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	if resp.ContentLength > maxImageDownloadBytes {
+		return "", fmt.Errorf("downloaded ModelScope output image exceeds %d bytes", maxImageDownloadBytes)
+	}
+
+	body, err := httpclient.ReadAllLimited(resp.Body, maxImageDownloadBytes)
 	if err != nil {
 		return "", fmt.Errorf("failed to read ModelScope output image: %w", err)
 	}

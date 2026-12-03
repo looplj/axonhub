@@ -2,12 +2,16 @@ package redis
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
+	lib_store "github.com/eko/gocache/lib/v4/store"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	miniredis "github.com/alicebob/miniredis/v2"
 	redis "github.com/redis/go-redis/v9"
 )
 
@@ -128,4 +132,144 @@ func TestRedisStoreWithInt(t *testing.T) {
 	// Then
 	assert.NoError(t, err)
 	assert.Equal(t, testValue, value.(int))
+}
+
+func TestRedisStoreInvalidateIsScopedToTagAndCachePrefix(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	defer client.Close()
+
+	ctx := context.Background()
+	stringsStore := NewRedisStoreWithDefaultPrefix[string](client)
+	intsStore := NewRedisStoreWithDefaultPrefix[int](client)
+
+	require.NoError(t, stringsStore.Set(ctx, "grouped", "value", lib_store.WithTags([]string{"group"})))
+	require.NoError(t, stringsStore.Set(ctx, "kept", "value", lib_store.WithTags([]string{"other"})))
+	require.NoError(t, intsStore.Set(ctx, "same-tag", 42, lib_store.WithTags([]string{"group"})))
+
+	require.NoError(t, stringsStore.Invalidate(ctx, lib_store.WithInvalidateTags([]string{"group"})))
+
+	_, err := stringsStore.Get(ctx, "grouped")
+	require.Error(t, err)
+
+	value, err := stringsStore.Get(ctx, "kept")
+	require.NoError(t, err)
+	require.Equal(t, "value", value)
+
+	value, err = intsStore.Get(ctx, "same-tag")
+	require.NoError(t, err)
+	require.Equal(t, 42, value)
+}
+
+func TestRedisStoreClearScansAllClusterMasters(t *testing.T) {
+	firstServer := miniredis.RunT(t)
+	secondServer := miniredis.RunT(t)
+
+	first := redis.NewClient(&redis.Options{Addr: firstServer.Addr()})
+	second := redis.NewClient(&redis.Options{Addr: secondServer.Addr()})
+	defer first.Close()
+	defer second.Close()
+
+	ctx := context.Background()
+	cluster := &testClusterClient{Client: first, nodes: []*redis.Client{first, second}}
+	store := NewRedisStoreWithDefaultPrefix[string](cluster)
+
+	require.NoError(t, first.Set(ctx, store.keyPrefix+"first", `"value"`, 0).Err())
+	require.NoError(t, second.Set(ctx, store.keyPrefix+"second", `"value"`, 0).Err())
+	require.NoError(t, second.Set(ctx, "unrelated", "kept", 0).Err())
+
+	require.NoError(t, store.Clear(ctx))
+
+	_, err := first.Get(ctx, store.keyPrefix+"first").Result()
+	require.ErrorIs(t, err, redis.Nil)
+
+	_, err = second.Get(ctx, store.keyPrefix+"second").Result()
+	require.ErrorIs(t, err, redis.Nil)
+
+	kept, err := second.Get(ctx, "unrelated").Result()
+	require.NoError(t, err)
+	require.Equal(t, "kept", kept)
+}
+
+func TestRedisStoreClearIsScopedToCachePrefix(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	defer client.Close()
+
+	ctx := context.Background()
+	stringsStore := NewRedisStoreWithDefaultPrefix[string](client)
+	intsStore := NewRedisStoreWithDefaultPrefix[int](client)
+
+	require.NoError(t, stringsStore.Set(ctx, "inside", "value"))
+	require.NoError(t, intsStore.Set(ctx, "outside", 42))
+	require.NoError(t, client.Set(ctx, "unrelated", "kept", 0).Err())
+
+	require.NoError(t, stringsStore.Clear(ctx))
+
+	_, err := stringsStore.Get(ctx, "inside")
+	require.Error(t, err)
+
+	value, err := intsStore.Get(ctx, "outside")
+	require.NoError(t, err)
+	require.Equal(t, 42, value)
+
+	kept, err := client.Get(ctx, "unrelated").Result()
+	require.NoError(t, err)
+	require.Equal(t, "kept", kept)
+}
+
+type rejectBatchRedisClient struct {
+	*redis.Client
+}
+
+func (c *rejectBatchRedisClient) Del(ctx context.Context, keys ...string) *redis.IntCmd {
+	if len(keys) > 1 {
+		cmd := redis.NewIntCmd(ctx)
+		cmd.SetErr(errors.New("cross slot delete"))
+
+		return cmd
+	}
+
+	return c.Client.Del(ctx, keys...)
+}
+
+func TestDeleteByPatternDeletesClusterKeysIndividually(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	defer client.Close()
+
+	ctx := context.Background()
+	wrapped := &rejectBatchRedisClient{Client: client}
+
+	require.NoError(t, client.Set(ctx, "prefix:first", "value", 0).Err())
+	require.NoError(t, client.Set(ctx, "prefix:second", "value", 0).Err())
+	require.NoError(t, client.Set(ctx, "unrelated", "kept", 0).Err())
+
+	require.NoError(t, deleteByPattern(ctx, wrapped, "prefix:*", false))
+
+	_, err := client.Get(ctx, "prefix:first").Result()
+	require.ErrorIs(t, err, redis.Nil)
+
+	_, err = client.Get(ctx, "prefix:second").Result()
+	require.ErrorIs(t, err, redis.Nil)
+
+	value, err := client.Get(ctx, "unrelated").Result()
+	require.NoError(t, err)
+	require.Equal(t, "kept", value)
+}
+
+type testClusterClient struct {
+	*redis.Client
+
+	nodes []*redis.Client
+}
+
+func (c *testClusterClient) ForEachMaster(ctx context.Context, fn func(context.Context, *redis.Client) error) error {
+	for _, node := range c.nodes {
+		if err := fn(ctx, node); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
