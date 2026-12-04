@@ -1668,10 +1668,21 @@ func (svc *ChannelService) buildChannelWithTransformer(c *ent.Channel, apiKeyOve
 
 		return ch, nil
 	case channel.TypeAntigravity:
-		transformer, err := antigravity.NewTransformer(
-			antigravity.Config{BaseURL: c.BaseURL, APIKey: c.Credentials.APIKey},
+		opts := []antigravity.Option{
 			antigravity.WithHTTPClient(httpClient),
 			antigravity.WithOnTokenRefreshed(svc.onTokenRefreshed(c)),
+		}
+		if saved := c.Credentials.OAuth; saved != nil &&
+			(saved.AccessToken != "" || !saved.ExpiresAt.IsZero() || saved.RefreshToken != "") {
+			refreshToken, _, _ := strings.Cut(strings.TrimSpace(c.Credentials.APIKey), "|")
+			if refreshToken == "" || saved.RefreshToken == "" || saved.RefreshToken == refreshToken {
+				opts = append(opts, antigravity.WithOAuthCredentials(saved))
+			}
+		}
+
+		transformer, err := antigravity.NewTransformer(
+			antigravity.Config{BaseURL: c.BaseURL, APIKey: c.Credentials.APIKey},
+			opts...,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create antigravity outbound transformer: %w", err)
