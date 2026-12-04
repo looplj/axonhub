@@ -1268,7 +1268,7 @@ func (s *RequestService) UpdateRequestExecutionFinalized(
 		upd = upd.SetUpstreamModelID(upstreamModelID)
 	}
 	if errorMessage != "" {
-		upd = upd.SetErrorMessage(errorMessage)
+		upd = upd.SetErrorMessage(truncateExecutionErrorMessage(errorMessage))
 	}
 
 	// Set latency metrics if provided
@@ -1391,7 +1391,7 @@ func (s *RequestService) UpdateRequestExecutionStatusWithMetrics(
 		upd = upd.SetUpstreamModelID(upstreamModelID)
 	}
 	if errorMsg != "" {
-		upd = upd.SetErrorMessage(errorMsg)
+		upd = upd.SetErrorMessage(truncateExecutionErrorMessage(errorMsg))
 	}
 
 	if errorInfo != nil && errorInfo.StatusCode != nil {
