@@ -1,3 +1,12 @@
+// 职责: 验证执行记录 error_message 的截断逻辑，覆盖字符数上限与多字节字符边界。
+// 关联文件:
+//   internal/server/biz/request_error_message.go
+//   internal/server/biz/request.go
+// 遵循的 Rules:
+//   .agents/rules/go-general.md
+// 注意事项:
+//   按 rune 而不是字节截断，测试不能用纯 ASCII 替代多字节用例。
+
 package biz
 
 import (
