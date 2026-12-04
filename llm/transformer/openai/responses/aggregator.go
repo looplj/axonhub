@@ -643,6 +643,15 @@ func (a *streamAggregator) applyResponseSnapshot(response *Response) {
 	if response == nil {
 		return
 	}
+	// A terminal snapshot may add search sources after output_item.done.
+	// Match by ID to keep the output slots already published in the stream.
+	for _, final := range response.Output {
+		if final.Type == "web_search_call" && final.Action != nil {
+			if item := a.outputItemsByID[final.ID]; item != nil && item.Type == final.Type {
+				item.Action = mergeWebSearchAction(item.Action, final.Action)
+			}
+		}
+	}
 
 	if response.ID != "" {
 		a.responseID = response.ID

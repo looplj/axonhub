@@ -479,9 +479,12 @@ func TestWebSearchRoundTripKeepsStreamOutputIndexes(t *testing.T) {
 	stream, err := NewInboundTransformer().TransformStream(t.Context(), unified)
 	require.NoError(t, err)
 	var events []StreamEvent
+	var emitted []*httpclient.StreamEvent
 	for stream.Next() {
 		var ev StreamEvent
-		require.NoError(t, json.Unmarshal(stream.Current().Data, &ev))
+		event := stream.Current()
+		emitted = append(emitted, event)
+		require.NoError(t, json.Unmarshal(event.Data, &ev))
 		events = append(events, ev)
 	}
 	require.NoError(t, stream.Err())
@@ -496,6 +499,40 @@ func TestWebSearchRoundTripKeepsStreamOutputIndexes(t *testing.T) {
 	require.Len(t, output[1].Action.WebSearch.Sources, 1)
 	require.Equal(t, "The answer.", *output[2].Content.Items[0].Text)
 	require.Equal(t, "ws_late", output[3].ID)
+
+	body, _, err := AggregateStreamChunks(t.Context(), emitted)
+	require.NoError(t, err)
+	var saved Response
+	require.NoError(t, json.Unmarshal(body, &saved))
+	require.Equal(t, output, saved.Output)
+}
+
+func TestUnfinishedWebSearchUsesTerminalStatus(t *testing.T) {
+	for reason, want := range map[string]string{"stop": "completed", "length": "incomplete", "error": "failed", "cancelled": "incomplete"} {
+		t.Run(reason, func(t *testing.T) {
+			source := []*llm.Response{{
+				ID: "resp_1", TransformerMetadata: map[string]any{
+					responsesWebSearchCallsTransformerMetadataKey: []Item{{ID: "ws_1", Type: "web_search_call", Status: lo.ToPtr("in_progress")}},
+				},
+			}, {Choices: []llm.Choice{{FinishReason: &reason}}}}
+			stream, err := NewInboundTransformer().TransformStream(t.Context(), streams.SliceStream(source))
+			require.NoError(t, err)
+			var done, final string
+			for stream.Next() {
+				var ev StreamEvent
+				require.NoError(t, json.Unmarshal(stream.Current().Data, &ev))
+				if ev.Type == StreamEventTypeOutputItemDone {
+					done = lo.FromPtr(ev.Item.Status)
+				}
+				if ev.Response != nil && len(ev.Response.Output) == 1 {
+					final = lo.FromPtr(ev.Response.Output[0].Status)
+				}
+			}
+			require.NoError(t, stream.Err())
+			require.Equal(t, want, done)
+			require.Equal(t, want, final)
+		})
+	}
 }
 
 func TestInboundTransformer_TransformStream_EmitsUpstreamErrorEvents(t *testing.T) {

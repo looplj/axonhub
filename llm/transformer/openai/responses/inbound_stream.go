@@ -439,10 +439,20 @@ func (s *responsesInboundStream) emitWebSearchItems(final bool) error {
 			continue
 		}
 		status := lo.FromPtr(call.Status)
-		if final || status == "completed" || status == "failed" || status == "incomplete" {
-			if err := s.enqueueEvent(&StreamEvent{Type: StreamEventTypeOutputItemDone, OutputIndex: index, Item: &call}); err != nil {
-				return err
+		switch status {
+		case "completed", "failed", "incomplete":
+		default:
+			if !final {
+				continue
 			}
+			status = s.aggregator.status
+			if status == "cancelled" || status == "canceled" {
+				status = "incomplete"
+			}
+			call.Status = &status
+		}
+		if err := s.enqueueEvent(&StreamEvent{Type: StreamEventTypeOutputItemDone, OutputIndex: index, Item: &call}); err != nil {
+			return err
 		}
 	}
 	return nil
