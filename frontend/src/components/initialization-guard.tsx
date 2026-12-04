@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useState } from 'react';
 import { useLocation, useRouter } from '@tanstack/react-router';
+import { useAuthStore } from '@/stores/authStore';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useSystemStatus } from '@/features/auth/data/initialization';
 
@@ -12,6 +13,7 @@ export function InitializationGuard({ children }: InitializationGuardProps) {
   const router = useRouter();
   const isInitializationPage = useLocation({ select: ({ pathname }) => pathname === '/initialization' });
   const { data: systemStatus, isLoading, error } = useSystemStatus();
+  const { accessToken } = useAuthStore((state) => state.auth);
   const [isNavigating, setIsNavigating] = useState(false);
 
   useEffect(() => {
@@ -24,6 +26,15 @@ export function InitializationGuard({ children }: InitializationGuardProps) {
       });
     }
   }, [systemStatus, isInitializationPage, router]);
+
+  // Once setup is complete the initialization form must not be reachable.
+  const shouldLeaveInitialization = !!systemStatus?.isInitialized && isInitializationPage;
+
+  useEffect(() => {
+    if (shouldLeaveInitialization) {
+      router.navigate({ to: accessToken ? '/' : '/sign-in', replace: true });
+    }
+  }, [shouldLeaveInitialization, accessToken, router]);
 
   // Show loading skeleton while checking system status
   if (isLoading) {
@@ -51,7 +62,7 @@ export function InitializationGuard({ children }: InitializationGuardProps) {
 
   // If system is not initialized and we're not on initialization page, don't render children
   // But allow navigation to complete naturally
-  if ((systemStatus && !systemStatus.isInitialized && !isInitializationPage) || isNavigating) {
+  if ((systemStatus && !systemStatus.isInitialized && !isInitializationPage) || isNavigating || shouldLeaveInitialization) {
     // Don't return null immediately - let the navigation complete
     // The useEffect will handle the redirect
     return (
