@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/looplj/axonhub/llm"
+	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/internal/pkg/xtest"
 	"github.com/looplj/axonhub/llm/streams"
 )
@@ -422,15 +423,116 @@ func TestInboundTransformer_TransformStream_PreservesWebSearchCallsFromChunkMeta
 	require.Equal(t, StreamEventTypeResponseCompleted, lastEvent.Type)
 	require.NotNil(t, lastEvent.Response)
 	require.Len(t, lastEvent.Response.Output, 2)
-	require.Equal(t, "web_search_call", lastEvent.Response.Output[0].Type)
-	require.Equal(t, "ws_456", lastEvent.Response.Output[0].ID)
-	require.NotNil(t, lastEvent.Response.Output[0].Action)
-	require.NotNil(t, lastEvent.Response.Output[0].Action.WebSearch)
-	require.Equal(t, "latest ai news", lastEvent.Response.Output[0].Action.WebSearch.Query)
-	require.Equal(t, "message", lastEvent.Response.Output[1].Type)
-	require.NotNil(t, lastEvent.Response.Output[1].Content)
-	require.Len(t, lastEvent.Response.Output[1].Content.Items, 1)
-	require.Equal(t, "Search result without inline citations", lo.FromPtr(lastEvent.Response.Output[1].Content.Items[0].Text))
+	output := lastEvent.Response.Output
+	require.Equal(t, "message", output[0].Type)
+	require.Equal(t, "Search result without inline citations", lo.FromPtr(output[0].Content.Items[0].Text))
+	require.Equal(t, "ws_456", output[1].ID)
+	require.Equal(t, "latest ai news", output[1].Action.WebSearch.Query)
+	requireStreamOutputIndexes(t, actualEvents, output)
+}
+
+func requireStreamOutputIndexes(t *testing.T, events []StreamEvent, output []Item) {
+	t.Helper()
+	added, done := map[string]int{}, map[string]int{}
+	for _, ev := range events {
+		if ev.ItemID != nil {
+			require.GreaterOrEqual(t, ev.OutputIndex, 0)
+			require.Less(t, ev.OutputIndex, len(output))
+			require.Equal(t, *ev.ItemID, output[ev.OutputIndex].ID)
+		}
+		switch ev.Type {
+		case StreamEventTypeOutputItemAdded:
+			added[ev.Item.ID]++
+		case StreamEventTypeOutputItemDone:
+			done[ev.Item.ID]++
+		default:
+			continue
+		}
+		require.GreaterOrEqual(t, ev.OutputIndex, 0)
+		require.Less(t, ev.OutputIndex, len(output))
+		require.Equal(t, ev.Item.ID, output[ev.OutputIndex].ID)
+		require.Equal(t, ev.Item.Type, output[ev.OutputIndex].Type)
+	}
+	for _, item := range output {
+		require.Equal(t, 1, added[item.ID], item.ID)
+		require.Equal(t, 1, done[item.ID], item.ID)
+	}
+}
+
+func TestWebSearchRoundTripKeepsStreamOutputIndexes(t *testing.T) {
+	source := []string{
+		`{"type":"response.created","response":{"id":"resp_1","model":"test","output":[]}}`,
+		`{"type":"response.output_text.delta","output_index":0,"delta":"Looking it up."}`,
+		`{"type":"response.output_item.added","output_index":1,"item":{"id":"ws_1","type":"web_search_call","status":"in_progress"}}`,
+		`{"type":"response.output_text.delta","output_index":2,"delta":"The answer."}`,
+		`{"type":"response.output_item.done","output_index":1,"item":{"id":"ws_1","type":"web_search_call","status":"completed","action":{"type":"search","query":"topic"}}}`,
+		`{"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[{"type":"web_search_call","id":"ws_1","status":"completed","action":{"type":"search","sources":[{"type":"url","url":"https://example.com"}]}},{"type":"web_search_call","id":"ws_late","status":"completed","action":{"type":"search","query":"late"}}]}}`,
+	}
+	var wire []*httpclient.StreamEvent
+	for _, raw := range source {
+		wire = append(wire, &httpclient.StreamEvent{Data: []byte(raw)})
+	}
+	out, err := NewOutboundTransformer("https://example.com", "test")
+	require.NoError(t, err)
+	unified, err := out.TransformStream(t.Context(), nil, streams.SliceStream(wire))
+	require.NoError(t, err)
+	stream, err := NewInboundTransformer().TransformStream(t.Context(), unified)
+	require.NoError(t, err)
+	var events []StreamEvent
+	var emitted []*httpclient.StreamEvent
+	for stream.Next() {
+		var ev StreamEvent
+		event := stream.Current()
+		emitted = append(emitted, event)
+		require.NoError(t, json.Unmarshal(event.Data, &ev))
+		events = append(events, ev)
+	}
+	require.NoError(t, stream.Err())
+	last := events[len(events)-1]
+	require.Equal(t, StreamEventTypeResponseCompleted, last.Type)
+	output := last.Response.Output
+	require.Len(t, output, 4)
+	requireStreamOutputIndexes(t, events, output)
+	require.Equal(t, "Looking it up.", *output[0].Content.Items[0].Text)
+	require.Equal(t, "ws_1", output[1].ID)
+	require.Equal(t, "topic", output[1].Action.WebSearch.Query)
+	require.Len(t, output[1].Action.WebSearch.Sources, 1)
+	require.Equal(t, "The answer.", *output[2].Content.Items[0].Text)
+	require.Equal(t, "ws_late", output[3].ID)
+
+	body, _, err := AggregateStreamChunks(t.Context(), emitted)
+	require.NoError(t, err)
+	var saved Response
+	require.NoError(t, json.Unmarshal(body, &saved))
+	require.Equal(t, output, saved.Output)
+}
+
+func TestUnfinishedWebSearchUsesTerminalStatus(t *testing.T) {
+	for reason, want := range map[string]string{"stop": "completed", "length": "incomplete", "error": "failed", "cancelled": "incomplete"} {
+		t.Run(reason, func(t *testing.T) {
+			source := []*llm.Response{{
+				ID: "resp_1", TransformerMetadata: map[string]any{
+					responsesWebSearchCallsTransformerMetadataKey: []Item{{ID: "ws_1", Type: "web_search_call", Status: lo.ToPtr("in_progress")}},
+				},
+			}, {Choices: []llm.Choice{{FinishReason: &reason}}}}
+			stream, err := NewInboundTransformer().TransformStream(t.Context(), streams.SliceStream(source))
+			require.NoError(t, err)
+			var done, final string
+			for stream.Next() {
+				var ev StreamEvent
+				require.NoError(t, json.Unmarshal(stream.Current().Data, &ev))
+				if ev.Type == StreamEventTypeOutputItemDone {
+					done = lo.FromPtr(ev.Item.Status)
+				}
+				if ev.Response != nil && len(ev.Response.Output) == 1 {
+					final = lo.FromPtr(ev.Response.Output[0].Status)
+				}
+			}
+			require.NoError(t, stream.Err())
+			require.Equal(t, want, done)
+			require.Equal(t, want, final)
+		})
+	}
 }
 
 func TestInboundTransformer_TransformStream_EmitsUpstreamErrorEvents(t *testing.T) {
