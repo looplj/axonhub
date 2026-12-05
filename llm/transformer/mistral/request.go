@@ -366,21 +366,55 @@ func applyPrefix(body []byte, base string, rawMsg gjson.Result) ([]byte, error) 
 }
 
 func applyImageURLShapes(body []byte, base string, rawMsg gjson.Result) ([]byte, error) {
-	rawImages := rawImageURLParts(rawMsg)
-	if len(rawImages) == 0 {
+	rawContent := rawMsg.Get("content")
+	if !rawContent.IsArray() {
 		return body, nil
 	}
-
 	content := gjson.GetBytes(body, base+".content")
 	if !content.IsArray() {
 		return body, nil
 	}
 
+	rawParts := rawContent.Array()
+	contentParts := content.Array()
+	if len(rawParts) == len(contentParts) {
+		var err error
+		for i, part := range contentParts {
+			if part.Get("type").String() != "image_url" {
+				continue
+			}
+			rawPart := rawParts[i]
+			if rawPart.Get("type").String() != "image_url" || rawPart.Get("image_url").Type != gjson.String {
+				continue
+			}
+			currentURL := part.Get("image_url.url")
+			if currentURL.Type != gjson.String {
+				continue
+			}
+			body, err = sjson.SetRawBytes(body, fmt.Sprintf("%s.content.%d.image_url", base, i), []byte(currentURL.Raw))
+			if err != nil {
+				return nil, err
+			}
+		}
+		return body, nil
+	}
+
+	rawImages := rawImageURLParts(rawMsg)
+	if len(rawImages) == 0 {
+		return body, nil
+	}
 	rawIndex := 0
 	var err error
-	for i, part := range content.Array() {
+	for i, part := range contentParts {
 		if part.Get("type").String() != "image_url" {
 			continue
+		}
+		currentURL := part.Get("image_url.url")
+		if currentURL.Type != gjson.String {
+			continue
+		}
+		for rawIndex < len(rawImages) && rawImages[rawIndex].String() != currentURL.String() {
+			rawIndex++
 		}
 		if rawIndex >= len(rawImages) {
 			break
@@ -388,10 +422,6 @@ func applyImageURLShapes(body []byte, base string, rawMsg gjson.Result) ([]byte,
 		rawURL := rawImages[rawIndex]
 		rawIndex++
 		if rawURL.Type != gjson.String {
-			continue
-		}
-		currentURL := part.Get("image_url.url")
-		if currentURL.Type != gjson.String {
 			continue
 		}
 		body, err = sjson.SetRawBytes(body, fmt.Sprintf("%s.content.%d.image_url", base, i), []byte(currentURL.Raw))

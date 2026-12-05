@@ -284,6 +284,8 @@ export const transformOptionsSchema = z.object({
   forceArrayStop: z.boolean().optional(),
   replaceDeveloperRoleWithSystem: z.boolean().optional(),
   reasoningEffortMapping: z.array(reasoningEffortMappingSchema).nullish(),
+  maxImages: z.number().int().positive().nullish(),
+  imagePruneBatchSize: z.number().int().positive().nullish(),
 });
 export type TransformOptions = z.infer<typeof transformOptionsSchema>;
 

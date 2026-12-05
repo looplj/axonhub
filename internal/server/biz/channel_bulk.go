@@ -525,6 +525,7 @@ func (svc *ChannelService) BulkImportChannels(ctx context.Context, items []*Bulk
 				SetCredentials(objects.ChannelCredentials{APIKey: *item.APIKey}).
 				SetSupportedModels(item.SupportedModels).
 				SetDefaultTestModel(item.DefaultTestModel).
+				SetSettings(applyDefaultTransformOptions(channelType, nil)).
 				Save(ctx)
 			if err != nil {
 				return err

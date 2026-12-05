@@ -549,3 +549,41 @@ test('Claude, ZenMux, AiHubMix and OpenRouter channels default to current models
   assert.match(defaultsOf('openrouter'), /anthropic\/claude-opus-5\.5/);
   assert.match(defaultsOf('openrouter'), /anthropic\/claude-sonnet-5\.5/);
 });
+
+test('Image pruning transform options are wired across schema, GraphQL queries, dialog, and locales for all channels', () => {
+  const schema = read('features/channels/data/schema.ts');
+  const channelsGql = read('features/channels/data/channels.ts');
+  const dialog = read('features/channels/components/channels-transform-options-dialog.tsx');
+  const en = parseLocale('en');
+  const zh = parseLocale('zh-CN');
+
+  assert.match(schema, /transformOptionsSchema[\s\S]*maxImages:\s*z\.number\(\)\.int\(\)\.positive\(\)\.nullish\(\)/);
+  assert.match(schema, /transformOptionsSchema[\s\S]*imagePruneBatchSize:\s*z\.number\(\)\.int\(\)\.positive\(\)\.nullish\(\)/);
+
+  const transformOptionBlocks = [...channelsGql.matchAll(/transformOptions\s*\{([\s\S]*?)\n\s*\}/g)];
+  assert.ok(transformOptionBlocks.length >= 7, 'expected all channel GraphQL operations to select transformOptions');
+  for (const [, block] of transformOptionBlocks) {
+    assert.match(block, /\bmaxImages\b/, 'every transformOptions GraphQL selection must include maxImages');
+    assert.match(block, /\bimagePruneBatchSize\b/, 'every transformOptions GraphQL selection must include imagePruneBatchSize');
+  }
+
+  assert.doesNotMatch(dialog, /currentRow\.type === 'mistral'/);
+  assert.match(dialog, /name='maxImages'/);
+  assert.match(dialog, /name='imagePruneBatchSize'/);
+
+  const keys = [
+    'channels.dialogs.fields.transformOptions.maxImages.label',
+    'channels.dialogs.fields.transformOptions.maxImages.placeholder',
+    'channels.dialogs.fields.transformOptions.maxImages.description',
+    'channels.dialogs.fields.transformOptions.maxImages.invalid',
+    'channels.dialogs.fields.transformOptions.imagePruneBatchSize.label',
+    'channels.dialogs.fields.transformOptions.imagePruneBatchSize.placeholder',
+    'channels.dialogs.fields.transformOptions.imagePruneBatchSize.description',
+    'channels.dialogs.fields.transformOptions.imagePruneBatchSize.invalid',
+    'channels.dialogs.fields.transformOptions.imagePruneBatchSize.exceedsMax',
+  ];
+  for (const key of keys) {
+    assert.ok(typeof en[key] === 'string' && en[key].trim().length > 0, `en missing ${key}`);
+    assert.ok(typeof zh[key] === 'string' && zh[key].trim().length > 0, `zh-CN missing ${key}`);
+  }
+});

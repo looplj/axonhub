@@ -385,6 +385,32 @@ func TestResponsesCrossTransportBodySkipsCodexBlockedPassThroughFields(t *testin
 	require.JSONEq(t, `{"model":"mapped-model","input":"hello"}`, string(result.Body))
 }
 
+func TestApplyResponsesTransportRequestBody_SkipsWhenSkipRequestBodyPassThrough(t *testing.T) {
+	state := &PersistenceState{
+		SkipRequestBodyPassThrough: true,
+		LlmRequest: &llm.Request{
+			APIFormat: llm.APIFormatOpenAIResponseWebSocket,
+			Model:     "mapped-model",
+			RawRequest: &httpclient.Request{
+				APIFormat: llm.APIFormatOpenAIResponseWebSocket.String(),
+				Body:      []byte(`{"model":"client-model","input":[{"role":"user","content":[{"type":"input_image","image_url":"https://example.com/old.png"}]}]}`),
+			},
+		},
+		RawProviderRequest: &httpclient.Request{APIFormat: llm.APIFormatOpenAIResponse.String()},
+	}
+	outbound := &PersistentOutboundTransformer{state: state, wrapped: &mockTransformer{}}
+	prunedBody := `{"model":"mapped-model","input":[{"role":"user","content":[{"type":"input_text","text":"[Image removed: earlier image omitted]"}]}]}`
+	request := &httpclient.Request{
+		APIFormat: llm.APIFormatOpenAIResponse.String(),
+		Body:      []byte(prunedBody),
+	}
+
+	result, err := applyResponsesTransportRequestBody(outbound).OnOutboundRawRequest(context.Background(), request)
+	require.NoError(t, err)
+	require.Same(t, request, result)
+	require.JSONEq(t, prunedBody, string(result.Body))
+}
+
 func TestPassThroughRequestHeadersSupportsResponsesWebSocket(t *testing.T) {
 	state := &PersistenceState{
 		PassThroughApplied: true,

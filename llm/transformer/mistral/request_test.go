@@ -347,3 +347,38 @@ func transformBody(t *testing.T, out transformer.Outbound, req *llm.Request) []b
 	require.NoError(t, err)
 	return httpReq.Body
 }
+
+func TestTransformRequest_ImageURLShapeAlignmentAfterInPlacePruning(t *testing.T) {
+	out := testOutbound(t)
+	raw := []byte(`{
+		"model":"mistral-small-2603",
+		"messages":[{
+			"role":"user",
+			"content":[
+				{"type":"image_url","image_url":"https://example.com/pruned-string.png"},
+				{"type":"image_url","image_url":{"url":"https://example.com/kept-object.png"}},
+				{"type":"image_url","image_url":"https://example.com/kept-string.png"}
+			]
+		}]
+	}`)
+
+	body := transformBody(t, out, &llm.Request{
+		Model:      "mistral-small-2603",
+		APIFormat:  llm.APIFormatOpenAIChatCompletion,
+		RawRequest: jsonHTTPRequest(raw),
+		Messages: []llm.Message{{
+			Role: "user",
+			Content: llm.MessageContent{MultipleContent: []llm.MessageContentPart{
+				{Type: "text", Text: lo.ToPtr("[Image removed: earlier image omitted]")},
+				{Type: "image_url", ImageURL: &llm.ImageURL{URL: "https://example.com/kept-object.png"}},
+				{Type: "image_url", ImageURL: &llm.ImageURL{URL: "https://example.com/kept-string.png"}},
+			}},
+		}},
+	})
+
+	require.Equal(t, "text", gjson.GetBytes(body, "messages.0.content.0.type").String())
+	require.Equal(t, gjson.JSON, gjson.GetBytes(body, "messages.0.content.1.image_url").Type)
+	require.Equal(t, "https://example.com/kept-object.png", gjson.GetBytes(body, "messages.0.content.1.image_url.url").String())
+	require.Equal(t, gjson.String, gjson.GetBytes(body, "messages.0.content.2.image_url").Type)
+	require.Equal(t, "https://example.com/kept-string.png", gjson.GetBytes(body, "messages.0.content.2.image_url").String())
+}

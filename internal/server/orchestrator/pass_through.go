@@ -150,6 +150,10 @@ func applyResponsesTransportRequestBody(outbound *PersistentOutboundTransformer)
 			return request, nil
 		}
 
+		if outbound.state.SkipRequestBodyPassThrough {
+			return request, nil
+		}
+
 		llmRequest := outbound.state.LlmRequest
 		if !outbound.allowPassThroughBody(ctx, llmRequest, request) {
 			return request, nil
@@ -209,6 +213,10 @@ func applyPassThroughRequestBody(outbound *PersistentOutboundTransformer, hooks 
 		outbound.state.RawProviderRequest = request
 
 		if !outbound.isPassThroughEnabled() && !responsesTransportAdaptationEnabled(outbound) {
+			return request, nil
+		}
+
+		if outbound.state.SkipRequestBodyPassThrough {
 			return request, nil
 		}
 
