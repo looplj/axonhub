@@ -417,18 +417,19 @@ func TestMergeHTTPHeaders_UserAgentNotMerged(t *testing.T) {
 
 func TestMergeHTTPHeaders_BlocksAxonHubHeadersAndKeepsUserCustomHeaders(t *testing.T) {
 	dest := http.Header{}
-	src := http.Header{}
-	src.Set("Ah-Kind", "responses")
-	src.Set("Ah-Trace-Id", "trace-id")
-	src.Set("Ah-Thread-Id", "thread-id")
+	src := http.Header{
+		"aH-kInD":      {"responses"},
+		"aH-tRaCe-Id":  {"trace-id"},
+		"aH-tHrEaD-Id": {"thread-id"},
+	}
 	src.Set("X-Trace-Id", "custom-trace-id")
 	src.Set("X-Thread-Id", "custom-thread-id")
 	src.Set("X-Custom", "custom-value")
 
 	merged := MergeHTTPHeaders(dest, src)
-	assert.Empty(t, merged.Get("Ah-Kind"))
-	assert.Empty(t, merged.Get("Ah-Trace-Id"))
-	assert.Empty(t, merged.Get("Ah-Thread-Id"))
+	assert.NotContains(t, merged, "aH-kInD")
+	assert.NotContains(t, merged, "aH-tRaCe-Id")
+	assert.NotContains(t, merged, "aH-tHrEaD-Id")
 	assert.Equal(t, "custom-trace-id", merged.Get("X-Trace-Id"))
 	assert.Equal(t, "custom-thread-id", merged.Get("X-Thread-Id"))
 	assert.Equal(t, "custom-value", merged.Get("X-Custom"))

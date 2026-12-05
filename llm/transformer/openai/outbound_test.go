@@ -247,6 +247,21 @@ func TestOutboundTransformer_TransformRequest_PromptCacheKeyFallback(t *testing.
 		assert.Equal(t, explicit, *payload.PromptCacheKey)
 	})
 
+	t.Run("preserves explicitly empty key", func(t *testing.T) {
+		empty := ""
+		emptyRequest := *request
+		emptyRequest.PromptCacheKey = &empty
+
+		ctx := shared.WithSessionID(t.Context(), "session-123")
+		httpReq, err := tr.TransformRequest(ctx, &emptyRequest)
+		require.NoError(t, err)
+
+		var payload Request
+		require.NoError(t, json.Unmarshal(httpReq.Body, &payload))
+		require.NotNil(t, payload.PromptCacheKey)
+		assert.Empty(t, *payload.PromptCacheKey)
+	})
+
 	t.Run("does not invent key without session", func(t *testing.T) {
 		httpReq, err := tr.TransformRequest(t.Context(), request)
 		require.NoError(t, err)

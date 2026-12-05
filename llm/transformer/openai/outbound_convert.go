@@ -45,7 +45,7 @@ func RequestFromLLM(ctx context.Context, r *llm.Request, reasoningField Reasonin
 		Verbosity:           r.Verbosity,
 	}
 
-	if ctx != nil && lo.FromPtr(req.PromptCacheKey) == "" {
+	if ctx != nil && req.PromptCacheKey == nil {
 		if sessionID, ok := shared.GetSessionID(ctx); ok && sessionID != "" {
 			req.PromptCacheKey = lo.ToPtr(shared.ClampGeneratedPromptCacheKey(sessionID))
 		}

@@ -100,6 +100,8 @@ func TestClampGeneratedPromptCacheKey(t *testing.T) {
 		{name: "short key", key: "session-123", unchanged: true},
 		{name: "64-character boundary", key: strings.Repeat("a", 64), unchanged: true},
 		{name: "65-character boundary", key: strings.Repeat("b", 65)},
+		{name: "64-character multibyte boundary", key: strings.Repeat("界", 64), unchanged: true},
+		{name: "65-character multibyte boundary", key: strings.Repeat("界", 65)},
 		{name: "long key", key: strings.Repeat("c", 128)},
 	}
 

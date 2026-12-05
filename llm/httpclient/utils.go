@@ -236,8 +236,8 @@ var blockedHeaders = map[string]bool{
 	// policy layer runs; explicit pass-through owns client-UA forwarding.
 	"User-Agent": true,
 
-	// AxonHub's internal headers must not be forwarded upstream. Client-defined
-	// trace/thread headers using non-Ah prefixes remain eligible for pass-through.
+	// AxonHub's internal headers are excluded from default inbound auto-merge.
+	// Client-defined trace/thread headers using non-Ah prefixes remain eligible for pass-through.
 	"Ah-Trace-Id":  true,
 	"Ah-Thread-Id": true,
 
@@ -246,8 +246,8 @@ var blockedHeaders = map[string]bool{
 	"X-Initiator": true,
 }
 
-// blockedHeaderPrefixes lists header prefixes that should not be forwarded to upstream.
-// This includes AxonHub-internal Ah-* headers and Cloudflare Cf-* / Cdn-* headers.
+// blockedHeaderPrefixes lists prefixes excluded from the default inbound auto-merge.
+// Explicit outbound channel headers are handled separately.
 var blockedHeaderPrefixes = []string{
 	"Cf-",
 	"Cdn-",
@@ -369,11 +369,12 @@ func FinalizeAuthHeaders(req *Request) (*Request, error) {
 // Blocked, sensitive, and library-managed headers are not merged.
 func MergeHTTPHeaders(dest, src http.Header) http.Header {
 	for k, v := range src {
-		if IsSensitiveHeader(k) || libManagedHeaders[k] || isBlockedHeader(k) {
+		canonicalKey := http.CanonicalHeaderKey(k)
+		if IsSensitiveHeader(canonicalKey) || libManagedHeaders[canonicalKey] || isBlockedHeader(canonicalKey) {
 			continue
 		}
 
-		if mergeWithAppendHeaders[k] {
+		if mergeWithAppendHeaders[canonicalKey] {
 			if existingValues, ok := dest[k]; ok {
 				dest[k] = lo.Uniq(append(existingValues, v...))
 			} else {
