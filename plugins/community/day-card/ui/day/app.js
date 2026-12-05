@@ -12,7 +12,7 @@ let lang = "en";
 let timeZone = "UTC";
 let currency = "USD";
 let canWriteKV = false;
-const state = { date: "", today: "", day: null, icons: new Map(), loading: 0, drawn: 0, bg: B.norm(null) };
+const state = { date: "", today: "", period: "day", day: null, icons: new Map(), loading: 0, drawn: 0, bg: B.norm(null) };
 let history = [];
 let historyKey = "";
 
@@ -395,12 +395,14 @@ async function load(date) {
     const today = V.calendarDate(new Date(), timeZone);
     state.today = today;
     const picked = date || today;
-    const from = V.startOfDay(picked, timeZone).toISOString();
-    const to = V.endOfDay(picked, timeZone).toISOString();
+    const period = state.period;
+    const from = V.startOfDay(V.periodStart(picked, period), timeZone).toISOString();
+    const to = V.endOfDay(V.periodEnd(picked, period), timeZone).toISOString();
+    const current = V.periodStart(picked, period) === V.periodStart(today, period);
     const failed = { createdAtGTE: from, createdAtLTE: to, statusIn: ["failed"] };
     const unpriced = { createdAtGTE: from, createdAtLTE: to, totalCostIsNil: true };
     const [days, result] = await Promise.all([
-      ensureHistory(today, picked === today),
+      ensureHistory(today, current),
       gql(V.DAY_QUERY, { filter: { startTime: from, endTime: to }, failed, unpriced }),
     ]);
     if (n !== state.loading) return;
@@ -413,6 +415,7 @@ async function load(date) {
     state.day = V.assemble({
       date: picked,
       today,
+      period,
       currency,
       errors: data.failed ? data.failed.totalCount : 0,
       unpriced: data.unpriced ? data.unpriced.totalCount : 0,
@@ -434,25 +437,46 @@ async function load(date) {
 
 function paintBar() {
   const d = state.day;
-  $("date-text").textContent = d ? V.dateLabel(d.date, lang) : "…";
-  $("next").disabled = !d || d.date >= d.today;
-  $("today").disabled = !d || d.date === d.today;
+  const p = state.period;
+  const t = V.text(lang);
+  const at = d ? V.periodStart(d.date, p) : "";
+  const now = d ? V.periodStart(d.today, p) : "";
+  $("period").value = p;
+  $("date-text").textContent = d ? V.periodLabel(d.date, p, lang) : "…";
+  $("next").disabled = !d || at >= now;
+  $("today").disabled = !d || at === now;
   $("prev").disabled = !d;
+  const prev = p === "month" ? "prevMonth" : p === "week" ? "prevWeek" : "prev";
+  const next = p === "month" ? "nextMonth" : p === "week" ? "nextWeek" : "next";
+  for (const [id, key] of [["prev", prev], ["next", next]]) {
+    $(id).setAttribute("aria-label", t[key]);
+    $(id).title = t[key];
+  }
 }
 
 const menu = $("menu");
+function menuEntries(d) {
+  const p = state.period;
+  if (p === "day") {
+    const days = (d.days || []).slice().reverse().slice(0, 120);
+    if (!days.some((x) => x.date === d.today)) days.unshift({ date: d.today, tokens: 0 });
+    return days;
+  }
+  // 周/月菜单由同一份 analyticsDailyStats 折叠出来；历史窗口在 400 天处截断。
+  return V.periodMenu(d.days, p, d.today, HISTORY_DAYS).slice(-120).reverse();
+}
 function openMenu() {
   const d = state.day;
   if (!d) return;
-  const days = (d.days || []).slice().reverse().slice(0, 120);
-  if (!days.some((x) => x.date === d.today)) days.unshift({ date: d.today, tokens: 0 });
-  menu.replaceChildren(...days.map((x) => {
+  const p = state.period;
+  const selected = V.periodStart(d.date, p);
+  menu.replaceChildren(...menuEntries(d).map((x) => {
     const li = document.createElement("li");
     li.setAttribute("role", "option");
     li.dataset.date = x.date;
-    li.setAttribute("aria-selected", String(x.date === d.date));
+    li.setAttribute("aria-selected", String(V.periodStart(x.date, p) === selected));
     const a = document.createElement("span");
-    a.textContent = V.dateLabel(x.date, lang);
+    a.textContent = V.periodLabel(x.date, p, lang);
     const b = document.createElement("span");
     b.textContent = x.tokens ? V.count(x.tokens) : "";
     li.append(a, b);
@@ -479,13 +503,23 @@ menu.addEventListener("click", (e) => {
   const li = e.target.closest("li");
   if (!li) return;
   closeMenu();
-  if (li.dataset.date !== state.date) load(li.dataset.date);
+  const same = V.periodStart(li.dataset.date, state.period) === V.periodStart(state.date, state.period);
+  if (!same) load(li.dataset.date);
 });
 document.addEventListener("click", (e) => { if (!e.target.closest(".pick")) closeMenu(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeMenu(); closePop(); } });
 
-$("prev").addEventListener("click", () => state.date && load(V.shift(state.date, -1)));
-$("next").addEventListener("click", () => state.date && state.day && state.date < state.day.today && load(V.shift(state.date, 1)));
+$("period").addEventListener("change", (e) => {
+  const next = e.target.value;
+  if (next === state.period) return;
+  state.period = next;
+  closeMenu();
+  paintBar();
+  load(state.date || "");
+});
+
+$("prev").addEventListener("click", () => state.date && load(V.shiftPeriod(state.date, state.period, -1)));
+$("next").addEventListener("click", () => state.date && state.day && V.periodStart(state.date, state.period) < V.periodStart(state.day.today, state.period) && load(V.shiftPeriod(state.date, state.period, 1)));
 $("today").addEventListener("click", () => load(""));
 
 const images = new Map();
@@ -731,7 +765,7 @@ $("save").addEventListener("click", async () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${V.fileName(state.date)}.png`;
+    a.download = `${V.fileName(state.date, state.period)}.png`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1500);
     status(V.text(lang).saved);
@@ -809,6 +843,9 @@ if (!bridge || typeof bridge.ready !== "function" || typeof bridge.graphql !== "
   };
   boot().catch((e) => status(`${V.text(lang).failed}: ${e?.message || e}`, true, true));
   setInterval(() => {
-    if (state.day && state.date === state.day.today && document.visibilityState !== "hidden") load(state.date);
+    // 今天按当前时刻现算,不用缓存的 state.day.today:刚跨过周期边界时缓存还停在昨天,会多刷一次已经结束的周期。
+    const now = V.calendarDate(new Date(), timeZone);
+    const inCurrent = state.day && V.periodStart(state.date, state.period) === V.periodStart(now, state.period);
+    if (inCurrent && document.visibilityState !== "hidden") load(state.date);
   }, 60_000);
 }
