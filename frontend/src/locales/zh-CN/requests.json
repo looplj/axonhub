@@ -60,6 +60,7 @@
   "requests.status.completed": "已完成",
   "requests.status.failed": "失败",
   "requests.status.canceled": "已取消",
+  "requests.status.retried": "有重试",
   "requests.stream.streaming": "流式",
   "requests.stream.nonStreaming": "非流式",
   "requests.passThrough.applied": "已命中",
