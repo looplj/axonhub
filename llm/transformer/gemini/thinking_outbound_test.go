@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/looplj/axonhub/llm"
+	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/oauth"
 	"github.com/looplj/axonhub/llm/transformer"
 	"github.com/looplj/axonhub/llm/transformer/antigravity"
@@ -71,11 +72,22 @@ func TestThinkingAcrossGeminiOutboundPaths(t *testing.T) {
 		{model: "models/Gemini-4-Neon-Preview", levels: []string{"low", "low", "low", "medium", "high", "xhigh", "xhigh"}},
 		{model: "gemini-4-hydrogen", levels: []string{"low", "low", "low", "medium", "high", "xhigh", "xhigh"}},
 		{model: "gemma-4-31b-it", levels: []string{"minimal", "minimal", "minimal", "high", "high", "high", "high"}},
+		{model: "gemini-3.1-flash-lite-image", levels: []string{"minimal", "minimal", "minimal", "high", "high", "high", "high"}},
+		{model: "gemini-3-pro-image", levels: []string{"low", "low", "low", "high", "high", "high", "high"}},
+		{model: "gemini-3-pro-image-preview", levels: []string{"low", "low", "low", "high", "high", "high", "high"}},
 		{model: "gemini-1.5-pro"},
 		{model: "gemini-2.0-flash"},
 		{model: "gemini-2.5-flash-image"},
 		{model: "gemini-2.5-flash-preview-tts"},
 		{model: "gemini-2.5-flash-native-audio-live"},
+		{model: "gemini-3.8-flash-tts"},
+		{model: "gemini-3.1-flash-tts-preview"},
+		{model: "gemini-3.1-pro-preview-customtools", levels: []string{"low", "low", "low", "medium", "high", "high", "high"}},
+		{model: "gemma-4-26b-a4b-it", levels: []string{"minimal", "minimal", "minimal", "high", "high", "high", "high"}},
+		// Unlisted variants of a known generation are not guessed from the generation alone.
+		{model: "gemini-2.5-unknown"},
+		{model: "gemini-4-unknown"},
+		{model: "gemini-3.8-flash-image"},
 		{model: "unknown-model"},
 	}
 
@@ -158,6 +170,10 @@ func TestThinkingAcrossGeminiOutboundPaths(t *testing.T) {
 				{"explicit numeric budget also converts to level", llm.Request{Model: "gemini-4-carbon", ExtraBody: json.RawMessage(`{"google":{"thinking_config":{"thinking_budget":8192,"include_thoughts":true}}}`)}, "medium", nil, true},
 				{"explicit unknown effort is omitted", llm.Request{Model: "gemini-4-carbon", ExtraBody: json.RawMessage(`{"google":{"thinking_config":{"thinking_level":"other","include_thoughts":true}}}`)}, "", nil, false},
 				{"explicit summaries only", llm.Request{Model: "gemini-4-carbon", ExtraBody: json.RawMessage(`{"google":{"thinking_config":{"include_thoughts":true}}}`)}, "", nil, true},
+				{"summaries-only extra_body keeps the unified budget", llm.Request{Model: "gemini-4-carbon", ReasoningBudget: lo.ToPtr(int64(8192)), ExtraBody: json.RawMessage(`{"google":{"thinking_config":{"include_thoughts":true}}}`)}, "medium", nil, true},
+				{"summaries-only extra_body keeps the unified effort", llm.Request{Model: "gemini-4-carbon", ReasoningEffort: "high", ExtraBody: json.RawMessage(`{"google":{"thinking_config":{"include_thoughts":true}}}`)}, "high", nil, true},
+				{"summaries-only extra_body keeps a 2.5 budget", llm.Request{Model: "gemini-2.5-flash", ReasoningBudget: lo.ToPtr(int64(12345)), ExtraBody: json.RawMessage(`{"google":{"thinking_config":{"include_thoughts":true}}}`)}, "", lo.ToPtr(int64(12345)), true},
+				{"explicit extra_body budget overrides the unified budget", llm.Request{Model: "gemini-2.5-flash", ReasoningBudget: lo.ToPtr(int64(12345)), ExtraBody: json.RawMessage(`{"google":{"thinking_config":{"thinking_budget":2048,"include_thoughts":true}}}`)}, "", lo.ToPtr(int64(2048)), true},
 			}
 			for _, tc := range tests {
 				t.Run(tc.name, func(t *testing.T) {
@@ -165,13 +181,131 @@ func TestThinkingAcrossGeminiOutboundPaths(t *testing.T) {
 				})
 			}
 
-			t.Run("Antigravity alone defaults to low without an explicit request", func(t *testing.T) {
-				if path.name == "antigravity" {
-					check(t, &llm.Request{Model: "antigravity-gemini-4-carbon"}, "low", nil, true, "")
-				} else {
-					check(t, &llm.Request{Model: "gemini-4-carbon"}, "", nil, false, "")
-				}
+			t.Run("native summaries-only request does not gain an effort", func(t *testing.T) {
+				inbound, err := gemini.NewInboundTransformer().TransformRequest(t.Context(), &httpclient.Request{
+					Path: "/v1beta/models/gemini-4-carbon:generateContent",
+					Body: []byte(`{"contents":[{"role":"user","parts":[{"text":"Hello"}]}],"generationConfig":{"thinkingConfig":{"includeThoughts":true}}}`),
+				})
+				require.NoError(t, err)
+				require.Empty(t, inbound.ReasoningEffort)
+				require.Nil(t, inbound.ReasoningBudget)
+				check(t, inbound, "", nil, true, "")
 			})
+
+			t.Run("Antigravity alone defaults Gemini 3 to low without an explicit request", func(t *testing.T) {
+				if path.name == "antigravity" {
+					check(t, &llm.Request{Model: "antigravity-gemini-3-flash"}, "low", nil, true, "")
+				} else {
+					check(t, &llm.Request{Model: "gemini-3-flash"}, "", nil, false, "")
+				}
+				check(t, &llm.Request{Model: "gemini-4-carbon"}, "", nil, false, "")
+				check(t, &llm.Request{Model: "gemma-4-31b-it"}, "", nil, false, "")
+			})
+		})
+	}
+}
+
+func TestAntigravityThinkingEnvelope(t *testing.T) {
+	outbound, err := antigravity.NewTransformer(
+		antigravity.Config{BaseURL: "https://example.invalid", Project: "test-project"},
+		antigravity.WithOAuthCredentials(&oauth.OAuthCredentials{AccessToken: "test-token", ExpiresAt: time.Now().Add(time.Hour)}),
+	)
+	require.NoError(t, err)
+
+	tests := []struct {
+		name      string
+		input     llm.Request
+		wantModel string
+		want      map[string]any
+	}{
+		{
+			name:      "Claude thinking model keeps an explicit budget",
+			input:     llm.Request{Model: "claude-sonnet-4-5-thinking", ReasoningEffort: "medium", ReasoningBudget: lo.ToPtr(int64(8000))},
+			wantModel: "claude-sonnet-4-5-thinking",
+			want:      map[string]any{"includeThoughts": true, "thinkingBudget": float64(8000)},
+		},
+		{
+			name:      "Claude thinking model keeps an explicit extra_body budget",
+			input:     llm.Request{Model: "antigravity-claude-opus-4-5-thinking", ExtraBody: json.RawMessage(`{"google":{"thinking_config":{"thinking_budget":40000}}}`)},
+			wantModel: "claude-opus-4-5-thinking",
+			want:      map[string]any{"thinkingBudget": float64(40000)},
+		},
+		{
+			name:      "Claude effort without a budget is not guessed",
+			input:     llm.Request{Model: "claude-sonnet-4-5-thinking", ReasoningEffort: "high"},
+			wantModel: "claude-sonnet-4-5-thinking",
+		},
+		{
+			name:      "3 Pro tier follows the fitted level",
+			input:     llm.Request{Model: "gemini-3-pro", ReasoningEffort: "medium"},
+			wantModel: "gemini-3-pro-high",
+			want:      map[string]any{"includeThoughts": true, "thinkingLevel": "high"},
+		},
+		{
+			name:      "3 Pro tier follows a fitted budget",
+			input:     llm.Request{Model: "gemini-3-pro-preview", ReasoningBudget: lo.ToPtr(int64(50000))},
+			wantModel: "gemini-3-pro-preview-high",
+			want:      map[string]any{"includeThoughts": true, "thinkingLevel": "high"},
+		},
+		{
+			name:      "3 Pro defaults to the low tier",
+			input:     llm.Request{Model: "gemini-3-pro"},
+			wantModel: "gemini-3-pro-low",
+			want:      map[string]any{"includeThoughts": true, "thinkingLevel": "low"},
+		},
+		{
+			name:      "3 Pro summaries only keeps the default tier",
+			input:     llm.Request{Model: "gemini-3-pro", ExtraBody: json.RawMessage(`{"google":{"thinking_config":{"include_thoughts":true}}}`)},
+			wantModel: "gemini-3-pro-low",
+			want:      map[string]any{"includeThoughts": true},
+		},
+		{
+			name:      "3 Pro image keeps the default tier",
+			input:     llm.Request{Model: "gemini-3-pro-image", ReasoningEffort: "high"},
+			wantModel: "gemini-3-pro-image-low",
+			want:      map[string]any{"includeThoughts": true, "thinkingLevel": "high"},
+		},
+		{
+			name:      "explicit tier wins over effort",
+			input:     llm.Request{Model: "gemini-3-pro-high", ReasoningEffort: "low"},
+			wantModel: "gemini-3-pro-high",
+			want:      map[string]any{"includeThoughts": true, "thinkingLevel": "high"},
+		},
+		{
+			name:      "explicit tier wins over an extra_body level but keeps the summary choice",
+			input:     llm.Request{Model: "gemini-3-pro-low", ExtraBody: json.RawMessage(`{"google":{"thinking_config":{"thinking_level":"high"}}}`)},
+			wantModel: "gemini-3-pro-low",
+			want:      map[string]any{"thinkingLevel": "low"},
+		},
+		{
+			name:      "legacy Flash tier is honored",
+			input:     llm.Request{Model: "gemini-3-flash-medium", ReasoningBudget: lo.ToPtr(int64(1024))},
+			wantModel: "gemini-3-flash-medium",
+			want:      map[string]any{"includeThoughts": true, "thinkingLevel": "medium"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.input.Messages = []llm.Message{{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("Hello")}}}
+			req, err := outbound.TransformRequest(t.Context(), &tc.input)
+			require.NoError(t, err)
+
+			var envelope struct {
+				Model   string `json:"model"`
+				Request struct {
+					GenerationConfig map[string]any `json:"generationConfig"`
+				} `json:"request"`
+			}
+			require.NoError(t, json.Unmarshal(req.Body, &envelope))
+			require.Equal(t, tc.wantModel, envelope.Model)
+
+			config, _ := envelope.Request.GenerationConfig["thinkingConfig"].(map[string]any)
+			if tc.want == nil {
+				require.Nil(t, config)
+			} else {
+				require.Equal(t, tc.want, config)
+			}
 		})
 	}
 }

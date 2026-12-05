@@ -5,12 +5,14 @@
 //   llm/transformer/antigravity/transformer.go
 // 注意事项:
 //   Only Gemini 2.5 text models use a token budget; never guess a budget for an unknown model.
+//   Match listed models exactly (plus release tokens); do not infer a variant's capability from its generation.
 
 package shared
 
 import (
 	"context"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -41,22 +43,42 @@ type geminiThinkingCapability struct {
 }
 
 var (
-	geminiLowHigh          = []string{"low", "high"}
-	geminiLowToHigh        = []string{"low", "medium", "high"}
-	geminiMinimalToHigh    = []string{"minimal", "low", "medium", "high"}
-	geminiLowToXHigh       = []string{"low", "medium", "high", "xhigh"}
-	geminiThinkingFamilies = []struct {
-		name   string
-		levels []string
+	geminiLowHigh       = []string{"low", "high"}
+	geminiMinimalHigh   = []string{"minimal", "high"}
+	geminiLowToHigh     = []string{"low", "medium", "high"}
+	geminiMinimalToHigh = []string{"minimal", "low", "medium", "high"}
+	geminiLowToXHigh    = []string{"low", "medium", "high", "xhigh"}
+	geminiNoThinking    = geminiThinkingCapability{known: true}
+	geminiReleaseToken  = regexp.MustCompile(`^(preview|latest|exp|it|customtools|\d+|[ae]?\d+b)$`)
+
+	// Listed models only. Variants such as image, TTS or live models differ from
+	// their text siblings, so they are separate entries rather than prefix matches.
+	// A name matches exactly or followed by release tokens only.
+	geminiThinkingModels = []struct {
+		name       string
+		capability geminiThinkingCapability
 	}{
-		{"gemini-4-neon", geminiLowToXHigh},
-		{"gemini-4-hydrogen", geminiLowToXHigh},
-		{"gemini-4-carbon", geminiLowToHigh},
-		{"gemini-4-argon", geminiLowToHigh},
-		{"gemini-3.8-flash", geminiLowToHigh},
-		{"gemini-3.1-pro", geminiLowToHigh},
-		{"gemini-3-pro", geminiLowHigh},
-		{"gemma-4", []string{"minimal", "high"}},
+		{"gemini-2.5-pro", geminiThinkingCapability{known: true, minBudget: 128, maxBudget: 32768}},
+		{"gemini-2.5-flash", geminiThinkingCapability{known: true, maxBudget: 24576, allowZero: true}},
+		{"gemini-2.5-flash-lite", geminiThinkingCapability{known: true, minBudget: 512, maxBudget: 24576, allowZero: true}},
+		{"gemini-3-pro", geminiThinkingCapability{known: true, levels: geminiLowHigh}},
+		{"gemini-3-pro-image", geminiThinkingCapability{known: true, levels: geminiLowHigh}},
+		{"gemini-3-flash", geminiThinkingCapability{known: true, levels: geminiMinimalToHigh}},
+		{"gemini-3.1-pro", geminiThinkingCapability{known: true, levels: geminiLowToHigh}},
+		{"gemini-3.1-flash-lite", geminiThinkingCapability{known: true, levels: geminiMinimalToHigh}},
+		{"gemini-3.1-flash-image", geminiThinkingCapability{known: true, levels: geminiMinimalHigh}},
+		{"gemini-3.1-flash-lite-image", geminiThinkingCapability{known: true, levels: geminiMinimalHigh}},
+		{"gemini-3.1-flash-live", geminiThinkingCapability{known: true, levels: geminiMinimalToHigh}},
+		{"gemini-3.5-flash", geminiThinkingCapability{known: true, levels: geminiMinimalToHigh}},
+		{"gemini-3.5-flash-lite", geminiThinkingCapability{known: true, levels: geminiMinimalToHigh}},
+		{"gemini-3.6-flash", geminiThinkingCapability{known: true, levels: geminiMinimalToHigh}},
+		{"gemini-3.7-flash", geminiThinkingCapability{known: true, levels: geminiLowToHigh}},
+		{"gemini-3.8-flash", geminiThinkingCapability{known: true, levels: geminiLowToHigh}},
+		{"gemini-4-neon", geminiThinkingCapability{known: true, levels: geminiLowToXHigh}},
+		{"gemini-4-hydrogen", geminiThinkingCapability{known: true, levels: geminiLowToXHigh}},
+		{"gemini-4-carbon", geminiThinkingCapability{known: true, levels: geminiLowToHigh}},
+		{"gemini-4-argon", geminiThinkingCapability{known: true, levels: geminiLowToHigh}},
+		{"gemma-4", geminiThinkingCapability{known: true, levels: geminiMinimalHigh}},
 	}
 )
 
@@ -64,48 +86,35 @@ func geminiModelID(model string) string {
 	return strings.ToLower(model[strings.LastIndexByte(model, '/')+1:])
 }
 
-func geminiModelFamily(model, family string) bool {
-	return model == family || strings.HasPrefix(model, family+"-")
+// geminiReleaseSuffix reports whether a model suffix only names a release of the
+// same model, such as "preview-09-2025", "001", "customtools" or Gemma's "26b-a4b-it".
+func geminiReleaseSuffix(suffix string) bool {
+	for token := range strings.SplitSeq(suffix, "-") {
+		if !geminiReleaseToken.MatchString(token) {
+			return false
+		}
+	}
+
+	return true
 }
 
 func geminiThinkingCapabilityFor(model string) geminiThinkingCapability {
-	if strings.HasPrefix(model, "gemini-2.5-") {
-		for suffix := range strings.SplitSeq(strings.TrimPrefix(model, "gemini-2.5-"), "-") {
-			switch suffix {
-			case "image", "tts", "live":
-				return geminiThinkingCapability{known: true}
-			}
-		}
-
-		switch {
-		case geminiModelFamily(model, "gemini-2.5-pro"):
-			return geminiThinkingCapability{known: true, minBudget: 128, maxBudget: 32768}
-		case geminiModelFamily(model, "gemini-2.5-flash-lite"):
-			return geminiThinkingCapability{known: true, minBudget: 512, maxBudget: 24576, allowZero: true}
-		case geminiModelFamily(model, "gemini-2.5-flash"):
-			return geminiThinkingCapability{known: true, maxBudget: 24576, allowZero: true}
-		default:
-			return geminiThinkingCapability{known: true, minBudget: 128, maxBudget: 24576}
+	for _, entry := range geminiThinkingModels {
+		if model == entry.name || (strings.HasPrefix(model, entry.name+"-") && geminiReleaseSuffix(model[len(entry.name)+1:])) {
+			return entry.capability
 		}
 	}
 
-	for _, family := range geminiThinkingFamilies {
-		if geminiModelFamily(model, family.name) {
-			return geminiThinkingCapability{known: true, levels: family.levels}
-		}
-	}
-
+	tokens := strings.Split(model, "-")
 	switch {
-	case geminiModelFamily(model, "gemini-3"), strings.HasPrefix(model, "gemini-3."):
-		if strings.Contains(model+"-", "-flash-") {
-			return geminiThinkingCapability{known: true, levels: geminiMinimalToHigh}
-		}
-
-		return geminiThinkingCapability{known: true, levels: geminiLowHigh}
-	case strings.HasPrefix(model, "gemini-4-"):
-		return geminiThinkingCapability{known: true, levels: geminiLowHigh}
-	case geminiModelFamily(model, "gemini-1"), strings.HasPrefix(model, "gemini-1."), geminiModelFamily(model, "gemini-2.0"):
-		return geminiThinkingCapability{known: true}
+	case !strings.HasPrefix(model, "gemini-"):
+		return geminiThinkingCapability{}
+	case slices.Contains(tokens, "tts"), slices.Contains(tokens, "embedding"):
+		return geminiNoThinking
+	case strings.HasPrefix(model, "gemini-2.5-") && (slices.Contains(tokens, "image") || slices.Contains(tokens, "live") || slices.Contains(tokens, "audio")):
+		return geminiNoThinking
+	case tokens[1] == "1" || strings.HasPrefix(tokens[1], "1.") || tokens[1] == "2.0":
+		return geminiNoThinking
 	default:
 		return geminiThinkingCapability{}
 	}
@@ -171,7 +180,8 @@ func ResolveGeminiThinking(ctx context.Context, model string, input GeminiThinki
 
 		return result
 	default:
-		slog.WarnContext(ctx, "omitting Gemini thinking config for unknown reasoning effort", slog.String("model", model))
+		slog.WarnContext(ctx, "omitting Gemini thinking config for unknown reasoning effort",
+			slog.String("model", model), slog.String("effort", effort[:min(len(effort), 32)]))
 
 		return nil
 	}

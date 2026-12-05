@@ -72,10 +72,10 @@ func convertLLMToGeminiRequestWithConfig(ctx context.Context, chatReq *llm.Reque
 		hasGenerationConfig = true
 	}
 
-	// Explicit provider settings take precedence over the unified budget and effort.
+	// An explicit provider level or budget overrides the unified budget and effort.
 	thinkingInput := shared.GeminiThinkingInput{Effort: chatReq.ReasoningEffort, Budget: chatReq.ReasoningBudget}
 	if extraBody := geminioai.ParseExtraBody(chatReq.ExtraBody); extraBody != nil && extraBody.Google != nil && extraBody.Google.ThinkingConfig != nil {
-		thinkingInput = extraBody.Google.ThinkingConfig.ThinkingInput(shared.GeminiThinkingInput{})
+		thinkingInput = extraBody.Google.ThinkingConfig.ThinkingInput(thinkingInput)
 	}
 
 	var budgetOverrides map[string]int64

@@ -219,8 +219,9 @@ func ParseExtraBody(rawExtraBody json.RawMessage) *ExtraBody {
 	return &extraBody
 }
 
-// ThinkingInput makes an explicit thinking_config take precedence over unified
-// reasoning settings. A config with only include_thoughts can use the fallback.
+// ThinkingInput merges an explicit thinking_config into unified reasoning settings.
+// An explicit level or budget replaces the fallback's effort and budget; a config
+// with only include_thoughts keeps them and sets the summary choice alone.
 func (tc *ThinkingConfig) ThinkingInput(fallback shared.GeminiThinkingInput) shared.GeminiThinkingInput {
 	fallback.IncludeThoughts = &tc.IncludeThoughts
 
