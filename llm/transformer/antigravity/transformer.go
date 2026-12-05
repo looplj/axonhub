@@ -17,6 +17,8 @@ import (
 	"github.com/looplj/axonhub/llm/streams"
 	"github.com/looplj/axonhub/llm/transformer"
 	"github.com/looplj/axonhub/llm/transformer/gemini"
+	geminioai "github.com/looplj/axonhub/llm/transformer/gemini/openai"
+	"github.com/looplj/axonhub/llm/transformer/shared"
 )
 
 // Token exchange timeout - maximum time to wait for token refresh/retrieval.
@@ -189,10 +191,19 @@ func (t *Transformer) TransformRequest(ctx context.Context, llmReq *llm.Request)
 		}
 	}
 
-	// 1. Use Gemini transformer to get the base request body (serialized)
-	// We pass the llmReq to geminiTransformer.TransformRequest.
-	// This gives us an httpclient.Request with Body being JSON of GenerateContentRequest.
-	geminiHttpReq, err := t.geminiTransformer.TransformRequest(ctx, llmReq)
+	// Let the Gemini transformer fit both explicit settings and our low default.
+	// Do not add a default if an explicit setting is later rejected or omitted.
+	geminiInput := *llmReq
+	geminiInput.Model = NormalizeModelName(llmReq.Model)
+	if llmReq.ReasoningEffort == "" && llmReq.ReasoningBudget == nil && shared.GeminiUsesThinkingLevel(geminiInput.Model) {
+		extraBody := geminioai.ParseExtraBody(llmReq.ExtraBody)
+		if extraBody == nil || extraBody.Google == nil || extraBody.Google.ThinkingConfig == nil {
+			geminiInput.ReasoningEffort = "low"
+		}
+	}
+
+	// 1. Use the Gemini transformer to serialize the base request.
+	geminiHttpReq, err := t.geminiTransformer.TransformRequest(ctx, &geminiInput)
 	if err != nil {
 		return nil, fmt.Errorf("gemini conversion failed: %w", err)
 	}
@@ -380,33 +391,8 @@ func (t *Transformer) patchGeminiRequest(ctx context.Context, req *gemini.Genera
 	// Crucial: Set role to "user" for system instruction
 	req.SystemInstruction.Role = "user"
 
-	// D. Thinking / Cross-Model Sanitization
+	// D. Cross-model sanitization
 	isClaude := strings.Contains(strings.ToLower(llmReq.Model), "claude")
-	isGemini3 := strings.Contains(strings.ToLower(llmReq.Model), "gemini-3")
-
-	// Fix Thinking Config for Gemini 3 vs 2.5
-	if isGemini3 {
-		if req.GenerationConfig == nil {
-			req.GenerationConfig = &gemini.GenerationConfig{}
-		}
-
-		if req.GenerationConfig.ThinkingConfig == nil {
-			// Default to 'low' thinking level for Gemini 3 as per reference
-			// Gemini 3 Flash/Pro require thinkingLevel (string) not budget
-			req.GenerationConfig.ThinkingConfig = &gemini.ThinkingConfig{
-				IncludeThoughts: true,
-				ThinkingLevel:   "low",
-			}
-		}
-	}
-
-	if req.GenerationConfig != nil && req.GenerationConfig.ThinkingConfig != nil {
-		if isGemini3 {
-			// Gemini 3 uses ThinkingLevel (string)
-			// Ensure Budget is nil if we are enforcing strictness
-			req.GenerationConfig.ThinkingConfig.ThinkingBudget = nil
-		}
-	}
 
 	if isClaude {
 		for _, content := range req.Contents {
