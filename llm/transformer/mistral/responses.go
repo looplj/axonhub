@@ -142,5 +142,10 @@ func rewriteResponsesRequestBody(body []byte) ([]byte, error) {
 		}
 	}
 
+	body, err = normalizeGreedyTopP(body)
+	if err != nil {
+		return nil, err
+	}
+
 	return sanitizeMetadata(body)
 }

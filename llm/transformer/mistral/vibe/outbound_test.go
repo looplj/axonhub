@@ -11,6 +11,7 @@ package vibe
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -172,6 +173,106 @@ func TestVibeOutbound_CallTypeAndStableMessageIDAcrossToolLoop(t *testing.T) {
 		gjson.GetBytes(req2.Body, "metadata.message_id").String(),
 		"tool-loop follow-up should keep the same message_id for the active user turn",
 	)
+}
+
+func TestVibeOutbound_DerivesStableConversationSessionWithoutExplicitHeaders(t *testing.T) {
+	out := testVibeOutbound(t)
+	longSystem := strings.Repeat("system-instruction-", 300) // > 4 KiB to ensure first user message is not starved
+
+	turn1 := &llm.Request{
+		Model: "mistral-large-4-0",
+		Messages: []llm.Message{
+			{Role: "system", Content: llm.MessageContent{Content: lo.ToPtr(longSystem)}},
+			{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("fix bug")}},
+		},
+	}
+	turn2ToolLoop := &llm.Request{
+		Model: "mistral-large-4-0",
+		Messages: []llm.Message{
+			{Role: "system", Content: llm.MessageContent{Content: lo.ToPtr(longSystem)}},
+			{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("fix bug")}},
+			{
+				Role: "assistant",
+				ToolCalls: []llm.ToolCall{{
+					ID:       "call_1",
+					Type:     "function",
+					Function: llm.FunctionCall{Name: "bash", Arguments: `{"cmd":"ls"}`},
+				}},
+			},
+			{
+				Role:       "tool",
+				ToolCallID: lo.ToPtr("call_1"),
+				Content:    llm.MessageContent{Content: lo.ToPtr("main.go")},
+			},
+		},
+	}
+	turn3NextUser := &llm.Request{
+		Model: "mistral-large-4-0",
+		Messages: []llm.Message{
+			{Role: "system", Content: llm.MessageContent{Content: lo.ToPtr(longSystem)}},
+			{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("fix bug")}},
+			{Role: "assistant", Content: llm.MessageContent{Content: lo.ToPtr("fixed")}},
+			{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("add tests")}},
+		},
+	}
+	siblingConv := &llm.Request{
+		Model: "mistral-large-4-0",
+		Messages: []llm.Message{
+			{Role: "system", Content: llm.MessageContent{Content: lo.ToPtr(longSystem)}},
+			{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("refactor cli")}},
+		},
+	}
+
+	ctxA := shared.WithSessionScope(t.Context(), "api_key:1")
+	ctxB := shared.WithSessionScope(t.Context(), "api_key:2")
+
+	req1, err := out.TransformRequest(ctxA, turn1)
+	require.NoError(t, err)
+	req2, err := out.TransformRequest(ctxA, turn2ToolLoop)
+	require.NoError(t, err)
+	req3, err := out.TransformRequest(ctxA, turn3NextUser)
+	require.NoError(t, err)
+	reqSibling, err := out.TransformRequest(ctxA, siblingConv)
+	require.NoError(t, err)
+	reqOtherTenant, err := out.TransformRequest(ctxB, turn1)
+	require.NoError(t, err)
+
+	session1 := req1.Headers.Get(AffinityHeader)
+	_, err = uuid.Parse(session1)
+	require.NoError(t, err)
+	assert.Equal(t, session1, gjson.GetBytes(req1.Body, "metadata.session_id").String())
+
+	// Same conversation keeps identical X-Affinity and metadata.session_id across tool loops and later user turns.
+	assert.Equal(t, session1, req2.Headers.Get(AffinityHeader))
+	assert.Equal(t, session1, gjson.GetBytes(req2.Body, "metadata.session_id").String())
+	assert.Equal(t, session1, req3.Headers.Get(AffinityHeader))
+	assert.Equal(t, session1, gjson.GetBytes(req3.Body, "metadata.session_id").String())
+
+	// Tool loop keeps message_id and marks secondary_call; new user turn updates message_id and marks main_call.
+	assert.Equal(t, gjson.GetBytes(req1.Body, "metadata.message_id").String(), gjson.GetBytes(req2.Body, "metadata.message_id").String())
+	assert.Equal(t, CallTypeSecondary, gjson.GetBytes(req2.Body, "metadata.call_type").String())
+	assert.NotEqual(t, gjson.GetBytes(req1.Body, "metadata.message_id").String(), gjson.GetBytes(req3.Body, "metadata.message_id").String())
+	assert.Equal(t, CallTypeMain, gjson.GetBytes(req3.Body, "metadata.call_type").String())
+
+	// Sibling conversation under the same >4KiB system prompt gets a distinct session_id.
+	assert.NotEqual(t, session1, reqSibling.Headers.Get(AffinityHeader))
+	// Different session scopes with identical messages do not collide.
+	assert.NotEqual(t, session1, reqOtherTenant.Headers.Get(AffinityHeader))
+
+	// System-only request without a user message still falls back to a fresh random UUID.
+	systemOnly := &llm.Request{
+		Model: "mistral-large-4-0",
+		Messages: []llm.Message{
+			{Role: "system", Content: llm.MessageContent{Content: lo.ToPtr("just system")}},
+		},
+	}
+	sysReq1, err := out.TransformRequest(ctxA, systemOnly)
+	require.NoError(t, err)
+	sysReq2, err := out.TransformRequest(ctxA, systemOnly)
+	require.NoError(t, err)
+	_, err = uuid.Parse(sysReq1.Headers.Get(AffinityHeader))
+	require.NoError(t, err)
+	assert.NotEqual(t, sysReq1.Headers.Get(AffinityHeader), sysReq2.Headers.Get(AffinityHeader))
 }
 
 func TestVibeOutbound_PreservesNativeVibeCLIIdentity(t *testing.T) {

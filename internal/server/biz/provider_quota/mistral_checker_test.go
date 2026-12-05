@@ -23,6 +23,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/channel"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/llm/httpclient"
+	mistralvibe "github.com/looplj/axonhub/llm/transformer/mistral/vibe"
 )
 
 const (
@@ -585,6 +586,7 @@ func TestMistralQuotaChecker_CustomBaseURLSkipsWhoamiAndQueriesProxyBilling(t *t
 	checker, router := newMistralTestChecker(func(req *http.Request) (int, string) {
 		require.NotEqual(t, "console.mistral.ai", req.URL.Host, "must not send third-party/proxy key to console.mistral.ai")
 		require.Equal(t, "proxy.example.com", req.URL.Host)
+		require.Equal(t, mistralvibe.DefaultUserAgent, req.Header.Get("User-Agent"))
 		switch req.URL.Path {
 		case "/mistral/v1/billing/subscription":
 			return http.StatusOK, subEDU
@@ -618,6 +620,50 @@ func TestMistralQuotaChecker_CustomBaseURLSkipsWhoamiAndQueriesProxyBilling(t *t
 	require.NotContains(t, account.RawData, "budget_group")
 	require.Len(t, account.Limits, 1)
 	require.InDelta(t, 150.0, *account.Limits[0].PeriodQuota, 1e-6)
+}
+
+func TestMistralQuotaChecker_UserAgentMatchesChannelType(t *testing.T) {
+	t.Run("mistral_vibe sends Vibe CLI User-Agent on whoami and billing", func(t *testing.T) {
+		var observedUAs []string
+		var mu sync.Mutex
+		baseHandler := mistralFixtureHandler(map[string]string{
+			"Bearer sk-vibe": whoamiVibeEDU,
+		}, subEDU, budgetEDU)
+		checker, _ := newMistralTestChecker(func(req *http.Request) (int, string) {
+			mu.Lock()
+			observedUAs = append(observedUAs, req.Header.Get("User-Agent"))
+			mu.Unlock()
+			return baseHandler(req)
+		})
+
+		_, err := checker.CheckQuota(context.Background(), mistralTestChannel("sk-vibe"))
+		require.NoError(t, err)
+		require.Len(t, observedUAs, 3)
+		for _, ua := range observedUAs {
+			require.Equal(t, mistralvibe.DefaultUserAgent, ua)
+		}
+	})
+
+	t.Run("mistral_studio does not send Vibe CLI User-Agent", func(t *testing.T) {
+		var observedUAs []string
+		var mu sync.Mutex
+		baseHandler := mistralFixtureHandler(map[string]string{
+			"Bearer sk-studio": whoamiStudioEDU,
+		}, subEDU, budgetEDU)
+		checker, _ := newMistralTestChecker(func(req *http.Request) (int, string) {
+			mu.Lock()
+			observedUAs = append(observedUAs, req.Header.Get("User-Agent"))
+			mu.Unlock()
+			return baseHandler(req)
+		})
+
+		_, err := checker.CheckQuota(context.Background(), mistralStudioTestChannel("sk-studio"))
+		require.NoError(t, err)
+		require.Len(t, observedUAs, 3)
+		for _, ua := range observedUAs {
+			require.NotEqual(t, mistralvibe.DefaultUserAgent, ua)
+		}
+	})
 }
 
 func TestMistralQuotaChecker_RejectsRedirects(t *testing.T) {

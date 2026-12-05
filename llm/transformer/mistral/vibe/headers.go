@@ -19,6 +19,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -29,8 +30,10 @@ import (
 
 var inboundSessionHeaders = []string{
 	AffinityHeader,
+	"X-Vibe-Session-Id",
 	"Session-Id",
 	"Session_id",
+	"Conversation_id",
 	"X-Opencode-Session",
 	"X-Session-Id",
 	"X-Session-Affinity",
@@ -141,13 +144,105 @@ func resolveSessionID(ctx context.Context, llmReq *llm.Request, rawHeaders http.
 		}
 	}
 
-	if sessionID, ok := shared.GetSessionID(ctx); ok {
-		if value := strings.TrimSpace(sessionID); value != "" {
-			return canonicalSessionUUID(value)
+	if ctx != nil {
+		if sessionID, ok := shared.GetSessionID(ctx); ok {
+			if value := strings.TrimSpace(sessionID); value != "" {
+				return canonicalSessionUUID(value)
+			}
+		}
+	}
+
+	if llmReq != nil {
+		if derived := deriveConversationSessionID(ctx, llmReq.Messages); derived != "" {
+			return derived
 		}
 	}
 
 	return uuid.NewString()
+}
+
+const sessionAnchorMaxBytesPerUnit = 4096
+
+// deriveConversationSessionID computes a deterministic UUID from the server-side
+// session scope (if present) and the stable conversation head (contiguous leading
+// system/developer messages plus the first user message). Returning "" when no
+// leading user turn exists keeps non-chat or system-only requests isolated.
+func deriveConversationSessionID(ctx context.Context, messages []llm.Message) string {
+	if len(messages) == 0 {
+		return ""
+	}
+
+	hasher := sha256.New()
+	writeUnit := func(s string) {
+		_, _ = hasher.Write([]byte(strconv.Itoa(len(s))))
+		_, _ = hasher.Write([]byte{':'})
+		if len(s) > sessionAnchorMaxBytesPerUnit {
+			s = s[:sessionAnchorMaxBytesPerUnit]
+		}
+		_, _ = hasher.Write([]byte(s))
+	}
+
+	if ctx != nil {
+		if scope, ok := shared.GetSessionScope(ctx); ok {
+			if trimmed := strings.TrimSpace(scope); trimmed != "" {
+				_, _ = hasher.Write([]byte("scope"))
+				_, _ = hasher.Write([]byte{0x00})
+				writeUnit(trimmed)
+				_, _ = hasher.Write([]byte{0x1e})
+			}
+		}
+	}
+
+	seenUser := false
+	for _, msg := range messages {
+		role := strings.ToLower(strings.TrimSpace(msg.Role))
+		if role != "system" && role != "developer" && role != "user" {
+			break
+		}
+
+		_, _ = hasher.Write([]byte(role))
+		_, _ = hasher.Write([]byte{0x00})
+
+		if msg.Content.Content != nil {
+			writeUnit(*msg.Content.Content)
+		}
+		for _, part := range msg.Content.MultipleContent {
+			_, _ = hasher.Write([]byte(part.Type))
+			_, _ = hasher.Write([]byte{0x1f})
+			switch {
+			case part.Text != nil:
+				writeUnit(*part.Text)
+			case part.ImageURL != nil:
+				writeUnit(part.ImageURL.URL)
+			case part.VideoURL != nil:
+				writeUnit(part.VideoURL.URL)
+			case part.Document != nil:
+				writeUnit(part.Document.MIMEType)
+				writeUnit(part.Document.URL)
+			case part.InputAudio != nil:
+				writeUnit(part.InputAudio.Format)
+				writeUnit(part.InputAudio.Data)
+			case part.Compact != nil:
+				writeUnit(part.Compact.ID)
+				writeUnit(part.Compact.EncryptedContent)
+			}
+			_, _ = hasher.Write([]byte{0x1f})
+		}
+
+		_, _ = hasher.Write([]byte{0x1e})
+
+		if role == "user" {
+			seenUser = true
+			break
+		}
+	}
+
+	if !seenUser {
+		return ""
+	}
+
+	anchor := hex.EncodeToString(hasher.Sum(nil)[:16])
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("mistral-vibe-conv:"+anchor)).String()
 }
 
 func canonicalSessionUUID(raw string) string {

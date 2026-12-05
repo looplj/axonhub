@@ -83,6 +83,10 @@ func TestResponsesOutbound_NormalizesStatelessFieldsAndPreservesSemanticErrors(t
 	require.Equal(t, "trace-1", gjson.GetBytes(httpReq.Body, "metadata.trace_id").String())
 	require.False(t, gjson.GetBytes(httpReq.Body, "metadata.empty").Exists())
 
+	greedyRewritten, err := rewriteResponsesRequestBody([]byte(`{"model":"mistral-small-latest","temperature":0,"top_p":0.9}`))
+	require.NoError(t, err)
+	require.Equal(t, float64(1), gjson.GetBytes(greedyRewritten, "top_p").Float())
+
 	// Preserved semantic fields (so Mistral surfaces clear errors instead of silent drift)
 	require.Equal(t, "resp_prev_123", gjson.GetBytes(httpReq.Body, "previous_response_id").String())
 	require.Equal(t, "medium", gjson.GetBytes(httpReq.Body, "reasoning.effort").String())

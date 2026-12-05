@@ -65,11 +65,9 @@ func rewriteRequestBody(body []byte, source []llm.Message, raw []byte) ([]byte, 
 			return nil, err
 		}
 	}
-	if temp := gjson.GetBytes(body, "temperature"); temp.Type == gjson.Number && temp.Float() == 0 && !gjson.GetBytes(body, "top_p").Exists() {
-		body, err = sjson.SetBytes(body, "top_p", 1)
-		if err != nil {
-			return nil, err
-		}
+	body, err = normalizeGreedyTopP(body)
+	if err != nil {
+		return nil, err
 	}
 	for _, key := range droppedTopLevelKeys {
 		body, err = sjson.DeleteBytes(body, key)
@@ -166,6 +164,21 @@ func rewriteRequestBody(body []byte, source []llm.Message, raw []byte) ([]byte, 
 
 func isSystemRole(role string) bool {
 	return role == "system" || role == "developer"
+}
+
+// normalizeGreedyTopP forces top_p to 1 when temperature is 0, because Mistral
+// rejects greedy sampling paired with top_p != 1.
+func normalizeGreedyTopP(body []byte) ([]byte, error) {
+	temp := gjson.GetBytes(body, "temperature")
+	if temp.Type != gjson.Number || temp.Float() != 0 {
+		return body, nil
+	}
+	topP := gjson.GetBytes(body, "top_p")
+	if topP.Exists() && topP.Type == gjson.Number && topP.Float() == 1 {
+		return body, nil
+	}
+
+	return sjson.SetBytes(body, "top_p", 1)
 }
 
 func isSupportedMistralServiceTier(tier string) bool {

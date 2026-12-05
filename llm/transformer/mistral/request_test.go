@@ -45,6 +45,28 @@ func TestTransformRequest_RenamesAndFillsTopP(t *testing.T) {
 	require.Equal(t, float64(0), gjson.GetBytes(body, "temperature").Float())
 }
 
+func TestTransformRequest_NormalizesGreedyTopP(t *testing.T) {
+	out := testOutbound(t)
+
+	greedyWithSubOneTopP := transformBody(t, out, &llm.Request{
+		Model:       "ministral-3b-2512",
+		Temperature: lo.ToPtr(0.0),
+		TopP:        lo.ToPtr(0.9),
+		Messages:    []llm.Message{userText("hello")},
+	})
+	require.Equal(t, float64(0), gjson.GetBytes(greedyWithSubOneTopP, "temperature").Float())
+	require.Equal(t, float64(1), gjson.GetBytes(greedyWithSubOneTopP, "top_p").Float())
+
+	nonGreedyPreservesTopP := transformBody(t, out, &llm.Request{
+		Model:       "ministral-3b-2512",
+		Temperature: lo.ToPtr(0.2),
+		TopP:        lo.ToPtr(0.9),
+		Messages:    []llm.Message{userText("hello")},
+	})
+	require.InDelta(t, 0.2, gjson.GetBytes(nonGreedyPreservesTopP, "temperature").Float(), 1e-9)
+	require.InDelta(t, 0.9, gjson.GetBytes(nonGreedyPreservesTopP, "top_p").Float(), 1e-9)
+}
+
 func TestTransformRequest_DropsUnsupportedOpenAIFieldsAndNonToolNames(t *testing.T) {
 	out := testOutbound(t)
 	name := "alice"

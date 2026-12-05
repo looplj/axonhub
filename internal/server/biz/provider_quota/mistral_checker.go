@@ -3,6 +3,7 @@
 //   internal/server/biz/provider_quota/apikey_quota.go
 //   internal/server/biz/provider_quota/types.go
 //   internal/server/biz/channel_apikey_quota.go
+//   llm/transformer/mistral/vibe/constants.go
 // 遵循的 Rules:
 //   .agents/rules/go-general.md
 // 注意事项:
@@ -33,6 +34,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/channel"
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/llm/httpclient"
+	mistralvibe "github.com/looplj/axonhub/llm/transformer/mistral/vibe"
 )
 
 const (
@@ -125,6 +127,14 @@ func mistralBudgetPool(chType channel.Type) string {
 	return mistralBudgetPoolStudio
 }
 
+func mistralQuotaUserAgent(budgetPool string) string {
+	if budgetPool == mistralBudgetPoolVibe {
+		return mistralvibe.DefaultUserAgent
+	}
+
+	return ""
+}
+
 func mistralOfficialBaseURL(baseURL string) bool {
 	cleaned := strings.TrimRight(strings.TrimSpace(baseURL), "#")
 	if cleaned == "" {
@@ -157,9 +167,11 @@ func fetchMistralAccountQuota(
 		"budget_pool": budgetPool,
 	}
 
+	userAgent := mistralQuotaUserAgent(budgetPool)
+
 	var customerID string
 	if mistralOfficialBaseURL(baseURL) {
-		whoami, err := fetchMistralJSON[mistralWhoamiResponse](ctx, hc, "whoami", mistralWhoamiURL, apiKey)
+		whoami, err := fetchMistralJSON[mistralWhoamiResponse](ctx, hc, "whoami", mistralWhoamiURL, apiKey, userAgent)
 		if err != nil {
 			return QuotaData{}, err
 		}
@@ -207,7 +219,7 @@ func fetchMistralAccountQuota(
 			subscription = cached.subscription
 		} else {
 			subscription, subscriptionErr = fetchMistralJSON[mistralSubscriptionResponse](
-				ctx, hc, "subscription", buildMistralBillingURL(baseURL, "subscription"), apiKey,
+				ctx, hc, "subscription", buildMistralBillingURL(baseURL, "subscription"), apiKey, userAgent,
 			)
 			if subscriptionErr == nil {
 				cached.hasSubscription = true
@@ -227,7 +239,7 @@ func fetchMistralAccountQuota(
 				}
 			}()
 			subscription, subscriptionErr = fetchMistralJSON[mistralSubscriptionResponse](
-				ctx, hc, "subscription", buildMistralBillingURL(baseURL, "subscription"), apiKey,
+				ctx, hc, "subscription", buildMistralBillingURL(baseURL, "subscription"), apiKey, userAgent,
 			)
 
 			return nil
@@ -242,7 +254,7 @@ func fetchMistralAccountQuota(
 				}
 			}()
 			budget, budgetErr = fetchMistralJSON[mistralBudgetResponse](
-				ctx, hc, "budget", buildMistralBillingURL(baseURL, "budget"), apiKey,
+				ctx, hc, "budget", buildMistralBillingURL(baseURL, "budget"), apiKey, userAgent,
 			)
 
 			return nil
@@ -353,18 +365,22 @@ func fetchMistralJSON[T any](
 	endpoint string,
 	requestURL string,
 	apiKey string,
+	userAgent string,
 ) (T, error) {
 	var result T
 
 	reqCtx, cancel := context.WithTimeout(ctx, mistralQuotaRequestTimeout)
 	defer cancel()
 
-	request := httpclient.NewRequestBuilder().
+	builder := httpclient.NewRequestBuilder().
 		WithMethod(http.MethodGet).
 		WithURL(requestURL).
 		WithBearerToken(apiKey).
-		WithHeader("Accept", "application/json").
-		Build()
+		WithHeader("Accept", "application/json")
+	if userAgent != "" {
+		builder = builder.WithHeader("User-Agent", userAgent)
+	}
+	request := builder.Build()
 	response, err := hc.Do(reqCtx, request)
 	if err != nil {
 		var upstream *httpclient.Error
