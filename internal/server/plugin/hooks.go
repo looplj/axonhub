@@ -20,7 +20,7 @@ import (
 const (
 	hookBudget         = 10 * time.Second
 	hookBorrowWait     = 100 * time.Millisecond
-	hookInputLimit     = 2 << 20
+	defaultHookInputLimit = 2 << 20
 	onRequestExport    = "onRequest"
 	onAttemptExport    = "onAttempt"
 	hookOverloadedCode = "plugin_overloaded"
@@ -223,7 +223,14 @@ func (s *requestHookSession) callRequestHook(ctx context.Context, item *LoadedPl
 		s.manager.noteCallFailure(item.ID)
 		return request, nil //nolint:nilerr // Hook input serialization failures are counted but must not block the request.
 	}
-	if len(raw) > hookInputLimit {
+	if limit := s.manager.hookInputLimitOr(); len(raw) > limit {
+		log.Warn(ctx, "plugin request hook skipped: input exceeds limit",
+			log.String("plugin_id", item.PluginID),
+			log.Int("installation_id", item.ID),
+			log.String("hook", onRequestExport),
+			log.Int("input_bytes", len(raw)),
+			log.Int("limit_bytes", limit),
+		)
 		s.manager.noteCallFailure(item.ID)
 		return request, nil
 	}
@@ -245,7 +252,7 @@ func (s *requestHookSession) callRequestHook(ctx context.Context, item *LoadedPl
 		Generation:     s.gen,
 		BorrowWait:     hookBorrowWait,
 		ValidateReturn: func(value json.RawMessage) error {
-			output, err := applyHookReturn(raw, value)
+			output, err := applyHookReturn(raw, value, s.manager.hookInputLimitOr())
 			if err != nil {
 				return err
 			}
@@ -503,6 +510,15 @@ func rejectErrorCode(status int) string {
 	default:
 		return "invalid_request"
 	}
+}
+
+// hookInputLimitOr returns the effective hook input ceiling. A Manager built
+// outside newManager (tests) falls back to the default.
+func (m *Manager) hookInputLimitOr() int {
+	if m == nil || m.hookInputLimit <= 0 {
+		return defaultHookInputLimit
+	}
+	return m.hookInputLimit
 }
 
 func (m *Manager) noteCallFailure(installationID int) {

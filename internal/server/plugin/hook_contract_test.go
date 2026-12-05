@@ -21,7 +21,7 @@ func TestHookPatchContract(t *testing.T) {
  {"op":"copy","from":"/a~1b","path":"/copy"},
  {"op":"move","from":"/items/0","path":"/items/1"},
  {"op":"remove","path":"/remove"}]`)
-	got, err := applyHookReturn(before, patch)
+	got, err := applyHookReturn(before, patch, defaultHookInputLimit)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"items":[2,1,3],"a/b":{"~key":"new"},"copy":{"~key":"new"}}`, string(got))
 	for _, bad := range []string{
@@ -34,11 +34,11 @@ func TestHookPatchContract(t *testing.T) {
 		`[{"op":"test","path":"/items"}]`,
 		`null`, `1`,
 	} {
-		_, err := applyHookReturn(before, json.RawMessage(bad))
+		_, err := applyHookReturn(before, json.RawMessage(bad), defaultHookInputLimit)
 		require.Error(t, err)
 	}
 	require.JSONEq(t, `{"items":[1,2],"a/b":{"~key":"old"},"remove":true}`, string(before))
-	got, err = applyHookReturn(before, json.RawMessage(`[{"op":"replace","path":"","value":{"new":1}}]`))
+	got, err = applyHookReturn(before, json.RawMessage(`[{"op":"replace","path":"","value":{"new":1}}]`), defaultHookInputLimit)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"new":1}`, string(got))
 }
