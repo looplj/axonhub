@@ -260,10 +260,7 @@ func pruneHistoricalImages(messages []llm.Message, maxImages, batchSize int) ([]
 	}
 
 	excess := total - maxImages
-	drop := ((excess + batchSize - 1) / batchSize) * batchSize
-	if drop > historicalCount {
-		drop = historicalCount
-	}
+	drop := min(((excess+batchSize-1)/batchSize)*batchSize, historicalCount)
 	if drop <= 0 {
 		return messages, false
 	}

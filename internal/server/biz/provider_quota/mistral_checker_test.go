@@ -344,6 +344,29 @@ func TestMistralQuotaChecker_SubscriptionFailureStillPopulatesBudget(t *testing.
 	require.Equal(t, 2, router.hits["/v1/billing/subscription"])
 }
 
+func TestMistralQuotaChecker_MissingBudgetPAYGAndFailedSubscriptionReturnsError(t *testing.T) {
+	const budgetWithoutPAYGAt120 = `{"vibe_budget":{"usage_percentage":120.0,"initial_budget":150.0,"currency":"USD","reset_at":"2099-12-01T00:00:00Z"},"api_budget":{"usage_percentage":0.0,"initial_budget":15.0,"currency":"USD","reset_at":"2099-12-01T00:00:00Z"}}`
+
+	checker, _ := newMistralTestChecker(func(req *http.Request) (int, string) {
+		switch req.URL.Path {
+		case "/api/vibe/whoami":
+			return http.StatusOK, whoamiVibeEDU
+		case "/v1/billing/subscription":
+			return http.StatusInternalServerError, `{}`
+		case "/v1/billing/budget":
+			return http.StatusOK, budgetWithoutPAYGAt120
+		default:
+			return http.StatusNotFound, `{}`
+		}
+	})
+
+	quota, err := checker.CheckQuota(context.Background(), mistralTestChannel("sk-vibe-payg"))
+	require.Error(t, err)
+	require.Len(t, quota.APIKeyQuotas, 1)
+	require.Equal(t, APIKeyQuotaErrorCheckFailed, quota.APIKeyQuotas[0].ErrorCode)
+	require.NotEqual(t, "exhausted", quota.Status)
+}
+
 func TestMistralQuotaChecker_BillingPanicRecoversAsError(t *testing.T) {
 	checker, _ := newMistralTestChecker(func(req *http.Request) (int, string) {
 		switch req.URL.Path {

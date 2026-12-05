@@ -175,8 +175,8 @@ func TestEmbeddings_RewritesFieldsAndEncodesBase64Fallback(t *testing.T) {
 		RequestType: llm.RequestTypeEmbedding,
 		APIFormat:   llm.APIFormatOpenAIEmbedding,
 		Metadata: map[string]string{
-			"call_source": "vibe_code",
-			"empty":       "",
+			"trace_id": "emb-1",
+			"empty":    "",
 		},
 		Embedding: &llm.EmbeddingRequest{
 			Input:          llm.EmbeddingInput{String: "hello world"},
@@ -190,7 +190,7 @@ func TestEmbeddings_RewritesFieldsAndEncodesBase64Fallback(t *testing.T) {
 	require.False(t, gjson.GetBytes(httpReq.Body, "dimensions").Exists())
 	require.Equal(t, int64(256), gjson.GetBytes(httpReq.Body, "output_dimension").Int())
 	require.False(t, gjson.GetBytes(httpReq.Body, "user").Exists())
-	require.Equal(t, "vibe_code", gjson.GetBytes(httpReq.Body, "metadata.call_source").String())
+	require.Equal(t, "emb-1", gjson.GetBytes(httpReq.Body, "metadata.trace_id").String())
 	require.False(t, gjson.GetBytes(httpReq.Body, "metadata.empty").Exists())
 
 	// Mistral returns float array even when encoding_format="base64"; adapter encodes float32 LE base64.
@@ -241,7 +241,7 @@ func TestModerations_NormalizesTextPartsRejectsImageAndSynthesizesFlagged(t *tes
 		Model:       "mistral-moderation-latest",
 		RequestType: llm.RequestTypeModeration,
 		APIFormat:   llm.APIFormatOpenAIModeration,
-		Metadata:    map[string]string{"call_source": "vibe_code", "blank": ""},
+		Metadata:    map[string]string{"trace_id": "mod-1", "blank": ""},
 		Moderation: &llm.ModerationRequest{
 			Input: llm.ModerationInput{
 				Parts: []llm.ModerationMultiModalPart{
@@ -254,7 +254,7 @@ func TestModerations_NormalizesTextPartsRejectsImageAndSynthesizesFlagged(t *tes
 	require.NoError(t, err)
 	require.Equal(t, "https://api.mistral.ai/v1/moderations", httpReq.URL)
 	require.Equal(t, "first line\nsecond line", gjson.GetBytes(httpReq.Body, "input").String())
-	require.Equal(t, "vibe_code", gjson.GetBytes(httpReq.Body, "metadata.call_source").String())
+	require.Equal(t, "mod-1", gjson.GetBytes(httpReq.Body, "metadata.trace_id").String())
 	require.False(t, gjson.GetBytes(httpReq.Body, "metadata.blank").Exists())
 
 	// Image parts fail fast with ErrInvalidRequest.
@@ -309,7 +309,7 @@ func TestAudioSpeech_NonStreamDecodesBase64JSON(t *testing.T) {
 		RequestType: llm.RequestTypeSpeech,
 		APIFormat:   llm.APIFormatOpenAISpeech,
 		Stream:      lo.ToPtr(false),
-		Metadata:    map[string]string{"call_source": "vibe_code", "empty": ""},
+		Metadata:    map[string]string{"trace_id": "speech-1", "empty": ""},
 		Speech: &llm.SpeechRequest{
 			Input:          "Hello Mistral",
 			Voice:          "gb_jane_neutral",
@@ -328,7 +328,7 @@ func TestAudioSpeech_NonStreamDecodesBase64JSON(t *testing.T) {
 	require.False(t, gjson.GetBytes(httpReq.Body, "speed").Exists())
 	require.False(t, gjson.GetBytes(httpReq.Body, "instructions").Exists())
 	require.False(t, gjson.GetBytes(httpReq.Body, "stream_format").Exists())
-	require.Equal(t, "vibe_code", gjson.GetBytes(httpReq.Body, "metadata.call_source").String())
+	require.Equal(t, "speech-1", gjson.GetBytes(httpReq.Body, "metadata.trace_id").String())
 	require.False(t, gjson.GetBytes(httpReq.Body, "metadata.empty").Exists())
 
 	rawAudio := []byte("RIFF\x24\x00\x00\x00WAVEfmt ")
@@ -630,4 +630,52 @@ func TestAudioTranscription_DelegatesMultipartAndUsesMistralErrorParser(t *testi
 	require.Equal(t, http.StatusPaymentRequired, respErr.StatusCode)
 	require.Equal(t, "API budget exhausted.", respErr.Detail.Message)
 	require.Equal(t, "2303", respErr.Detail.Code)
+}
+
+func TestStudioNonChatAndResponses_StripVibeCallSource(t *testing.T) {
+	respOut := testResponsesOutbound(t)
+	respReq, err := respOut.TransformRequest(t.Context(), &llm.Request{
+		Model: "mistral-small-latest",
+		Metadata: map[string]string{
+			"call_source": "vibe_code",
+			"trace_id":    "resp-1",
+		},
+		Messages: []llm.Message{{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("hi")}}},
+	})
+	require.NoError(t, err)
+	require.False(t, gjson.GetBytes(respReq.Body, "metadata.call_source").Exists())
+	require.Equal(t, "resp-1", gjson.GetBytes(respReq.Body, "metadata.trace_id").String())
+
+	out := testOutbound(t)
+
+	embReq, err := out.TransformRequest(t.Context(), &llm.Request{
+		Model:       "codestral-embed",
+		RequestType: llm.RequestTypeEmbedding,
+		APIFormat:   llm.APIFormatOpenAIEmbedding,
+		Metadata:    map[string]string{"call_source": "vibe_code"},
+		Embedding:   &llm.EmbeddingRequest{Input: llm.EmbeddingInput{String: "hello"}},
+	})
+	require.NoError(t, err)
+	require.False(t, gjson.GetBytes(embReq.Body, "metadata").Exists())
+
+	modReq, err := out.TransformRequest(t.Context(), &llm.Request{
+		Model:       "mistral-moderation-latest",
+		RequestType: llm.RequestTypeModeration,
+		APIFormat:   llm.APIFormatOpenAIModeration,
+		Metadata:    map[string]string{"call_source": "vibe_code", "keep": "yes"},
+		Moderation:  &llm.ModerationRequest{Input: llm.ModerationInput{String: "hello"}},
+	})
+	require.NoError(t, err)
+	require.False(t, gjson.GetBytes(modReq.Body, "metadata.call_source").Exists())
+	require.Equal(t, "yes", gjson.GetBytes(modReq.Body, "metadata.keep").String())
+
+	speechReq, err := out.TransformRequest(t.Context(), &llm.Request{
+		Model:       "voxtral-mini-tts-latest",
+		RequestType: llm.RequestTypeSpeech,
+		APIFormat:   llm.APIFormatOpenAISpeech,
+		Metadata:    map[string]string{"call_source": "vibe_code"},
+		Speech:      &llm.SpeechRequest{Input: "hi", Voice: "gb_jane_neutral"},
+	})
+	require.NoError(t, err)
+	require.False(t, gjson.GetBytes(speechReq.Body, "metadata").Exists())
 }

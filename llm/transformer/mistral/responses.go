@@ -39,6 +39,14 @@ var (
 // stateless /v1/responses endpoint.
 type ResponsesOutboundTransformer struct {
 	*responses.OutboundTransformer
+
+	allowVibeAttribution bool
+}
+
+// SetAllowVibeAttribution controls whether metadata.call_source="vibe_code"
+// is preserved (enabled only by mistral/vibe).
+func (t *ResponsesOutboundTransformer) SetAllowVibeAttribution(allow bool) {
+	t.allowVibeAttribution = allow
 }
 
 func NewResponsesOutboundTransformerWithConfig(config *responses.Config) (*ResponsesOutboundTransformer, error) {
@@ -76,6 +84,12 @@ func (t *ResponsesOutboundTransformer) TransformRequest(ctx context.Context, llm
 		httpReq.Body, err = rewriteResponsesRequestBody(httpReq.Body)
 		if err != nil {
 			return nil, err
+		}
+		if !t.allowVibeAttribution {
+			httpReq.Body, err = stripVibeBillingAttribution(httpReq.Body)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 

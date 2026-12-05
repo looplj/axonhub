@@ -24,6 +24,8 @@ import (
 	"github.com/looplj/axonhub/llm"
 )
 
+const mistralVibeCallSource = "vibe_code"
+
 var droppedTopLevelKeys = []string{
 	"user", "logit_bias", "store", "safety_identifier", "verbosity",
 	"thinking", "reasoning_budget", "reasoning_summary",
@@ -558,4 +560,23 @@ func sanitizeMetadata(body []byte) ([]byte, error) {
 		return nil, err
 	}
 	return sjson.SetRawBytes(body, "metadata", encoded)
+}
+
+// stripVibeBillingAttribution removes metadata.call_source="vibe_code" so
+// requests routed through mistral_studio charge api_budget rather than vibe_budget.
+func stripVibeBillingAttribution(body []byte) ([]byte, error) {
+	callSource := gjson.GetBytes(body, "metadata.call_source")
+	if !callSource.Exists() || callSource.Type != gjson.String || !strings.EqualFold(strings.TrimSpace(callSource.String()), mistralVibeCallSource) {
+		return body, nil
+	}
+
+	body, err := sjson.DeleteBytes(body, "metadata.call_source")
+	if err != nil {
+		return nil, err
+	}
+	if meta := gjson.GetBytes(body, "metadata"); meta.IsObject() && len(meta.Map()) == 0 {
+		return sjson.DeleteBytes(body, "metadata")
+	}
+
+	return body, nil
 }

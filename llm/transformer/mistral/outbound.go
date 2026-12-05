@@ -34,13 +34,16 @@ var (
 )
 
 type Config struct {
-	BaseURL        string
-	EndpointPath   string
-	APIKeyProvider auth.APIKeyProvider
+	BaseURL              string
+	EndpointPath         string
+	APIKeyProvider       auth.APIKeyProvider
+	AllowVibeAttribution bool
 }
 
 type OutboundTransformer struct {
 	transformer.Outbound
+
+	allowVibeAttribution bool
 }
 
 func NewOutboundTransformer(baseURL, apiKey string) (transformer.Outbound, error) {
@@ -64,7 +67,10 @@ func NewOutboundTransformerWithConfig(config *Config) (transformer.Outbound, err
 	if err != nil {
 		return nil, fmt.Errorf("invalid Mistral transformer configuration: %w", err)
 	}
-	return &OutboundTransformer{Outbound: inner}, nil
+	return &OutboundTransformer{
+		Outbound:             inner,
+		allowVibeAttribution: config.AllowVibeAttribution,
+	}, nil
 }
 
 func requiresMistralRewrite(apiFormat string) bool {
@@ -107,16 +113,31 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 		if err != nil {
 			return nil, err
 		}
-		return httpReq, nil
 	case string(llm.APIFormatOpenAIEmbedding):
-		return rewriteEmbeddingRequest(httpReq, llmReq)
+		httpReq, err = rewriteEmbeddingRequest(httpReq, llmReq)
+		if err != nil {
+			return nil, err
+		}
 	case string(llm.APIFormatOpenAIModeration):
-		return rewriteModerationRequest(httpReq, llmReq)
+		httpReq, err = rewriteModerationRequest(httpReq, llmReq)
+		if err != nil {
+			return nil, err
+		}
 	case string(llm.APIFormatOpenAISpeech):
-		return rewriteSpeechRequest(httpReq, llmReq)
-	default:
-		return httpReq, nil
+		httpReq, err = rewriteSpeechRequest(httpReq, llmReq)
+		if err != nil {
+			return nil, err
+		}
 	}
+
+	if !t.allowVibeAttribution && httpReq != nil && len(httpReq.Body) > 0 {
+		httpReq.Body, err = stripVibeBillingAttribution(httpReq.Body)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return httpReq, nil
 }
 
 func rawChatRequestBody(llmReq *llm.Request) []byte {

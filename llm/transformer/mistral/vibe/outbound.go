@@ -52,7 +52,10 @@ func NewOutboundTransformerWithConfig(config *Config) (*OutboundTransformer, err
 		return nil, fmt.Errorf("mistral vibe transformer config is nil")
 	}
 
-	base, err := mistral.NewOutboundTransformerWithConfig(config)
+	cfg := *config
+	cfg.AllowVibeAttribution = true
+
+	base, err := mistral.NewOutboundTransformerWithConfig(&cfg)
 	if err != nil {
 		return nil, err
 	}

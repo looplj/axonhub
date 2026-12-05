@@ -467,3 +467,39 @@ func TestTransformRequest_SanitizesMetadataAndSetsAcceptHeader(t *testing.T) {
 	require.Equal(t, "text/event-stream", allEmptyReq.Headers.Get("Accept"))
 	require.False(t, gjson.GetBytes(allEmptyReq.Body, "metadata").Exists())
 }
+
+func TestTransformRequest_StudioStripsVibeCallSource(t *testing.T) {
+	out := testOutbound(t)
+
+	withSibling, err := out.TransformRequest(t.Context(), &llm.Request{
+		Model:    "ministral-3b-2512",
+		Messages: []llm.Message{userText("hi")},
+		Metadata: map[string]string{
+			"call_source": "vibe_code",
+			"trace_id":    "trace-1",
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, gjson.GetBytes(withSibling.Body, "metadata.call_source").Exists())
+	require.Equal(t, "trace-1", gjson.GetBytes(withSibling.Body, "metadata.trace_id").String())
+
+	onlyVibe, err := out.TransformRequest(t.Context(), &llm.Request{
+		Model:    "ministral-3b-2512",
+		Messages: []llm.Message{userText("hi")},
+		Metadata: map[string]string{
+			"call_source": "VIBE_CODE",
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, gjson.GetBytes(onlyVibe.Body, "metadata").Exists())
+
+	customCallSource, err := out.TransformRequest(t.Context(), &llm.Request{
+		Model:    "ministral-3b-2512",
+		Messages: []llm.Message{userText("hi")},
+		Metadata: map[string]string{
+			"call_source": "custom_app",
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "custom_app", gjson.GetBytes(customCallSource.Body, "metadata.call_source").String())
+}

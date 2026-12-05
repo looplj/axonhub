@@ -47,6 +47,7 @@ func NewResponsesOutboundTransformerWithConfig(config *responses.Config) (*Respo
 	if err != nil {
 		return nil, err
 	}
+	inner.SetAllowVibeAttribution(true)
 
 	return &ResponsesOutboundTransformer{ResponsesOutboundTransformer: inner}, nil
 }

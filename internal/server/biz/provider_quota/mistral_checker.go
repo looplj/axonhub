@@ -171,110 +171,26 @@ func fetchMistralAccountQuota(
 
 	var customerID string
 	if mistralOfficialBaseURL(baseURL) {
-		whoami, err := fetchMistralJSON[mistralWhoamiResponse](ctx, hc, "whoami", mistralWhoamiURL, apiKey, userAgent)
+		var earlyQuota *QuotaData
+		var err error
+		customerID, earlyQuota, err = resolveMistralWhoami(ctx, hc, budgetPool, apiKey, userAgent, rawData)
 		if err != nil {
 			return QuotaData{}, err
 		}
-
-		planType := strings.TrimSpace(whoami.PlanType)
-		if planType == "" {
-			return QuotaData{}, errors.New("mistral whoami response missing plan_type")
-		}
-		rawData["plan_type"] = planType
-		switch {
-		case strings.EqualFold(planType, mistralPlanCode):
-			rawData["codestral_plan"] = strings.ToUpper(strings.TrimSpace(whoami.PlanName))
-
-			return NormalizeQuotaData(QuotaData{
-				Status:       "available",
-				ProviderType: mistralProviderType,
-				Ready:        true,
-				RawData:      rawData,
-			}), nil
-		case !strings.EqualFold(planType, mistralPlanChat) &&
-			!strings.EqualFold(planType, mistralPlanAPI):
-			return NormalizeQuotaData(QuotaData{
-				Status:       "unknown",
-				ProviderType: mistralProviderType,
-				RawData:      rawData,
-			}), nil
-		}
-
-		customerID = strings.TrimSpace(whoami.CustomerID)
-		if customerID != "" {
-			rawData["budget_group"] = mistralBudgetGroup(customerID, budgetPool)
+		if earlyQuota != nil {
+			return *earlyQuota, nil
 		}
 	}
 
-	var (
-		subscription    mistralSubscriptionResponse
-		subscriptionErr error
-		budget          mistralBudgetResponse
-		budgetErr       error
+	billing := fetchMistralWorkspaceBilling(
+		ctx, hc, baseURL, apiKey, userAgent, customerID, billingCache,
 	)
 
-	if cached, ok := billingCache[customerID]; ok && customerID != "" {
-		budget = cached.budget
-		if cached.hasSubscription {
-			subscription = cached.subscription
-		} else {
-			subscription, subscriptionErr = fetchMistralJSON[mistralSubscriptionResponse](
-				ctx, hc, "subscription", buildMistralBillingURL(baseURL, "subscription"), apiKey, userAgent,
-			)
-			if subscriptionErr == nil {
-				cached.hasSubscription = true
-				cached.subscription = subscription
-				billingCache[customerID] = cached
-			}
-		}
-	} else {
-		var requests errgroup.Group
-		requests.Go(func() error {
-			defer func() {
-				if r := recover(); r != nil {
-					log.Error(ctx, "mistral billing request panicked", log.Any("panic", r), log.String("endpoint", "subscription"))
-					if subscriptionErr == nil {
-						subscriptionErr = fmt.Errorf("mistral subscription request panicked: %v", r)
-					}
-				}
-			}()
-			subscription, subscriptionErr = fetchMistralJSON[mistralSubscriptionResponse](
-				ctx, hc, "subscription", buildMistralBillingURL(baseURL, "subscription"), apiKey, userAgent,
-			)
-
-			return nil
-		})
-		requests.Go(func() error {
-			defer func() {
-				if r := recover(); r != nil {
-					log.Error(ctx, "mistral billing request panicked", log.Any("panic", r), log.String("endpoint", "budget"))
-					if budgetErr == nil {
-						budgetErr = fmt.Errorf("mistral budget request panicked: %v", r)
-					}
-				}
-			}()
-			budget, budgetErr = fetchMistralJSON[mistralBudgetResponse](
-				ctx, hc, "budget", buildMistralBillingURL(baseURL, "budget"), apiKey, userAgent,
-			)
-
-			return nil
-		})
-		_ = requests.Wait()
-
-		if budgetErr == nil && customerID != "" {
-			billingCache[customerID] = mistralWorkspaceBilling{
-				hasSubscription: subscriptionErr == nil,
-				subscription:    subscription,
-				budget:          budget,
-			}
-		}
+	if billing.subscriptionErr == nil && strings.TrimSpace(billing.subscription.PlanName) != "" {
+		rawData["plan_name"] = billing.subscription.PlanName
 	}
-
-	if subscriptionErr == nil && strings.TrimSpace(subscription.PlanName) != "" {
-		rawData["plan_name"] = subscription.PlanName
-	}
-	if budgetErr != nil {
-		if isMistralHTTPStatus(budgetErr, http.StatusForbidden) {
+	if billing.budgetErr != nil {
+		if isMistralHTTPStatus(billing.budgetErr, http.StatusForbidden) {
 			return NormalizeQuotaData(QuotaData{
 				Status:       "unknown",
 				ProviderType: mistralProviderType,
@@ -282,10 +198,150 @@ func fetchMistralAccountQuota(
 			}), nil
 		}
 
-		return QuotaData{}, budgetErr
+		return QuotaData{}, billing.budgetErr
 	}
 
-	detail, fallbackPAYG := mistralBudgetForPool(budgetPool, budget, subscription)
+	return buildMistralBudgetQuota(budgetPool, billing, rawData)
+}
+
+func resolveMistralWhoami(
+	ctx context.Context,
+	hc *httpclient.HttpClient,
+	budgetPool string,
+	apiKey string,
+	userAgent string,
+	rawData map[string]any,
+) (string, *QuotaData, error) {
+	whoami, err := fetchMistralJSON[mistralWhoamiResponse](ctx, hc, "whoami", mistralWhoamiURL, apiKey, userAgent)
+	if err != nil {
+		return "", nil, err
+	}
+
+	planType := strings.TrimSpace(whoami.PlanType)
+	if planType == "" {
+		return "", nil, errors.New("mistral whoami response missing plan_type")
+	}
+	rawData["plan_type"] = planType
+	switch {
+	case strings.EqualFold(planType, mistralPlanCode):
+		rawData["codestral_plan"] = strings.ToUpper(strings.TrimSpace(whoami.PlanName))
+		quota := NormalizeQuotaData(QuotaData{
+			Status:       "available",
+			ProviderType: mistralProviderType,
+			Ready:        true,
+			RawData:      rawData,
+		})
+
+		return "", &quota, nil
+	case !strings.EqualFold(planType, mistralPlanChat) &&
+		!strings.EqualFold(planType, mistralPlanAPI):
+		quota := NormalizeQuotaData(QuotaData{
+			Status:       "unknown",
+			ProviderType: mistralProviderType,
+			RawData:      rawData,
+		})
+
+		return "", &quota, nil
+	}
+
+	customerID := strings.TrimSpace(whoami.CustomerID)
+	if customerID != "" {
+		rawData["budget_group"] = mistralBudgetGroup(customerID, budgetPool)
+	}
+
+	return customerID, nil, nil
+}
+
+type mistralBillingFetchResult struct {
+	subscription    mistralSubscriptionResponse
+	subscriptionErr error
+	budget          mistralBudgetResponse
+	budgetErr       error
+}
+
+func fetchMistralWorkspaceBilling(
+	ctx context.Context,
+	hc *httpclient.HttpClient,
+	baseURL string,
+	apiKey string,
+	userAgent string,
+	customerID string,
+	billingCache map[string]mistralWorkspaceBilling,
+) mistralBillingFetchResult {
+	if cached, ok := billingCache[customerID]; ok && customerID != "" {
+		if cached.hasSubscription {
+			return mistralBillingFetchResult{
+				subscription: cached.subscription,
+				budget:       cached.budget,
+			}
+		}
+		subscription, subscriptionErr := fetchMistralJSON[mistralSubscriptionResponse](
+			ctx, hc, "subscription", buildMistralBillingURL(baseURL, "subscription"), apiKey, userAgent,
+		)
+		if subscriptionErr == nil {
+			cached.hasSubscription = true
+			cached.subscription = subscription
+			billingCache[customerID] = cached
+		}
+
+		return mistralBillingFetchResult{
+			subscription:    subscription,
+			subscriptionErr: subscriptionErr,
+			budget:          cached.budget,
+		}
+	}
+
+	var result mistralBillingFetchResult
+	var requests errgroup.Group
+	requests.Go(func() error {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Error(ctx, "mistral billing request panicked", log.Any("panic", r), log.String("endpoint", "subscription"))
+				if result.subscriptionErr == nil {
+					result.subscriptionErr = fmt.Errorf("mistral subscription request panicked: %v", r)
+				}
+			}
+		}()
+		result.subscription, result.subscriptionErr = fetchMistralJSON[mistralSubscriptionResponse](
+			ctx, hc, "subscription", buildMistralBillingURL(baseURL, "subscription"), apiKey, userAgent,
+		)
+
+		return nil
+	})
+	requests.Go(func() error {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Error(ctx, "mistral billing request panicked", log.Any("panic", r), log.String("endpoint", "budget"))
+				if result.budgetErr == nil {
+					result.budgetErr = fmt.Errorf("mistral budget request panicked: %v", r)
+				}
+			}
+		}()
+		result.budget, result.budgetErr = fetchMistralJSON[mistralBudgetResponse](
+			ctx, hc, "budget", buildMistralBillingURL(baseURL, "budget"), apiKey, userAgent,
+		)
+
+		return nil
+	})
+	_ = requests.Wait()
+
+	if result.budgetErr == nil && customerID != "" {
+		billingCache[customerID] = mistralWorkspaceBilling{
+			hasSubscription: result.subscriptionErr == nil,
+			subscription:    result.subscription,
+			budget:          result.budget,
+		}
+	}
+
+	return result
+}
+
+func buildMistralBudgetQuota(
+	budgetPool string,
+	billing mistralBillingFetchResult,
+	rawData map[string]any,
+) (QuotaData, error) {
+	detail, fallbackPAYG := mistralBudgetForPool(budgetPool, billing.budget, billing.subscription)
 	if math.IsNaN(detail.UsagePercentage) || math.IsInf(detail.UsagePercentage, 0) || detail.UsagePercentage < 0 {
 		return QuotaData{}, fmt.Errorf("mistral budget reported invalid usage_percentage: %v", detail.UsagePercentage)
 	}
@@ -293,6 +349,10 @@ func fetchMistralAccountQuota(
 	payg := fallbackPAYG
 	if detail.PaygEnabled != nil {
 		payg = *detail.PaygEnabled
+	} else if billing.subscriptionErr != nil {
+		// Cannot determine PAYG status when budget omits payg_enabled and subscription fails;
+		// return the error so backoff keeps the previous quota instead of exhausting a PAYG key.
+		return QuotaData{}, billing.subscriptionErr
 	}
 	rawData["payg"] = payg
 
@@ -383,8 +443,7 @@ func fetchMistralJSON[T any](
 	request := builder.Build()
 	response, err := hc.Do(reqCtx, request)
 	if err != nil {
-		var upstream *httpclient.Error
-		if errors.As(err, &upstream) {
+		if upstream, ok := errors.AsType[*httpclient.Error](err); ok {
 			if upstream.StatusCode == http.StatusUnauthorized {
 				return result, fmt.Errorf("mistral %s API returned status %d: %w", endpoint, upstream.StatusCode, ErrInvalidCredentials)
 			}
@@ -409,8 +468,8 @@ func fetchMistralJSON[T any](
 }
 
 func isMistralHTTPStatus(err error, statusCode int) bool {
-	var statusErr *mistralHTTPStatusError
-	return errors.As(err, &statusErr) && statusErr.statusCode == statusCode
+	statusErr, ok := errors.AsType[*mistralHTTPStatusError](err)
+	return ok && statusErr.statusCode == statusCode
 }
 
 func mistralBudgetGroup(customerID, budgetPool string) string {

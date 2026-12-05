@@ -2938,8 +2938,8 @@ func TestPassThroughStream_ResponsePolicyVeto(t *testing.T) {
 		},
 	}
 	policy := &passthroughResponsePolicyOutbound{
-		passthroughOutbound: passthroughOutbound{format: format},
-		allow:               false,
+		format: format,
+		allow:  false,
 	}
 	state := &PersistenceState{
 		CurrentCandidate:      &ChannelModelsCandidate{Channel: channel},
