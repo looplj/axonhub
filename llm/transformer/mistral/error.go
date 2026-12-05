@@ -12,7 +12,9 @@
 package mistral
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 
@@ -53,6 +55,50 @@ func parseMistralErrorDetail(body []byte) llm.ErrorDetail {
 		return detail
 	}
 	return llm.ErrorDetail{Message: string(body)}
+}
+
+// parseMistralStreamErrorDetail matches explicit Mistral/FastAPI error frames in
+// SSE streams without misclassifying future metadata events that happen to carry
+// a top-level "message" field.
+func parseMistralStreamErrorDetail(event *httpclient.StreamEvent) (llm.ErrorDetail, bool) {
+	if event == nil || len(event.Data) == 0 {
+		return llm.ErrorDetail{}, false
+	}
+
+	root := gjson.ParseBytes(event.Data)
+	isExplicitError := event.Type == "error" ||
+		root.Get("object").String() == "error" ||
+		root.Get("type").String() == "error" ||
+		root.Get("error").Exists() ||
+		root.Get("detail").Exists()
+	if !isExplicitError {
+		return llm.ErrorDetail{}, false
+	}
+
+	return parseStructuredMistralErrorDetail(event.Data)
+}
+
+// normalizeMistralStreamErrorEvent wraps Mistral/FastAPI stream error frames
+// into OpenAI {"error":{...}} so openai.OutboundTransformer's stream error
+// detector surfaces them cleanly.
+func normalizeMistralStreamErrorEvent(event *httpclient.StreamEvent) (*httpclient.StreamEvent, bool) {
+	if event == nil || len(event.Data) == 0 || bytes.HasPrefix(event.Data, []byte("[DONE]")) {
+		return event, false
+	}
+	if gjson.GetBytes(event.Data, "error").Exists() {
+		return event, false
+	}
+	detail, ok := parseMistralStreamErrorDetail(event)
+	if !ok {
+		return event, false
+	}
+	wrapped, err := json.Marshal(map[string]any{"error": detail})
+	if err != nil {
+		return event, false
+	}
+	cloned := *event
+	cloned.Data = wrapped
+	return &cloned, true
 }
 
 func parseStructuredMistralErrorDetail(body []byte) (llm.ErrorDetail, bool) {

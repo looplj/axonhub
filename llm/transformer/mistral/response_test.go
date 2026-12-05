@@ -130,15 +130,22 @@ func TestAggregateStreamChunks_PreservesThinkingTextAndUsage(t *testing.T) {
 	require.Equal(t, int64(6), gjson.GetBytes(aggregated, "usage.completion_tokens").Int())
 }
 
-func TestOutboundTransformer_VetoesChatPassThrough(t *testing.T) {
+func TestOutboundTransformer_PassThroughPolicyByFormat(t *testing.T) {
 	out := testOutbound(t).(*OutboundTransformer)
-	chatReq := &httpclient.Request{APIFormat: llm.APIFormatOpenAIChatCompletion.String()}
-	embReq := &httpclient.Request{APIFormat: llm.APIFormatOpenAIEmbedding.String()}
+	for _, rewrittenFormat := range []llm.APIFormat{
+		llm.APIFormatOpenAIChatCompletion,
+		llm.APIFormatOpenAIEmbedding,
+		llm.APIFormatOpenAIModeration,
+		llm.APIFormatOpenAISpeech,
+	} {
+		req := &httpclient.Request{APIFormat: rewrittenFormat.String()}
+		require.Falsef(t, out.AllowPassThroughBody(t.Context(), nil, req), "expected AllowPassThroughBody=false for %s", rewrittenFormat)
+		require.Falsef(t, out.AllowPassThroughResponse(t.Context(), nil, req), "expected AllowPassThroughResponse=false for %s", rewrittenFormat)
+	}
 
-	require.False(t, out.AllowPassThroughBody(t.Context(), nil, chatReq))
-	require.False(t, out.AllowPassThroughResponse(t.Context(), nil, chatReq))
-	require.True(t, out.AllowPassThroughBody(t.Context(), nil, embReq))
-	require.True(t, out.AllowPassThroughResponse(t.Context(), nil, embReq))
+	transcribeReq := &httpclient.Request{APIFormat: llm.APIFormatOpenAITranscription.String()}
+	require.True(t, out.AllowPassThroughBody(t.Context(), nil, transcribeReq))
+	require.True(t, out.AllowPassThroughResponse(t.Context(), nil, transcribeReq))
 }
 
 func TestTransformResponse_PassesThroughNonChatBinaryPayload(t *testing.T) {
@@ -208,4 +215,45 @@ func TestAggregateStreamChunks_DropsLiteralNullToolCallIDAndNormalizesModelLengt
 	require.Equal(t, "call_real", gjson.GetBytes(aggregated, "choices.0.message.tool_calls.0.id").String())
 	require.Equal(t, `{"city":"Paris"}`, gjson.GetBytes(aggregated, "choices.0.message.tool_calls.0.function.arguments").String())
 	require.Equal(t, "length", gjson.GetBytes(aggregated, "choices.0.finish_reason").String())
+}
+
+func TestTransformStream_SurfacesMistralAndFastAPIStreamErrors(t *testing.T) {
+	out := testOutbound(t)
+	req := &httpclient.Request{APIFormat: llm.APIFormatOpenAIChatCompletion.String()}
+
+	for _, tc := range []struct {
+		name        string
+		event       *httpclient.StreamEvent
+		expectedMsg string
+		expectedCod string
+	}{
+		{
+			name: "mistral top-level error object",
+			event: &httpclient.StreamEvent{
+				Data: []byte(`{"object":"error","message":"Vibe budget exhausted.","type":"billing_vibe_budget_exhausted","code":"2304"}`),
+			},
+			expectedMsg: "Vibe budget exhausted.",
+			expectedCod: "2304",
+		},
+		{
+			name: "fastapi detail array error",
+			event: &httpclient.StreamEvent{
+				Data: []byte(`{"detail":[{"type":"value_error","loc":["body","model"],"msg":"unknown model"}]}`),
+			},
+			expectedMsg: "unknown model",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stream, err := out.TransformStream(t.Context(), req, streams.SliceStream([]*httpclient.StreamEvent{tc.event}))
+			require.NoError(t, err)
+			for stream.Next() {
+			}
+			var respErr *llm.ResponseError
+			require.ErrorAs(t, stream.Err(), &respErr)
+			require.Equal(t, tc.expectedMsg, respErr.Detail.Message)
+			if tc.expectedCod != "" {
+				require.Equal(t, tc.expectedCod, respErr.Detail.Code)
+			}
+		})
+	}
 }

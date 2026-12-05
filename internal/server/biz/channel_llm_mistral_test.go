@@ -1,15 +1,13 @@
-// 职责: 验证 Mistral Studio 与 Mistral Vibe 渠道分别装配 mistral 与 mistral/vibe 出站转换器，并使用默认或自定义 chat completions 路径。
+// 职责: 验证 Mistral Studio 与 Mistral Vibe 渠道的默认/自定义多协议端点分别装配对应的 mistral 与 mistral/vibe 出站转换器。
 // 关联文件:
-//
-//	internal/server/biz/channel_llm.go
-//	internal/server/biz/channel_endpoint.go
-//	llm/transformer/mistral/outbound.go
-//	llm/transformer/mistral/vibe/outbound.go
-//
+//   internal/server/biz/channel_llm.go
+//   internal/server/biz/channel_endpoint.go
+//   llm/transformer/mistral/outbound.go
+//   llm/transformer/mistral/responses.go
+//   llm/transformer/mistral/vibe/outbound.go
 // 遵循的 Rules:
-//
-//	.agents/rules/go-general.md
-//	.agents/rules/biz-services.md
+//   .agents/rules/go-general.md
+//   .agents/rules/biz-services.md
 
 package biz
 
@@ -66,6 +64,26 @@ func TestMistralStudioChannel_BuildsMistralTransformer(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "https://api.mistral.ai/v1/chat/completions", req.URL)
 	require.False(t, gjson.GetBytes(req.Body, "metadata.call_source").Exists())
+
+	// Studio default endpoints expose responses, embeddings, moderations, and speech
+	// via Mistral adapters, while transcription remains opt-in via custom endpoints.
+	respOutbound, err := BuildOutboundByAPIFormat(built, llm.APIFormatOpenAIResponse.String())
+	require.NoError(t, err)
+	_, ok = respOutbound.(*mistral.ResponsesOutboundTransformer)
+	require.True(t, ok, "TypeMistralStudio default openai/responses should use mistral.ResponsesOutboundTransformer")
+
+	for _, format := range []llm.APIFormat{
+		llm.APIFormatOpenAIEmbedding,
+		llm.APIFormatOpenAIModeration,
+		llm.APIFormatOpenAISpeech,
+	} {
+		out, buildErr := BuildOutboundByAPIFormat(built, format.String())
+		require.NoError(t, buildErr)
+		require.Same(t, built.Outbound, out)
+	}
+
+	_, err = BuildOutboundByAPIFormat(built, llm.APIFormatOpenAITranscription.String())
+	require.Error(t, err, "TypeMistralStudio should not enable audio transcriptions by default")
 }
 
 func TestMistralVibeChannel_BuildsMistralVibeTransformer(t *testing.T) {
@@ -107,6 +125,18 @@ func TestMistralVibeChannel_BuildsMistralVibeTransformer(t *testing.T) {
 	require.Equal(t, mistralvibe.CallSource, gjson.GetBytes(req.Body, "metadata.call_source").String())
 	require.Equal(t, mistralvibe.DefaultUserAgent, req.Headers.Get("User-Agent"))
 	require.NotEmpty(t, req.Headers.Get(mistralvibe.AffinityHeader))
+
+	// Mistral Vibe only exposes chat_completions by default to match official CLI behavior.
+	for _, format := range []llm.APIFormat{
+		llm.APIFormatOpenAIResponse,
+		llm.APIFormatOpenAIEmbedding,
+		llm.APIFormatOpenAIModeration,
+		llm.APIFormatOpenAISpeech,
+		llm.APIFormatOpenAITranscription,
+	} {
+		_, buildErr := BuildOutboundByAPIFormat(built, format.String())
+		require.Errorf(t, buildErr, "TypeMistralVibe should not enable %s by default", format)
+	}
 }
 
 func TestMistralChannels_UseConfiguredEndpointPath(t *testing.T) {
@@ -196,4 +226,97 @@ func TestMistralVibeChannel_ResponsesEndpointUsesVibeSimulation(t *testing.T) {
 	require.Equal(t, mistralvibe.DefaultUserAgent, req.Headers.Get("User-Agent"))
 	require.NotEmpty(t, req.Headers.Get(mistralvibe.AffinityHeader))
 	require.False(t, vibeResp.AllowPassThroughBody(ctx, nil, req))
+}
+
+func TestMistralChannels_CustomNonChatEndpointsWireExpectedAdapters(t *testing.T) {
+	t.Run("mistral studio custom endpoints", func(t *testing.T) {
+		client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+		defer client.Close()
+
+		ctx := authz.WithTestBypass(context.Background())
+
+		entChannel := client.Channel.Create().
+			SetName("Mistral Studio Custom Endpoints").
+			SetType(channel.TypeMistralStudio).
+			SetBaseURL("https://api.mistral.ai/v1").
+			SetCredentials(objects.ChannelCredentials{APIKey: "test-key"}).
+			SetSupportedModels([]string{"mistral-small-latest", "voxtral-mini-latest"}).
+			SetDefaultTestModel("mistral-small-latest").
+			SetEndpoints([]objects.ChannelEndpoint{
+				{APIFormat: llm.APIFormatOpenAIResponse.String(), Path: "/custom/responses"},
+				{APIFormat: llm.APIFormatOpenAIEmbedding.String(), Path: "/custom/embeddings"},
+				{APIFormat: llm.APIFormatOpenAIModeration.String(), Path: "/custom/moderations"},
+				{APIFormat: llm.APIFormatOpenAISpeech.String(), Path: "/custom/speech"},
+				{APIFormat: llm.APIFormatOpenAITranscription.String(), Path: "/custom/transcriptions"},
+			}).
+			SaveX(ctx)
+
+		built, err := NewChannelServiceForTest(client).buildChannelWithOutbounds(entChannel)
+		require.NoError(t, err)
+
+		respOut, err := BuildOutboundByAPIFormat(built, llm.APIFormatOpenAIResponse.String())
+		require.NoError(t, err)
+		_, ok := respOut.(*mistral.ResponsesOutboundTransformer)
+		require.True(t, ok)
+
+		for _, format := range []llm.APIFormat{
+			llm.APIFormatOpenAIEmbedding,
+			llm.APIFormatOpenAIModeration,
+			llm.APIFormatOpenAISpeech,
+			llm.APIFormatOpenAITranscription,
+		} {
+			out, buildErr := BuildOutboundByAPIFormat(built, format.String())
+			require.NoError(t, buildErr)
+			_, isMistral := out.(*mistral.OutboundTransformer)
+			require.Truef(t, isMistral, "expected *mistral.OutboundTransformer for studio %s", format)
+		}
+	})
+
+	t.Run("mistral vibe custom endpoints", func(t *testing.T) {
+		client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+		defer client.Close()
+
+		ctx := authz.WithTestBypass(context.Background())
+
+		entChannel := client.Channel.Create().
+			SetName("Mistral Vibe Custom Endpoints").
+			SetType(channel.TypeMistralVibe).
+			SetBaseURL("https://api.mistral.ai/v1").
+			SetCredentials(objects.ChannelCredentials{APIKey: "test-key"}).
+			SetSupportedModels([]string{"mistral-large-4-0", "codestral-embed", "voxtral-mini-tts-latest", "voxtral-mini-latest"}).
+			SetDefaultTestModel("mistral-large-4-0").
+			SetEndpoints([]objects.ChannelEndpoint{
+				{APIFormat: llm.APIFormatOpenAIResponse.String()},
+				{APIFormat: llm.APIFormatOpenAIEmbedding.String()},
+				{APIFormat: llm.APIFormatOpenAIModeration.String()},
+				{APIFormat: llm.APIFormatOpenAISpeech.String()},
+				{APIFormat: llm.APIFormatOpenAITranscription.String()},
+			}).
+			SaveX(ctx)
+
+		built, err := NewChannelServiceForTest(client).buildChannelWithOutbounds(entChannel)
+		require.NoError(t, err)
+
+		respOut, err := BuildOutboundByAPIFormat(built, llm.APIFormatOpenAIResponse.String())
+		require.NoError(t, err)
+		_, ok := respOut.(*mistralvibe.ResponsesOutboundTransformer)
+		require.True(t, ok)
+
+		for _, format := range []llm.APIFormat{
+			llm.APIFormatOpenAIEmbedding,
+			llm.APIFormatOpenAIModeration,
+			llm.APIFormatOpenAISpeech,
+		} {
+			out, buildErr := BuildOutboundByAPIFormat(built, format.String())
+			require.NoError(t, buildErr)
+			_, isVibe := out.(*mistralvibe.OutboundTransformer)
+			require.Truef(t, isVibe, "expected *mistralvibe.OutboundTransformer for vibe %s", format)
+		}
+
+		// Multipart transcriptions does not support Vibe budget attribution; route to base mistral adapter.
+		transOut, err := BuildOutboundByAPIFormat(built, llm.APIFormatOpenAITranscription.String())
+		require.NoError(t, err)
+		_, isMistral := transOut.(*mistral.OutboundTransformer)
+		require.True(t, isMistral)
+	})
 }

@@ -1,16 +1,16 @@
-// 职责: 把 OpenAI Chat Completions 出站报文改写成 Mistral 接受的形状，并把 Mistral 响应、流式块与聚合结果改回现有 OpenAI 解析器能读的形状。
+// 职责: 把 OpenAI Chat Completions、Embeddings、Moderations、Audio Speech/Transcriptions 出站报文适配为 Mistral 接受的形状，并把 Mistral 响应、流式块与聚合结果还原为统一 OpenAI 模型。
 // 关联文件:
-// llm/transformer/openai/outbound.go
-// llm/transformer/mistral/request.go
-// llm/transformer/mistral/response.go
-// llm/transformer/mistral/error.go
-// internal/server/biz/channel_llm.go
+//   llm/transformer/openai/outbound.go
+//   llm/transformer/mistral/request.go
+//   llm/transformer/mistral/response.go
+//   llm/transformer/mistral/audio.go
+//   internal/server/biz/channel_llm.go
 // 遵循的 Rules:
-// .agents/rules/go-general.md
+//   .agents/rules/go-general.md
 // 注意事项:
-// 嵌入的 OpenAI 转换器使用 ReasoningFieldNone，避免报文带上 reasoning_content。
-// Chat Completions 禁用原始请求/响应直通（PassThrough），确保字段裁剪与思考块/工具索引改写始终执行。
-// AggregateStreamChunks 必须先经 rewriteResponseBody 归一化，否则数组型 delta.content 在落库聚合时会丢失正文与推理文本。
+//   嵌入的 OpenAI 转换器使用 ReasoningFieldNone，避免聊天报文带上 reasoning_content。
+//   Chat Completions、Embeddings、Moderations 与 Audio Speech 禁用原始请求/响应直通（PassThrough），确保字段改写、base64 解码与 flagged 推导始终执行。
+//   AggregateStreamChunks 必须先归一化聊天思考块与 TTS audio_data，否则落库聚合会丢失正文、推理文本或音频字节数。
 
 package mistral
 
@@ -67,12 +67,24 @@ func NewOutboundTransformerWithConfig(config *Config) (transformer.Outbound, err
 	return &OutboundTransformer{Outbound: inner}, nil
 }
 
+func requiresMistralRewrite(apiFormat string) bool {
+	switch apiFormat {
+	case string(llm.APIFormatOpenAIChatCompletion),
+		string(llm.APIFormatOpenAIEmbedding),
+		string(llm.APIFormatOpenAIModeration),
+		string(llm.APIFormatOpenAISpeech):
+		return true
+	default:
+		return false
+	}
+}
+
 func (t *OutboundTransformer) AllowPassThroughBody(_ context.Context, _ *llm.Request, providerReq *httpclient.Request) bool {
-	return providerReq != nil && providerReq.APIFormat != string(llm.APIFormatOpenAIChatCompletion)
+	return providerReq != nil && !requiresMistralRewrite(providerReq.APIFormat)
 }
 
 func (t *OutboundTransformer) AllowPassThroughResponse(_ context.Context, _ *llm.Request, providerReq *httpclient.Request) bool {
-	return providerReq != nil && providerReq.APIFormat != string(llm.APIFormatOpenAIChatCompletion)
+	return providerReq != nil && !requiresMistralRewrite(providerReq.APIFormat)
 }
 
 func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.Request) (*httpclient.Request, error) {
@@ -80,22 +92,31 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 	if err != nil {
 		return nil, err
 	}
-	if httpReq.APIFormat != string(llm.APIFormatOpenAIChatCompletion) {
+
+	switch httpReq.APIFormat {
+	case string(llm.APIFormatOpenAIChatCompletion):
+		if httpReq.Headers == nil {
+			httpReq.Headers = make(http.Header)
+		}
+		if llmReq != nil && llmReq.Stream != nil && *llmReq.Stream {
+			httpReq.Headers.Set("Accept", "text/event-stream")
+		} else {
+			httpReq.Headers.Set("Accept", "application/json")
+		}
+		httpReq.Body, err = rewriteRequestBody(httpReq.Body, llmReq.Messages, rawChatRequestBody(llmReq))
+		if err != nil {
+			return nil, err
+		}
+		return httpReq, nil
+	case string(llm.APIFormatOpenAIEmbedding):
+		return rewriteEmbeddingRequest(httpReq, llmReq)
+	case string(llm.APIFormatOpenAIModeration):
+		return rewriteModerationRequest(httpReq, llmReq)
+	case string(llm.APIFormatOpenAISpeech):
+		return rewriteSpeechRequest(httpReq, llmReq)
+	default:
 		return httpReq, nil
 	}
-	if httpReq.Headers == nil {
-		httpReq.Headers = make(http.Header)
-	}
-	if llmReq != nil && llmReq.Stream != nil && *llmReq.Stream {
-		httpReq.Headers.Set("Accept", "text/event-stream")
-	} else {
-		httpReq.Headers.Set("Accept", "application/json")
-	}
-	httpReq.Body, err = rewriteRequestBody(httpReq.Body, llmReq.Messages, rawChatRequestBody(llmReq))
-	if err != nil {
-		return nil, err
-	}
-	return httpReq, nil
 }
 
 func rawChatRequestBody(llmReq *llm.Request) []byte {
@@ -112,30 +133,56 @@ func rawChatRequestBody(llmReq *llm.Request) []byte {
 }
 
 func (t *OutboundTransformer) TransformResponse(ctx context.Context, httpResp *httpclient.Response) (*llm.Response, error) {
-	if httpResp == nil || httpResp.StatusCode >= 400 {
+	if httpResp == nil {
 		return t.Outbound.TransformResponse(ctx, httpResp)
 	}
-	if httpResp.Request != nil && httpResp.Request.APIFormat != "" &&
-		httpResp.Request.APIFormat != string(llm.APIFormatOpenAIChatCompletion) {
+	if httpResp.StatusCode >= 400 {
+		return nil, t.TransformError(ctx, &httpclient.Error{
+			StatusCode: httpResp.StatusCode,
+			Body:       httpResp.Body,
+		})
+	}
+
+	apiFormat := ""
+	if httpResp.Request != nil {
+		apiFormat = httpResp.Request.APIFormat
+	}
+
+	switch apiFormat {
+	case "", string(llm.APIFormatOpenAIChatCompletion):
+		rewritten, err := rewriteResponseBody(httpResp.Body)
+		if err != nil {
+			return nil, err
+		}
+		cloned := *httpResp
+		cloned.Body = rewritten
+		resp, err := t.Outbound.TransformResponse(ctx, &cloned)
+		if err != nil {
+			return nil, err
+		}
+		markNonStreamToolCalls(resp)
+		return resp, nil
+	case string(llm.APIFormatOpenAIEmbedding):
+		return t.transformEmbeddingResponse(ctx, httpResp)
+	case string(llm.APIFormatOpenAIModeration):
+		return t.transformModerationResponse(ctx, httpResp)
+	case string(llm.APIFormatOpenAISpeech):
+		return t.transformSpeechResponse(ctx, httpResp)
+	default:
 		return t.Outbound.TransformResponse(ctx, httpResp)
 	}
-	rewritten, err := rewriteResponseBody(httpResp.Body)
-	if err != nil {
-		return nil, err
-	}
-	cloned := *httpResp
-	cloned.Body = rewritten
-	resp, err := t.Outbound.TransformResponse(ctx, &cloned)
-	if err != nil {
-		return nil, err
-	}
-	markNonStreamToolCalls(resp)
-	return resp, nil
 }
 
 func (t *OutboundTransformer) TransformStream(ctx context.Context, req *httpclient.Request, stream streams.Stream[*httpclient.StreamEvent]) (streams.Stream[*llm.Response], error) {
-	if req != nil && req.APIFormat != "" && req.APIFormat != string(llm.APIFormatOpenAIChatCompletion) {
-		return t.Outbound.TransformStream(ctx, req, stream)
+	if req != nil && req.APIFormat != "" {
+		switch req.APIFormat {
+		case string(llm.APIFormatOpenAIChatCompletion):
+			// handled below
+		case string(llm.APIFormatOpenAISpeech):
+			return t.transformSpeechStream(ctx, req, stream)
+		default:
+			return t.Outbound.TransformStream(ctx, req, stream)
+		}
 	}
 	filtered := streams.Filter(stream, func(event *httpclient.StreamEvent) bool {
 		return event != nil
@@ -143,6 +190,9 @@ func (t *OutboundTransformer) TransformStream(ctx context.Context, req *httpclie
 	rewritten := streams.Map(filtered, func(event *httpclient.StreamEvent) *httpclient.StreamEvent {
 		if event == nil || bytes.HasPrefix(event.Data, []byte("[DONE]")) {
 			return event
+		}
+		if normalized, ok := normalizeMistralStreamErrorEvent(event); ok {
+			return normalized
 		}
 		body, err := rewriteResponseBody(event.Data)
 		if err != nil {
@@ -160,8 +210,15 @@ func (t *OutboundTransformer) AggregateStreamChunks(
 	req *httpclient.Request,
 	chunks []*httpclient.StreamEvent,
 ) ([]byte, llm.ResponseMeta, error) {
-	if req != nil && req.APIFormat != "" && req.APIFormat != string(llm.APIFormatOpenAIChatCompletion) {
-		return t.Outbound.AggregateStreamChunks(ctx, req, chunks)
+	if req != nil && req.APIFormat != "" {
+		switch req.APIFormat {
+		case string(llm.APIFormatOpenAIChatCompletion):
+			// handled below
+		case string(llm.APIFormatOpenAISpeech):
+			return t.aggregateSpeechStreamChunks(ctx, req, chunks)
+		default:
+			return t.Outbound.AggregateStreamChunks(ctx, req, chunks)
+		}
 	}
 	return openai.AggregateStreamChunks(ctx, chunks, mistralChunkTransform)
 }

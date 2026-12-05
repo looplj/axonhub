@@ -250,6 +250,7 @@ func (svc *ChannelService) buildChannelWithOutbounds(c *ent.Channel, apiKeyOverr
 		}
 
 		if (c.Type == channel.TypeXai && ep.APIFormat == ch.Outbound.APIFormat().String() || c.Type != channel.TypeXai) &&
+			(c.Type != channel.TypeMistralStudio || !isResponsesEndpoint(ep.APIFormat)) &&
 			(c.Type != channel.TypeCodex || !isNativeImageFormat(ep.APIFormat)) &&
 			(c.Type != channel.TypeCodex || !isResponsesEndpoint(ep.APIFormat) || ep.APIFormat == ch.Outbound.APIFormat().String()) {
 			outbounds[ep.APIFormat] = ch.Outbound
@@ -558,6 +559,16 @@ func (svc *ChannelService) buildNonDefaultEndpointOutbound(
 			(ep.APIFormat == llm.APIFormatOpenAIResponse.String() || ep.APIFormat == llm.APIFormatOpenAIResponseWebSocket.String()) {
 			return svc.buildCodexOutbound(c, ch, baseURL, transport, "", ch.HTTPClient, ep.Path)
 		}
+		if c.Type == channel.TypeMistralStudio && ep.APIFormat == llm.APIFormatOpenAIResponse.String() {
+			return withAPIKey(func(provider auth.APIKeyProvider) (transformer.Outbound, error) {
+				return mistral.NewResponsesOutboundTransformerWithConfig(&responses.Config{
+					BaseURL:        baseURL,
+					APIKeyProvider: provider,
+					EndpointPath:   ep.Path,
+					Transport:      transport,
+				})
+			})
+		}
 		if c.Type == channel.TypeMistralVibe && ep.APIFormat == llm.APIFormatOpenAIResponse.String() {
 			return withAPIKey(func(provider auth.APIKeyProvider) (transformer.Outbound, error) {
 				return mistralvibe.NewResponsesOutboundTransformerWithConfig(&responses.Config{
@@ -615,6 +626,37 @@ func (svc *ChannelService) buildNonDefaultEndpointOutbound(
 					APIKeyProvider: provider,
 				})
 			})
+		}
+		if c.Type == channel.TypeMistralStudio && isMistralSupportedNonChatFormat(ep.APIFormat) {
+			return withAPIKey(func(provider auth.APIKeyProvider) (transformer.Outbound, error) {
+				return mistral.NewOutboundTransformerWithConfig(&mistral.Config{
+					BaseURL:        baseURL,
+					EndpointPath:   ep.Path,
+					APIKeyProvider: provider,
+				})
+			})
+		}
+		if c.Type == channel.TypeMistralVibe {
+			switch ep.APIFormat {
+			case llm.APIFormatOpenAIEmbedding.String(),
+				llm.APIFormatOpenAIModeration.String(),
+				llm.APIFormatOpenAISpeech.String():
+				return withAPIKey(func(provider auth.APIKeyProvider) (transformer.Outbound, error) {
+					return mistralvibe.NewOutboundTransformerWithConfig(&mistralvibe.Config{
+						BaseURL:        baseURL,
+						EndpointPath:   ep.Path,
+						APIKeyProvider: provider,
+					})
+				})
+			case llm.APIFormatOpenAITranscription.String():
+				return withAPIKey(func(provider auth.APIKeyProvider) (transformer.Outbound, error) {
+					return mistral.NewOutboundTransformerWithConfig(&mistral.Config{
+						BaseURL:        baseURL,
+						EndpointPath:   ep.Path,
+						APIKeyProvider: provider,
+					})
+				})
+			}
 		}
 
 		return withAPIKey(func(provider auth.APIKeyProvider) (transformer.Outbound, error) {
@@ -767,6 +809,18 @@ func newProviderChatOutbound(
 		return outbound, true, err
 	default:
 		return nil, false, nil
+	}
+}
+
+func isMistralSupportedNonChatFormat(apiFormat string) bool {
+	switch apiFormat {
+	case llm.APIFormatOpenAIEmbedding.String(),
+		llm.APIFormatOpenAIModeration.String(),
+		llm.APIFormatOpenAISpeech.String(),
+		llm.APIFormatOpenAITranscription.String():
+		return true
+	default:
+		return false
 	}
 }
 

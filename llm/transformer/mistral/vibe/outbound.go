@@ -1,20 +1,15 @@
 // 职责: 包装 Mistral 出站转换器，为 Mistral Vibe 渠道补充官方 CLI 请求头、会话亲和与归因元数据。
 // 关联文件:
-//
-//	llm/transformer/mistral/outbound.go
-//	llm/transformer/mistral/vibe/constants.go
-//	llm/transformer/mistral/vibe/headers.go
-//	internal/server/biz/channel_llm.go
-//
+//   llm/transformer/mistral/outbound.go
+//   llm/transformer/mistral/vibe/constants.go
+//   llm/transformer/mistral/vibe/headers.go
+//   internal/server/biz/channel_llm.go
 // 遵循的 Rules:
-//
-//	.agents/rules/go-general.md
-//
+//   .agents/rules/go-general.md
 // 注意事项:
-//
-//	Mistral 按请求体 metadata 的 Vibe 归因字段（call_source 等）决定计入 vibe_budget 而非 api_budget。
-//	不注入伪造的 Vibe System Prompt，避免覆盖下游 Agent 的系统指令；仅模拟请求头与归因元数据。
-//	嵌入 mistral.OutboundTransformer 以复用 Chat Completions 禁用 PassThrough、思考块回放与流式归一化。
+//   Mistral 按请求体 metadata 的 Vibe 归因字段（call_source 等）决定计入 vibe_budget 而非 api_budget。
+//   不注入伪造的 Vibe System Prompt，避免覆盖下游 Agent 的系统指令；仅模拟请求头与归因元数据。
+//   嵌入 mistral.OutboundTransformer 以复用各 OpenAI 协议的 Mistral 适配，并覆写 AllowPassThroughBody 禁用请求体直通，防止丢失 Vibe 归因 metadata。
 
 package vibe
 
@@ -118,6 +113,10 @@ func applyVibeOutboundHeaders(httpReq *httpclient.Request, plan vibeWirePlan) {
 	httpReq.Headers.Set("User-Agent", plan.userAgent)
 	httpReq.Headers.Set(AffinityHeader, plan.sessionID)
 	httpReq.SkipInboundHeaderFilter = IsBlockedInboundHeader
+}
+
+func (t *OutboundTransformer) AllowPassThroughBody(_ context.Context, _ *llm.Request, _ *httpclient.Request) bool {
+	return false
 }
 
 func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.Request) (*httpclient.Request, error) {

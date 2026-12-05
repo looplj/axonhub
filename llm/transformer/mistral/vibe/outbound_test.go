@@ -1,13 +1,11 @@
-// 职责: 验证 Mistral Vibe 出站转换器的归因元数据、请求头、会话亲和与透传策略。
+// 职责: 验证 Mistral Vibe 出站转换器的归因元数据、请求头、会话亲和、多协议适配与透传策略。
 // 关联文件:
-//
-//	llm/transformer/mistral/vibe/outbound.go
-//	llm/transformer/mistral/vibe/headers.go
-//	llm/transformer/mistral/vibe/constants.go
-//
+//   llm/transformer/mistral/vibe/outbound.go
+//   llm/transformer/mistral/vibe/responses.go
+//   llm/transformer/mistral/vibe/headers.go
+//   llm/transformer/mistral/vibe/constants.go
 // 遵循的 Rules:
-//
-//	.agents/rules/go-general.md
+//   .agents/rules/go-general.md
 
 package vibe
 
@@ -192,15 +190,15 @@ func TestVibeOutbound_PreservesNativeVibeCLIIdentity(t *testing.T) {
 		Temperature: lo.ToPtr(0.3),
 		RawRequest:  inboundReq,
 		Metadata: map[string]string{
-			"call_source": "vibe_code",
-			"call_type":   "model_probe",
-			"version":     "3.3.0",
+			"call_source":       "vibe_code",
+			"call_type":         "model_probe",
+			"version":           "3.3.0",
 			"os":                "linux",
 			"arch":              "x86_64",
 			"terminal_emulator": "ghostty",
 			"session_id":        nativeSession,
-			"non_vibe":    "should-drop",
-			"empty_key":   "",
+			"non_vibe":          "should-drop",
+			"empty_key":         "",
 		},
 		Messages: []llm.Message{
 			{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("ping")}},
@@ -221,6 +219,35 @@ func TestVibeOutbound_PreservesNativeVibeCLIIdentity(t *testing.T) {
 	assert.False(t, gjson.GetBytes(httpReq.Body, "metadata.non_vibe").Exists())
 	assert.False(t, gjson.GetBytes(httpReq.Body, "metadata.empty_key").Exists())
 	assert.InDelta(t, 0.3, gjson.GetBytes(httpReq.Body, "temperature").Float(), 1e-9)
+}
+
+func TestVibeOutbound_NativeVibeLocksCallSourceAndAlignsMessageIDWithFinalSession(t *testing.T) {
+	out := testVibeOutbound(t)
+	affinitySession := "11111111-2222-4333-8444-555555555555"
+	metaSession := "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+
+	req := &llm.Request{
+		Model: "mistral-vibe-cli-latest",
+		RawRequest: &httpclient.Request{
+			Headers: http.Header{
+				"User-Agent": []string{"mistral-client-python/Mistral-Vibe/3.3.0"},
+				"X-Affinity": []string{affinitySession},
+			},
+		},
+		Metadata: map[string]string{
+			"call_source": "custom_non_vibe",
+			"session_id":  metaSession,
+		},
+		Messages: []llm.Message{
+			{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("ping")}},
+		},
+	}
+
+	httpReq, err := out.TransformRequest(t.Context(), req)
+	require.NoError(t, err)
+	assert.Equal(t, CallSource, gjson.GetBytes(httpReq.Body, "metadata.call_source").String())
+	assert.Equal(t, metaSession, gjson.GetBytes(httpReq.Body, "metadata.session_id").String())
+	assert.Equal(t, resolveMessageID(metaSession, req.Messages), gjson.GetBytes(httpReq.Body, "metadata.message_id").String())
 }
 
 func TestVibeOutbound_RetryPreservesSessionAndInboundHeaders(t *testing.T) {
@@ -304,8 +331,128 @@ func TestVibeResponsesOutbound_PopulatesAttributionAndDisablesBodyPassThrough(t 
 	assert.Equal(t, canonicalSessionUUID("ses_resp_1"), gjson.GetBytes(merged.Body, "metadata.session_id").String())
 	assert.False(t, gjson.GetBytes(merged.Body, "temperature").Exists())
 	assert.False(t, out.AllowPassThroughBody(t.Context(), req, httpReq))
+	assert.False(t, out.AllowPassThroughResponse(t.Context(), req, httpReq))
 
 	// Inbound headers stay intact for retries/failovers.
 	assert.Equal(t, "OpenCode/1.0", inboundReq.Headers.Get("User-Agent"))
 	assert.Equal(t, "ses_resp_1", inboundReq.Headers.Get("Session_id"))
+}
+
+func TestVibeResponsesOutbound_AppliesMistralStatelessNormalization(t *testing.T) {
+	out, err := NewResponsesOutboundTransformerWithConfig(&responses.Config{
+		BaseURL:        "https://api.mistral.ai/v1",
+		APIKeyProvider: auth.NewStaticKeyProvider("sk-vibe-test"),
+	})
+	require.NoError(t, err)
+
+	req := &llm.Request{
+		Model:              "mistral-large-4-0",
+		Store:              lo.ToPtr(true),
+		TopLogprobs:        lo.ToPtr(int64(2)),
+		PreviousResponseID: lo.ToPtr("resp_prev_999"),
+		TransformerMetadata: map[string]any{
+			"truncation": "auto",
+		},
+		Messages: []llm.Message{
+			{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("check normalization")}},
+		},
+	}
+
+	httpReq, err := out.TransformRequest(t.Context(), req)
+	require.NoError(t, err)
+	assert.Equal(t, gjson.False, gjson.GetBytes(httpReq.Body, "store").Type)
+	assert.False(t, gjson.GetBytes(httpReq.Body, "truncation").Exists())
+	assert.False(t, gjson.GetBytes(httpReq.Body, "top_logprobs").Exists())
+	assert.Equal(t, "resp_prev_999", gjson.GetBytes(httpReq.Body, "previous_response_id").String())
+	assert.Equal(t, CallSource, gjson.GetBytes(httpReq.Body, "metadata.call_source").String())
+	assert.Equal(t, DefaultUserAgent, httpReq.Headers.Get("User-Agent"))
+	assert.NotEmpty(t, httpReq.Headers.Get(AffinityHeader))
+
+	respErr := out.TransformError(t.Context(), &httpclient.Error{
+		StatusCode: http.StatusPaymentRequired,
+		Body:       []byte(`{"object":"error","message":"Vibe budget exhausted.","type":"billing_vibe_budget_exhausted","code":"2304"}`),
+	})
+	assert.Equal(t, http.StatusPaymentRequired, respErr.StatusCode)
+	assert.Equal(t, "Vibe budget exhausted.", respErr.Detail.Message)
+
+	_, err = out.TransformResponse(t.Context(), &httpclient.Response{
+		StatusCode: http.StatusPaymentRequired,
+		Body:       []byte(`{"object":"error","message":"Vibe budget exhausted.","type":"billing_vibe_budget_exhausted","code":"2304"}`),
+	})
+	var parsedErr *llm.ResponseError
+	require.ErrorAs(t, err, &parsedErr)
+	assert.Equal(t, http.StatusPaymentRequired, parsedErr.StatusCode)
+	assert.Equal(t, "Vibe budget exhausted.", parsedErr.Detail.Message)
+}
+
+func TestVibeOutbound_NonChatProtocolsInjectVibeAttributionAndMistralAdapters(t *testing.T) {
+	out, err := NewOutboundTransformer("https://api.mistral.ai/v1", "sk-vibe-test")
+	require.NoError(t, err)
+
+	t.Run("embeddings", func(t *testing.T) {
+		req := &llm.Request{
+			Model:       "codestral-embed",
+			RequestType: llm.RequestTypeEmbedding,
+			APIFormat:   llm.APIFormatOpenAIEmbedding,
+			Embedding: &llm.EmbeddingRequest{
+				Input:      llm.EmbeddingInput{String: "hello"},
+				Dimensions: lo.ToPtr(128),
+				User:       "should-strip",
+			},
+		}
+		httpReq, err := out.TransformRequest(t.Context(), req)
+		require.NoError(t, err)
+		assert.Equal(t, "https://api.mistral.ai/v1/embeddings", httpReq.URL)
+		assert.Equal(t, int64(128), gjson.GetBytes(httpReq.Body, "output_dimension").Int())
+		assert.False(t, gjson.GetBytes(httpReq.Body, "dimensions").Exists())
+		assert.False(t, gjson.GetBytes(httpReq.Body, "user").Exists())
+		assert.Equal(t, CallSource, gjson.GetBytes(httpReq.Body, "metadata.call_source").String())
+		assert.Equal(t, CallTypeSecondary, gjson.GetBytes(httpReq.Body, "metadata.call_type").String())
+		assert.Equal(t, DefaultUserAgent, httpReq.Headers.Get("User-Agent"))
+		assert.NotEmpty(t, httpReq.Headers.Get(AffinityHeader))
+		assert.False(t, out.AllowPassThroughBody(t.Context(), req, httpReq))
+	})
+
+	t.Run("moderations", func(t *testing.T) {
+		req := &llm.Request{
+			Model:       "mistral-moderation-latest",
+			RequestType: llm.RequestTypeModeration,
+			APIFormat:   llm.APIFormatOpenAIModeration,
+			Moderation: &llm.ModerationRequest{
+				Input: llm.ModerationInput{String: "hello"},
+			},
+		}
+		httpReq, err := out.TransformRequest(t.Context(), req)
+		require.NoError(t, err)
+		assert.Equal(t, "https://api.mistral.ai/v1/moderations", httpReq.URL)
+		assert.Equal(t, CallSource, gjson.GetBytes(httpReq.Body, "metadata.call_source").String())
+		assert.Equal(t, CallTypeSecondary, gjson.GetBytes(httpReq.Body, "metadata.call_type").String())
+		assert.Equal(t, DefaultUserAgent, httpReq.Headers.Get("User-Agent"))
+		assert.False(t, out.AllowPassThroughBody(t.Context(), req, httpReq))
+	})
+
+	t.Run("audio speech", func(t *testing.T) {
+		req := &llm.Request{
+			Model:       "voxtral-mini-tts-latest",
+			RequestType: llm.RequestTypeSpeech,
+			APIFormat:   llm.APIFormatOpenAISpeech,
+			Stream:      lo.ToPtr(false),
+			Speech: &llm.SpeechRequest{
+				Input:          "hi",
+				Voice:          "gb_jane_neutral",
+				ResponseFormat: "mp3",
+				Speed:          lo.ToPtr(1.5),
+			},
+		}
+		httpReq, err := out.TransformRequest(t.Context(), req)
+		require.NoError(t, err)
+		assert.Equal(t, "https://api.mistral.ai/v1/audio/speech", httpReq.URL)
+		assert.Equal(t, "gb_jane_neutral", gjson.GetBytes(httpReq.Body, "voice_id").String())
+		assert.False(t, gjson.GetBytes(httpReq.Body, "speed").Exists())
+		assert.Equal(t, CallSource, gjson.GetBytes(httpReq.Body, "metadata.call_source").String())
+		assert.Equal(t, CallTypeSecondary, gjson.GetBytes(httpReq.Body, "metadata.call_type").String())
+		assert.Equal(t, DefaultUserAgent, httpReq.Headers.Get("User-Agent"))
+		assert.NotEmpty(t, httpReq.Headers.Get(AffinityHeader))
+		assert.False(t, out.AllowPassThroughBody(t.Context(), req, httpReq))
+	})
 }

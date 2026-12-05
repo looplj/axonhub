@@ -158,6 +158,19 @@ func canonicalSessionUUID(raw string) string {
 	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("mistral-vibe-session:"+raw)).String()
 }
 
+func resolveCallTypeForRequest(llmReq *llm.Request) string {
+	if llmReq != nil {
+		switch llmReq.RequestType {
+		case llm.RequestTypeEmbedding, llm.RequestTypeModeration, llm.RequestTypeSpeech:
+			return CallTypeSecondary
+		default:
+			return resolveCallType(llmReq.Messages)
+		}
+	}
+
+	return CallTypeMain
+}
+
 func resolveCallType(messages []llm.Message) string {
 	for i := len(messages) - 1; i >= 0; i-- {
 		role := strings.ToLower(strings.TrimSpace(messages[i].Role))
@@ -220,10 +233,9 @@ func buildVibeMetadata(llmReq *llm.Request, sessionID string, isNativeVibe bool)
 		"version":           DefaultVersion,
 		"terminal_emulator": DefaultTerminalEmulator,
 		"session_id":        sessionID,
-		"call_type":         resolveCallType(messages),
+		"call_type":         resolveCallTypeForRequest(llmReq),
 		"call_source":       CallSource,
 		"host_kind":         HostKind,
-		"message_id":        resolveMessageID(sessionID, messages),
 		"agent_entrypoint":  AgentEntrypoint,
 		"agent_version":     DefaultVersion,
 		"client_name":       ClientName,
@@ -233,6 +245,11 @@ func buildVibeMetadata(llmReq *llm.Request, sessionID string, isNativeVibe bool)
 	if isNativeVibe && llmReq != nil && llmReq.Metadata != nil {
 		for key, value := range llmReq.Metadata {
 			if _, allowed := vibeMetadataAllowlist[key]; !allowed {
+				continue
+			}
+			// Keep call_source locked to vibe_code so Vibe channel traffic always
+			// bills to vibe_budget even if a native caller supplies another value.
+			if key == "call_source" {
 				continue
 			}
 			trimmed := strings.TrimSpace(value)
@@ -245,11 +262,10 @@ func buildVibeMetadata(llmReq *llm.Request, sessionID string, isNativeVibe bool)
 			}
 			metadata[key] = trimmed
 		}
-		// Keep call_source aligned with Vibe billing even if a native caller
-		// omitted it or sent an empty value.
-		if metadata["call_source"] == "" {
-			metadata["call_source"] = CallSource
-		}
+	}
+
+	if metadata["message_id"] == "" {
+		metadata["message_id"] = resolveMessageID(metadata["session_id"], messages)
 	}
 
 	return metadata
