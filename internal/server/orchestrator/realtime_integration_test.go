@@ -266,6 +266,8 @@ func TestRealtimeNativeMultipleTurnsAccountingAndFunctionIDs(t *testing.T) {
 			require.Eventually(t, func() bool { return db.UsageLog.Query().CountX(ctx) == 2 }, time.Second, 10*time.Millisecond)
 			for _, log := range db.UsageLog.Query().AllX(ctx) {
 				require.EqualValues(t, 130, log.TotalTokens)
+				require.EqualValues(t, 30, log.PromptCachedTokens)
+				require.Equal(t, string(llm.CacheReadReported), log.CacheReadStatus)
 				require.Len(t, log.CostItems, 8)
 				require.Equal(t, "test-price-v1", log.CostPriceReferenceID)
 				require.NotNil(t, log.TotalCost)

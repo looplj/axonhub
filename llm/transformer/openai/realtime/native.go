@@ -270,5 +270,8 @@ func ParseUsage(data []byte) (string, *llm.Usage, error) {
 		return id, nil, errors.New("cached realtime usage does not reconcile")
 	}
 	usage := &llm.Usage{PromptTokens: *u.Input, CompletionTokens: *u.Output, TotalTokens: *u.Total, PromptTokensDetails: &llm.PromptTokensDetails{AudioTokens: value(u.In.Audio), CachedTokens: value(u.In.Cached), ImageTokens: value(u.In.Image)}, CompletionTokensDetails: &llm.CompletionTokensDetails{AudioTokens: value(u.Out.Audio)}, Realtime: &llm.RealtimeUsageDetails{InputTextTokens: value(u.In.Text), InputAudioTokens: value(u.In.Audio), InputImageTokens: value(u.In.Image), CachedInputTextTokens: value(cached.Text), CachedInputAudioTokens: value(cached.Audio), CachedInputImageTokens: value(cached.Image), OutputTextTokens: value(u.Out.Text), OutputAudioTokens: value(u.Out.Audio)}}
+	if u.In.Cached != nil {
+		usage.CacheReadStatus = llm.CacheReadReported
+	}
 	return strings.TrimSpace(id), usage, nil
 }
