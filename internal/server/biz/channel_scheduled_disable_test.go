@@ -787,3 +787,89 @@ func TestScheduledDisableSurvivesQuotaReconcile(t *testing.T) {
 	require.True(t, recovered.AutoDisableExpiresAt.Equal(expiresAt))
 	require.Empty(t, quotaOwnedKeys(recovered))
 }
+
+func TestRunScheduledDisableSweepReenableAddedAfterDisable(t *testing.T) {
+	tz, err := time.LoadLocation("Asia/Shanghai")
+	require.NoError(t, err)
+	disabledAt := time.Date(2026, 12, 3, 9, 0, 0, 0, tz)
+
+	schedule := func(reenable bool) *objects.ChannelScheduledDisable {
+		sd := &objects.ChannelScheduledDisable{
+			DisableCron:     "0 9 * * *",
+			DisableTimezone: "Asia/Shanghai",
+		}
+		if reenable {
+			sd.ReenableMode = "cron"
+			sd.ReenableCron = "0 18 * * *"
+			sd.ReenableTimezone = "Asia/Shanghai"
+		}
+		return sd
+	}
+
+	t.Run("recovers at the newly added re-enable time", func(t *testing.T) {
+		client, ctx, svc, ch := withScheduledDisablePolicy(t, "late-reenable", schedule(false))
+
+		changed, err := svc.sweepChannelScheduledDisable(ctx, ch.ID, disabledAt)
+		require.NoError(t, err)
+		require.True(t, changed)
+		row, err := client.Channel.Get(ctx, ch.ID)
+		require.NoError(t, err)
+		require.Equal(t, channel.StatusDisabled, row.Status)
+		require.Nil(t, row.AutoDisableExpiresAt)
+
+		_, err = client.Channel.UpdateOneID(ch.ID).SetPolicies(objects.ChannelPolicies{ScheduledDisable: schedule(true)}).Save(ctx)
+		require.NoError(t, err)
+
+		changed, err = svc.sweepChannelScheduledDisable(ctx, ch.ID, disabledAt.Add(8*time.Hour+59*time.Minute))
+		require.NoError(t, err)
+		require.False(t, changed)
+		row, err = client.Channel.Get(ctx, ch.ID)
+		require.NoError(t, err)
+		require.Equal(t, channel.StatusDisabled, row.Status)
+
+		changed, err = svc.sweepChannelScheduledDisable(ctx, ch.ID, disabledAt.Add(9*time.Hour))
+		require.NoError(t, err)
+		require.True(t, changed)
+		row, err = client.Channel.Get(ctx, ch.ID)
+		require.NoError(t, err)
+		require.Equal(t, channel.StatusEnabled, row.Status)
+		require.Nil(t, row.AutoDisabledAt)
+		require.Nil(t, row.AutoDisableExpiresAt)
+		require.Empty(t, row.ErrorMessage)
+	})
+
+	t.Run("recovers immediately when the added time already passed", func(t *testing.T) {
+		client, ctx, svc, ch := withScheduledDisablePolicy(t, "late-reenable-past", schedule(false))
+
+		_, err := svc.sweepChannelScheduledDisable(ctx, ch.ID, disabledAt)
+		require.NoError(t, err)
+		_, err = client.Channel.UpdateOneID(ch.ID).SetPolicies(objects.ChannelPolicies{ScheduledDisable: schedule(true)}).Save(ctx)
+		require.NoError(t, err)
+
+		changed, err := svc.sweepChannelScheduledDisable(ctx, ch.ID, disabledAt.Add(10*time.Hour))
+		require.NoError(t, err)
+		require.True(t, changed)
+		row, err := client.Channel.Get(ctx, ch.ID)
+		require.NoError(t, err)
+		require.Equal(t, channel.StatusEnabled, row.Status)
+	})
+
+	t.Run("permanent key auto-disable is not touched", func(t *testing.T) {
+		client, ctx, svc, ch := withScheduledDisablePolicy(t, "late-reenable-error", schedule(true))
+
+		_, err := client.Channel.UpdateOneID(ch.ID).
+			SetStatus(channel.StatusDisabled).
+			SetErrorMessage(allKeysDisabledErrorPrefix + " (last error: 401)").
+			SetAutoDisabledAt(disabledAt).
+			ClearAutoDisableExpiresAt().
+			Save(ctx)
+		require.NoError(t, err)
+
+		changed, err := svc.sweepChannelScheduledDisable(ctx, ch.ID, disabledAt.Add(9*time.Hour))
+		require.NoError(t, err)
+		require.False(t, changed)
+		row, err := client.Channel.Get(ctx, ch.ID)
+		require.NoError(t, err)
+		require.Equal(t, channel.StatusDisabled, row.Status)
+	})
+}
