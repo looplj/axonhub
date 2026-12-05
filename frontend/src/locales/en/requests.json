@@ -60,6 +60,7 @@
   "requests.status.completed": "Completed",
   "requests.status.failed": "Failed",
   "requests.status.canceled": "Canceled",
+  "requests.status.retried": "Retried",
   "requests.stream.streaming": "Streaming",
   "requests.stream.nonStreaming": "Non-streaming",
   "requests.passThrough.applied": "Applied",

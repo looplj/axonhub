@@ -19,7 +19,7 @@ import { PageHeader } from '@/components/layout/page-header';
 import { RequestsTable, type RequestTableFilters } from './components';
 import { RequestsProvider } from './context';
 import { useRequests } from './data';
-import { buildRequestChannelWhereClause } from './utils/channel-filter';
+import { buildRequestChannelWhereClause, splitRequestStatusFilter } from './utils/request-filters';
 
 const REQUEST_FILTER_SEARCH_KEYS = {
   status: 'status',
@@ -190,13 +190,15 @@ function RequestsContent() {
   const debouncedModelIDFilter = useDebounce(modelIDFilter, 300);
   const [autoRefreshInterval, setAutoRefreshInterval] = useAutoRefreshInterval('requests-auto-refresh-interval-ms');
 
+  const { statuses: statusValues, hasRetries } = useMemo(() => splitRequestStatusFilter(statusFilter), [statusFilter]);
+
   // Build where clause with filters
   const whereClause = (() => {
     const where: { [key: string]: any } = {
       ...buildDateRangeWhereClause(dateRange),
     };
-    if (statusFilter.length > 0) {
-      where.statusIn = statusFilter;
+    if (statusValues.length > 0) {
+      where.statusIn = statusValues;
     }
     if (sourceFilter.length > 0) {
       where.sourceIn = sourceFilter;
@@ -217,6 +219,7 @@ function RequestsContent() {
   const { data, isLoading, refetch } = useRequests({
     ...paginationArgs,
     where: whereClause,
+    hasRetries,
     orderBy: {
       field: 'CREATED_AT',
       direction: 'DESC',
@@ -352,6 +355,7 @@ function RequestsContent() {
         modelIDFilter={modelIDFilter}
         dateRange={dateRange}
         queryWhere={whereClause}
+        queryHasRetries={hasRetries}
         onNextPage={handleNextPage}
         onPreviousPage={handlePreviousPage}
         onPageSizeChange={handlePageSizeChange}

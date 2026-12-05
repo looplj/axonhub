@@ -27,8 +27,8 @@ import { DataTableColumnHeader } from '@/components/data-table-column-header';
 import { useGeneralSettings, useSecuritySettings, useUpdateSecuritySettings } from '@/features/system/data/system';
 import { useRequestPermissions } from '../../../hooks/useRequestPermissions';
 import { Request } from '../data/schema';
-import { matchesRequestChannelFilter } from '../utils/channel-filter';
 import { type MetricColorKey, metricColorTextClass } from '../utils/metric-colors';
+import { matchesRequestChannelFilter, matchesRequestStatusFilter } from '../utils/request-filters';
 import {
   calculateTokensPerSecond,
   calculateTotalTimeTokensPerSecond,
@@ -176,7 +176,7 @@ export function useRequestsColumns(options?: UseRequestsColumnsOptions): ColumnD
       id: 'status',
       accessorKey: 'status',
       enableHiding: false,
-      filterFn: (row, id, value) => value.includes(row.getValue(id)),
+      filterFn: (row, _id, value) => matchesRequestStatusFilter(row.original, Array.isArray(value) ? value : []),
       cell: () => null,
     },
     {

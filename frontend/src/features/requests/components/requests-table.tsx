@@ -57,6 +57,7 @@ interface RequestsTableProps {
   modelIDFilter: string;
   dateRange?: DateTimeRangeValue;
   queryWhere?: Record<string, any>;
+  queryHasRetries?: boolean;
   onNextPage: () => void;
   onPreviousPage: () => void;
   onPageSizeChange: (pageSize: number) => void;
@@ -102,6 +103,7 @@ export function RequestsTable({
   modelIDFilter,
   dateRange,
   queryWhere,
+  queryHasRetries,
   onNextPage,
   onPreviousPage,
   onPageSizeChange,
@@ -243,8 +245,8 @@ export function RequestsTable({
   }, []);
 
   const animationResetKey = useMemo(
-    () => JSON.stringify({ queryWhere: queryWhere ?? null, autoRefreshResumeKey }),
-    [queryWhere, autoRefreshResumeKey]
+    () => JSON.stringify({ queryWhere: queryWhere ?? null, queryHasRetries: queryHasRetries ?? null, autoRefreshResumeKey }),
+    [queryWhere, queryHasRetries, autoRefreshResumeKey]
   );
   const displayedData = useAnimatedList(data, showRefresh && autoRefreshInterval !== null, pageSize, animationResetKey);
 
@@ -422,6 +424,7 @@ export function RequestsTable({
         initialRequests={data}
         pageInfo={pageInfo}
         queryWhere={queryWhere}
+        queryHasRetries={queryHasRetries}
         onViewDetail={onViewDetail}
       />
     </div>
