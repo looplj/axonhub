@@ -19,6 +19,11 @@
     </div>
     <button type="button" class="step" id="next" aria-label="Next day" data-t-label="next"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg></button>
     <button type="button" id="today" data-t="today">Today</button>
+    <select id="period" data-t-label="period" aria-label="Period" autocomplete="off">
+      <option value="day" data-t="periodDay">Daily</option>
+      <option value="week" data-t="periodWeek">Weekly</option>
+      <option value="month" data-t="periodMonth">Monthly</option>
+    </select>
   </div>
   <div class="share">
     <div class="bgpick">
