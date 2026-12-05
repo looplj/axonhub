@@ -19,6 +19,7 @@ import { PageHeader } from '@/components/layout/page-header';
 import { RequestsTable, type RequestTableFilters } from './components';
 import { RequestsProvider } from './context';
 import { useRequests } from './data';
+import { buildRequestChannelWhereClause } from './utils/channel-filter';
 
 const REQUEST_FILTER_SEARCH_KEYS = {
   status: 'status',
@@ -200,8 +201,9 @@ function RequestsContent() {
     if (sourceFilter.length > 0) {
       where.sourceIn = sourceFilter;
     }
-    if (channelFilter.length > 0) {
-      where.channelIDIn = channelFilter;
+    const channelWhere = buildRequestChannelWhereClause(channelFilter);
+    if (channelWhere) {
+      where.or = channelWhere.or;
     }
     if (apiKeyFilter.length > 0) {
       where.apiKeyIDIn = apiKeyFilter;

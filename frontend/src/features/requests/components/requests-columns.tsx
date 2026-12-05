@@ -27,6 +27,7 @@ import { DataTableColumnHeader } from '@/components/data-table-column-header';
 import { useGeneralSettings, useSecuritySettings, useUpdateSecuritySettings } from '@/features/system/data/system';
 import { useRequestPermissions } from '../../../hooks/useRequestPermissions';
 import { Request } from '../data/schema';
+import { matchesRequestChannelFilter } from '../utils/channel-filter';
 import { type MetricColorKey, metricColorTextClass } from '../utils/metric-colors';
 import {
   calculateTokensPerSecond,
@@ -499,11 +500,7 @@ export function useRequestsColumns(options?: UseRequestsColumnsOptions): ColumnD
 
               return <span className='font-mono text-xs'>{channel.name}</span>;
             },
-            filterFn: (row, _id, value) => {
-              if (value.length === 0) return true;
-              const channel = row.original.executions?.edges?.[0]?.node?.channel ?? row.original.channel;
-              return !!channel?.id && value.includes(channel.id);
-            },
+            filterFn: (row, _id, value) => matchesRequestChannelFilter(row.original, Array.isArray(value) ? value : []),
           },
           {
             id: 'channelAPIKeyIndex',

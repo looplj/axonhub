@@ -308,6 +308,12 @@ export function useRequests(variables?: {
     statusIn?: string[];
     sourceIn?: string[];
     projectID?: string;
+    hasExecutionsWith?: Array<{
+      channelID?: string;
+      channelIDIn?: string[];
+      [key: string]: any;
+    }>;
+    or?: Array<Record<string, any>>;
     [key: string]: any;
   };
 }, options?: { projectId?: string | null; scopeToSelectedProject?: boolean; enabled?: boolean }) {
