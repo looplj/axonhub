@@ -195,6 +195,30 @@ input UpdateProviderQuotaCollectionSettingsInput {
   providers: [ProviderQuotaCollectionProviderInput!]
 }
 
+type CodexResetAutomationChannel {
+  id: ID!
+  name: String!
+}
+
+type CodexResetAutomationAccount {
+  key: String!
+  enabled: Boolean!
+  channels: [CodexResetAutomationChannel!]!
+  lastOutcome: String
+  lastAttemptAt: Time
+}
+
+type CodexResetAutomationSettings {
+  headroomMinutes: Int!
+  accounts: [CodexResetAutomationAccount!]!
+}
+
+input UpdateCodexResetAutomationSettingsInput {
+  headroomMinutes: Int
+  accountKey: String
+  enabled: Boolean
+}
+
 type SecuritySettings {
   blockedIPs: [String!]!
   showRequestLogIPBanIcon: Boolean!
@@ -450,6 +474,7 @@ extend type Mutation {
   updateVideoStorageSettings(input: UpdateVideoStorageSettingsInput!): Boolean!
   updateQuotaRoutingSettings(input: UpdateQuotaRoutingSettingsInput!): Boolean!
   updateProviderQuotaCollectionSettings(input: UpdateProviderQuotaCollectionSettingsInput!): Boolean!
+  updateCodexResetAutomationSettings(input: UpdateCodexResetAutomationSettingsInput!): Boolean!
   updateSecuritySettings(input: UpdateSecuritySettingsInput!): Boolean!
   checkProviderQuotas: Boolean!
   resetChannelQuotaNow(channelID: ID!, resetID: String): Boolean!
@@ -524,6 +549,7 @@ extend type Query {
   videoStorageSettings: VideoStorageSettings!
   quotaRoutingSettings: QuotaRoutingSettings!
   providerQuotaCollectionSettings: ProviderQuotaCollectionSettings!
+  codexResetAutomationSettings: CodexResetAutomationSettings!
   securitySettings: SecuritySettings!
   proxyPresets: [ProxyPreset!]!
   userAgentPassThroughSettings: UserAgentPassThroughSettings!

@@ -778,6 +778,24 @@ type ComplexityRoot struct {
 		Enabled   func(childComplexity int) int
 	}
 
+	CodexResetAutomationAccount struct {
+		Channels      func(childComplexity int) int
+		Enabled       func(childComplexity int) int
+		Key           func(childComplexity int) int
+		LastAttemptAt func(childComplexity int) int
+		LastOutcome   func(childComplexity int) int
+	}
+
+	CodexResetAutomationChannel struct {
+		ID   func(childComplexity int) int
+		Name func(childComplexity int) int
+	}
+
+	CodexResetAutomationSettings struct {
+		Accounts        func(childComplexity int) int
+		HeadroomMinutes func(childComplexity int) int
+	}
+
 	CommandCodeQuotaSettings struct {
 		AuthCookie func(childComplexity int) int
 	}
@@ -1252,6 +1270,7 @@ type ComplexityRoot struct {
 		UpdateChannelStatus                   func(childComplexity int, id objects.GUID, status channel.Status) int
 		UpdateClaudeCodeSafeguardsSettings    func(childComplexity int, input biz.ClaudeCodeSafeguardsConfig) int
 		UpdateCodexCompatibilitySettings      func(childComplexity int, input biz.CodexCompatibilitySettings) int
+		UpdateCodexResetAutomationSettings    func(childComplexity int, input biz.UpdateCodexResetAutomationSettingsInput) int
 		UpdateDataStorage                     func(childComplexity int, id objects.GUID, input ent.UpdateDataStorageInput) int
 		UpdateDefaultDataStorage              func(childComplexity int, input UpdateDefaultDataStorageInput) int
 		UpdateMe                              func(childComplexity int, input UpdateMeInput) int
@@ -1752,6 +1771,7 @@ type ComplexityRoot struct {
 		CodexCatalogChannels            func(childComplexity int) int
 		CodexCompatibilityEnabled       func(childComplexity int) int
 		CodexCompatibilitySettings      func(childComplexity int) int
+		CodexResetAutomationSettings    func(childComplexity int) int
 		CostStatsByAPIKey               func(childComplexity int, timeWindow *string) int
 		CostStatsByChannel              func(childComplexity int, timeWindow *string) int
 		CostStatsByModel                func(childComplexity int, timeWindow *string) int
@@ -2686,6 +2706,7 @@ type MutationResolver interface {
 	UpdateVideoStorageSettings(ctx context.Context, input biz.VideoStorageSettings) (bool, error)
 	UpdateQuotaRoutingSettings(ctx context.Context, input UpdateQuotaRoutingSettingsInput) (bool, error)
 	UpdateProviderQuotaCollectionSettings(ctx context.Context, input UpdateProviderQuotaCollectionSettingsInput) (bool, error)
+	UpdateCodexResetAutomationSettings(ctx context.Context, input biz.UpdateCodexResetAutomationSettingsInput) (bool, error)
 	UpdateSecuritySettings(ctx context.Context, input UpdateSecuritySettingsInput) (bool, error)
 	CheckProviderQuotas(ctx context.Context) (bool, error)
 	ResetChannelQuotaNow(ctx context.Context, channelID objects.GUID, resetID *string) (bool, error)
@@ -2837,6 +2858,7 @@ type QueryResolver interface {
 	VideoStorageSettings(ctx context.Context) (*biz.VideoStorageSettings, error)
 	QuotaRoutingSettings(ctx context.Context) (*biz.QuotaRoutingSettings, error)
 	ProviderQuotaCollectionSettings(ctx context.Context) (*biz.ProviderQuotaCollectionSettings, error)
+	CodexResetAutomationSettings(ctx context.Context) (*biz.CodexResetAutomationSettings, error)
 	SecuritySettings(ctx context.Context) (*biz.SecuritySettings, error)
 	ProxyPresets(ctx context.Context) ([]*biz.ProxyPreset, error)
 	UserAgentPassThroughSettings(ctx context.Context) (*UserAgentPassThroughSettings, error)
@@ -5589,6 +5611,63 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.CodexCompatibilitySettings.Enabled(childComplexity), true
 
+	case "CodexResetAutomationAccount.channels":
+		if e.complexity.CodexResetAutomationAccount.Channels == nil {
+			break
+		}
+
+		return e.complexity.CodexResetAutomationAccount.Channels(childComplexity), true
+	case "CodexResetAutomationAccount.enabled":
+		if e.complexity.CodexResetAutomationAccount.Enabled == nil {
+			break
+		}
+
+		return e.complexity.CodexResetAutomationAccount.Enabled(childComplexity), true
+	case "CodexResetAutomationAccount.key":
+		if e.complexity.CodexResetAutomationAccount.Key == nil {
+			break
+		}
+
+		return e.complexity.CodexResetAutomationAccount.Key(childComplexity), true
+	case "CodexResetAutomationAccount.lastAttemptAt":
+		if e.complexity.CodexResetAutomationAccount.LastAttemptAt == nil {
+			break
+		}
+
+		return e.complexity.CodexResetAutomationAccount.LastAttemptAt(childComplexity), true
+	case "CodexResetAutomationAccount.lastOutcome":
+		if e.complexity.CodexResetAutomationAccount.LastOutcome == nil {
+			break
+		}
+
+		return e.complexity.CodexResetAutomationAccount.LastOutcome(childComplexity), true
+
+	case "CodexResetAutomationChannel.id":
+		if e.complexity.CodexResetAutomationChannel.ID == nil {
+			break
+		}
+
+		return e.complexity.CodexResetAutomationChannel.ID(childComplexity), true
+	case "CodexResetAutomationChannel.name":
+		if e.complexity.CodexResetAutomationChannel.Name == nil {
+			break
+		}
+
+		return e.complexity.CodexResetAutomationChannel.Name(childComplexity), true
+
+	case "CodexResetAutomationSettings.accounts":
+		if e.complexity.CodexResetAutomationSettings.Accounts == nil {
+			break
+		}
+
+		return e.complexity.CodexResetAutomationSettings.Accounts(childComplexity), true
+	case "CodexResetAutomationSettings.headroomMinutes":
+		if e.complexity.CodexResetAutomationSettings.HeadroomMinutes == nil {
+			break
+		}
+
+		return e.complexity.CodexResetAutomationSettings.HeadroomMinutes(childComplexity), true
+
 	case "CommandCodeQuotaSettings.authCookie":
 		if e.complexity.CommandCodeQuotaSettings.AuthCookie == nil {
 			break
@@ -8108,6 +8187,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Mutation.UpdateCodexCompatibilitySettings(childComplexity, args["input"].(biz.CodexCompatibilitySettings)), true
+	case "Mutation.updateCodexResetAutomationSettings":
+		if e.complexity.Mutation.UpdateCodexResetAutomationSettings == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_updateCodexResetAutomationSettings_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.UpdateCodexResetAutomationSettings(childComplexity, args["input"].(biz.UpdateCodexResetAutomationSettingsInput)), true
 	case "Mutation.updateDataStorage":
 		if e.complexity.Mutation.UpdateDataStorage == nil {
 			break
@@ -10368,6 +10458,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Query.CodexCompatibilitySettings(childComplexity), true
+	case "Query.codexResetAutomationSettings":
+		if e.complexity.Query.CodexResetAutomationSettings == nil {
+			break
+		}
+
+		return e.complexity.Query.CodexResetAutomationSettings(childComplexity), true
 	case "Query.costStatsByAPIKey":
 		if e.complexity.Query.CostStatsByAPIKey == nil {
 			break
@@ -13952,6 +14048,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputUpdateChannelSettingsInput,
 		ec.unmarshalInputUpdateClaudeCodeSafeguardsInput,
 		ec.unmarshalInputUpdateCodexCompatibilitySettingsInput,
+		ec.unmarshalInputUpdateCodexResetAutomationSettingsInput,
 		ec.unmarshalInputUpdateDataStorageInput,
 		ec.unmarshalInputUpdateDefaultDataStorageInput,
 		ec.unmarshalInputUpdateMeInput,
@@ -15781,6 +15878,17 @@ func (ec *executionContext) field_Mutation_updateCodexCompatibilitySettings_args
 	var err error
 	args := map[string]any{}
 	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "input", ec.unmarshalNUpdateCodexCompatibilitySettingsInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐCodexCompatibilitySettings)
+	if err != nil {
+		return nil, err
+	}
+	args["input"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_updateCodexResetAutomationSettings_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "input", ec.unmarshalNUpdateCodexResetAutomationSettingsInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐUpdateCodexResetAutomationSettingsInput)
 	if err != nil {
 		return nil, err
 	}
@@ -31884,6 +31992,285 @@ func (ec *executionContext) fieldContext_CodexCompatibilitySettings_channelID(_ 
 	return fc, nil
 }
 
+func (ec *executionContext) _CodexResetAutomationAccount_key(ctx context.Context, field graphql.CollectedField, obj *biz.CodexResetAutomationAccount) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_CodexResetAutomationAccount_key,
+		func(ctx context.Context) (any, error) {
+			return obj.Key, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_CodexResetAutomationAccount_key(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "CodexResetAutomationAccount",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _CodexResetAutomationAccount_enabled(ctx context.Context, field graphql.CollectedField, obj *biz.CodexResetAutomationAccount) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_CodexResetAutomationAccount_enabled,
+		func(ctx context.Context) (any, error) {
+			return obj.Enabled, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_CodexResetAutomationAccount_enabled(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "CodexResetAutomationAccount",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _CodexResetAutomationAccount_channels(ctx context.Context, field graphql.CollectedField, obj *biz.CodexResetAutomationAccount) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_CodexResetAutomationAccount_channels,
+		func(ctx context.Context) (any, error) {
+			return obj.Channels, nil
+		},
+		nil,
+		ec.marshalNCodexResetAutomationChannel2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐCodexResetAutomationChannelᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_CodexResetAutomationAccount_channels(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "CodexResetAutomationAccount",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_CodexResetAutomationChannel_id(ctx, field)
+			case "name":
+				return ec.fieldContext_CodexResetAutomationChannel_name(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type CodexResetAutomationChannel", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _CodexResetAutomationAccount_lastOutcome(ctx context.Context, field graphql.CollectedField, obj *biz.CodexResetAutomationAccount) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_CodexResetAutomationAccount_lastOutcome,
+		func(ctx context.Context) (any, error) {
+			return obj.LastOutcome, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_CodexResetAutomationAccount_lastOutcome(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "CodexResetAutomationAccount",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _CodexResetAutomationAccount_lastAttemptAt(ctx context.Context, field graphql.CollectedField, obj *biz.CodexResetAutomationAccount) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_CodexResetAutomationAccount_lastAttemptAt,
+		func(ctx context.Context) (any, error) {
+			return obj.LastAttemptAt, nil
+		},
+		nil,
+		ec.marshalOTime2ᚖtimeᚐTime,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_CodexResetAutomationAccount_lastAttemptAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "CodexResetAutomationAccount",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Time does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _CodexResetAutomationChannel_id(ctx context.Context, field graphql.CollectedField, obj *biz.CodexResetAutomationChannel) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_CodexResetAutomationChannel_id,
+		func(ctx context.Context) (any, error) {
+			return obj.ID, nil
+		},
+		nil,
+		ec.marshalNID2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGUID,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_CodexResetAutomationChannel_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "CodexResetAutomationChannel",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _CodexResetAutomationChannel_name(ctx context.Context, field graphql.CollectedField, obj *biz.CodexResetAutomationChannel) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_CodexResetAutomationChannel_name,
+		func(ctx context.Context) (any, error) {
+			return obj.Name, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_CodexResetAutomationChannel_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "CodexResetAutomationChannel",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _CodexResetAutomationSettings_headroomMinutes(ctx context.Context, field graphql.CollectedField, obj *biz.CodexResetAutomationSettings) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_CodexResetAutomationSettings_headroomMinutes,
+		func(ctx context.Context) (any, error) {
+			return obj.HeadroomMinutes, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_CodexResetAutomationSettings_headroomMinutes(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "CodexResetAutomationSettings",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _CodexResetAutomationSettings_accounts(ctx context.Context, field graphql.CollectedField, obj *biz.CodexResetAutomationSettings) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_CodexResetAutomationSettings_accounts,
+		func(ctx context.Context) (any, error) {
+			return obj.Accounts, nil
+		},
+		nil,
+		ec.marshalNCodexResetAutomationAccount2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐCodexResetAutomationAccountᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_CodexResetAutomationSettings_accounts(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "CodexResetAutomationSettings",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "key":
+				return ec.fieldContext_CodexResetAutomationAccount_key(ctx, field)
+			case "enabled":
+				return ec.fieldContext_CodexResetAutomationAccount_enabled(ctx, field)
+			case "channels":
+				return ec.fieldContext_CodexResetAutomationAccount_channels(ctx, field)
+			case "lastOutcome":
+				return ec.fieldContext_CodexResetAutomationAccount_lastOutcome(ctx, field)
+			case "lastAttemptAt":
+				return ec.fieldContext_CodexResetAutomationAccount_lastAttemptAt(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type CodexResetAutomationAccount", field.Name)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _CommandCodeQuotaSettings_authCookie(ctx context.Context, field graphql.CollectedField, obj *objects.CommandCodeQuotaSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -43374,6 +43761,47 @@ func (ec *executionContext) fieldContext_Mutation_updateProviderQuotaCollectionS
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Mutation_updateProviderQuotaCollectionSettings_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_updateCodexResetAutomationSettings(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Mutation_updateCodexResetAutomationSettings,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Mutation().UpdateCodexResetAutomationSettings(ctx, fc.Args["input"].(biz.UpdateCodexResetAutomationSettingsInput))
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Mutation_updateCodexResetAutomationSettings(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_updateCodexResetAutomationSettings_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -57627,6 +58055,41 @@ func (ec *executionContext) fieldContext_Query_providerQuotaCollectionSettings(_
 				return ec.fieldContext_ProviderQuotaCollectionSettings_providers(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type ProviderQuotaCollectionSettings", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_codexResetAutomationSettings(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_codexResetAutomationSettings,
+		func(ctx context.Context) (any, error) {
+			return ec.resolvers.Query().CodexResetAutomationSettings(ctx)
+		},
+		nil,
+		ec.marshalNCodexResetAutomationSettings2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐCodexResetAutomationSettings,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_codexResetAutomationSettings(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "headroomMinutes":
+				return ec.fieldContext_CodexResetAutomationSettings_headroomMinutes(ctx, field)
+			case "accounts":
+				return ec.fieldContext_CodexResetAutomationSettings_accounts(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type CodexResetAutomationSettings", field.Name)
 		},
 	}
 	return fc, nil
@@ -97159,6 +97622,47 @@ func (ec *executionContext) unmarshalInputUpdateCodexCompatibilitySettingsInput(
 	return it, nil
 }
 
+func (ec *executionContext) unmarshalInputUpdateCodexResetAutomationSettingsInput(ctx context.Context, obj any) (biz.UpdateCodexResetAutomationSettingsInput, error) {
+	var it biz.UpdateCodexResetAutomationSettingsInput
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"headroomMinutes", "accountKey", "enabled"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "headroomMinutes":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("headroomMinutes"))
+			data, err := ec.unmarshalOInt2ᚖint(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.HeadroomMinutes = data
+		case "accountKey":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("accountKey"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.AccountKey = data
+		case "enabled":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("enabled"))
+			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Enabled = data
+		}
+	}
+
+	return it, nil
+}
+
 func (ec *executionContext) unmarshalInputUpdateDataStorageInput(ctx context.Context, obj any) (ent.UpdateDataStorageInput, error) {
 	var it ent.UpdateDataStorageInput
 	asMap := map[string]any{}
@@ -108635,6 +109139,147 @@ func (ec *executionContext) _CodexCompatibilitySettings(ctx context.Context, sel
 	return out
 }
 
+var codexResetAutomationAccountImplementors = []string{"CodexResetAutomationAccount"}
+
+func (ec *executionContext) _CodexResetAutomationAccount(ctx context.Context, sel ast.SelectionSet, obj *biz.CodexResetAutomationAccount) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, codexResetAutomationAccountImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("CodexResetAutomationAccount")
+		case "key":
+			out.Values[i] = ec._CodexResetAutomationAccount_key(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "enabled":
+			out.Values[i] = ec._CodexResetAutomationAccount_enabled(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "channels":
+			out.Values[i] = ec._CodexResetAutomationAccount_channels(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "lastOutcome":
+			out.Values[i] = ec._CodexResetAutomationAccount_lastOutcome(ctx, field, obj)
+		case "lastAttemptAt":
+			out.Values[i] = ec._CodexResetAutomationAccount_lastAttemptAt(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var codexResetAutomationChannelImplementors = []string{"CodexResetAutomationChannel"}
+
+func (ec *executionContext) _CodexResetAutomationChannel(ctx context.Context, sel ast.SelectionSet, obj *biz.CodexResetAutomationChannel) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, codexResetAutomationChannelImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("CodexResetAutomationChannel")
+		case "id":
+			out.Values[i] = ec._CodexResetAutomationChannel_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "name":
+			out.Values[i] = ec._CodexResetAutomationChannel_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var codexResetAutomationSettingsImplementors = []string{"CodexResetAutomationSettings"}
+
+func (ec *executionContext) _CodexResetAutomationSettings(ctx context.Context, sel ast.SelectionSet, obj *biz.CodexResetAutomationSettings) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, codexResetAutomationSettingsImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("CodexResetAutomationSettings")
+		case "headroomMinutes":
+			out.Values[i] = ec._CodexResetAutomationSettings_headroomMinutes(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "accounts":
+			out.Values[i] = ec._CodexResetAutomationSettings_accounts(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var commandCodeQuotaSettingsImplementors = []string{"CommandCodeQuotaSettings"}
 
 func (ec *executionContext) _CommandCodeQuotaSettings(ctx context.Context, sel ast.SelectionSet, obj *objects.CommandCodeQuotaSettings) graphql.Marshaler {
@@ -112193,6 +112838,13 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 		case "updateProviderQuotaCollectionSettings":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_updateProviderQuotaCollectionSettings(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "updateCodexResetAutomationSettings":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_updateCodexResetAutomationSettings(ctx, field)
 			})
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
@@ -117874,6 +118526,28 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 					}
 				}()
 				res = ec._Query_providerQuotaCollectionSettings(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "codexResetAutomationSettings":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_codexResetAutomationSettings(ctx, field)
 				if res == graphql.Null {
 					atomic.AddUint32(&fs.Invalids, 1)
 				}
@@ -128390,6 +129064,128 @@ func (ec *executionContext) marshalNCodexCompatibilitySettings2ᚖgithubᚗcom�
 	return ec._CodexCompatibilitySettings(ctx, sel, v)
 }
 
+func (ec *executionContext) marshalNCodexResetAutomationAccount2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐCodexResetAutomationAccountᚄ(ctx context.Context, sel ast.SelectionSet, v []*biz.CodexResetAutomationAccount) graphql.Marshaler {
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNCodexResetAutomationAccount2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐCodexResetAutomationAccount(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNCodexResetAutomationAccount2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐCodexResetAutomationAccount(ctx context.Context, sel ast.SelectionSet, v *biz.CodexResetAutomationAccount) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._CodexResetAutomationAccount(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNCodexResetAutomationChannel2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐCodexResetAutomationChannelᚄ(ctx context.Context, sel ast.SelectionSet, v []*biz.CodexResetAutomationChannel) graphql.Marshaler {
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNCodexResetAutomationChannel2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐCodexResetAutomationChannel(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNCodexResetAutomationChannel2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐCodexResetAutomationChannel(ctx context.Context, sel ast.SelectionSet, v *biz.CodexResetAutomationChannel) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._CodexResetAutomationChannel(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNCodexResetAutomationSettings2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐCodexResetAutomationSettings(ctx context.Context, sel ast.SelectionSet, v biz.CodexResetAutomationSettings) graphql.Marshaler {
+	return ec._CodexResetAutomationSettings(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNCodexResetAutomationSettings2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐCodexResetAutomationSettings(ctx context.Context, sel ast.SelectionSet, v *biz.CodexResetAutomationSettings) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._CodexResetAutomationSettings(ctx, sel, v)
+}
+
 func (ec *executionContext) unmarshalNCompleteAutoDisableChannelOnboardingInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋgqlᚐCompleteAutoDisableChannelOnboardingInput(ctx context.Context, v any) (CompleteAutoDisableChannelOnboardingInput, error) {
 	res, err := ec.unmarshalInputCompleteAutoDisableChannelOnboardingInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
@@ -133151,6 +133947,11 @@ func (ec *executionContext) unmarshalNUpdateClaudeCodeSafeguardsInput2githubᚗc
 
 func (ec *executionContext) unmarshalNUpdateCodexCompatibilitySettingsInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐCodexCompatibilitySettings(ctx context.Context, v any) (biz.CodexCompatibilitySettings, error) {
 	res, err := ec.unmarshalInputUpdateCodexCompatibilitySettingsInput(ctx, v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) unmarshalNUpdateCodexResetAutomationSettingsInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐUpdateCodexResetAutomationSettingsInput(ctx context.Context, v any) (biz.UpdateCodexResetAutomationSettingsInput, error) {
+	res, err := ec.unmarshalInputUpdateCodexResetAutomationSettingsInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 

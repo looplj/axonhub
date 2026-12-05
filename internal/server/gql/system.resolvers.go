@@ -244,6 +244,20 @@ func (r *mutationResolver) UpdateProviderQuotaCollectionSettings(ctx context.Con
 	return true, nil
 }
 
+// UpdateCodexResetAutomationSettings is the resolver for the updateCodexResetAutomationSettings field.
+func (r *mutationResolver) UpdateCodexResetAutomationSettings(ctx context.Context, input biz.UpdateCodexResetAutomationSettingsInput) (bool, error) {
+	if err := authz.RequireSystemUserScope(ctx, scopes.ScopeWriteSettings); err != nil {
+		return false, err
+	}
+	if err := authz.RequireSystemUserScope(ctx, scopes.ScopeWriteChannels); err != nil {
+		return false, err
+	}
+	if err := r.providerQuotaService.UpdateCodexResetAutomationSettings(ctx, input); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // UpdateSecuritySettings is the resolver for the updateSecuritySettings field.
 func (r *mutationResolver) UpdateSecuritySettings(ctx context.Context, input UpdateSecuritySettingsInput) (bool, error) {
 	current, err := r.systemService.SecuritySettings(ctx)
@@ -731,6 +745,17 @@ func (r *queryResolver) ProviderQuotaCollectionSettings(ctx context.Context) (*b
 	}
 
 	return r.systemService.ProviderQuotaCollectionSettings(ctx)
+}
+
+// CodexResetAutomationSettings is the resolver for the codexResetAutomationSettings field.
+func (r *queryResolver) CodexResetAutomationSettings(ctx context.Context) (*biz.CodexResetAutomationSettings, error) {
+	if err := authz.RequireSystemUserScope(ctx, scopes.ScopeReadSettings); err != nil {
+		return nil, err
+	}
+	if err := authz.RequireSystemUserScope(ctx, scopes.ScopeReadChannels); err != nil {
+		return nil, err
+	}
+	return r.providerQuotaService.CodexResetAutomationSettings(ctx)
 }
 
 // SecuritySettings is the resolver for the securitySettings field.
