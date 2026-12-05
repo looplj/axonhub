@@ -725,17 +725,17 @@ func (r *requestExecutionResolver) ChannelID(ctx context.Context, obj *ent.Reque
 
 // ChannelAPIKeyIndex is the resolver for the channelAPIKeyIndex field.
 func (r *requestExecutionResolver) ChannelAPIKeyIndex(ctx context.Context, obj *ent.RequestExecution) (*int, error) {
-	if obj.ChannelAPIKeyIndex == nil || obj.ChannelID == 0 {
+	if obj.ChannelAPIKeyIndex == nil {
 		return nil, nil
 	}
 
 	// Mirrors ChannelAPIKeySuffix: the position is only disclosed when the
 	// caller may read the channel it belongs to.
-	ch, err := getNilableChannel(ctx, r.client, obj.ChannelID)
+	canRead, err := canReadRequestExecutionChannel(ctx, r.client, obj)
 	if err != nil {
 		return nil, err
 	}
-	if ch == nil {
+	if !canRead {
 		return nil, nil
 	}
 
@@ -757,19 +757,31 @@ func (r *requestExecutionResolver) DataStorageID(ctx context.Context, obj *ent.R
 
 // ChannelAPIKeySuffix is the resolver for the channelAPIKeySuffix field.
 func (r *requestExecutionResolver) ChannelAPIKeySuffix(ctx context.Context, obj *ent.RequestExecution) (*string, error) {
-	if obj.ChannelAPIKeySuffix == nil || obj.ChannelID == 0 {
+	if obj.ChannelAPIKeySuffix == nil {
 		return nil, nil
 	}
 
-	ch, err := getNilableChannel(ctx, r.client, obj.ChannelID)
+	canRead, err := canReadRequestExecutionChannel(ctx, r.client, obj)
 	if err != nil {
 		return nil, err
 	}
-	if ch == nil {
+	if !canRead {
 		return nil, nil
 	}
 
 	return obj.ChannelAPIKeySuffix, nil
+}
+
+// ChannelAPIKeyName is the resolver for the channelAPIKeyName field.
+func (r *requestExecutionResolver) ChannelAPIKeyName(ctx context.Context, obj *ent.RequestExecution) (*string, error) {
+	if obj.ChannelAPIKeyName == nil || *obj.ChannelAPIKeyName == "" {
+		return nil, nil
+	}
+	canRead, err := canReadRequestExecutionChannel(ctx, r.client, obj)
+	if err != nil || !canRead {
+		return nil, err
+	}
+	return obj.ChannelAPIKeyName, nil
 }
 
 // RequestBody is the resolver for the requestBody field.

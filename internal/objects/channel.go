@@ -1,6 +1,7 @@
 package objects
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -496,6 +497,65 @@ func (dk DisabledAPIKey) IsExpired() bool {
 	return dk.ExpiresAt != nil && time.Now().After(*dk.ExpiresAt)
 }
 
+const MaxChannelAPIKeyNameRunes = 64
+
+type ChannelAPIKey struct {
+	Key  string `json:"key"`
+	Name string `json:"name,omitempty"`
+}
+
+type ChannelAPIKeys []ChannelAPIKey
+
+func NewChannelAPIKeys(keys ...string) ChannelAPIKeys {
+	if len(keys) == 0 {
+		return nil
+	}
+	entries := make(ChannelAPIKeys, len(keys))
+	for i, key := range keys {
+		entries[i].Key = key
+	}
+	return entries
+}
+
+// UnmarshalJSON accepts the legacy string array used in stored credentials and backups.
+func (k *ChannelAPIKeys) UnmarshalJSON(data []byte) error {
+	var raw []json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if raw == nil {
+		*k = nil
+		return nil
+	}
+	entries := make(ChannelAPIKeys, len(raw))
+	for i, item := range raw {
+		if bytes.HasPrefix(bytes.TrimSpace(item), []byte(`"`)) {
+			if err := json.Unmarshal(item, &entries[i].Key); err != nil {
+				return err
+			}
+		} else if err := json.Unmarshal(item, &entries[i]); err != nil {
+			return err
+		}
+	}
+	*k = entries
+	return nil
+}
+
+// ConvertChannelAPIKeyInputs adapts gqlgen's input list to the named storage slice.
+func ConvertChannelAPIKeyInputs(inputs []*ChannelAPIKey) (ChannelAPIKeys, error) {
+	if inputs == nil {
+		return nil, nil
+	}
+	entries := make(ChannelAPIKeys, len(inputs))
+	for i, input := range inputs {
+		if input == nil {
+			return nil, fmt.Errorf("API key entry %d must not be null", i+1)
+		}
+		entries[i] = *input
+	}
+	return entries, nil
+}
+
 type ChannelCredentials struct {
 	// APIKey is the API key for the channel, for the single key channel, e.g. Codex, Claude code, Antigravity.
 	// It is kept for backward compatibility with existing data, recommend to use OAuth instead.
@@ -506,7 +566,7 @@ type ChannelCredentials struct {
 
 	// APIKeys is a list of API keys for the channel.
 	// When multiple keys are provided, they will be used in a round-robin fashion.
-	APIKeys []string `json:"apiKeys,omitempty"`
+	APIKeys ChannelAPIKeys `json:"apiKeys,omitempty"`
 
 	// VertexAPIKeys contains the project-bound credentials used by Gemini Vertex.
 	// The project and region must remain paired with the API key when keys rotate.
@@ -527,6 +587,11 @@ type ChannelCredentials struct {
 	GCP *GCPCredential `json:"gcp,omitempty"`
 }
 
+// APIKeyEntries exposes a plain slice for gqlgen's output binding.
+func (c ChannelCredentials) APIKeyEntries() []ChannelAPIKey {
+	return c.APIKeys
+}
+
 // VertexAPIKey is a Gemini Vertex API key bound to its Google Cloud resource.
 type VertexAPIKey struct {
 	ProjectID string `json:"projectID"`
@@ -534,22 +599,21 @@ type VertexAPIKey struct {
 	Region    string `json:"region"`
 }
 
-// GetAllAPIKeys returns all API keys for the channel, combining APIKey and APIKeys fields.
-// This ensures backward compatibility with old data that only has APIKey set.
+// GetAllAPIKeys returns API keys in credential order, preserving stored APIKeys
+// positions for legacy key ordinals.
 func (c *ChannelCredentials) GetAllAPIKeys() []string {
 	if c == nil {
 		return nil
 	}
 
 	var keys []string
-
-	// Add legacy APIKey if present (only if not OAuth credential)
 	if c.APIKey != "" && !c.IsOAuth() {
 		keys = append(keys, c.APIKey)
 	}
 
-	// Add new APIKeys
-	keys = append(keys, c.APIKeys...)
+	for _, entry := range c.APIKeys {
+		keys = append(keys, entry.Key)
+	}
 
 	for _, credential := range c.VertexAPIKeys {
 		if credential.APIKey != "" {
@@ -558,6 +622,43 @@ func (c *ChannelCredentials) GetAllAPIKeys() []string {
 	}
 
 	return keys
+}
+
+// GetFlatAPIKeyEntries returns the ordinary keys independently of bound Vertex credentials.
+func (c *ChannelCredentials) GetFlatAPIKeyEntries() ChannelAPIKeys {
+	if c == nil || c.IsOAuth() {
+		return nil
+	}
+
+	seen := map[string]struct{}{"": {}}
+	for _, credential := range c.VertexAPIKeys {
+		seen[credential.APIKey] = struct{}{}
+	}
+
+	var entries ChannelAPIKeys
+	if _, exists := seen[c.APIKey]; !exists {
+		entries = append(entries, ChannelAPIKey{Key: c.APIKey})
+		seen[c.APIKey] = struct{}{}
+	}
+	for _, entry := range c.APIKeys {
+		if _, exists := seen[entry.Key]; !exists {
+			entries = append(entries, entry)
+			seen[entry.Key] = struct{}{}
+		}
+	}
+	return entries
+}
+
+func (c *ChannelCredentials) APIKeyName(key string) string {
+	if c == nil || key == "" || c.IsOAuth() {
+		return ""
+	}
+	for _, entry := range c.GetFlatAPIKeyEntries() {
+		if entry.Key == key {
+			return strings.TrimSpace(entry.Name)
+		}
+	}
+	return ""
 }
 
 // OAuthCredentialRef identifies the OAuth credential of a channel in the

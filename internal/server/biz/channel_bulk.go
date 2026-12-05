@@ -120,7 +120,7 @@ func (svc *ChannelService) BulkCreateChannels(ctx context.Context, input BulkCre
 				Type:                    input.Type,
 				BaseURL:                 input.BaseURL,
 				Name:                    channelName,
-				Credentials:             objects.ChannelCredentials{APIKeys: []string{apiKey}},
+				Credentials:             objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys(apiKey)},
 				SupportedModels:         input.SupportedModels,
 				AutoSyncSupportedModels: input.AutoSyncSupportedModels,
 				Tags:                    tagsToUse,

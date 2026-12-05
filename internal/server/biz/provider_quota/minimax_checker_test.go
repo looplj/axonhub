@@ -426,7 +426,7 @@ func TestMinimax_CheckQuota_APIKeysFallback(t *testing.T) {
 		Type: channel.TypeMinimax,
 		Credentials: objects.ChannelCredentials{
 			APIKey:  "",
-			APIKeys: []string{"fallback-key"},
+			APIKeys: objects.NewChannelAPIKeys("fallback-key"),
 		},
 	})
 	require.NoError(t, err)

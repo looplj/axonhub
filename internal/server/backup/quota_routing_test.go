@@ -40,7 +40,7 @@ func TestQuotaRoutingSettings_RestoreLegacyMappingWithoutMigrationMarker(t *test
 				DefaultTestModel: "gpt-4",
 				Settings:         &objects.ChannelSettings{},
 			},
-			Credentials: objects.ChannelCredentials{APIKeys: []string{"key"}},
+			Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("key")},
 		}},
 	})
 	require.NoError(t, err)
@@ -81,7 +81,7 @@ func TestQuotaRoutingSettings_RestoreLegacyMappingAfterMigrationMarker(t *testin
 				SupportedModels: []string{"gpt-4"},
 				Settings:        &objects.ChannelSettings{},
 			},
-			Credentials: objects.ChannelCredentials{APIKeys: []string{"key"}},
+			Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("key")},
 		}},
 	})
 	require.NoError(t, err)
@@ -112,7 +112,7 @@ func TestQuotaRoutingSettings_RestoreNewSettingsDoesNotApplyLegacyMapping(t *tes
 				SupportedModels: []string{"gpt-4"},
 				Settings:        &objects.ChannelSettings{QuotaRoutingMode: objects.QuotaRoutingModeRemoveOnExhausted},
 			},
-			Credentials: objects.ChannelCredentials{APIKeys: []string{"key"}},
+			Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("key")},
 		}},
 	})
 	require.NoError(t, err)
@@ -135,7 +135,7 @@ func TestQuotaRoutingSettings_RestoreSystemOnlyDoesNotRemapExistingChannels(t *t
 		SetType(channel.TypeOpenai).
 		SetBaseURL("https://api.openai.com").
 		SetStatus(channel.StatusEnabled).
-		SetCredentials(objects.ChannelCredentials{APIKeys: []string{"existing-key"}}).
+		SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("existing-key")}).
 		SetSupportedModels([]string{"gpt-4"}).
 		SetDefaultTestModel("gpt-4").
 		SetSettings(&objects.ChannelSettings{QuotaRoutingMode: objects.QuotaRoutingModeRemoveOnExhausted}).

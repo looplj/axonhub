@@ -175,7 +175,7 @@ func (e *quotaKeyTestEnv) createOpenCodeChannel(t *testing.T, keys ...string) *e
 		SetName("OpenCode Go").
 		SetType(channel.TypeOpencodeGo).
 		SetBaseURL("https://opencode.ai/zen/go/v1").
-		SetCredentials(objects.ChannelCredentials{APIKeys: keys}).
+		SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys(keys...)}).
 		SetSupportedModels([]string{"test-model"}).
 		SetDefaultTestModel("test-model").
 		SetStatus(channel.StatusEnabled).
@@ -538,7 +538,7 @@ func TestQuotaKey_StaleSnapshotIsDiscarded(t *testing.T) {
 
 	// The credentials change while the quota request is in flight.
 	_, err := env.client.Channel.UpdateOneID(ch.ID).
-		SetCredentials(objects.ChannelCredentials{APIKeys: []string{quotaTestKeyB}}).
+		SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys(quotaTestKeyB)}).
 		Save(env.ctx)
 	require.NoError(t, err)
 
@@ -681,7 +681,7 @@ func TestQuotaKey_FailureRowsRequireTheSameChannelIdentity(t *testing.T) {
 
 	// The credentials change while the request is in flight.
 	_, err = env.client.Channel.UpdateOneID(ch.ID).
-		SetCredentials(objects.ChannelCredentials{APIKeys: []string{quotaTestKeyB}}).
+		SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys(quotaTestKeyB)}).
 		Save(env.ctx)
 	require.NoError(t, err)
 
@@ -757,7 +757,7 @@ func TestQuotaKey_BlankOnlyCredentialsClearStaleRows(t *testing.T) {
 	// The credentials now hold only a blank key: nothing is collectable, and the
 	// rows that describe the removed keys must not stay on the channel.
 	_, err = env.client.Channel.UpdateOneID(ch.ID).
-		SetCredentials(objects.ChannelCredentials{APIKeys: []string{"   "}}).
+		SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("   ")}).
 		Save(env.ctx)
 	require.NoError(t, err)
 

@@ -1,4 +1,4 @@
-// 职责: 验证保存 Vertex 凭证不会覆盖并发禁用记录。
+// 职责: 验证并发修改渠道凭证、类型与禁用记录时的写入保护。
 // 关联文件:
 //
 //	internal/server/biz/channel.go
@@ -24,6 +24,48 @@ import (
 	"github.com/looplj/axonhub/internal/ent/channel"
 	"github.com/looplj/axonhub/internal/objects"
 )
+
+func TestChannelService_DeleteDisabledAPIKeysRejectsConcurrentTypeChange(t *testing.T) {
+	svc, client := setupTestChannelService(t)
+	t.Cleanup(func() { client.Close() })
+	ctx := authz.WithTestBypass(ent.NewContext(t.Context(), client))
+	credentials := objects.ChannelCredentials{APIKeys: objects.ChannelAPIKeys{
+		{Key: "kept", Name: "Named key"}, {Key: "disabled"},
+	}}
+	stored, err := client.Channel.Create().
+		SetName("Concurrent type change").
+		SetType(channel.TypeOpenai).
+		SetCredentials(credentials).
+		SetDisabledAPIKeys([]objects.DisabledAPIKey{{Key: "disabled"}}).
+		SetSupportedModels([]string{"test-model"}).
+		SetDefaultTestModel("test-model").
+		Save(ctx)
+	require.NoError(t, err)
+
+	client.Channel.Use(func(next ent.Mutator) ent.Mutator {
+		return ent.MutateFunc(func(ctx context.Context, mutation ent.Mutation) (ent.Value, error) {
+			if _, changingType := mutation.Field(channel.FieldType); !changingType {
+				// Write through another service to exercise the database guard
+				// across instances with independent API key locks.
+				other := NewChannelServiceForTest(client)
+				vertex := channel.TypeGeminiVertex
+				_, err := other.UpdateChannel(ctx, stored.ID, &ent.UpdateChannelInput{Type: &vertex})
+				if err != nil {
+					return nil, err
+				}
+			}
+			return next.Mutate(ctx, mutation)
+		})
+	})
+
+	_, err = svc.DeleteDisabledAPIKeys(ctx, stored.ID, []string{"disabled"})
+	require.ErrorIs(t, err, ErrChannelUpdatedConcurrently)
+	current, err := client.Channel.Get(ctx, stored.ID)
+	require.NoError(t, err)
+	require.Equal(t, channel.TypeGeminiVertex, current.Type)
+	require.Equal(t, objects.NewChannelAPIKeys("kept", "disabled"), current.Credentials.APIKeys)
+	require.Equal(t, stored.DisabledAPIKeys, current.DisabledAPIKeys)
+}
 
 func TestChannelService_UpdateVertexCredentialsPreservesConcurrentDisable(t *testing.T) {
 	account := syntheticVertexAccount(t, "concurrent")
@@ -62,13 +104,14 @@ func TestChannelService_UpdateVertexCredentialsPreservesConcurrentDisable(t *tes
 					return next.Mutate(ctx, mutation)
 				})
 			})
-			// RunInTransaction explicitly supports caller-owned transactions. Sharing
-			// one lets both real SQL mutations finish in a controlled order without
-			// SQLite's cross-transaction SQLITE_BUSY masking the lost-update bug.
-			tx, err := client.Tx(ctx)
-			require.NoError(t, err)
-			txCtx := ent.NewContext(ent.NewTxContext(ctx, tx), tx.Client())
 			synctest.Test(t, func(t *testing.T) {
+				// Share one transaction to avoid SQLite's cross-transaction write lock.
+				// Begin it inside the bubble so database/sql starts its watcher here.
+				tx, err := client.Tx(ctx)
+				require.NoError(t, err)
+				defer func() { _ = tx.Rollback() }()
+				txCtx := ent.NewContext(ent.NewTxContext(ctx, tx), tx.Client())
+
 				prepared = make(chan struct{})
 				releaseSave = make(chan struct{})
 				updateDone := make(chan error, 1)
@@ -101,8 +144,8 @@ func TestChannelService_UpdateVertexCredentialsPreservesConcurrentDisable(t *tes
 				close(releaseSave)
 				require.NoError(t, <-updateDone)
 				require.NoError(t, <-disableDone)
+				require.NoError(t, tx.Commit())
 			})
-			require.NoError(t, tx.Commit())
 
 			persisted, err := client.Channel.Get(ctx, stored.ID)
 			require.NoError(t, err)

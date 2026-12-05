@@ -60,7 +60,7 @@ func pinnedRetryGuardChannel(t *testing.T, id int, keys []string) *biz.Channel {
 
 	credentials := objects.ChannelCredentials{}
 	if len(keys) > 0 {
-		credentials.APIKeys = keys
+		credentials.APIKeys = objects.NewChannelAPIKeys(keys...)
 	}
 
 	return &biz.Channel{
@@ -124,7 +124,7 @@ func TestRefreshChannelBeforeRetry(t *testing.T) {
 
 	t.Run("credential still enabled keeps the candidate untouched", func(t *testing.T) {
 		entity := createRetryGuardChannel(t, ctx, client, "guard-live",
-			objects.ChannelCredentials{APIKeys: []string{"key-1", "key-2"}})
+			objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("key-1", "key-2")})
 		snapshot := retryGuardSnapshot(t, ctx, channelService, entity.ID)
 		transformer := newRetryGuardTransformer(channelService, snapshot, "key-1")
 
@@ -134,7 +134,7 @@ func TestRefreshChannelBeforeRetry(t *testing.T) {
 
 	t.Run("credential disabled after the snapshot switches the retry to an enabled one", func(t *testing.T) {
 		entity := createRetryGuardChannel(t, ctx, client, "guard-key-disabled",
-			objects.ChannelCredentials{APIKeys: []string{"key-1", "key-2"}})
+			objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("key-1", "key-2")})
 		snapshot := retryGuardSnapshot(t, ctx, channelService, entity.ID)
 
 		// The disable record is committed by the asynchronous performance worker
@@ -160,7 +160,7 @@ func TestRefreshChannelBeforeRetry(t *testing.T) {
 
 	t.Run("credential from the context is preferred over the failed attempt record", func(t *testing.T) {
 		entity := createRetryGuardChannel(t, ctx, client, "guard-context-key",
-			objects.ChannelCredentials{APIKeys: []string{"key-1", "key-2"}})
+			objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("key-1", "key-2")})
 		snapshot := retryGuardSnapshot(t, ctx, channelService, entity.ID)
 
 		client.Channel.UpdateOneID(entity.ID).
@@ -180,11 +180,11 @@ func TestRefreshChannelBeforeRetry(t *testing.T) {
 
 	t.Run("credential replaced while the request was in flight switches to the new one", func(t *testing.T) {
 		entity := createRetryGuardChannel(t, ctx, client, "guard-credential-replaced",
-			objects.ChannelCredentials{APIKeys: []string{"key-1"}})
+			objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("key-1")})
 		snapshot := retryGuardSnapshot(t, ctx, channelService, entity.ID)
 
 		client.Channel.UpdateOneID(entity.ID).
-			SetCredentials(objects.ChannelCredentials{APIKeys: []string{"key-3"}}).
+			SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("key-3")}).
 			SaveX(ctx)
 
 		transformer := newRetryGuardTransformer(channelService, snapshot, "key-1")
@@ -199,7 +199,7 @@ func TestRefreshChannelBeforeRetry(t *testing.T) {
 
 	t.Run("another credential being disabled keeps the candidate untouched", func(t *testing.T) {
 		entity := createRetryGuardChannel(t, ctx, client, "guard-other-key-disabled",
-			objects.ChannelCredentials{APIKeys: []string{"key-1", "key-2"}})
+			objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("key-1", "key-2")})
 		snapshot := retryGuardSnapshot(t, ctx, channelService, entity.ID)
 
 		client.Channel.UpdateOneID(entity.ID).
@@ -214,7 +214,7 @@ func TestRefreshChannelBeforeRetry(t *testing.T) {
 
 	t.Run("expired disable records keep the candidate untouched", func(t *testing.T) {
 		entity := createRetryGuardChannel(t, ctx, client, "guard-expired-disable",
-			objects.ChannelCredentials{APIKeys: []string{"key-1"}})
+			objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("key-1")})
 
 		client.Channel.UpdateOneID(entity.ID).
 			SetDisabledAPIKeys([]objects.DisabledAPIKey{{
@@ -254,7 +254,7 @@ func TestRefreshChannelBeforeRetry(t *testing.T) {
 
 	t.Run("channel missing from the enabled cache keeps retrying", func(t *testing.T) {
 		entity := createRetryGuardChannel(t, ctx, client, "guard-not-cached",
-			objects.ChannelCredentials{APIKeys: []string{"key-1", "key-2"}})
+			objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("key-1", "key-2")})
 		snapshot := retryGuardSnapshot(t, ctx, channelService, entity.ID)
 
 		// The shared cache may not have loaded the channel yet (or at all). The
@@ -274,15 +274,15 @@ func TestRefreshChannelBeforeRetryChannelUnavailable(t *testing.T) {
 	channelService := newTestChannelServiceForChannels(client)
 
 	disabled := createRetryGuardChannel(t, ctx, client, "guard-disabled",
-		objects.ChannelCredentials{APIKeys: []string{"key-1"}})
+		objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("key-1")})
 	client.Channel.UpdateOneID(disabled.ID).SetStatus(channel.StatusDisabled).SaveX(ctx)
 
 	archived := createRetryGuardChannel(t, ctx, client, "guard-archived",
-		objects.ChannelCredentials{APIKeys: []string{"key-1"}})
+		objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("key-1")})
 	client.Channel.UpdateOneID(archived.ID).SetStatus(channel.StatusArchived).SaveX(ctx)
 
 	deleted := createRetryGuardChannel(t, ctx, client, "guard-deleted",
-		objects.ChannelCredentials{APIKeys: []string{"key-1"}})
+		objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("key-1")})
 
 	// A soft delete keeps the row but filters it out of normal queries, so the
 	// lookup reports not-found. That is a confirmed removal, not a transient
@@ -294,7 +294,7 @@ func TestRefreshChannelBeforeRetryChannelUnavailable(t *testing.T) {
 	// candidate was credentialed and has nothing usable left, so the retry stops
 	// instead of reusing a credential the channel no longer accepts.
 	empty := createRetryGuardChannel(t, ctx, client, "guard-no-usable-credential",
-		objects.ChannelCredentials{APIKeys: []string{"key-1"}})
+		objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("key-1")})
 	client.Channel.UpdateOneID(empty.ID).
 		SetDisabledAPIKeys([]objects.DisabledAPIKey{{Key: "key-1"}}).
 		SaveX(ctx)
@@ -369,7 +369,7 @@ func TestRefreshChannelBeforeRetryChannelUnavailable(t *testing.T) {
 			SetType(channel.TypeGithubCopilot).
 			SetName("guard-unbuildable").
 			SetBaseURL("https://example.com").
-			SetCredentials(objects.ChannelCredentials{APIKeys: []string{"key-1", "key-2"}}).
+			SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("key-1", "key-2")}).
 			SetSupportedModels([]string{"test-model"}).
 			SetDefaultTestModel("test-model").
 			SetStatus(channel.StatusEnabled).

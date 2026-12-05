@@ -57,7 +57,7 @@ func createTestChannelWithAPIKeys(t *testing.T, client *ent.Client, ctx context.
 	t.Helper()
 
 	creds := objects.ChannelCredentials{
-		APIKeys: apiKeys,
+		APIKeys: objects.NewChannelAPIKeys(apiKeys...),
 	}
 
 	ch, err := client.Channel.Create().
@@ -684,7 +684,7 @@ func TestChannelService_ChannelAPIKeyRulePermanentActionKeepsLastKeyDisabled(t *
 	updated, err := client.Channel.Get(ctx, ch.ID)
 	require.NoError(t, err)
 	require.Equal(t, channel.StatusDisabled, updated.Status)
-	require.Equal(t, []string{"only-key"}, updated.Credentials.APIKeys)
+	require.Equal(t, objects.NewChannelAPIKeys("only-key"), updated.Credentials.APIKeys)
 	require.Len(t, updated.DisabledAPIKeys, 1)
 	require.Nil(t, updated.DisabledAPIKeys[0].ExpiresAt)
 }

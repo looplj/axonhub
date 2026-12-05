@@ -496,7 +496,7 @@ func TestLoadBalancer_ErrorAware_ChannelWithErrorsRankedLower(t *testing.T) {
 		SetSupportedModels([]string{"gpt-4"}).
 		SetDefaultTestModel("gpt-4").
 		SetOrderingWeight(50).
-		SetCredentials(objects.ChannelCredentials{APIKeys: []string{"test-key-1"}}).
+		SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("test-key-1")}).
 		Save(ctx)
 	require.NoError(t, err)
 
@@ -506,7 +506,7 @@ func TestLoadBalancer_ErrorAware_ChannelWithErrorsRankedLower(t *testing.T) {
 		SetSupportedModels([]string{"gpt-4"}).
 		SetDefaultTestModel("gpt-4").
 		SetOrderingWeight(50).
-		SetCredentials(objects.ChannelCredentials{APIKeys: []string{"test-key-2"}}).
+		SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("test-key-2")}).
 		Save(ctx)
 	require.NoError(t, err)
 
@@ -516,7 +516,7 @@ func TestLoadBalancer_ErrorAware_ChannelWithErrorsRankedLower(t *testing.T) {
 		SetSupportedModels([]string{"gpt-4"}).
 		SetDefaultTestModel("gpt-4").
 		SetOrderingWeight(50).
-		SetCredentials(objects.ChannelCredentials{APIKeys: []string{"test-key-3"}}).
+		SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("test-key-3")}).
 		Save(ctx)
 	require.NoError(t, err)
 

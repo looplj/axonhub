@@ -438,10 +438,29 @@ export const channelModelEntrySchema = z.object({
 export type ChannelModelEntry = z.infer<typeof channelModelEntrySchema>;
 
 // Channel Credentials
+export const channelAPIKeySchema = z.object({
+  key: z.string(),
+  name: z.string().optional().nullable(),
+});
+
+export type ChannelAPIKey = z.infer<typeof channelAPIKeySchema>;
+
+export const MAX_CHANNEL_API_KEY_NAME_LENGTH = 64;
+
+const channelAPIKeyInputSchema = channelAPIKeySchema.extend({
+  name: z
+    .string()
+    .refine((name) => Array.from(name.trim()).length <= MAX_CHANNEL_API_KEY_NAME_LENGTH, {
+      message: 'API key name must be at most 64 characters',
+    })
+    .optional()
+    .nullable(),
+});
+
 export const channelCredentialsSchema = z.object({
   isOAuth: z.boolean().optional(),
   apiKey: z.string().optional().nullable(),
-  apiKeys: z.array(z.string()).optional().nullable(),
+  apiKeys: z.array(channelAPIKeySchema).optional().nullable(),
   // Read-side shape only: persisted credentials are echoed for the form and may
   // predate the triple, so this schema must not reject stored data. Strict
   // validation lives on the write schemas below.
@@ -916,7 +935,7 @@ export const createChannelInputSchema = z
       // apiKey is used for OAuth credentials (JSON string with access_token, refresh_token)
       apiKey: z.string().optional(),
       // apiKeys is used for regular API keys (multiple keys for load balancing)
-      apiKeys: z.array(z.string()).optional().default([]),
+      apiKeys: z.array(channelAPIKeyInputSchema).optional().default([]),
       // Vertex credentials are project-bound triples; an omitted region defaults to global.
       vertexApiKeys: z.array(vertexAPIKeyShapeSchema).optional().default([]),
       // Service account rows: jsonData is validated per row on a gemini_vertex channel.
@@ -934,7 +953,7 @@ export const createChannelInputSchema = z
   })
   .superRefine((data, ctx) => {
     const hasApiKey = data.credentials.apiKey && data.credentials.apiKey.trim().length > 0;
-    const hasApiKeys = data.credentials.apiKeys && data.credentials.apiKeys.some((k) => k.trim().length > 0);
+    const hasApiKeys = data.credentials.apiKeys?.some((entry) => entry.key.trim().length > 0);
     const isOAuthType =
       (data.type === 'codex' && !hasApiKeys) ||
       (data.type === 'claudecode' && !hasApiKeys) ||
@@ -995,7 +1014,9 @@ export const createChannelInputSchema = z
     // or an invalid project/region, and an empty list is rejected.
     validateVertexCredentials(data.type, data.credentials, ctx);
   });
-export type CreateChannelInput = z.infer<typeof createChannelInputSchema>;
+export type CreateChannelInput = Omit<z.output<typeof createChannelInputSchema>, 'credentials'> & {
+  credentials: NonNullable<UpdateChannelInput['credentials']>;
+};
 
 // Update Channel Input
 export const updateChannelInputSchema = z
@@ -1019,7 +1040,7 @@ export const updateChannelInputSchema = z
         // apiKey 用于 OAuth 凭据 (codex/claudecode/antigravity)，存储 JSON 字符串（含 access_token, refresh_token）
         apiKey: z.string().optional(),
         // apiKeys 用于普通 API Key（支持多 key 负载均衡），OAuth 类型不使用此字段
-        apiKeys: z.array(z.string()).optional(),
+        apiKeys: z.array(channelAPIKeyInputSchema).optional(),
         // Vertex credentials are project-bound triples; an omitted region defaults to global.
         vertexApiKeys: z.array(vertexAPIKeyShapeSchema).optional(),
         // Service account rows: jsonData is validated per row on a gemini_vertex channel.
@@ -1039,8 +1060,8 @@ export const updateChannelInputSchema = z
   })
   .superRefine((data, ctx) => {
     const effectiveType = data.type;
-    const hasApiKey = data.credentials?.apiKey && data.credentials.apiKey.trim().length > 0;
-    const hasApiKeys = (data.credentials?.apiKeys?.length ?? 0) > 0;
+    const apiKey = data.credentials?.apiKey;
+    const hasApiKeys = data.credentials?.apiKeys?.some((entry) => entry.key.trim().length > 0);
 
     // For OAuth validation on updates: validate if type is OAuth, or if credentials.apiKey is provided
     // (which indicates OAuth credentials are being set)
@@ -1051,24 +1072,16 @@ export const updateChannelInputSchema = z
       effectiveType === 'github_copilot' ||
       effectiveType === 'xai_subscription';
 
-    // Derive type from parent context if not available
-    let derivedType = effectiveType;
-    if (!derivedType && hasApiKey) {
-      // Try to get type from parent context
-      const parent = ctx.parent;
-      if (parent && typeof parent === 'object' && 'type' in parent) {
-        derivedType = (parent as { type?: string }).type;
-      }
-    }
-
     // If we have an OAuth key but no type, check if it looks like Copilot credentials
-    const isCopilotKey = hasApiKey && data.credentials?.apiKey?.trim().startsWith('{');
+    const isCopilotKey = apiKey?.trim().startsWith('{');
     const usesThirdPartyKeys = (effectiveType === 'codex' || effectiveType === 'claudecode') && hasApiKeys;
 
-    if (!usesThirdPartyKeys && (isOAuthType || derivedType === 'github_copilot' || isCopilotKey)) {
-      if (isCopilotKey && !derivedType) {
+    if (!usesThirdPartyKeys && (isOAuthType || isCopilotKey)) {
+      if (effectiveType) {
+        validateOAuthCredentials(effectiveType, apiKey, ctx);
+      } else if (apiKey && isCopilotKey) {
         try {
-          const parsed = JSON.parse(data.credentials.apiKey);
+          const parsed = JSON.parse(apiKey);
           if (!parsed.access_token) {
             ctx.addIssue({
               code: 'custom',
@@ -1085,7 +1098,6 @@ export const updateChannelInputSchema = z
         }
         return;
       }
-      validateOAuthCredentials(derivedType, data.credentials?.apiKey, ctx);
     }
 
     // 如果是 anthropic_gcp 类型且提供了 credentials，GCP 字段必填（字段级报错）

@@ -53,7 +53,7 @@ func TestSystemOneChannelTestPromptProtection(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			ch, err := client.Channel.Create().SetType(channel.TypeTypesafe).SetName(tt.name).
-				SetBaseURL(server.URL + "/v1").SetCredentials(objects.ChannelCredentials{APIKeys: []string{"test-key"}}).
+				SetBaseURL(server.URL + "/v1").SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("test-key")}).
 				SetSupportedModels([]string{"test-model"}).SetDefaultTestModel("test-model").Save(ctx)
 			require.NoError(t, err)
 			channelService, requestService, systemService, usageLogService := setupTestServices(t, client)
