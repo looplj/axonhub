@@ -222,6 +222,10 @@ type hookCounter struct {
 	overloaded     int64
 	protectedDrops int64
 	overridden     int64
+	// inputSkipped counts hook calls skipped because the input exceeded the
+	// size ceiling. Tracked apart from overloaded so a large batch is visible
+	// without looking like a plugin failure.
+	inputSkipped int64
 }
 
 type managerConfig struct {

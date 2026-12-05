@@ -65,14 +65,7 @@ func (h *requestHookMiddleware) OnAttemptRawRequest(ctx context.Context, request
 		}
 		before := request.Body
 		if limit := s.manager.hookInputLimitOr(); len(before) > limit {
-			log.Warn(ctx, "plugin attempt hook skipped: input exceeds limit",
-				log.String("plugin_id", item.PluginID),
-				log.Int("installation_id", item.ID),
-				log.String("hook", onAttemptExport),
-				log.Int("input_bytes", len(before)),
-				log.Int("limit_bytes", limit),
-			)
-			s.manager.noteCallFailure(item.ID)
+			s.manager.noteInputSkipped(ctx, item, onAttemptExport, len(before), limit)
 			continue
 		}
 		args, err := json.Marshal([]json.RawMessage{before})
