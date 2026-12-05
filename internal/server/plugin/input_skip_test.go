@@ -15,7 +15,7 @@ func TestInputSkipDoesNotTripCircuit(t *testing.T) {
 	item := &LoadedPlugin{PluginID: "local.example", ID: 7}
 
 	// More skips than the circuit allows consecutive failures.
-	for i := 0; i < circuitFailureLimit*3; i++ {
+	for range circuitFailureLimit * 3 {
 		m.noteInputSkipped(t.Context(), item, onAttemptExport, (2<<20)+1, 2<<20)
 	}
 
@@ -34,7 +34,7 @@ func TestCallFailureStillTripsCircuit(t *testing.T) {
 	m := &Manager{}
 	item := &LoadedPlugin{PluginID: "local.example", ID: 7}
 
-	for i := 0; i < circuitFailureLimit; i++ {
+	for range circuitFailureLimit {
 		m.noteCallFailure(item.ID)
 	}
 
