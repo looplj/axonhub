@@ -53,6 +53,11 @@ type ImageRequest struct {
 	// Style is the style for DALL-E 3 (vivid or natural).
 	Style string `json:"style,omitempty"`
 
+	// H3 image generation controls.
+	Area                  string `json:"area,omitempty"`
+	DisablePromptEnhanced *bool  `json:"disable_prompt_enhanced,omitempty"`
+	AIGCWatermark         *bool  `json:"aigc_watermark,omitempty"`
+
 	// SubjectReference contains provider-specific reference image descriptors.
 	SubjectReference json.RawMessage `json:"subject_reference,omitempty"`
 
@@ -81,6 +86,8 @@ type ImageReference struct {
 // ImageResponse represents the unified image response model.
 // Native image usage is retained here; parent Response.Usage is its accounting projection.
 type ImageResponse struct {
+	RequestID string `json:"request_id,omitempty"`
+
 	Created          int64           `json:"created"`
 	Data             []ImageData     `json:"data"`
 	Background       string          `json:"background,omitempty"`
@@ -93,13 +100,23 @@ type ImageResponse struct {
 
 // ImageData represents a single image in the response.
 type ImageData struct {
+	Size  string          `json:"size,omitempty"`
+	Error *ImageItemError `json:"error,omitempty"`
+
 	B64JSON       string `json:"b64_json,omitempty"`
 	URL           string `json:"url,omitempty"`
 	RevisedPrompt string `json:"revised_prompt,omitempty"`
 	GenerationID  string `json:"generation_id,omitempty"`
 }
 
+type ImageItemError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
 type ImageUsage struct {
+	GeneratedImages *int64 `json:"generated_images,omitempty"`
+
 	InputTokens         int64                     `json:"input_tokens"`
 	OutputTokens        int64                     `json:"output_tokens"`
 	TotalTokens         int64                     `json:"total_tokens"`

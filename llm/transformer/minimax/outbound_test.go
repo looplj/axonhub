@@ -3,15 +3,19 @@ package minimax
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/auth"
 	"github.com/looplj/axonhub/llm/httpclient"
+	"github.com/looplj/axonhub/llm/pipeline"
 	"github.com/looplj/axonhub/llm/transformer"
 	"github.com/looplj/axonhub/llm/transformer/openai"
 )
@@ -185,4 +189,108 @@ func TestImageGeneration_rejectsBusinessFailure_whenHTTPIsOK(t *testing.T) {
 	// Then the business error is reported instead of returning the image.
 	require.Nil(t, image)
 	require.ErrorContains(t, err, "1008")
+}
+
+type retryableImageOutbound struct{ transformer.Outbound }
+
+func (retryableImageOutbound) CanRetry(error) bool                   { return true }
+func (retryableImageOutbound) PrepareForRetry(context.Context) error { return nil }
+func (retryableImageOutbound) HasMoreChannels() bool                 { return true }
+func (retryableImageOutbound) NextChannel(context.Context) error     { return nil }
+
+type imageDeadlineClient struct {
+	*httpclient.HttpClient
+	deadline time.Time
+}
+
+func (c *imageDeadlineClient) Do(ctx context.Context, req *httpclient.Request) (*httpclient.Response, error) {
+	c.deadline, _ = ctx.Deadline()
+	return c.HttpClient.Do(ctx, req)
+}
+
+func TestH3ImageGeneration(t *testing.T) {
+	for _, tc := range []struct {
+		name, model, upstream string
+		status                int
+	}{
+		{"url", "MiniMax-H3-Image", `{"request_id":"trace","created":10,"data":[{"url":"https://example.org/cat","size":"2720x1536","revised_prompt":"a cat"}],"output_format":"jpeg","usage":{"generated_images":1,"input_tokens":1,"output_tokens":2,"total_tokens":3}}`, 200},
+		{"partial", "MiniMax-H3-Image-Highspeed", `{"request_id":"trace","created":10,"data":[{"error":{"code":"1027","message":"image withheld"}},{"b64_json":"Y2F0","size":"2720x1536","revised_prompt":"a cat"}],"output_format":"jpeg","usage":{"generated_images":1,"input_tokens":1,"output_tokens":2,"total_tokens":3}}`, 200},
+		{"all failed", "MiniMax-H3-Image", `{"type":"error","error":{"type":"unprocessable_entity_error","message":"images withheld (1027)","http_code":"422"},"request_id":"trace","created":10,"data":[{"error":{"code":"1027","message":"image withheld"}}]}`, 422},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var attempts atomic.Int32
+			sent := make(chan []byte, 10)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				attempts.Add(1)
+				if r.Method != "POST" || r.URL.Path != "/v1/images/generations" || r.Header.Get("Authorization") != "Bearer test-key" {
+					t.Errorf("unexpected upstream request: %s %s", r.Method, r.URL)
+				}
+				requestBody, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Error(err)
+				}
+				sent <- requestBody
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.upstream)
+			}))
+			defer server.Close()
+			body := map[string]any{"model": tc.model, "prompt": "cat", "size": "2720x1536", "output_format": "jpeg", "output_compression": 0, "disable_prompt_enhanced": false, "response_format": "url"}
+			if tc.name == "partial" {
+				body["n"] = 2
+				body["response_format"] = "b64_json"
+			}
+			raw, err := json.Marshal(body)
+			require.NoError(t, err)
+			inbound := openai.NewImageGenerationInboundTransformer()
+			outbound, err := NewOutboundTransformer(server.URL, "test-key")
+			require.NoError(t, err)
+			client := &imageDeadlineClient{HttpClient: httpclient.NewHttpClient()}
+			flow := pipeline.NewFactory(client).Pipeline(inbound, retryableImageOutbound{outbound}, pipeline.WithRetry(2, 2, 0), pipeline.WithResponseTimeouts(0, time.Millisecond))
+			before := time.Now()
+			result, err := flow.Process(t.Context(), &httpclient.Request{Headers: http.Header{"Content-Type": {"application/json"}}, Body: raw})
+			require.EqualValues(t, 1, attempts.Load())
+			require.False(t, client.deadline.Before(before.Add(10*time.Minute)))
+			require.JSONEq(t, string(raw), string(<-sent))
+			if tc.status >= 400 {
+				require.Error(t, err)
+				failure := inbound.TransformError(t.Context(), err)
+				require.Equal(t, tc.status, failure.StatusCode)
+				require.Contains(t, string(failure.Body), "images withheld (1027)")
+				require.Contains(t, string(failure.Body), "trace")
+				return
+			}
+			require.NoError(t, err)
+			require.JSONEq(t, tc.upstream, string(result.Response.Body))
+		})
+	}
+}
+
+func TestH3RegionalEndpoints(t *testing.T) {
+	for _, host := range []string{"api.minimax.io", "api.minimax.cn"} {
+		t.Run(host, func(t *testing.T) {
+			inbound := openai.NewImageGenerationInboundTransformer()
+			outbound, err := NewOutboundTransformer("https://"+host+"/v1", "test-key")
+			require.NoError(t, err)
+			request, err := inbound.TransformRequest(t.Context(), &httpclient.Request{Headers: http.Header{"Content-Type": {"application/json"}}, Body: []byte(`{"model":"MiniMax-H3-Image","prompt":"cat","area":"2K","aspect_ratio":"16:9","aigc_watermark":false}`)})
+			require.NoError(t, err)
+			encoded, err := outbound.TransformRequest(t.Context(), request)
+			if host == "api.minimax.io" {
+				require.ErrorIs(t, err, transformer.ErrInvalidRequest)
+				request.Image.AIGCWatermark = nil
+				encoded, err = outbound.TransformRequest(t.Context(), request)
+			}
+			require.NoError(t, err)
+			require.Equal(t, "https://"+host+"/v1/images/generations", encoded.URL)
+			var body map[string]any
+			require.NoError(t, json.Unmarshal(encoded.Body, &body))
+			require.Equal(t, "2K", body["area"])
+			require.Equal(t, "16:9", body["aspect_ratio"])
+			if host == "api.minimax.cn" {
+				require.Equal(t, false, body["aigc_watermark"])
+			} else {
+				require.NotContains(t, body, "aigc_watermark")
+			}
+		})
+	}
 }
