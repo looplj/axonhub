@@ -12,6 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
 import { useAllChannelSummarys, useBulkUpdateChannelOrdering } from '../data/channels';
+import { OPENAI_REALTIME_HOST } from '../data/channel-realtime';
 import { ChannelSummary } from '../data/schema';
 import { parseOrderingWeightInput } from '../utils/ordering-weight';
 
@@ -61,6 +62,10 @@ const ChannelOrderingItemComponent = memo(function ChannelOrderingItemComponent(
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: channel.id });
   const { t } = useTranslation();
   const [localWeight, setLocalWeight] = useState(orderingWeight.toString());
+  const realtime = channel.settings?.realtime;
+  const baseURL = realtime?.enabled
+    ? realtime.baseURL || (realtime.protocol === 'openai/realtime-ws' ? OPENAI_REALTIME_HOST : '')
+    : channel.baseURL;
 
   useEffect(() => {
     setLocalWeight(orderingWeight.toString());
@@ -154,10 +159,14 @@ const ChannelOrderingItemComponent = memo(function ChannelOrderingItemComponent(
           </div>
         </div>
 
-        <div className='hidden flex-1 items-center gap-2 sm:flex'>
-          <div className='bg-border h-3 w-[1px]' />
-          <span className='text-muted-foreground truncate font-mono text-[10px] opacity-70'>{channel.baseURL}</span>
-        </div>
+        {baseURL && (
+          <div className='hidden min-w-0 flex-1 items-center gap-2 sm:flex'>
+            <div className='bg-border h-3 w-[1px] shrink-0' />
+            <span className='text-muted-foreground truncate font-mono text-[10px] opacity-70' title={baseURL}>
+              {baseURL}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Controls */}

@@ -1,7 +1,5 @@
 {
-  "channels.realtime.host": "Realtime API Host（WSS）",
-  "channels.realtime.qwenHostPlaceholder": "示例：wss://llm-<workspace-id>.cn-beijing.maas.aliyuncs.com",
-  "channels.realtime.invalidHost": "请填写 wss:// 地址，不要附加路径或查询参数；百炼地址中的 <workspace-id> 需要替换为实际 Workspace ID。",
+  "channels.realtime.invalidHost": "请填写有效的 wss:// 主机地址，不要附加查询参数、片段或完整的 /realtime 路径。OpenAI 可附加 /v1，Qwen 可附加 /api-ws/v1。使用百炼时，请将 <workspace-id> 替换为实际 Workspace ID。",
   "channels.realtime.endpointsInactive": "当前渠道仅处理 Realtime 请求。切回普通协议后，原有默认端点和自定义端点会恢复可用。",
   "channels.realtime.legacyEndpoint": "该渠道包含历史 Realtime 端点。Realtime 必须在渠道主表单配置；请等待服务端迁移后刷新，端点管理不能保存此配置。",
   "channels.endpoints.realtime.handshakeTimeout": "握手超时",

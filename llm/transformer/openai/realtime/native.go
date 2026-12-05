@@ -13,11 +13,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"net"
+	"fmt"
 	"net/url"
 	"strings"
 
 	"github.com/looplj/axonhub/llm"
+	"github.com/looplj/axonhub/llm/internal/pkg/xurl"
 )
 
 type Capability struct {
@@ -50,29 +51,47 @@ func NewAdapter(model string) (*Adapter, error) {
 	return &Adapter{Capability: c}, nil
 }
 func ValidateEndpoint(baseURL, path string) error {
+	_, err := parseEndpoint(baseURL, path)
+	return err
+}
+
+const DefaultBaseURL = "wss://api.openai.com"
+
+func parseEndpoint(baseURL, path string) (*url.URL, error) {
 	if baseURL == "" {
-		baseURL = "wss://api.openai.com"
+		baseURL = DefaultBaseURL
 	}
-	u, err := url.Parse(baseURL)
-	if err != nil || u.Scheme != "wss" || u.Hostname() == "" || net.ParseIP(u.Hostname()) != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" || u.RawPath != "" || (u.Path != "" && u.Path != "/") {
-		return errors.New("OpenAI Realtime requires a wss:// host without a path or query")
+	u, err := xurl.ParseRealtimeBaseURL(baseURL, "/v1", func(*url.URL) bool { return true })
+	if err != nil {
+		return nil, fmt.Errorf("OpenAI Realtime Base URL (optional /v1): %w", err)
 	}
 	if path != "" && path != "/v1/realtime" {
-		return errors.New("OpenAI Realtime path must be /v1/realtime")
+		return nil, errors.New("OpenAI Realtime path must be /v1/realtime")
 	}
-	return nil
+	return u, nil
 }
+
+// ModelsBaseURL 返回显式配置的模型列表 HTTPS 地址，空配置不授权复用密钥。
+func ModelsBaseURL(baseURL, path string) (string, error) {
+	if baseURL == "" {
+		return "", errors.New("OpenAI Realtime Base URL is required")
+	}
+	base, err := parseEndpoint(baseURL, path)
+	if err != nil {
+		return "", err
+	}
+	return "https://" + base.Host, nil
+}
+
 func EndpointURL(baseURL, path, model string) (string, error) {
-	if err := ValidateEndpoint(baseURL, path); err != nil {
+	base, err := parseEndpoint(baseURL, path)
+	if err != nil {
 		return "", err
 	}
 	if _, err := NewAdapter(model); err != nil {
 		return "", err
 	}
-	if baseURL == "" {
-		baseURL = "wss://api.openai.com"
-	}
-	return strings.TrimSuffix(baseURL, "/") + "/v1/realtime?" + url.Values{"model": []string{model}}.Encode(), nil
+	return xurl.RealtimeModelURL(base, "/v1/realtime", model), nil
 }
 func (a *Adapter) Client(data []byte) ([]byte, error) {
 	var event map[string]json.RawMessage

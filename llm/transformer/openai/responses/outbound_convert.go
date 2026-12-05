@@ -799,12 +799,6 @@ func appendResponseWebSearchCallMetadata(metadata map[string]any, item Item) {
 		return
 	}
 	call := Item{ID: item.ID, Type: item.Type, Status: item.Status}
-	if item.Action != nil && item.Action.WebSearch != nil {
-		action := *item.Action.WebSearch
-		action.Queries = append([]string(nil), action.Queries...)
-		action.Sources = append([]WebSearchSource(nil), action.Sources...)
-		call.Action = NewWebSearchAction(&action)
-	}
 	// Keep metadata snapshots immutable and update by ID: added, done and the
 	// terminal response can all describe the same server-side invocation.
 	previous, _ := metadata[responsesWebSearchCallsTransformerMetadataKey].([]Item)
@@ -813,42 +807,7 @@ func appendResponseWebSearchCallMetadata(metadata map[string]any, item Item) {
 		if existing.ID != call.ID {
 			continue
 		}
-		if call.Action == nil {
-			call.Action = existing.Action
-		} else if existing.Action != nil && existing.Action.WebSearch != nil {
-			earlier := existing.Action.WebSearch
-			action := call.Action.WebSearch
-			if action.Type == "" {
-				action.Type = earlier.Type
-			}
-			if action.Query == "" {
-				action.Query = earlier.Query
-			}
-			if len(action.Queries) == 0 {
-				action.Queries = append([]string(nil), earlier.Queries...)
-			}
-			sources := append([]WebSearchSource(nil), earlier.Sources...)
-			for _, source := range action.Sources {
-				index := -1
-				for j, old := range sources {
-					if old.URL == source.URL {
-						index = j
-						break
-					}
-				}
-				if index < 0 {
-					sources = append(sources, source)
-				} else {
-					if source.Title != "" {
-						sources[index].Title = source.Title
-					}
-					if source.Type != "" {
-						sources[index].Type = source.Type
-					}
-				}
-			}
-			action.Sources = sources
-		}
+		call.Action = mergeWebSearchAction(existing.Action, item.Action)
 		if call.Status == nil || (existing.Status != nil && (*existing.Status == "completed" || *existing.Status == "failed")) {
 			call.Status = existing.Status
 		}
@@ -856,7 +815,56 @@ func appendResponseWebSearchCallMetadata(metadata map[string]any, item Item) {
 		metadata[responsesWebSearchCallsTransformerMetadataKey] = calls
 		return
 	}
+	call.Action = mergeWebSearchAction(nil, item.Action)
 	metadata[responsesWebSearchCallsTransformerMetadataKey] = append(calls, call)
+}
+
+func mergeWebSearchAction(previous, incoming *ItemAction) *ItemAction {
+	var actionCopy *ItemAction
+	if incoming != nil && incoming.WebSearch != nil {
+		action := *incoming.WebSearch
+		action.Queries = append([]string(nil), action.Queries...)
+		action.Sources = append([]WebSearchSource(nil), action.Sources...)
+		actionCopy = NewWebSearchAction(&action)
+	}
+	if actionCopy == nil {
+		actionCopy = previous
+	} else if previous != nil && previous.WebSearch != nil {
+		earlier := previous.WebSearch
+		action := actionCopy.WebSearch
+		if action.Type == "" {
+			action.Type = earlier.Type
+		}
+		if action.Query == "" {
+			action.Query = earlier.Query
+		}
+		if len(action.Queries) == 0 {
+			action.Queries = append([]string(nil), earlier.Queries...)
+		}
+		sources := append([]WebSearchSource(nil), earlier.Sources...)
+		for _, source := range action.Sources {
+			index := -1
+			for j, old := range sources {
+				if old.URL == source.URL {
+					index = j
+					break
+				}
+			}
+			if index < 0 {
+				sources = append(sources, source)
+			} else {
+				if source.Title != "" {
+					sources[index].Title = source.Title
+				}
+				if source.Type != "" {
+					sources[index].Type = source.Type
+				}
+			}
+		}
+		action.Sources = sources
+	}
+
+	return actionCopy
 }
 
 // convertOutputToMessage converts Responses API output items into an llm.Message.

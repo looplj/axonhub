@@ -1,6 +1,7 @@
 package jina
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -296,14 +297,31 @@ func (t *OutboundTransformer) transformRerankResponse(
 		return nil, fmt.Errorf("failed to unmarshal rerank response: %w", err)
 	}
 
+	// Prefer the standard Jina "results" array. When it is missing or empty,
+	// fall back to the Voyage AI-style "data" array (e.g. Voyage routed through
+	// a multi-provider channel), so the client still receives a standard Jina
+	// response. A response with neither array present yields zero results and
+	// is left as an empty response for upstream empty-response detection.
+	results := jinaResp.Results
+	if len(results) == 0 && len(jinaResp.Data) > 0 {
+		results = make([]RerankResult, len(jinaResp.Data))
+		for i := range jinaResp.Data {
+			results[i] = RerankResult{
+				Index:          jinaResp.Data[i].Index,
+				RelevanceScore: jinaResp.Data[i].RelevanceScore,
+				Document:       parseRerankDocument(jinaResp.Data[i].Document),
+			}
+		}
+	}
+
 	// Convert to llm.RerankResponse (without Model field)
 	llmRerankResp := llm.RerankResponse{
 		Object:  jinaResp.Object,
-		Results: make([]llm.RerankResult, len(jinaResp.Results)),
+		Results: make([]llm.RerankResult, len(results)),
 	}
 
 	// Convert results
-	for i, result := range jinaResp.Results {
+	for i, result := range results {
 		var doc *llm.RerankDocument
 		if result.Document != nil {
 			doc = &llm.RerankDocument{
@@ -326,15 +344,50 @@ func (t *OutboundTransformer) transformRerankResponse(
 		Model:       jinaResp.Model,
 	}
 
-	// Set usage on Response
+	// Set usage on Response. Voyage reports only total_tokens; for rerank there
+	// are no completion tokens, so the total is the billable input count.
+	// Mirror it into PromptTokens when prompt_tokens is absent, otherwise input
+	// token pricing would compute zero cost for these successful calls.
 	if jinaResp.Usage != nil {
+		promptTokens := jinaResp.Usage.PromptTokens
+		totalTokens := jinaResp.Usage.TotalTokens
+		if promptTokens == 0 && totalTokens > 0 {
+			promptTokens = totalTokens
+		}
+
 		llmResp.Usage = &llm.Usage{
-			PromptTokens: int64(jinaResp.Usage.PromptTokens),
-			TotalTokens:  int64(jinaResp.Usage.TotalTokens),
+			PromptTokens: int64(promptTokens),
+			TotalTokens:  int64(totalTokens),
 		}
 	}
 
 	return llmResp, nil
+}
+
+// parseRerankDocument parses a document field that may arrive as a plain
+// string, a {"text": ...} object, null, or be entirely absent. It returns nil
+// when the field is missing, null, or malformed.
+func parseRerankDocument(raw []byte) *RerankDocument {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return nil
+	}
+
+	// A JSON string (quoted text) carries the document text directly.
+	var text string
+	if err := json.Unmarshal(trimmed, &text); err == nil {
+		return &RerankDocument{Text: text}
+	}
+
+	// A JSON object with a "text" member. Treat a missing or null "text" as an
+	// absent document rather than fabricating {"text":""}.
+	var doc struct {
+		Text *string `json:"text"`
+	}
+	if err := json.Unmarshal(trimmed, &doc); err != nil || doc.Text == nil {
+		return nil
+	}
+	return &RerankDocument{Text: *doc.Text}
 }
 
 // transformEmbeddingResponse handles embedding response transformation.
