@@ -47,7 +47,7 @@ func RequestFromLLM(ctx context.Context, r *llm.Request, reasoningField Reasonin
 
 	if ctx != nil && lo.FromPtr(req.PromptCacheKey) == "" {
 		if sessionID, ok := shared.GetSessionID(ctx); ok && sessionID != "" {
-			req.PromptCacheKey = lo.ToPtr(sessionID)
+			req.PromptCacheKey = lo.ToPtr(shared.ClampGeneratedPromptCacheKey(sessionID))
 		}
 	}
 

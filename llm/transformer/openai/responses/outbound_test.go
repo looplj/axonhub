@@ -1549,6 +1549,52 @@ func TestOutboundTransformer_TransformRequest_UsesSharedSessionIDAsPromptCacheKe
 	require.Equal(t, "shared-session-123-"+conversationAnchor(req.Messages), *payload.PromptCacheKey)
 }
 
+func TestOutboundTransformer_TransformRequest_ClampsGeneratedPromptCacheKey(t *testing.T) {
+	transformer, err := NewOutboundTransformer("https://api.openai.com", "test-api-key")
+	require.NoError(t, err)
+
+	req := &llm.Request{
+		Model: "gpt-5.4",
+		Messages: []llm.Message{
+			{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("Hello")}},
+		},
+	}
+	tests := []struct {
+		name      string
+		sessionID string
+		wantClamp bool
+	}{
+		{name: "fits at 64 characters", sessionID: strings.Repeat("s", 47)},
+		{name: "exceeds by one character", sessionID: strings.Repeat("s", 48), wantClamp: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := shared.WithSessionID(context.Background(), tt.sessionID)
+			transform := func() string {
+				httpReq, err := transformer.TransformRequest(ctx, req)
+				require.NoError(t, err)
+
+				var payload Request
+				require.NoError(t, json.Unmarshal(httpReq.Body, &payload))
+				require.NotNil(t, payload.PromptCacheKey)
+				return *payload.PromptCacheKey
+			}
+
+			got := transform()
+			if tt.wantClamp {
+				require.Len(t, got, 32)
+				require.Regexp(t, `^[0-9a-f]{32}$`, got)
+				require.Equal(t, got, transform())
+				return
+			}
+
+			require.Equal(t, 64, len(got))
+			require.Equal(t, tt.sessionID+"-"+conversationAnchor(req.Messages), got)
+		})
+	}
+}
+
 func TestOutboundTransformer_TransformRequest_PromptCacheKeyScopedPerConversation(t *testing.T) {
 	transformer, err := NewOutboundTransformer("https://api.openai.com", "test-api-key")
 	require.NoError(t, err)
@@ -1592,6 +1638,10 @@ func TestOutboundTransformer_TransformRequest_PromptCacheKeyScopedPerConversatio
 	explicit := newReq("task A")
 	explicit.PromptCacheKey = lo.ToPtr("client-key")
 	require.Equal(t, "client-key", cacheKey(explicit))
+
+	longExplicit := newReq("task A")
+	longExplicit.PromptCacheKey = lo.ToPtr(strings.Repeat("client-key-", 8))
+	require.Equal(t, *longExplicit.PromptCacheKey, cacheKey(longExplicit))
 
 	// A large shared instruction prefix must not starve the first user
 	// message out of the fingerprint: sibling conversations still get

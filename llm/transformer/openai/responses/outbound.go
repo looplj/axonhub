@@ -322,7 +322,7 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 				sessionID = sessionID + "-" + anchor
 			}
 
-			payload.PromptCacheKey = lo.ToPtr(sessionID)
+			payload.PromptCacheKey = lo.ToPtr(shared.ClampGeneratedPromptCacheKey(sessionID))
 		}
 	}
 

@@ -236,8 +236,8 @@ var blockedHeaders = map[string]bool{
 	// policy layer runs; explicit pass-through owns client-UA forwarding.
 	"User-Agent": true,
 
-	// AxonHub customized headers that should not be forwarded to upstream to avoid recognition.
-	// NOTE: user customized trace/thread headers will be sent to upstream.
+	// AxonHub's internal headers must not be forwarded upstream. Client-defined
+	// trace/thread headers using non-Ah prefixes remain eligible for pass-through.
 	"Ah-Trace-Id":  true,
 	"Ah-Thread-Id": true,
 
@@ -247,10 +247,11 @@ var blockedHeaders = map[string]bool{
 }
 
 // blockedHeaderPrefixes lists header prefixes that should not be forwarded to upstream.
-// For example, Cloudflare adds Cf-* and Cdn-* headers that can cause upstream providers to reject requests.
+// This includes AxonHub-internal Ah-* headers and Cloudflare Cf-* / Cdn-* headers.
 var blockedHeaderPrefixes = []string{
 	"Cf-",
 	"Cdn-",
+	"Ah-",
 }
 
 // isBlockedHeader checks whether a header (in canonical form) should be blocked from forwarding.
