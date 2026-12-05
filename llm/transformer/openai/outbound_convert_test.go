@@ -7,6 +7,7 @@ import (
 
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/transformer/shared"
@@ -1084,4 +1085,39 @@ func TestChoice_ToLLMChoice_NormalizesSensitiveFinishReason(t *testing.T) {
 	require.Equal(t, "length", convert("length"))
 	require.Equal(t, "safety", convert("safety"))
 	require.Equal(t, "Sensitive", convert("Sensitive"), "alias match must stay exact")
+}
+
+func TestToolCallFromLLM_OmitsMistralIndex(t *testing.T) {
+	dropped := ToolCallFromLLM(llm.ToolCall{
+		ID:   "call_1",
+		Type: "function",
+		Function: llm.FunctionCall{
+			Name:      "lookup",
+			Arguments: "{}",
+		},
+		Index: 3,
+		TransformerMetadata: map[string]any{
+			TransformerMetadataKeyMistralDropIndex: true,
+		},
+	})
+	encoded, err := json.Marshal(dropped)
+	require.NoError(t, err)
+	require.False(t, gjson.GetBytes(encoded, "index").Exists())
+	require.Equal(t, "call_1", gjson.GetBytes(encoded, "id").String())
+	require.Equal(t, "function", gjson.GetBytes(encoded, "type").String())
+	require.True(t, gjson.GetBytes(encoded, "function").Exists())
+
+	kept := ToolCallFromLLM(llm.ToolCall{
+		ID:   "call_2",
+		Type: "function",
+		Function: llm.FunctionCall{
+			Name:      "lookup",
+			Arguments: "{}",
+		},
+		Index: 0,
+	})
+	encoded, err = json.Marshal(kept)
+	require.NoError(t, err)
+	require.True(t, gjson.GetBytes(encoded, "index").Exists())
+	require.Equal(t, int64(0), gjson.GetBytes(encoded, "index").Int())
 }

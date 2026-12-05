@@ -14,20 +14,53 @@ import (
 // applyTransformOptions applies channel transform options to create a new llm.Request.
 // It creates a new request instead of modifying the original one.
 func applyTransformOptions(req *llm.Request, channelSettings *objects.ChannelSettings) *llm.Request {
+	result, _ := applyTransformOptionsWithStatus(req, channelSettings)
+	return result
+}
+
+// applyTransformOptionsWithStatus applies channel transform options and reports
+// whether historical images were actually pruned from the message list.
+func applyTransformOptionsWithStatus(req *llm.Request, channelSettings *objects.ChannelSettings) (*llm.Request, bool) {
 	if channelSettings == nil {
-		return req
+		return req, false
 	}
 
 	transformOptions := channelSettings.TransformOptions
+	hasMaxImages := transformOptions.MaxImages != nil && *transformOptions.MaxImages > 0
 
 	if !transformOptions.ForceArrayInstructions &&
 		!transformOptions.ForceArrayInputs &&
 		!transformOptions.ForceArrayStop &&
-		!transformOptions.ReplaceDeveloperRoleWithSystem {
-		return req
+		!transformOptions.ReplaceDeveloperRoleWithSystem &&
+		!hasMaxImages {
+		return req, false
+	}
+
+	var (
+		prunedMessages []llm.Message
+		prunedImages   bool
+	)
+	if hasMaxImages {
+		maxImages := *transformOptions.MaxImages
+		batchSize := defaultImagePruneBatchSize(maxImages)
+		if transformOptions.ImagePruneBatchSize != nil && *transformOptions.ImagePruneBatchSize >= 1 {
+			batchSize = *transformOptions.ImagePruneBatchSize
+		}
+		prunedMessages, prunedImages = pruneHistoricalImages(req.Messages, maxImages, batchSize)
+	}
+
+	if !transformOptions.ForceArrayInstructions &&
+		!transformOptions.ForceArrayInputs &&
+		!transformOptions.ForceArrayStop &&
+		!transformOptions.ReplaceDeveloperRoleWithSystem &&
+		!prunedImages {
+		return req, false
 	}
 
 	newReq := *req
+	if prunedImages {
+		newReq.Messages = prunedMessages
+	}
 
 	if transformOptions.ForceArrayInstructions {
 		newReq.TransformOptions.ArrayInstructions = lo.ToPtr(true)
@@ -53,7 +86,7 @@ func applyTransformOptions(req *llm.Request, channelSettings *objects.ChannelSet
 		newReq.Messages = replaceDeveloperRoleWithSystem(newReq.Messages)
 	}
 
-	return &newReq
+	return &newReq, prunedImages
 }
 
 // applyModelDefaultMaxTokens copies the catalog model output limit onto the
@@ -165,4 +198,92 @@ func replaceDeveloperRoleWithSystem(messages []llm.Message) []llm.Message {
 	}
 
 	return result
+}
+
+const prunedImagePlaceholderText = "[Image removed: earlier image omitted]"
+
+func defaultImagePruneBatchSize(maxImages int) int {
+	return max(1, maxImages/4)
+}
+
+type messageImagePartLoc struct {
+	msgIdx  int
+	partIdx int
+}
+
+// pruneHistoricalImages replaces earlier historical image_url parts with a
+// constant text placeholder when total images exceed maxImages.
+//
+// Only images in messages at or before the last assistant turn are eligible
+// for removal, so a single-turn request whose latest turn already exceeds
+// maxImages is never silently truncated. When batchSize > 1, drops advance in
+// fixed multiples of batchSize (clamped to available historical images) so
+// consecutive image-bearing turns keep an identical prompt prefix for caching.
+func pruneHistoricalImages(messages []llm.Message, maxImages, batchSize int) ([]llm.Message, bool) {
+	if maxImages <= 0 || len(messages) == 0 {
+		return messages, false
+	}
+	if batchSize <= 1 {
+		batchSize = 1
+	}
+	if batchSize > maxImages {
+		batchSize = maxImages
+	}
+
+	lastAssistantIdx := -1
+	var locs []messageImagePartLoc
+	for i, msg := range messages {
+		if strings.EqualFold(msg.Role, "assistant") {
+			lastAssistantIdx = i
+		}
+		for j, part := range msg.Content.MultipleContent {
+			if part.Type == "image_url" {
+				locs = append(locs, messageImagePartLoc{msgIdx: i, partIdx: j})
+			}
+		}
+	}
+
+	total := len(locs)
+	if total <= maxImages {
+		return messages, false
+	}
+
+	historicalCount := 0
+	for _, loc := range locs {
+		if loc.msgIdx <= lastAssistantIdx {
+			historicalCount++
+		}
+	}
+	currentTurnCount := total - historicalCount
+	if currentTurnCount > maxImages {
+		return messages, false
+	}
+
+	excess := total - maxImages
+	drop := min(((excess+batchSize-1)/batchSize)*batchSize, historicalCount)
+	if drop <= 0 {
+		return messages, false
+	}
+
+	result := make([]llm.Message, len(messages))
+	copy(result, messages)
+
+	clonedMsg := make([]bool, len(messages))
+	for i := range drop {
+		loc := locs[i]
+		if !clonedMsg[loc.msgIdx] {
+			parts := make([]llm.MessageContentPart, len(result[loc.msgIdx].Content.MultipleContent))
+			copy(parts, result[loc.msgIdx].Content.MultipleContent)
+			result[loc.msgIdx].Content.MultipleContent = parts
+			clonedMsg[loc.msgIdx] = true
+		}
+		original := result[loc.msgIdx].Content.MultipleContent[loc.partIdx]
+		result[loc.msgIdx].Content.MultipleContent[loc.partIdx] = llm.MessageContentPart{
+			Type:         "text",
+			Text:         lo.ToPtr(prunedImagePlaceholderText),
+			CacheControl: original.CacheControl,
+		}
+	}
+
+	return result, true
 }

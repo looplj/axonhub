@@ -85,7 +85,7 @@ export function getConfigurableApiFormatsForChannelType(
     'xiaomi', 'xai', 'xai_responses', 'xai_subscription', 'ppio', 'siliconflow',
     'volcengine', 'longcat', 'minimax', 'aihubmix', 'burncloud', 'modelscope',
     'bailian', 'bailian_responses', 'github', 'cerebras', 'nanogpt',
-    'nanogpt_responses', 'opencode_go', 'evolink', 'groq', 'commandcode', 'cloudflare',
+    'nanogpt_responses', 'opencode_go', 'evolink', 'groq', 'commandcode', 'cloudflare', 'mistral_studio', 'mistral_vibe',
   ];
   const supportsSystemOne = systemOneCompatibleChannelTypes.includes(channelType);
   const supportsDecisions = channelType === 'openai' || channelType === 'opencode_go' || channelType === 'opencode_go_anthropic';

@@ -713,7 +713,9 @@ func (p *PersistentOutboundTransformer) TransformRequest(ctx context.Context, ll
 	}
 
 	// Apply channel transform options to create a new request
-	llmRequest = applyTransformOptions(llmRequest, candidate.Channel.Settings)
+	var prunedImages bool
+	llmRequest, prunedImages = applyTransformOptionsWithStatus(llmRequest, candidate.Channel.Settings)
+	p.state.SkipRequestBodyPassThrough = prunedImages
 	llmRequest = applyReasoningEffortMapping(llmRequest, candidate.Channel.Settings)
 	llmRequest = applyModelDefaultMaxTokens(llmRequest, candidate, outboundFormat)
 	for _, middleware := range p.outboundLlmRequestMiddlewares {
@@ -985,6 +987,7 @@ func (p *PersistentOutboundTransformer) NextChannel(ctx context.Context) error {
 	// Reset request execution for the new candidate
 	p.state.RequestExec = nil
 	p.state.PassThroughApplied = false
+	p.state.SkipRequestBodyPassThrough = false
 
 	candidate := p.state.ChannelModelsCandidates[p.state.CurrentCandidateIndex]
 	p.state.CurrentCandidate = candidate
@@ -1116,6 +1119,7 @@ func (p *PersistentOutboundTransformer) PrepareForRetry(ctx context.Context) err
 	// Reset request execution for the same channel.
 	p.state.RequestExec = nil
 	p.state.PassThroughApplied = false
+	p.state.SkipRequestBodyPassThrough = false
 	p.state.CleanEOFCompletionEvidence = false
 	p.state.StreamCompleted = false
 	p.state.OutboundStreamTerminal = streamTerminalNone

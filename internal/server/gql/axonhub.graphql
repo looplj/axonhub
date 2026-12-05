@@ -63,6 +63,8 @@ type TransformOptions {
   forceArrayStop: Boolean!
   replaceDeveloperRoleWithSystem: Boolean!
   reasoningEffortMapping: [ReasoningEffortMapping!]
+  maxImages: Int
+  imagePruneBatchSize: Int
 }
 
 type SyncChannelModelsPayload {
@@ -85,6 +87,8 @@ input TransformOptionsInput {
   forceArrayStop: Boolean
   replaceDeveloperRoleWithSystem: Boolean
   reasoningEffortMapping: [ReasoningEffortMappingInput!]
+  maxImages: Int
+  imagePruneBatchSize: Int
 }
 
 enum ProxyType {
