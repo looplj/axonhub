@@ -1657,6 +1657,50 @@ func TestConvertOutputToMessage(t *testing.T) {
 				require.Len(t, msg.ToolCalls, 1)
 			},
 		},
+		{
+			name: "reasoning item with reasoning_text content when summary is empty",
+			output: []Item{
+				{
+					ID:   "rs_content",
+					Type: "reasoning",
+					Content: &Input{Items: []Item{
+						{Type: "reasoning_text", Text: lo.ToPtr("Step 1. ")},
+						{Type: "reasoning_text", Text: lo.ToPtr("Step 2.")},
+					}},
+				},
+				{
+					ID:   "msg_c",
+					Type: "message",
+					Role: "assistant",
+					Content: &Input{Items: []Item{
+						{Type: "output_text", Text: lo.ToPtr("Done")},
+					}},
+				},
+			},
+			validate: func(t *testing.T, msg llm.Message) {
+				require.NotNil(t, msg.ReasoningContent)
+				require.Equal(t, "Step 1. Step 2.", *msg.ReasoningContent)
+				require.NotNil(t, msg.Content.Content)
+				require.Equal(t, "Done", *msg.Content.Content)
+			},
+		},
+		{
+			name: "reasoning item prefers summary without duplicating content",
+			output: []Item{
+				{
+					ID:      "rs_both",
+					Type:    "reasoning",
+					Summary: []ReasoningSummary{{Type: "summary_text", Text: "Summary"}},
+					Content: &Input{Items: []Item{
+						{Type: "reasoning_text", Text: lo.ToPtr("Full content")},
+					}},
+				},
+			},
+			validate: func(t *testing.T, msg llm.Message) {
+				require.NotNil(t, msg.ReasoningContent)
+				require.Equal(t, "Summary", *msg.ReasoningContent)
+			},
+		},
 	}
 
 	for _, tt := range tests {
