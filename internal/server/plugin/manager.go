@@ -162,6 +162,10 @@ type Manager struct {
 	// Counters are per instance unless this is redis or two-level.
 	cacheMode string
 
+	// hookInputLimit is the maximum serialized size of a request hook input.
+	// Larger inputs skip the hook.
+	hookInputLimit int
+
 	counterMu      sync.Mutex
 	countersClosed bool
 	redis          redis.UniversalClient
@@ -224,6 +228,9 @@ type managerConfig struct {
 	refreshInterval time.Duration
 	debounce        time.Duration
 	extract         func(data []byte, dest string) ([]string, error)
+	// hookInputLimit overrides the default 2 MiB ceiling on serialized hook
+	// input. Calls above it are skipped. Zero keeps defaultHookInputLimit.
+	hookInputLimit int
 }
 
 // ManagerParams is the FX dependency set for the process manager.
@@ -268,6 +275,13 @@ func newManager(params ManagerParams, cfg managerConfig) (*Manager, error) {
 	if cacheMode == "" {
 		cacheMode = xcache.ModeMemory
 	}
+	limit := cfg.hookInputLimit
+	if limit <= 0 {
+		limit = hookInputLimitFromEnv()
+	}
+	if limit <= 0 {
+		limit = defaultHookInputLimit
+	}
 	manager := &Manager{
 		db:              params.Client,
 		tempRoot:        tempRoot,
@@ -276,6 +290,7 @@ func newManager(params ManagerParams, cfg managerConfig) (*Manager, error) {
 		resources:       map[resourceKey]*pluginResource{},
 		builtins:        map[string]Builtin{},
 		cacheMode:       cacheMode,
+		hookInputLimit:  limit,
 		execs:           map[int]*pluginExec{},
 		writes:          newPluginWriteLimiter(),
 		channels:        params.Channels,

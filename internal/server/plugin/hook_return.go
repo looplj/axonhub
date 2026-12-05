@@ -10,7 +10,7 @@ import (
 )
 
 // applyHookReturn always applies patches to the untouched pre-call JSON.
-func applyHookReturn(before, value json.RawMessage) (json.RawMessage, error) {
+func applyHookReturn(before, value json.RawMessage, limit int) (json.RawMessage, error) {
 	value = bytes.TrimSpace(value)
 	if len(value) == 0 {
 		return nil, nil
@@ -39,7 +39,9 @@ func applyHookReturn(before, value json.RawMessage) (json.RawMessage, error) {
 		}
 		options := jsonpatch.NewApplyOptions()
 		options.SupportNegativeIndices = false
-		options.AccumulatedCopySizeLimit = hookInputLimit
+		if limit > 0 {
+			options.AccumulatedCopySizeLimit = int64(limit)
+		}
 		value, err = patch.ApplyWithOptions(before, options)
 		if err != nil {
 			return nil, err
