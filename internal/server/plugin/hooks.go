@@ -223,8 +223,8 @@ func (s *requestHookSession) callRequestHook(ctx context.Context, item *LoadedPl
 		s.manager.noteCallFailure(item.ID)
 		return request, nil //nolint:nilerr // Hook input serialization failures are counted but must not block the request.
 	}
-	if len(raw) > hookInputLimit {
-		s.manager.noteCallFailure(item.ID)
+	if limit := hookInputLimit; len(raw) > limit {
+		s.manager.noteInputSkipped(ctx, item, onRequestExport, len(raw), limit)
 		return request, nil
 	}
 	args, err := json.Marshal([]json.RawMessage{raw})
@@ -503,6 +503,40 @@ func rejectErrorCode(status int) string {
 	default:
 		return "invalid_request"
 	}
+}
+
+// noteInputSkipped records that a hook was skipped because its input exceeded
+// the size ceiling. The input is legitimate traffic rather than a plugin
+// fault, so the skip is logged and counted but does not feed the circuit
+// breaker: a single oversized batch would otherwise trip the pause and disable
+// the plugin for every request.
+func (m *Manager) noteInputSkipped(ctx context.Context, item *LoadedPlugin, hook string, inputBytes, limitBytes int) {
+	if m == nil || item == nil || item.ID <= 0 {
+		return
+	}
+
+	m.countInputSkip(item.ID)
+
+	log.Warn(ctx, "plugin hook skipped: input exceeds limit",
+		log.String("plugin_id", item.PluginID),
+		log.Int("installation_id", item.ID),
+		log.String("hook", hook),
+		log.Int("input_bytes", inputBytes),
+		log.Int("limit_bytes", limitBytes),
+	)
+}
+
+func (m *Manager) countInputSkip(installationID int) {
+	m.hookMu.Lock()
+	defer m.hookMu.Unlock()
+
+	if m.hookCounters == nil {
+		m.hookCounters = map[int]hookCounter{}
+	}
+
+	counter := m.hookCounters[installationID]
+	counter.inputSkipped++
+	m.hookCounters[installationID] = counter
 }
 
 func (m *Manager) noteCallFailure(installationID int) {
