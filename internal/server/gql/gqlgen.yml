@@ -86,6 +86,12 @@ models:
   CodexCatalogVersion:
     model:
       - github.com/looplj/axonhub/internal/server/biz.CodexCatalogVersion
+  ChannelRealtimeConfig:
+    model:
+      - github.com/looplj/axonhub/internal/objects.ChannelRealtimeConfig
+  ChannelRealtimeConfigInput:
+    model:
+      - github.com/looplj/axonhub/internal/objects.ChannelRealtimeConfig
   ClaudeCodeSafeguardsSettings:
     model: github.com/looplj/axonhub/internal/server/biz.ClaudeCodeSafeguardsSettings
   ClaudeCodeSafeguardsConfig:
@@ -262,6 +268,9 @@ models:
   QueryChannelInput:
     model:
       - github.com/looplj/axonhub/internal/server/biz.QueryChannelsInput
+  QueryRequestInput:
+    model:
+      - github.com/looplj/axonhub/internal/server/biz.QueryRequestsInput
   StoragePolicy:
     model:
       - github.com/looplj/axonhub/internal/server/biz.StoragePolicy
@@ -872,6 +881,15 @@ models:
   PluginUIPage:
     model:
       - github.com/looplj/axonhub/internal/server/plugin.UIPage
+  PluginUIBadge:
+    model:
+      - github.com/looplj/axonhub/internal/server/plugin.UIBadge
+  PluginUIBadgeTone:
+    model:
+      - github.com/looplj/axonhub/internal/server/plugin.UIBadgeTone
+  ModelCatalogOffersPage:
+    model:
+      - github.com/looplj/axonhub/internal/server/biz.ModelCatalogOffersPage
   PluginUIAction:
     model:
       - github.com/looplj/axonhub/internal/server/plugin.UIAction

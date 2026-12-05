@@ -24,6 +24,7 @@ import (
 	"github.com/looplj/axonhub/llm/transformer/gemini/vertex"
 	"github.com/looplj/axonhub/llm/transformer/openai/codex"
 	"github.com/looplj/axonhub/llm/transformer/openai/copilot"
+	openairt "github.com/looplj/axonhub/llm/transformer/openai/realtime"
 	"github.com/looplj/axonhub/llm/transformer/xai/subscription"
 )
 
@@ -378,6 +379,19 @@ func fetchModelsInputMatchesChannel(input FetchModelsInput, ch *ent.Channel) boo
 		strings.TrimRight(input.BaseURL, "/") == strings.TrimRight(ch.BaseURL, "/")
 }
 
+// 仅显式保存的 OpenAI Realtime 地址可授权复用密钥，连接默认值不参与匹配。
+func fetchModelsInputMatchesOpenAIRealtime(input FetchModelsInput, ch *ent.Channel) bool {
+	if ch == nil || ch.Type != channel.TypeOpenai || input.ChannelType != ch.Type.String() || ch.Settings == nil {
+		return false
+	}
+	cfg := ch.Settings.Realtime
+	if cfg == nil || !cfg.Enabled || cfg.BaseURL == "" || ValidateChannelRealtime(ch.Type, cfg) != nil {
+		return false
+	}
+	base, err := openairt.ModelsBaseURL(cfg.BaseURL, cfg.Path)
+	return err == nil && input.BaseURL == base
+}
+
 type modelFetchMode int
 
 const (
@@ -465,7 +479,8 @@ func (f *ModelFetcher) fetchModels(ctx context.Context, input FetchModelsInput, 
 		}
 
 		if apiKey == "" {
-			if !fetchModelsInputMatchesChannel(input, ch) {
+			matchesChannel := fetchModelsInputMatchesChannel(input, ch)
+			if !matchesChannel && !fetchModelsInputMatchesOpenAIRealtime(input, ch) {
 				return &FetchModelsResult{
 					Models: []ModelIdentify{},
 					Error:  lo.ToPtr("API key is required when channel type or base URL is changed"),
@@ -480,7 +495,9 @@ func (f *ModelFetcher) fetchModels(ctx context.Context, input FetchModelsInput, 
 				apiKey = ch.Credentials.VertexAPIKeys[0].APIKey
 			}
 			input.ChannelType = ch.Type.String()
-			input.BaseURL = ch.BaseURL
+			if matchesChannel {
+				input.BaseURL = ch.BaseURL
+			}
 		}
 
 		if ch.Type == channel.TypeGeminiVertex {

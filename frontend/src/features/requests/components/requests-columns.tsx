@@ -8,6 +8,7 @@ import {
   IconArrowsJoin2,
   IconCheck,
   IconCoin,
+  IconInfoCircle,
   IconQuestionMark,
   IconRoute,
 } from '@tabler/icons-react';
@@ -27,13 +28,14 @@ import { useGeneralSettings, useSecuritySettings, useUpdateSecuritySettings } fr
 import { useRequestPermissions } from '../../../hooks/useRequestPermissions';
 import { Request } from '../data/schema';
 import { type MetricColorKey, metricColorTextClass } from '../utils/metric-colors';
+import { matchesRequestChannelFilter, matchesRequestStatusFilter } from '../utils/request-filters';
 import {
   calculateTokensPerSecond,
   calculateTotalTimeTokensPerSecond,
   getTokensPerSecondValue,
   getTotalTimeTokensPerSecondValue,
 } from '../utils/tokens-per-second';
-import { getRequestModelAuditTooltip, getUpstreamModelAudit } from '../utils/upstream-model-audit';
+import { getRealtimeRouteModel, getRequestModelAuditTooltip, getUpstreamModelAudit } from '../utils/upstream-model-audit';
 import { useMetricColorSettings } from '../utils/use-metric-colors';
 import { getStatusColor } from './help';
 
@@ -174,7 +176,7 @@ export function useRequestsColumns(options?: UseRequestsColumnsOptions): ColumnD
       id: 'status',
       accessorKey: 'status',
       enableHiding: false,
-      filterFn: (row, id, value) => value.includes(row.getValue(id)),
+      filterFn: (row, _id, value) => matchesRequestStatusFilter(row.original, Array.isArray(value) ? value : []),
       cell: () => null,
     },
     {
@@ -187,6 +189,7 @@ export function useRequestsColumns(options?: UseRequestsColumnsOptions): ColumnD
         const request = row.original;
         const originalModelId = request.modelID || t('requests.columns.unknown');
         const executions = request.executions?.edges?.flatMap((edge) => (edge.node ? [edge.node] : [])) ?? [];
+        const realtimeRouteModel = getRealtimeRouteModel(request.format, request.usageLogs?.edges?.[0]?.node?.modelID);
         const executionModelIds = Array.from(new Set(executions.map((exe) => exe.modelID || ''))).filter(
           (id) => id && id !== originalModelId
         );
@@ -199,12 +202,16 @@ export function useRequestsColumns(options?: UseRequestsColumnsOptions): ColumnD
           ? 'text-sky-600 dark:text-sky-400 motion-safe:animate-pulse'
           : requestFailed
             ? 'text-red-600 dark:text-red-400'
-            : modelAudit.status === 'unknown'
-              ? 'text-amber-600 dark:text-amber-400'
-              : upstreamModelMatches
-                ? 'text-emerald-700 dark:text-emerald-300'
-                : 'text-red-700 dark:text-red-400';
-        const upstreamModelAuditTooltip = getRequestModelAuditTooltip(modelAudit, request.status, t);
+            : realtimeRouteModel
+              ? 'text-sky-600 dark:text-sky-400'
+              : modelAudit.status === 'unknown'
+                ? 'text-amber-600 dark:text-amber-400'
+                : upstreamModelMatches
+                  ? 'text-emerald-700 dark:text-emerald-300'
+                  : 'text-red-700 dark:text-red-400';
+        const upstreamModelAuditTooltip = realtimeRouteModel
+          ? t('requests.tooltips.realtimeRoutedModel', { model: realtimeRouteModel })
+          : getRequestModelAuditTooltip(modelAudit, request.status, t);
 
         const reasoningEffort = executions[0]?.reasoningEffort ?? request.reasoningEffort;
         const inboundFormat = request.format;
@@ -302,6 +309,8 @@ export function useRequestsColumns(options?: UseRequestsColumnsOptions): ColumnD
                       <IconQuestionMark className='h-3.5 w-3.5' />
                     ) : requestFailed ? (
                       <IconAlertTriangle className='h-3.5 w-3.5' />
+                    ) : realtimeRouteModel ? (
+                      <IconInfoCircle className='h-3.5 w-3.5' />
                     ) : modelAudit.status === 'unknown' ? (
                       <IconQuestionMark className='h-3.5 w-3.5' />
                     ) : upstreamModelMatches ? (
@@ -491,11 +500,7 @@ export function useRequestsColumns(options?: UseRequestsColumnsOptions): ColumnD
 
               return <span className='font-mono text-xs'>{channel.name}</span>;
             },
-            filterFn: (row, _id, value) => {
-              if (value.length === 0) return true;
-              const channel = row.original.executions?.edges?.[0]?.node?.channel ?? row.original.channel;
-              return !!channel?.id && value.includes(channel.id);
-            },
+            filterFn: (row, _id, value) => matchesRequestChannelFilter(row.original, Array.isArray(value) ? value : []),
           },
           {
             id: 'channelAPIKeyIndex',

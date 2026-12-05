@@ -8,8 +8,8 @@
 // 注意事项:
 //
 //	清扫任务的多实例安全依赖受 WHERE 谓词保护的 UPDATE，affected == 0 表示竞争失败。
-//	恢复半段与 cleanupExpiredAutoDisabledChannels 依赖同一不变量：
-//	status=disabled + AutoDisabledAt + AutoDisableExpiresAt 只在设置了过期时间的自动禁用下出现。
+//	恢复半段优先使用存储的 AutoDisableExpiresAt；对由计划禁用但没有过期时间的渠道
+//	（禁用后才补上重新启用规则），按当前规则和 AutoDisabledAt 实时求值。
 //	opposite 模式的重启用时刻在禁用时一次性算好并存储，恢复不依赖任何实例再次求值表达式；
 //	每分钟都命中的 cron 无空闲时段，渠道保持禁用直到人工启用。
 
@@ -286,24 +286,47 @@ func (svc *ChannelService) sweepChannelScheduledDisable(ctx context.Context, cha
 	// disable_until_cron rule. All three re-enable at their expiry by design,
 	// so re-enabling here is correct for all of them (it is the same state
 	// cleanupExpiredAutoDisabledChannels already re-enables). Operator disables
-	// and all-keys disables leave AutoDisableExpiresAt nil and are immune.
-	if ch.Status == channel.StatusDisabled &&
-		ch.AutoDisabledAt != nil &&
-		ch.AutoDisableExpiresAt != nil &&
-		now.After(*ch.AutoDisableExpiresAt) {
-		recovered, err := svc.sweepScheduledReenable(ctx, ch, now)
+	// and all-keys disables leave AutoDisableExpiresAt nil and are immune. A
+	// scheduled disable recorded without a re-enable rule also leaves it nil;
+	// the fallback below evaluates the current rule against AutoDisabledAt.
+	if ch.Status == channel.StatusDisabled && ch.AutoDisabledAt != nil {
+		recovered := false
+
+		var err error
+
+		switch {
+		case ch.AutoDisableExpiresAt != nil && now.After(*ch.AutoDisableExpiresAt):
+			recovered, err = svc.sweepScheduledReenable(ctx, ch, now)
+		case ch.AutoDisableExpiresAt == nil && isScheduledAutoDisabled(ch):
+			// The schedule gained a re-enable rule after this channel was
+			// disabled, so the disable recorded "stays disabled" and there is
+			// no stored expiry to wait for. Derive the due time from the
+			// current rule instead of requiring a manual enable first.
+			due, dueErr := scheduledReenableDue(sd, *ch.AutoDisabledAt)
+			if dueErr != nil {
+				log.Warn(ctx, "Skipping scheduled re-enable with unresolvable re-enable cron",
+					log.Int("channel_id", ch.ID),
+					log.Cause(dueErr),
+				)
+			} else if due != nil && !now.Before(*due) {
+				recovered, err = svc.sweepScheduledReenableWithoutExpiry(ctx, ch)
+			}
+		}
+
 		if err != nil {
 			return changed, err
 		}
-		changed = recovered
-		ch, err = svc.entFromContext(ctx).Channel.Get(ctx, channelID)
-		if err != nil {
-			return changed, err
+		if recovered {
+			changed = true
+			ch, err = svc.entFromContext(ctx).Channel.Get(ctx, channelID)
+			if err != nil {
+				return changed, err
+			}
+			if ch.Policies.ScheduledDisable == nil {
+				return changed, nil
+			}
+			sd = ch.Policies.ScheduledDisable
 		}
-		if ch.Policies.ScheduledDisable == nil {
-			return changed, nil
-		}
-		sd = ch.Policies.ScheduledDisable
 	}
 
 	// Disable half: fire exactly once per matching minute, consistent with the
@@ -393,6 +416,61 @@ func (svc *ChannelService) sweepScheduledDisable(ctx context.Context, ch *ent.Ch
 		log.String("channel_name", ch.Name),
 	)
 	svc.publishChannelAutoDisabledWebhook(ctx, ch.ID)
+
+	return true, nil
+}
+
+// scheduledReenableDue returns when a channel disabled by the schedule with no
+// stored expiry should be re-enabled under the schedule's current rule. A nil
+// result means the rule does not re-enable it (no rule, or an opposite rule
+// with no off window).
+func scheduledReenableDue(sd *objects.ChannelScheduledDisable, disabledAt time.Time) (*time.Time, error) {
+	switch sd.ReenableMode {
+	case reenableModeCron:
+		due, err := nextScheduledCronOccurrence(sd.ReenableCron, sd.ReenableTimezone, disabledAt)
+		if err != nil {
+			return nil, err
+		}
+		return &due, nil
+	case reenableModeOpposite:
+		return oppositeReenableExpiry(sd.DisableCron, sd.DisableTimezone, disabledAt.Truncate(time.Minute))
+	default:
+		return nil, nil
+	}
+}
+
+// sweepScheduledReenableWithoutExpiry re-enables a channel that was disabled by
+// its schedule before a re-enable rule existed. The schedule-owned error
+// message keeps key/quota auto-disables out of this path.
+func (svc *ChannelService) sweepScheduledReenableWithoutExpiry(ctx context.Context, ch *ent.Channel) (bool, error) {
+	affected, err := svc.entFromContext(ctx).Channel.Update().
+		Where(
+			channel.IDEQ(ch.ID),
+			channel.StatusEQ(channel.StatusDisabled),
+			channel.AutoDisabledAtNotNil(),
+			channel.AutoDisableExpiresAtIsNil(),
+			channel.ErrorMessageEQ(scheduledDisableReason),
+			// Same compare-and-set as the sibling re-enable: a schedule edit
+			// between the read and this write must win (affected == 0).
+			channel.UpdatedAtEQ(ch.UpdatedAt),
+		).
+		SetStatus(channel.StatusEnabled).
+		ClearErrorMessage().
+		ClearAutoDisabledAt().
+		ClearAutoDisableExpiresAt().
+		Save(ctx)
+	if err != nil {
+		return false, err
+	}
+	if affected == 0 {
+		return false, nil
+	}
+
+	log.Info(ctx, "Re-enabled channel by scheduled disable schedule",
+		log.Int("channel_id", ch.ID),
+		log.String("channel_name", ch.Name),
+	)
+	svc.publishChannelAutoEnabled(ctx, ch.ID)
 
 	return true, nil
 }

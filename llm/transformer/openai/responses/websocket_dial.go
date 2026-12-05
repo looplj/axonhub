@@ -7,7 +7,7 @@
 // 注意事项:
 //
 //	coder 不暴露底层连接，必须在 HTTP 握手获取连接时单独保存观察器。
-//	上游消息保持无限读取，避免 coder 默认限制截断响应。
+//	上游单条消息的读取上限独立于响应队列的缓冲预算。
 //	ws:// 经过 HTTP(S) 代理时使用 CONNECT，兼容只接受隧道的代理。
 package responses
 
@@ -89,7 +89,7 @@ func (e *WebSocketExecutor) dial(ctx context.Context, request *httpclient.Reques
 		_ = conn.CloseNow()
 		return nil, nil, fmt.Errorf("websocket dial failed: %w", cause)
 	}
-	conn.SetReadLimit(-1)
+	conn.SetReadLimit(maxWebSocketResponseMessageBytes)
 	setWebSocketActivity(activityConn, nil)
 	return conn, activityConn, nil
 }
@@ -118,7 +118,15 @@ func configurePlainWebSocketProxy(ctx context.Context, transport *http.Transport
 	transport.DialContext = func(_ context.Context, network, targetAddr string) (net.Conn, error) {
 		// Transport can detach DialContext cancellation to allow connection reuse.
 		// This tunnel belongs to a single WebSocket handshake.
-		conn, err := dialWebSocketProxyTunnel(ctx, dial, transport.TLSClientConfig, proxyURL, network, targetAddr)
+		connectHeaders := transport.ProxyConnectHeader
+		if get := transport.GetProxyConnectHeader; get != nil {
+			h, err := get(ctx, proxyURL, targetAddr)
+			if err != nil {
+				return nil, err
+			}
+			connectHeaders = h
+		}
+		conn, err := dialWebSocketProxyTunnel(ctx, dial, transport.TLSClientConfig, proxyURL, network, targetAddr, connectHeaders)
 		if err != nil {
 			return nil, fmt.Errorf("websocket proxy CONNECT: %w", err)
 		}
@@ -127,7 +135,7 @@ func configurePlainWebSocketProxy(ctx context.Context, transport *http.Transport
 	return nil
 }
 
-func dialWebSocketProxyTunnel(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error), tlsConfig *tls.Config, proxyURL *url.URL, network, targetAddr string) (net.Conn, error) {
+func dialWebSocketProxyTunnel(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error), tlsConfig *tls.Config, proxyURL *url.URL, network, targetAddr string, headers http.Header) (net.Conn, error) {
 	port := proxyURL.Port()
 	if port == "" {
 		port = "80"
@@ -168,9 +176,12 @@ func dialWebSocketProxyTunnel(ctx context.Context, dial func(context.Context, st
 		Method: http.MethodConnect,
 		URL:    &url.URL{Opaque: targetAddr},
 		Host:   targetAddr,
-		Header: make(http.Header),
+		Header: headers.Clone(),
 	}
 	if user := proxyURL.User; user != nil {
+		if request.Header == nil {
+			request.Header = make(http.Header)
+		}
 		password, _ := user.Password()
 		credentials := base64.StdEncoding.EncodeToString([]byte(user.Username() + ":" + password))
 		request.Header.Set("Proxy-Authorization", "Basic "+credentials)

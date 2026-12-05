@@ -5,9 +5,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/google/uuid"
@@ -139,6 +139,13 @@ func transformImageGenerationResponse(ctx context.Context, httpResp *httpclient.
 		}
 	}
 
+	var allowedHosts []string
+	if httpResp.Request != nil {
+		if requestURL, err := url.Parse(httpResp.Request.URL); err == nil && requestURL.Hostname() != "" {
+			allowedHosts = append(allowedHosts, requestURL.Hostname())
+		}
+	}
+
 	// Convert to llm.Response format
 	llmResp := &llm.Response{
 		ID:          fmt.Sprintf("zai-img-%s", uuid.NewString()),
@@ -157,7 +164,7 @@ func transformImageGenerationResponse(ctx context.Context, httpResp *httpclient.
 	// Convert each image to ImageData
 	for _, img := range zaiResp.Data {
 		// Download image and convert to base64 data URL
-		imageDataURL, err := downloadImageToDataURL(ctx, img.URL)
+		imageDataURL, err := downloadImageToDataURL(ctx, img.URL, allowedHosts...)
 		if err != nil {
 			return nil, fmt.Errorf("failed to download and convert image: %w", err)
 		}
@@ -178,11 +185,17 @@ func transformImageGenerationResponse(ctx context.Context, httpResp *httpclient.
 	return llmResp, nil
 }
 
+const maxImageDownloadBytes int64 = 32 << 20
+
 // downloadImageToDataURL downloads an image from a URL and converts it to a base64 data URL.
-func downloadImageToDataURL(ctx context.Context, imageURL string) (string, error) {
+func downloadImageToDataURL(ctx context.Context, imageURL string, allowedHosts ...string) (string, error) {
 	// Check if it's already a data URL
 	if isDataURL(imageURL) {
 		return imageURL, nil
+	}
+
+	if _, err := httpclient.ValidatePublicURL(ctx, imageURL, allowedHosts...); err != nil {
+		return "", fmt.Errorf("unsafe image URL: %w", err)
 	}
 
 	// Download the image
@@ -191,7 +204,10 @@ func downloadImageToDataURL(ctx context.Context, imageURL string) (string, error
 		return "", fmt.Errorf("failed to create request: %w", err)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	client := httpclient.NewSSRFSafeClient(allowedHosts...)
+	defer client.CloseIdleConnections()
+
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("failed to download image: %w", err)
 	}
@@ -206,8 +222,11 @@ func downloadImageToDataURL(ctx context.Context, imageURL string) (string, error
 		return "", fmt.Errorf("failed to download image: HTTP %d", resp.StatusCode)
 	}
 
-	// Read the image data
-	imageData, err := io.ReadAll(resp.Body)
+	if resp.ContentLength > maxImageDownloadBytes {
+		return "", fmt.Errorf("downloaded image exceeds %d bytes", maxImageDownloadBytes)
+	}
+
+	imageData, err := httpclient.ReadAllLimited(resp.Body, maxImageDownloadBytes)
 	if err != nil {
 		return "", fmt.Errorf("failed to read image data: %w", err)
 	}

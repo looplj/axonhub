@@ -462,12 +462,13 @@ type ComplexityRoot struct {
 	}
 
 	ChannelCredentials struct {
-		APIKey        func(childComplexity int) int
-		APIKeys       func(childComplexity int) int
-		GCP           func(childComplexity int) int
-		IsOAuth       func(childComplexity int) int
-		OAuth         func(childComplexity int) int
-		VertexAPIKeys func(childComplexity int) int
+		APIKey                func(childComplexity int) int
+		APIKeys               func(childComplexity int) int
+		GCP                   func(childComplexity int) int
+		IsOAuth               func(childComplexity int) int
+		OAuth                 func(childComplexity int) int
+		VertexAPIKeys         func(childComplexity int) int
+		VertexServiceAccounts func(childComplexity int) int
 	}
 
 	ChannelEdge struct {
@@ -476,10 +477,11 @@ type ComplexityRoot struct {
 	}
 
 	ChannelEndpoint struct {
-		APIFormat func(childComplexity int) int
-		BaseURL   func(childComplexity int) int
-		Path      func(childComplexity int) int
-		Transport func(childComplexity int) int
+		APIFormat          func(childComplexity int) int
+		BaseURL            func(childComplexity int) int
+		HandshakeTimeoutMs func(childComplexity int) int
+		Path               func(childComplexity int) int
+		Transport          func(childComplexity int) int
 	}
 
 	ChannelLimiterStats struct {
@@ -636,6 +638,15 @@ type ComplexityRoot struct {
 		TPM            func(childComplexity int) int
 	}
 
+	ChannelRealtimeConfig struct {
+		BaseURL               func(childComplexity int) int
+		ClientEventsPerSecond func(childComplexity int) int
+		Enabled               func(childComplexity int) int
+		HandshakeTimeoutMs    func(childComplexity int) int
+		Path                  func(childComplexity int) int
+		Protocol              func(childComplexity int) int
+	}
+
 	ChannelRegexAssociation struct {
 		ChannelID func(childComplexity int) int
 		Pattern   func(childComplexity int) int
@@ -670,10 +681,12 @@ type ComplexityRoot struct {
 		ModelProtocols              func(childComplexity int) int
 		PassThroughBody             func(childComplexity int) int
 		PassThroughUserAgent        func(childComplexity int) int
+		PreferResponsesWebSocket    func(childComplexity int) int
 		ProviderQuota               func(childComplexity int) int
 		Proxy                       func(childComplexity int) int
 		QuotaRoutingMode            func(childComplexity int) int
 		RateLimit                   func(childComplexity int) int
+		Realtime                    func(childComplexity int) int
 		ResponseTimeout             func(childComplexity int) int
 		RetryableErrorPatterns      func(childComplexity int) int
 		RetryableStatusCodes        func(childComplexity int) int
@@ -925,9 +938,10 @@ type ComplexityRoot struct {
 	}
 
 	GCPCredential struct {
-		JSONData  func(childComplexity int) int
-		ProjectID func(childComplexity int) int
-		Region    func(childComplexity int) int
+		CredentialRef func(childComplexity int) int
+		JSONData      func(childComplexity int) int
+		ProjectID     func(childComplexity int) int
+		Region        func(childComplexity int) int
 	}
 
 	GCS struct {
@@ -966,6 +980,8 @@ type ComplexityRoot struct {
 
 	Model struct {
 		AssociatedChannelCount func(childComplexity int) int
+		CatalogAliases         func(childComplexity int) int
+		CatalogPrices          func(childComplexity int) int
 		CreatedAt              func(childComplexity int) int
 		Developer              func(childComplexity int) int
 		EditVersion            func(childComplexity int) int
@@ -1035,6 +1051,13 @@ type ComplexityRoot struct {
 	ModelCardReasoning struct {
 		Default   func(childComplexity int) int
 		Supported func(childComplexity int) int
+	}
+
+	ModelCatalogOffersPage struct {
+		FetchedAt  func(childComplexity int) int
+		NextCursor func(childComplexity int) int
+		Offers     func(childComplexity int) int
+		Source     func(childComplexity int) int
 	}
 
 	ModelChannelConnection struct {
@@ -1454,6 +1477,7 @@ type ComplexityRoot struct {
 	}
 
 	PluginUIAction struct {
+		Badge    func(childComplexity int) int
 		Effect   func(childComplexity int) int
 		Icon     func(childComplexity int) int
 		Key      func(childComplexity int) int
@@ -1468,12 +1492,19 @@ type ComplexityRoot struct {
 		Type  func(childComplexity int) int
 	}
 
+	PluginUIBadge struct {
+		Count func(childComplexity int) int
+		Dot   func(childComplexity int) int
+		Tone  func(childComplexity int) int
+	}
+
 	PluginUIEntries struct {
 		Actions func(childComplexity int) int
 		Pages   func(childComplexity int) int
 	}
 
 	PluginUIPage struct {
+		Badge    func(childComplexity int) int
 		Entry    func(childComplexity int) int
 		Key      func(childComplexity int) int
 		PluginID func(childComplexity int) int
@@ -1734,6 +1765,7 @@ type ComplexityRoot struct {
 		FetchModels                     func(childComplexity int, input biz.FetchModelsInput) int
 		GetCacheDiagnostics             func(childComplexity int, input *GetCacheDiagnosticsInput) int
 		Me                              func(childComplexity int) int
+		ModelCatalogOffers              func(childComplexity int, providers []string, first *int, after *string, refresh *bool) int
 		ModelPerformanceStats           func(childComplexity int) int
 		Models                          func(childComplexity int, after *entgql.Cursor[int], first *int, before *entgql.Cursor[int], last *int, orderBy *ent.ModelOrder, where *ent.ModelWhereInput) int
 		MyProjects                      func(childComplexity int) int
@@ -1761,6 +1793,7 @@ type ComplexityRoot struct {
 		QueryChannels                   func(childComplexity int, input biz.QueryChannelsInput) int
 		QueryModelChannelConnections    func(childComplexity int, associations []*objects.ModelAssociation) int
 		QueryModels                     func(childComplexity int, input QueryModelsInput) int
+		QueryRequests                   func(childComplexity int, input biz.QueryRequestsInput) int
 		QueryUnassociatedChannels       func(childComplexity int) int
 		QuotaRoutingSettings            func(childComplexity int) int
 		RequestStats                    func(childComplexity int) int
@@ -2559,6 +2592,8 @@ type ModelResolver interface {
 	EditVersion(ctx context.Context, obj *ent.Model) (string, error)
 	MissingReferencePrices(ctx context.Context, obj *ent.Model) ([]string, error)
 	AssociatedChannelCount(ctx context.Context, obj *ent.Model) (int, error)
+	CatalogAliases(ctx context.Context, obj *ent.Model) ([]string, error)
+	CatalogPrices(ctx context.Context, obj *ent.Model) ([]*biz.CatalogImportLocalPrice, error)
 }
 type MutationResolver interface {
 	CreateChannel(ctx context.Context, input ent.CreateChannelInput) (*ent.Channel, error)
@@ -2757,6 +2792,7 @@ type QueryResolver interface {
 	AllChannelTags(ctx context.Context) ([]string, error)
 	CountChannelsByType(ctx context.Context, input CountChannelsByTypeInput) ([]*ChannelTypeCount, error)
 	QueryChannels(ctx context.Context, input biz.QueryChannelsInput) (*ent.ChannelConnection, error)
+	QueryRequests(ctx context.Context, input biz.QueryRequestsInput) (*ent.RequestConnection, error)
 	APIKeyQuotaUsages(ctx context.Context, apiKeyID objects.GUID) ([]*APIKeyProfileQuotaUsage, error)
 	DashboardOverview(ctx context.Context) (*DashboardOverview, error)
 	RequestStats(ctx context.Context) (*RequestStats, error)
@@ -2816,6 +2852,7 @@ type QueryResolver interface {
 	QueryModelChannelConnections(ctx context.Context, associations []*objects.ModelAssociation) ([]*biz.ModelChannelConnection, error)
 	QueryUnassociatedChannels(ctx context.Context) ([]*biz.UnassociatedChannel, error)
 	CatalogImportPreview(ctx context.Context, scope biz.CatalogImportScope) (*biz.CatalogImportPreview, error)
+	ModelCatalogOffers(ctx context.Context, providers []string, first *int, after *string, refresh *bool) (*biz.ModelCatalogOffersPage, error)
 	AutoBackupSettings(ctx context.Context) (*biz.AutoBackupSettings, error)
 	ChannelProbeData(ctx context.Context, input biz.GetChannelProbeDataInput) ([]*biz.ChannelProbeData, error)
 	AnalyticsMetadata(ctx context.Context) (*AnalyticsMetadata, error)
@@ -4402,6 +4439,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.ChannelCredentials.VertexAPIKeys(childComplexity), true
+	case "ChannelCredentials.vertexServiceAccounts":
+		if e.complexity.ChannelCredentials.VertexServiceAccounts == nil {
+			break
+		}
+
+		return e.complexity.ChannelCredentials.VertexServiceAccounts(childComplexity), true
 
 	case "ChannelEdge.cursor":
 		if e.complexity.ChannelEdge.Cursor == nil {
@@ -4428,6 +4471,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.ChannelEndpoint.BaseURL(childComplexity), true
+	case "ChannelEndpoint.handshakeTimeoutMs":
+		if e.complexity.ChannelEndpoint.HandshakeTimeoutMs == nil {
+			break
+		}
+
+		return e.complexity.ChannelEndpoint.HandshakeTimeoutMs(childComplexity), true
 	case "ChannelEndpoint.path":
 		if e.complexity.ChannelEndpoint.Path == nil {
 			break
@@ -5008,6 +5057,43 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.ChannelRateLimit.TPM(childComplexity), true
 
+	case "ChannelRealtimeConfig.baseURL":
+		if e.complexity.ChannelRealtimeConfig.BaseURL == nil {
+			break
+		}
+
+		return e.complexity.ChannelRealtimeConfig.BaseURL(childComplexity), true
+	case "ChannelRealtimeConfig.clientEventsPerSecond":
+		if e.complexity.ChannelRealtimeConfig.ClientEventsPerSecond == nil {
+			break
+		}
+
+		return e.complexity.ChannelRealtimeConfig.ClientEventsPerSecond(childComplexity), true
+	case "ChannelRealtimeConfig.enabled":
+		if e.complexity.ChannelRealtimeConfig.Enabled == nil {
+			break
+		}
+
+		return e.complexity.ChannelRealtimeConfig.Enabled(childComplexity), true
+	case "ChannelRealtimeConfig.handshakeTimeoutMs":
+		if e.complexity.ChannelRealtimeConfig.HandshakeTimeoutMs == nil {
+			break
+		}
+
+		return e.complexity.ChannelRealtimeConfig.HandshakeTimeoutMs(childComplexity), true
+	case "ChannelRealtimeConfig.path":
+		if e.complexity.ChannelRealtimeConfig.Path == nil {
+			break
+		}
+
+		return e.complexity.ChannelRealtimeConfig.Path(childComplexity), true
+	case "ChannelRealtimeConfig.protocol":
+		if e.complexity.ChannelRealtimeConfig.Protocol == nil {
+			break
+		}
+
+		return e.complexity.ChannelRealtimeConfig.Protocol(childComplexity), true
+
 	case "ChannelRegexAssociation.channelId":
 		if e.complexity.ChannelRegexAssociation.ChannelID == nil {
 			break
@@ -5155,6 +5241,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.ChannelSettings.PassThroughUserAgent(childComplexity), true
+	case "ChannelSettings.preferResponsesWebSocket":
+		if e.complexity.ChannelSettings.PreferResponsesWebSocket == nil {
+			break
+		}
+
+		return e.complexity.ChannelSettings.PreferResponsesWebSocket(childComplexity), true
 	case "ChannelSettings.providerQuota":
 		if e.complexity.ChannelSettings.ProviderQuota == nil {
 			break
@@ -5179,6 +5271,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.ChannelSettings.RateLimit(childComplexity), true
+	case "ChannelSettings.realtime":
+		if e.complexity.ChannelSettings.Realtime == nil {
+			break
+		}
+
+		return e.complexity.ChannelSettings.Realtime(childComplexity), true
 	case "ChannelSettings.responseTimeout":
 		if e.complexity.ChannelSettings.ResponseTimeout == nil {
 			break
@@ -6066,6 +6164,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.FilterCondition.Value(childComplexity), true
 
+	case "GCPCredential.credentialRef":
+		if e.complexity.GCPCredential.CredentialRef == nil {
+			break
+		}
+
+		return e.complexity.GCPCredential.CredentialRef(childComplexity), true
 	case "GCPCredential.jsonData":
 		if e.complexity.GCPCredential.JSONData == nil {
 			break
@@ -6193,6 +6297,18 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Model.AssociatedChannelCount(childComplexity), true
+	case "Model.catalogAliases":
+		if e.complexity.Model.CatalogAliases == nil {
+			break
+		}
+
+		return e.complexity.Model.CatalogAliases(childComplexity), true
+	case "Model.catalogPrices":
+		if e.complexity.Model.CatalogPrices == nil {
+			break
+		}
+
+		return e.complexity.Model.CatalogPrices(childComplexity), true
 	case "Model.createdAt":
 		if e.complexity.Model.CreatedAt == nil {
 			break
@@ -6488,6 +6604,31 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.ModelCardReasoning.Supported(childComplexity), true
+
+	case "ModelCatalogOffersPage.fetchedAt":
+		if e.complexity.ModelCatalogOffersPage.FetchedAt == nil {
+			break
+		}
+
+		return e.complexity.ModelCatalogOffersPage.FetchedAt(childComplexity), true
+	case "ModelCatalogOffersPage.nextCursor":
+		if e.complexity.ModelCatalogOffersPage.NextCursor == nil {
+			break
+		}
+
+		return e.complexity.ModelCatalogOffersPage.NextCursor(childComplexity), true
+	case "ModelCatalogOffersPage.offers":
+		if e.complexity.ModelCatalogOffersPage.Offers == nil {
+			break
+		}
+
+		return e.complexity.ModelCatalogOffersPage.Offers(childComplexity), true
+	case "ModelCatalogOffersPage.source":
+		if e.complexity.ModelCatalogOffersPage.Source == nil {
+			break
+		}
+
+		return e.complexity.ModelCatalogOffersPage.Source(childComplexity), true
 
 	case "ModelChannelConnection.channel":
 		if e.complexity.ModelChannelConnection.Channel == nil {
@@ -9054,6 +9195,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.PluginTaskState.Timezone(childComplexity), true
 
+	case "PluginUIAction.badge":
+		if e.complexity.PluginUIAction.Badge == nil {
+			break
+		}
+
+		return e.complexity.PluginUIAction.Badge(childComplexity), true
 	case "PluginUIAction.effect":
 		if e.complexity.PluginUIAction.Effect == nil {
 			break
@@ -9110,6 +9257,25 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.PluginUIActionEffect.Type(childComplexity), true
 
+	case "PluginUIBadge.count":
+		if e.complexity.PluginUIBadge.Count == nil {
+			break
+		}
+
+		return e.complexity.PluginUIBadge.Count(childComplexity), true
+	case "PluginUIBadge.dot":
+		if e.complexity.PluginUIBadge.Dot == nil {
+			break
+		}
+
+		return e.complexity.PluginUIBadge.Dot(childComplexity), true
+	case "PluginUIBadge.tone":
+		if e.complexity.PluginUIBadge.Tone == nil {
+			break
+		}
+
+		return e.complexity.PluginUIBadge.Tone(childComplexity), true
+
 	case "PluginUIEntries.actions":
 		if e.complexity.PluginUIEntries.Actions == nil {
 			break
@@ -9123,6 +9289,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.PluginUIEntries.Pages(childComplexity), true
 
+	case "PluginUIPage.badge":
+		if e.complexity.PluginUIPage.Badge == nil {
+			break
+		}
+
+		return e.complexity.PluginUIPage.Badge(childComplexity), true
 	case "PluginUIPage.entry":
 		if e.complexity.PluginUIPage.Entry == nil {
 			break
@@ -10321,6 +10493,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Query.Me(childComplexity), true
+	case "Query.modelCatalogOffers":
+		if e.complexity.Query.ModelCatalogOffers == nil {
+			break
+		}
+
+		args, err := ec.field_Query_modelCatalogOffers_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Query.ModelCatalogOffers(childComplexity, args["providers"].([]string), args["first"].(*int), args["after"].(*string), args["refresh"].(*bool)), true
 	case "Query.modelPerformanceStats":
 		if e.complexity.Query.ModelPerformanceStats == nil {
 			break
@@ -10563,6 +10746,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Query.QueryModels(childComplexity, args["input"].(QueryModelsInput)), true
+	case "Query.queryRequests":
+		if e.complexity.Query.QueryRequests == nil {
+			break
+		}
+
+		args, err := ec.field_Query_queryRequests_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Query.QueryRequests(childComplexity, args["input"].(biz.QueryRequestsInput)), true
 	case "Query.queryUnassociatedChannels":
 		if e.complexity.Query.QueryUnassociatedChannels == nil {
 			break
@@ -13634,6 +13828,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputChannelProbeWhereInput,
 		ec.unmarshalInputChannelProviderQuotaSettingsInput,
 		ec.unmarshalInputChannelRateLimitInput,
+		ec.unmarshalInputChannelRealtimeConfigInput,
 		ec.unmarshalInputChannelRegexAssociationInput,
 		ec.unmarshalInputChannelResponseTimeoutInput,
 		ec.unmarshalInputChannelScheduledDisableInput,
@@ -13731,6 +13926,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputProxyConfigInput,
 		ec.unmarshalInputQueryChannelInput,
 		ec.unmarshalInputQueryModelsInput,
+		ec.unmarshalInputQueryRequestInput,
 		ec.unmarshalInputReasoningEffortMappingInput,
 		ec.unmarshalInputRegexAssociationInput,
 		ec.unmarshalInputRemoveUserFromProjectInput,
@@ -16797,6 +16993,32 @@ func (ec *executionContext) field_Query_getCacheDiagnostics_args(ctx context.Con
 	return args, nil
 }
 
+func (ec *executionContext) field_Query_modelCatalogOffers_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "providers", ec.unmarshalOString2ᚕstringᚄ)
+	if err != nil {
+		return nil, err
+	}
+	args["providers"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "first", ec.unmarshalOInt2ᚖint)
+	if err != nil {
+		return nil, err
+	}
+	args["first"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "after", ec.unmarshalOString2ᚖstring)
+	if err != nil {
+		return nil, err
+	}
+	args["after"] = arg2
+	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "refresh", ec.unmarshalOBoolean2ᚖbool)
+	if err != nil {
+		return nil, err
+	}
+	args["refresh"] = arg3
+	return args, nil
+}
+
 func (ec *executionContext) field_Query_models_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -17111,6 +17333,17 @@ func (ec *executionContext) field_Query_queryModels_args(ctx context.Context, ra
 	var err error
 	args := map[string]any{}
 	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "input", ec.unmarshalNQueryModelsInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋgqlᚐQueryModelsInput)
+	if err != nil {
+		return nil, err
+	}
+	args["input"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_queryRequests_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "input", ec.unmarshalNQueryRequestInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐQueryRequestsInput)
 	if err != nil {
 		return nil, err
 	}
@@ -24532,6 +24765,8 @@ func (ec *executionContext) fieldContext_Channel_settings(_ context.Context, fie
 		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			switch field.Name {
+			case "realtime":
+				return ec.fieldContext_ChannelSettings_realtime(ctx, field)
 			case "extraModelPrefix":
 				return ec.fieldContext_ChannelSettings_extraModelPrefix(ctx, field)
 			case "modelMappings":
@@ -24558,6 +24793,8 @@ func (ec *executionContext) fieldContext_Channel_settings(_ context.Context, fie
 				return ec.fieldContext_ChannelSettings_passThroughBody(ctx, field)
 			case "syncModelPrices":
 				return ec.fieldContext_ChannelSettings_syncModelPrices(ctx, field)
+			case "preferResponsesWebSocket":
+				return ec.fieldContext_ChannelSettings_preferResponsesWebSocket(ctx, field)
 			case "rateLimit":
 				return ec.fieldContext_ChannelSettings_rateLimit(ctx, field)
 			case "retryableStatusCodes":
@@ -24762,6 +24999,8 @@ func (ec *executionContext) fieldContext_Channel_endpoints(_ context.Context, fi
 				return ec.fieldContext_ChannelEndpoint_baseURL(ctx, field)
 			case "transport":
 				return ec.fieldContext_ChannelEndpoint_transport(ctx, field)
+			case "handshakeTimeoutMs":
+				return ec.fieldContext_ChannelEndpoint_handshakeTimeoutMs(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type ChannelEndpoint", field.Name)
 		},
@@ -25099,6 +25338,8 @@ func (ec *executionContext) fieldContext_Channel_defaultEndpoints(_ context.Cont
 				return ec.fieldContext_ChannelEndpoint_baseURL(ctx, field)
 			case "transport":
 				return ec.fieldContext_ChannelEndpoint_transport(ctx, field)
+			case "handshakeTimeoutMs":
+				return ec.fieldContext_ChannelEndpoint_handshakeTimeoutMs(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type ChannelEndpoint", field.Name)
 		},
@@ -25175,6 +25416,8 @@ func (ec *executionContext) fieldContext_Channel_credentials(_ context.Context, 
 				return ec.fieldContext_ChannelCredentials_apiKeys(ctx, field)
 			case "vertexApiKeys":
 				return ec.fieldContext_ChannelCredentials_vertexApiKeys(ctx, field)
+			case "vertexServiceAccounts":
+				return ec.fieldContext_ChannelCredentials_vertexServiceAccounts(ctx, field)
 			case "gcp":
 				return ec.fieldContext_ChannelCredentials_gcp(ctx, field)
 			case "oauth":
@@ -25495,6 +25738,45 @@ func (ec *executionContext) fieldContext_ChannelCredentials_vertexApiKeys(_ cont
 	return fc, nil
 }
 
+func (ec *executionContext) _ChannelCredentials_vertexServiceAccounts(ctx context.Context, field graphql.CollectedField, obj *objects.ChannelCredentials) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelCredentials_vertexServiceAccounts,
+		func(ctx context.Context) (any, error) {
+			return obj.VertexServiceAccounts, nil
+		},
+		nil,
+		ec.marshalOGCPCredential2ᚕgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGCPCredentialᚄ,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelCredentials_vertexServiceAccounts(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelCredentials",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "credentialRef":
+				return ec.fieldContext_GCPCredential_credentialRef(ctx, field)
+			case "region":
+				return ec.fieldContext_GCPCredential_region(ctx, field)
+			case "projectID":
+				return ec.fieldContext_GCPCredential_projectID(ctx, field)
+			case "jsonData":
+				return ec.fieldContext_GCPCredential_jsonData(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type GCPCredential", field.Name)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _ChannelCredentials_gcp(ctx context.Context, field graphql.CollectedField, obj *objects.ChannelCredentials) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -25519,6 +25801,8 @@ func (ec *executionContext) fieldContext_ChannelCredentials_gcp(_ context.Contex
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			switch field.Name {
+			case "credentialRef":
+				return ec.fieldContext_GCPCredential_credentialRef(ctx, field)
 			case "region":
 				return ec.fieldContext_GCPCredential_region(ctx, field)
 			case "projectID":
@@ -25810,6 +26094,35 @@ func (ec *executionContext) fieldContext_ChannelEndpoint_transport(_ context.Con
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ChannelEndpoint_handshakeTimeoutMs(ctx context.Context, field graphql.CollectedField, obj *objects.ChannelEndpoint) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelEndpoint_handshakeTimeoutMs,
+		func(ctx context.Context) (any, error) {
+			return obj.HandshakeTimeoutMs, nil
+		},
+		nil,
+		ec.marshalOInt2ᚖint64,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelEndpoint_handshakeTimeoutMs(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelEndpoint",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
 		},
 	}
 	return fc, nil
@@ -28894,6 +29207,180 @@ func (ec *executionContext) fieldContext_ChannelRateLimit_queueTimeoutMs(_ conte
 	return fc, nil
 }
 
+func (ec *executionContext) _ChannelRealtimeConfig_enabled(ctx context.Context, field graphql.CollectedField, obj *objects.ChannelRealtimeConfig) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelRealtimeConfig_enabled,
+		func(ctx context.Context) (any, error) {
+			return obj.Enabled, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelRealtimeConfig_enabled(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelRealtimeConfig",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ChannelRealtimeConfig_protocol(ctx context.Context, field graphql.CollectedField, obj *objects.ChannelRealtimeConfig) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelRealtimeConfig_protocol,
+		func(ctx context.Context) (any, error) {
+			return obj.Protocol, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelRealtimeConfig_protocol(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelRealtimeConfig",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ChannelRealtimeConfig_baseURL(ctx context.Context, field graphql.CollectedField, obj *objects.ChannelRealtimeConfig) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelRealtimeConfig_baseURL,
+		func(ctx context.Context) (any, error) {
+			return obj.BaseURL, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelRealtimeConfig_baseURL(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelRealtimeConfig",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ChannelRealtimeConfig_path(ctx context.Context, field graphql.CollectedField, obj *objects.ChannelRealtimeConfig) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelRealtimeConfig_path,
+		func(ctx context.Context) (any, error) {
+			return obj.Path, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelRealtimeConfig_path(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelRealtimeConfig",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ChannelRealtimeConfig_handshakeTimeoutMs(ctx context.Context, field graphql.CollectedField, obj *objects.ChannelRealtimeConfig) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelRealtimeConfig_handshakeTimeoutMs,
+		func(ctx context.Context) (any, error) {
+			return obj.HandshakeTimeoutMs, nil
+		},
+		nil,
+		ec.marshalOInt2ᚖint64,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelRealtimeConfig_handshakeTimeoutMs(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelRealtimeConfig",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ChannelRealtimeConfig_clientEventsPerSecond(ctx context.Context, field graphql.CollectedField, obj *objects.ChannelRealtimeConfig) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelRealtimeConfig_clientEventsPerSecond,
+		func(ctx context.Context) (any, error) {
+			return obj.ClientEventsPerSecond, nil
+		},
+		nil,
+		ec.marshalOInt2ᚖint64,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelRealtimeConfig_clientEventsPerSecond(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelRealtimeConfig",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _ChannelRegexAssociation_channelId(ctx context.Context, field graphql.CollectedField, obj *objects.ChannelRegexAssociation) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -29179,6 +29666,49 @@ func (ec *executionContext) fieldContext_ChannelScheduledDisable_reenableTimezon
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ChannelSettings_realtime(ctx context.Context, field graphql.CollectedField, obj *objects.ChannelSettings) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelSettings_realtime,
+		func(ctx context.Context) (any, error) {
+			return obj.Realtime, nil
+		},
+		nil,
+		ec.marshalOChannelRealtimeConfig2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐChannelRealtimeConfig,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelSettings_realtime(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelSettings",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "enabled":
+				return ec.fieldContext_ChannelRealtimeConfig_enabled(ctx, field)
+			case "protocol":
+				return ec.fieldContext_ChannelRealtimeConfig_protocol(ctx, field)
+			case "baseURL":
+				return ec.fieldContext_ChannelRealtimeConfig_baseURL(ctx, field)
+			case "path":
+				return ec.fieldContext_ChannelRealtimeConfig_path(ctx, field)
+			case "handshakeTimeoutMs":
+				return ec.fieldContext_ChannelRealtimeConfig_handshakeTimeoutMs(ctx, field)
+			case "clientEventsPerSecond":
+				return ec.fieldContext_ChannelRealtimeConfig_clientEventsPerSecond(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type ChannelRealtimeConfig", field.Name)
 		},
 	}
 	return fc, nil
@@ -29619,6 +30149,35 @@ func (ec *executionContext) _ChannelSettings_syncModelPrices(ctx context.Context
 }
 
 func (ec *executionContext) fieldContext_ChannelSettings_syncModelPrices(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelSettings",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ChannelSettings_preferResponsesWebSocket(ctx context.Context, field graphql.CollectedField, obj *objects.ChannelSettings) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelSettings_preferResponsesWebSocket,
+		func(ctx context.Context) (any, error) {
+			return obj.PreferResponsesWebSocket, nil
+		},
+		nil,
+		ec.marshalOBoolean2bool,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelSettings_preferResponsesWebSocket(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	fc = &graphql.FieldContext{
 		Object:     "ChannelSettings",
 		Field:      field,
@@ -34154,6 +34713,35 @@ func (ec *executionContext) fieldContext_FilterCondition_value(_ context.Context
 	return fc, nil
 }
 
+func (ec *executionContext) _GCPCredential_credentialRef(ctx context.Context, field graphql.CollectedField, obj *objects.GCPCredential) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_GCPCredential_credentialRef,
+		func(ctx context.Context) (any, error) {
+			return obj.CredentialRef(), nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_GCPCredential_credentialRef(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "GCPCredential",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _GCPCredential_region(ctx context.Context, field graphql.CollectedField, obj *objects.GCPCredential) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -35241,6 +35829,78 @@ func (ec *executionContext) fieldContext_Model_associatedChannelCount(_ context.
 	return fc, nil
 }
 
+func (ec *executionContext) _Model_catalogAliases(ctx context.Context, field graphql.CollectedField, obj *ent.Model) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Model_catalogAliases,
+		func(ctx context.Context) (any, error) {
+			return ec.resolvers.Model().CatalogAliases(ctx, obj)
+		},
+		nil,
+		ec.marshalNString2ᚕstringᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Model_catalogAliases(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Model",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Model_catalogPrices(ctx context.Context, field graphql.CollectedField, obj *ent.Model) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Model_catalogPrices,
+		func(ctx context.Context) (any, error) {
+			return ec.resolvers.Model().CatalogPrices(ctx, obj)
+		},
+		nil,
+		ec.marshalNCatalogImportLocalPrice2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐCatalogImportLocalPriceᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Model_catalogPrices(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Model",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "field":
+				return ec.fieldContext_CatalogImportLocalPrice_field(ctx, field)
+			case "value":
+				return ec.fieldContext_CatalogImportLocalPrice_value(ctx, field)
+			case "follow":
+				return ec.fieldContext_CatalogImportLocalPrice_follow(ctx, field)
+			case "canonical":
+				return ec.fieldContext_CatalogImportLocalPrice_canonical(ctx, field)
+			case "provider":
+				return ec.fieldContext_CatalogImportLocalPrice_provider(ctx, field)
+			case "modelID":
+				return ec.fieldContext_CatalogImportLocalPrice_modelID(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type CatalogImportLocalPrice", field.Name)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _ModelAssociation_type(ctx context.Context, field graphql.CollectedField, obj *objects.ModelAssociation) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -36282,6 +36942,140 @@ func (ec *executionContext) fieldContext_ModelCardReasoning_default(_ context.Co
 	return fc, nil
 }
 
+func (ec *executionContext) _ModelCatalogOffersPage_source(ctx context.Context, field graphql.CollectedField, obj *biz.ModelCatalogOffersPage) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ModelCatalogOffersPage_source,
+		func(ctx context.Context) (any, error) {
+			return obj.Source, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ModelCatalogOffersPage_source(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ModelCatalogOffersPage",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ModelCatalogOffersPage_fetchedAt(ctx context.Context, field graphql.CollectedField, obj *biz.ModelCatalogOffersPage) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ModelCatalogOffersPage_fetchedAt,
+		func(ctx context.Context) (any, error) {
+			return obj.FetchedAt, nil
+		},
+		nil,
+		ec.marshalNTime2timeᚐTime,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ModelCatalogOffersPage_fetchedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ModelCatalogOffersPage",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Time does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ModelCatalogOffersPage_offers(ctx context.Context, field graphql.CollectedField, obj *biz.ModelCatalogOffersPage) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ModelCatalogOffersPage_offers,
+		func(ctx context.Context) (any, error) {
+			return obj.Offers, nil
+		},
+		nil,
+		ec.marshalNCatalogImportOffer2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐCatalogImportOfferᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ModelCatalogOffersPage_offers(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ModelCatalogOffersPage",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "provider":
+				return ec.fieldContext_CatalogImportOffer_provider(ctx, field)
+			case "modelID":
+				return ec.fieldContext_CatalogImportOffer_modelID(ctx, field)
+			case "name":
+				return ec.fieldContext_CatalogImportOffer_name(ctx, field)
+			case "developer":
+				return ec.fieldContext_CatalogImportOffer_developer(ctx, field)
+			case "type":
+				return ec.fieldContext_CatalogImportOffer_type(ctx, field)
+			case "identity":
+				return ec.fieldContext_CatalogImportOffer_identity(ctx, field)
+			case "canonical":
+				return ec.fieldContext_CatalogImportOffer_canonical(ctx, field)
+			case "rates":
+				return ec.fieldContext_CatalogImportOffer_rates(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type CatalogImportOffer", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ModelCatalogOffersPage_nextCursor(ctx context.Context, field graphql.CollectedField, obj *biz.ModelCatalogOffersPage) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ModelCatalogOffersPage_nextCursor,
+		func(ctx context.Context) (any, error) {
+			return obj.NextCursor, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ModelCatalogOffersPage_nextCursor(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ModelCatalogOffersPage",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _ModelChannelConnection_channel(ctx context.Context, field graphql.CollectedField, obj *biz.ModelChannelConnection) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -36602,6 +37396,10 @@ func (ec *executionContext) fieldContext_ModelEdge_node(_ context.Context, field
 				return ec.fieldContext_Model_missingReferencePrices(ctx, field)
 			case "associatedChannelCount":
 				return ec.fieldContext_Model_associatedChannelCount(ctx, field)
+			case "catalogAliases":
+				return ec.fieldContext_Model_catalogAliases(ctx, field)
+			case "catalogPrices":
+				return ec.fieldContext_Model_catalogPrices(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type Model", field.Name)
 		},
@@ -43181,6 +43979,10 @@ func (ec *executionContext) fieldContext_Mutation_createModel(ctx context.Contex
 				return ec.fieldContext_Model_missingReferencePrices(ctx, field)
 			case "associatedChannelCount":
 				return ec.fieldContext_Model_associatedChannelCount(ctx, field)
+			case "catalogAliases":
+				return ec.fieldContext_Model_catalogAliases(ctx, field)
+			case "catalogPrices":
+				return ec.fieldContext_Model_catalogPrices(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type Model", field.Name)
 		},
@@ -43256,6 +44058,10 @@ func (ec *executionContext) fieldContext_Mutation_bulkCreateModels(ctx context.C
 				return ec.fieldContext_Model_missingReferencePrices(ctx, field)
 			case "associatedChannelCount":
 				return ec.fieldContext_Model_associatedChannelCount(ctx, field)
+			case "catalogAliases":
+				return ec.fieldContext_Model_catalogAliases(ctx, field)
+			case "catalogPrices":
+				return ec.fieldContext_Model_catalogPrices(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type Model", field.Name)
 		},
@@ -43331,6 +44137,10 @@ func (ec *executionContext) fieldContext_Mutation_updateModel(ctx context.Contex
 				return ec.fieldContext_Model_missingReferencePrices(ctx, field)
 			case "associatedChannelCount":
 				return ec.fieldContext_Model_associatedChannelCount(ctx, field)
+			case "catalogAliases":
+				return ec.fieldContext_Model_catalogAliases(ctx, field)
+			case "catalogPrices":
+				return ec.fieldContext_Model_catalogPrices(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type Model", field.Name)
 		},
@@ -49099,6 +49909,43 @@ func (ec *executionContext) fieldContext_PluginUIAction_revision(_ context.Conte
 	return fc, nil
 }
 
+func (ec *executionContext) _PluginUIAction_badge(ctx context.Context, field graphql.CollectedField, obj *plugin.UIAction) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PluginUIAction_badge,
+		func(ctx context.Context) (any, error) {
+			return obj.Badge, nil
+		},
+		nil,
+		ec.marshalOPluginUIBadge2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋpluginᚐUIBadge,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_PluginUIAction_badge(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PluginUIAction",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "count":
+				return ec.fieldContext_PluginUIBadge_count(ctx, field)
+			case "dot":
+				return ec.fieldContext_PluginUIBadge_dot(ctx, field)
+			case "tone":
+				return ec.fieldContext_PluginUIBadge_tone(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type PluginUIBadge", field.Name)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _PluginUIActionEffect_type(ctx context.Context, field graphql.CollectedField, obj *objects.PluginUIActionEffect) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -49157,6 +50004,93 @@ func (ec *executionContext) fieldContext_PluginUIActionEffect_entry(_ context.Co
 	return fc, nil
 }
 
+func (ec *executionContext) _PluginUIBadge_count(ctx context.Context, field graphql.CollectedField, obj *plugin.UIBadge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PluginUIBadge_count,
+		func(ctx context.Context) (any, error) {
+			return obj.Count, nil
+		},
+		nil,
+		ec.marshalOInt2ᚖint,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_PluginUIBadge_count(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PluginUIBadge",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PluginUIBadge_dot(ctx context.Context, field graphql.CollectedField, obj *plugin.UIBadge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PluginUIBadge_dot,
+		func(ctx context.Context) (any, error) {
+			return obj.Dot, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_PluginUIBadge_dot(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PluginUIBadge",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PluginUIBadge_tone(ctx context.Context, field graphql.CollectedField, obj *plugin.UIBadge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PluginUIBadge_tone,
+		func(ctx context.Context) (any, error) {
+			return obj.Tone, nil
+		},
+		nil,
+		ec.marshalNPluginUIBadgeTone2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋpluginᚐUIBadgeTone,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_PluginUIBadge_tone(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PluginUIBadge",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type PluginUIBadgeTone does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _PluginUIEntries_pages(ctx context.Context, field graphql.CollectedField, obj *plugin.UIEntries) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -49189,6 +50123,8 @@ func (ec *executionContext) fieldContext_PluginUIEntries_pages(_ context.Context
 				return ec.fieldContext_PluginUIPage_entry(ctx, field)
 			case "title":
 				return ec.fieldContext_PluginUIPage_title(ctx, field)
+			case "badge":
+				return ec.fieldContext_PluginUIPage_badge(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type PluginUIPage", field.Name)
 		},
@@ -49234,6 +50170,8 @@ func (ec *executionContext) fieldContext_PluginUIEntries_actions(_ context.Conte
 				return ec.fieldContext_PluginUIAction_effect(ctx, field)
 			case "revision":
 				return ec.fieldContext_PluginUIAction_revision(ctx, field)
+			case "badge":
+				return ec.fieldContext_PluginUIAction_badge(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type PluginUIAction", field.Name)
 		},
@@ -49352,6 +50290,43 @@ func (ec *executionContext) fieldContext_PluginUIPage_title(_ context.Context, f
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type JSONRawMessage does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PluginUIPage_badge(ctx context.Context, field graphql.CollectedField, obj *plugin.UIPage) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PluginUIPage_badge,
+		func(ctx context.Context) (any, error) {
+			return obj.Badge, nil
+		},
+		nil,
+		ec.marshalOPluginUIBadge2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋpluginᚐUIBadge,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_PluginUIPage_badge(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PluginUIPage",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "count":
+				return ec.fieldContext_PluginUIBadge_count(ctx, field)
+			case "dot":
+				return ec.fieldContext_PluginUIBadge_dot(ctx, field)
+			case "tone":
+				return ec.fieldContext_PluginUIBadge_tone(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type PluginUIBadge", field.Name)
 		},
 	}
 	return fc, nil
@@ -54604,6 +55579,55 @@ func (ec *executionContext) fieldContext_Query_queryChannels(ctx context.Context
 	return fc, nil
 }
 
+func (ec *executionContext) _Query_queryRequests(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_queryRequests,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Query().QueryRequests(ctx, fc.Args["input"].(biz.QueryRequestsInput))
+		},
+		nil,
+		ec.marshalNRequestConnection2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚐRequestConnection,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_queryRequests(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "edges":
+				return ec.fieldContext_RequestConnection_edges(ctx, field)
+			case "pageInfo":
+				return ec.fieldContext_RequestConnection_pageInfo(ctx, field)
+			case "totalCount":
+				return ec.fieldContext_RequestConnection_totalCount(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RequestConnection", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_queryRequests_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Query_apiKeyQuotaUsages(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -57223,6 +58247,57 @@ func (ec *executionContext) fieldContext_Query_catalogImportPreview(ctx context.
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Query_catalogImportPreview_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_modelCatalogOffers(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_modelCatalogOffers,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Query().ModelCatalogOffers(ctx, fc.Args["providers"].([]string), fc.Args["first"].(*int), fc.Args["after"].(*string), fc.Args["refresh"].(*bool))
+		},
+		nil,
+		ec.marshalNModelCatalogOffersPage2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐModelCatalogOffersPage,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_modelCatalogOffers(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "source":
+				return ec.fieldContext_ModelCatalogOffersPage_source(ctx, field)
+			case "fetchedAt":
+				return ec.fieldContext_ModelCatalogOffersPage_fetchedAt(ctx, field)
+			case "offers":
+				return ec.fieldContext_ModelCatalogOffersPage_offers(ctx, field)
+			case "nextCursor":
+				return ec.fieldContext_ModelCatalogOffersPage_nextCursor(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type ModelCatalogOffersPage", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_modelCatalogOffers_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -76433,7 +77508,7 @@ func (ec *executionContext) unmarshalInputChannelCredentialsInput(ctx context.Co
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"apiKey", "apiKeys", "vertexApiKeys", "gcp", "oauth", "managementApiKey"}
+	fieldsInOrder := [...]string{"apiKey", "apiKeys", "vertexApiKeys", "vertexServiceAccounts", "gcp", "oauth", "managementApiKey"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -76461,6 +77536,13 @@ func (ec *executionContext) unmarshalInputChannelCredentialsInput(ctx context.Co
 				return it, err
 			}
 			it.VertexAPIKeys = data
+		case "vertexServiceAccounts":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("vertexServiceAccounts"))
+			data, err := ec.unmarshalOGCPCredentialInput2ᚕgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGCPCredentialᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.VertexServiceAccounts = data
 		case "gcp":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("gcp"))
 			data, err := ec.unmarshalOGCPCredentialInput2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGCPCredential(ctx, v)
@@ -76495,7 +77577,7 @@ func (ec *executionContext) unmarshalInputChannelEndpointInput(ctx context.Conte
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"apiFormat", "path", "baseURL", "transport"}
+	fieldsInOrder := [...]string{"apiFormat", "path", "baseURL", "transport", "handshakeTimeoutMs"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -76530,6 +77612,13 @@ func (ec *executionContext) unmarshalInputChannelEndpointInput(ctx context.Conte
 				return it, err
 			}
 			it.Transport = data
+		case "handshakeTimeoutMs":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("handshakeTimeoutMs"))
+			data, err := ec.unmarshalOInt2ᚖint64(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.HandshakeTimeoutMs = data
 		}
 	}
 
@@ -79212,6 +80301,68 @@ func (ec *executionContext) unmarshalInputChannelRateLimitInput(ctx context.Cont
 	return it, nil
 }
 
+func (ec *executionContext) unmarshalInputChannelRealtimeConfigInput(ctx context.Context, obj any) (objects.ChannelRealtimeConfig, error) {
+	var it objects.ChannelRealtimeConfig
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"enabled", "protocol", "baseURL", "path", "handshakeTimeoutMs", "clientEventsPerSecond"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "enabled":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("enabled"))
+			data, err := ec.unmarshalNBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Enabled = data
+		case "protocol":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("protocol"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Protocol = data
+		case "baseURL":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("baseURL"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.BaseURL = data
+		case "path":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("path"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Path = data
+		case "handshakeTimeoutMs":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("handshakeTimeoutMs"))
+			data, err := ec.unmarshalOInt2ᚖint64(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.HandshakeTimeoutMs = data
+		case "clientEventsPerSecond":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("clientEventsPerSecond"))
+			data, err := ec.unmarshalOInt2ᚖint64(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ClientEventsPerSecond = data
+		}
+	}
+
+	return it, nil
+}
+
 func (ec *executionContext) unmarshalInputChannelRegexAssociationInput(ctx context.Context, obj any) (objects.ChannelRegexAssociation, error) {
 	var it objects.ChannelRegexAssociation
 	asMap := map[string]any{}
@@ -79349,13 +80500,20 @@ func (ec *executionContext) unmarshalInputChannelSettingsInput(ctx context.Conte
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"extraModelPrefix", "modelMappings", "autoTrimedModelPrefixes", "hideOriginalModels", "hideMappedModels", "lowercaseModelId", "proxy", "transformOptions", "headerOverrideOperations", "bodyOverrideOperations", "passThroughUserAgent", "passThroughBody", "syncModelPrices", "rateLimit", "retryableStatusCodes", "retryableErrorPatterns", "maxSingleChannelRetries", "responseTimeout", "modelProtocols", "apiKeyStrategy", "apiKeyRoundRobinSwitchAfter", "providerQuota", "quotaRoutingMode"}
+	fieldsInOrder := [...]string{"realtime", "extraModelPrefix", "modelMappings", "autoTrimedModelPrefixes", "hideOriginalModels", "hideMappedModels", "lowercaseModelId", "proxy", "transformOptions", "headerOverrideOperations", "bodyOverrideOperations", "passThroughUserAgent", "passThroughBody", "syncModelPrices", "preferResponsesWebSocket", "rateLimit", "retryableStatusCodes", "retryableErrorPatterns", "maxSingleChannelRetries", "responseTimeout", "modelProtocols", "apiKeyStrategy", "apiKeyRoundRobinSwitchAfter", "providerQuota", "quotaRoutingMode"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
 			continue
 		}
 		switch k {
+		case "realtime":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("realtime"))
+			data, err := ec.unmarshalOChannelRealtimeConfigInput2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐChannelRealtimeConfig(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Realtime = data
 		case "extraModelPrefix":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("extraModelPrefix"))
 			data, err := ec.unmarshalOString2string(ctx, v)
@@ -79447,6 +80605,13 @@ func (ec *executionContext) unmarshalInputChannelSettingsInput(ctx context.Conte
 				return it, err
 			}
 			it.SyncModelPrices = data
+		case "preferResponsesWebSocket":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("preferResponsesWebSocket"))
+			data, err := ec.unmarshalOBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.PreferResponsesWebSocket = data
 		case "rateLimit":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("rateLimit"))
 			data, err := ec.unmarshalOChannelRateLimitInput2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐChannelRateLimit(ctx, v)
@@ -89485,6 +90650,75 @@ func (ec *executionContext) unmarshalInputQueryModelsInput(ctx context.Context, 
 	return it, nil
 }
 
+func (ec *executionContext) unmarshalInputQueryRequestInput(ctx context.Context, obj any) (biz.QueryRequestsInput, error) {
+	var it biz.QueryRequestsInput
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"after", "first", "before", "last", "orderBy", "where", "hasRetries"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "after":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("after"))
+			data, err := ec.unmarshalOCursor2ᚖentgoᚗioᚋcontribᚋentgqlᚐCursor(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.After = data
+		case "first":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("first"))
+			data, err := ec.unmarshalOInt2ᚖint(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.First = data
+		case "before":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("before"))
+			data, err := ec.unmarshalOCursor2ᚖentgoᚗioᚋcontribᚋentgqlᚐCursor(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Before = data
+		case "last":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("last"))
+			data, err := ec.unmarshalOInt2ᚖint(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Last = data
+		case "orderBy":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("orderBy"))
+			data, err := ec.unmarshalORequestOrder2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚐRequestOrder(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.OrderBy = data
+		case "where":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("where"))
+			data, err := ec.unmarshalORequestWhereInput2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚐRequestWhereInput(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Where = data
+		case "hasRetries":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("hasRetries"))
+			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.HasRetries = data
+		}
+	}
+
+	return it, nil
+}
+
 func (ec *executionContext) unmarshalInputReasoningEffortMappingInput(ctx context.Context, obj any) (llm.ReasoningEffortMapping, error) {
 	var it llm.ReasoningEffortMapping
 	asMap := map[string]any{}
@@ -95784,13 +97018,20 @@ func (ec *executionContext) unmarshalInputUpdateChannelSettingsInput(ctx context
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"extraModelPrefix", "modelMappings", "autoTrimedModelPrefixes", "hideOriginalModels", "hideMappedModels", "lowercaseModelId", "proxy", "transformOptions", "headerOverrideOperations", "bodyOverrideOperations", "passThroughUserAgent", "passThroughBody", "syncModelPrices", "rateLimit", "retryableStatusCodes", "retryableErrorPatterns", "modelProtocols", "apiKeyStrategy", "apiKeyRoundRobinSwitchAfter", "providerQuota", "quotaRoutingMode"}
+	fieldsInOrder := [...]string{"realtime", "extraModelPrefix", "modelMappings", "autoTrimedModelPrefixes", "hideOriginalModels", "hideMappedModels", "lowercaseModelId", "proxy", "transformOptions", "headerOverrideOperations", "bodyOverrideOperations", "passThroughUserAgent", "passThroughBody", "syncModelPrices", "preferResponsesWebSocket", "rateLimit", "retryableStatusCodes", "retryableErrorPatterns", "modelProtocols", "apiKeyStrategy", "apiKeyRoundRobinSwitchAfter", "providerQuota", "quotaRoutingMode"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
 			continue
 		}
 		switch k {
+		case "realtime":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("realtime"))
+			data, err := ec.unmarshalOChannelRealtimeConfigInput2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐChannelRealtimeConfig(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Realtime = data
 		case "extraModelPrefix":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("extraModelPrefix"))
 			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
@@ -95882,6 +97123,13 @@ func (ec *executionContext) unmarshalInputUpdateChannelSettingsInput(ctx context
 				return it, err
 			}
 			it.SyncModelPrices = data
+		case "preferResponsesWebSocket":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("preferResponsesWebSocket"))
+			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.PreferResponsesWebSocket = data
 		case "rateLimit":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("rateLimit"))
 			data, err := ec.unmarshalOChannelRateLimitInput2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐChannelRateLimit(ctx, v)
@@ -104808,6 +106056,8 @@ func (ec *executionContext) _ChannelCredentials(ctx context.Context, sel ast.Sel
 			out.Values[i] = ec._ChannelCredentials_apiKeys(ctx, field, obj)
 		case "vertexApiKeys":
 			out.Values[i] = ec._ChannelCredentials_vertexApiKeys(ctx, field, obj)
+		case "vertexServiceAccounts":
+			out.Values[i] = ec._ChannelCredentials_vertexServiceAccounts(ctx, field, obj)
 		case "gcp":
 			out.Values[i] = ec._ChannelCredentials_gcp(ctx, field, obj)
 		case "oauth":
@@ -104898,6 +106148,8 @@ func (ec *executionContext) _ChannelEndpoint(ctx context.Context, sel ast.Select
 			out.Values[i] = ec._ChannelEndpoint_baseURL(ctx, field, obj)
 		case "transport":
 			out.Values[i] = ec._ChannelEndpoint_transport(ctx, field, obj)
+		case "handshakeTimeoutMs":
+			out.Values[i] = ec._ChannelEndpoint_handshakeTimeoutMs(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -106496,6 +107748,64 @@ func (ec *executionContext) _ChannelRateLimit(ctx context.Context, sel ast.Selec
 	return out
 }
 
+var channelRealtimeConfigImplementors = []string{"ChannelRealtimeConfig"}
+
+func (ec *executionContext) _ChannelRealtimeConfig(ctx context.Context, sel ast.SelectionSet, obj *objects.ChannelRealtimeConfig) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, channelRealtimeConfigImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ChannelRealtimeConfig")
+		case "enabled":
+			out.Values[i] = ec._ChannelRealtimeConfig_enabled(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "protocol":
+			out.Values[i] = ec._ChannelRealtimeConfig_protocol(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "baseURL":
+			out.Values[i] = ec._ChannelRealtimeConfig_baseURL(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "path":
+			out.Values[i] = ec._ChannelRealtimeConfig_path(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "handshakeTimeoutMs":
+			out.Values[i] = ec._ChannelRealtimeConfig_handshakeTimeoutMs(ctx, field, obj)
+		case "clientEventsPerSecond":
+			out.Values[i] = ec._ChannelRealtimeConfig_clientEventsPerSecond(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var channelRegexAssociationImplementors = []string{"ChannelRegexAssociation"}
 
 func (ec *executionContext) _ChannelRegexAssociation(ctx context.Context, sel ast.SelectionSet, obj *objects.ChannelRegexAssociation) graphql.Marshaler {
@@ -106638,6 +107948,8 @@ func (ec *executionContext) _ChannelSettings(ctx context.Context, sel ast.Select
 		switch field.Name {
 		case "__typename":
 			out.Values[i] = graphql.MarshalString("ChannelSettings")
+		case "realtime":
+			out.Values[i] = ec._ChannelSettings_realtime(ctx, field, obj)
 		case "extraModelPrefix":
 			out.Values[i] = ec._ChannelSettings_extraModelPrefix(ctx, field, obj)
 		case "modelMappings":
@@ -106732,6 +108044,8 @@ func (ec *executionContext) _ChannelSettings(ctx context.Context, sel ast.Select
 			out.Values[i] = ec._ChannelSettings_passThroughBody(ctx, field, obj)
 		case "syncModelPrices":
 			out.Values[i] = ec._ChannelSettings_syncModelPrices(ctx, field, obj)
+		case "preferResponsesWebSocket":
+			out.Values[i] = ec._ChannelSettings_preferResponsesWebSocket(ctx, field, obj)
 		case "rateLimit":
 			out.Values[i] = ec._ChannelSettings_rateLimit(ctx, field, obj)
 		case "retryableStatusCodes":
@@ -108722,6 +110036,11 @@ func (ec *executionContext) _GCPCredential(ctx context.Context, sel ast.Selectio
 		switch field.Name {
 		case "__typename":
 			out.Values[i] = graphql.MarshalString("GCPCredential")
+		case "credentialRef":
+			out.Values[i] = ec._GCPCredential_credentialRef(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "region":
 			out.Values[i] = ec._GCPCredential_region(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -109250,6 +110569,78 @@ func (ec *executionContext) _Model(ctx context.Context, sel ast.SelectionSet, ob
 			}
 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+		case "catalogAliases":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Model_catalogAliases(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+		case "catalogPrices":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Model_catalogPrices(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -109614,6 +111005,57 @@ func (ec *executionContext) _ModelCardReasoning(ctx context.Context, sel ast.Sel
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var modelCatalogOffersPageImplementors = []string{"ModelCatalogOffersPage"}
+
+func (ec *executionContext) _ModelCatalogOffersPage(ctx context.Context, sel ast.SelectionSet, obj *biz.ModelCatalogOffersPage) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, modelCatalogOffersPageImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ModelCatalogOffersPage")
+		case "source":
+			out.Values[i] = ec._ModelCatalogOffersPage_source(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "fetchedAt":
+			out.Values[i] = ec._ModelCatalogOffersPage_fetchedAt(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "offers":
+			out.Values[i] = ec._ModelCatalogOffersPage_offers(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "nextCursor":
+			out.Values[i] = ec._ModelCatalogOffersPage_nextCursor(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -112728,6 +114170,8 @@ func (ec *executionContext) _PluginUIAction(ctx context.Context, sel ast.Selecti
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "badge":
+			out.Values[i] = ec._PluginUIAction_badge(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -112769,6 +114213,52 @@ func (ec *executionContext) _PluginUIActionEffect(ctx context.Context, sel ast.S
 			}
 		case "entry":
 			out.Values[i] = ec._PluginUIActionEffect_entry(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var pluginUIBadgeImplementors = []string{"PluginUIBadge"}
+
+func (ec *executionContext) _PluginUIBadge(ctx context.Context, sel ast.SelectionSet, obj *plugin.UIBadge) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, pluginUIBadgeImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("PluginUIBadge")
+		case "count":
+			out.Values[i] = ec._PluginUIBadge_count(ctx, field, obj)
+		case "dot":
+			out.Values[i] = ec._PluginUIBadge_dot(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "tone":
+			out.Values[i] = ec._PluginUIBadge_tone(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -112870,6 +114360,8 @@ func (ec *executionContext) _PluginUIPage(ctx context.Context, sel ast.Selection
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "badge":
+			out.Values[i] = ec._PluginUIPage_badge(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -115531,6 +117023,28 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 			}
 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "queryRequests":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_queryRequests(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
 		case "apiKeyQuotaUsages":
 			field := field
 
@@ -116811,6 +118325,28 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 					}
 				}()
 				res = ec._Query_catalogImportPreview(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "modelCatalogOffers":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_modelCatalogOffers(ctx, field)
 				if res == graphql.Null {
 					atomic.AddUint32(&fs.Invalids, 1)
 				}
@@ -125492,6 +127028,60 @@ func (ec *executionContext) marshalNCatalogImportLocalPrice2ᚕgithubᚗcomᚋlo
 	return ret
 }
 
+func (ec *executionContext) marshalNCatalogImportLocalPrice2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐCatalogImportLocalPriceᚄ(ctx context.Context, sel ast.SelectionSet, v []*biz.CatalogImportLocalPrice) graphql.Marshaler {
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNCatalogImportLocalPrice2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐCatalogImportLocalPrice(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNCatalogImportLocalPrice2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐCatalogImportLocalPrice(ctx context.Context, sel ast.SelectionSet, v *biz.CatalogImportLocalPrice) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._CatalogImportLocalPrice(ctx, sel, v)
+}
+
 func (ec *executionContext) marshalNCatalogImportMember2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐCatalogImportMember(ctx context.Context, sel ast.SelectionSet, v biz.CatalogImportMember) graphql.Marshaler {
 	return ec._CatalogImportMember(ctx, sel, &v)
 }
@@ -127823,6 +129413,15 @@ func (ec *executionContext) marshalNFloat2float64(ctx context.Context, sel ast.S
 	return graphql.WrapContextMarshaler(ctx, res)
 }
 
+func (ec *executionContext) marshalNGCPCredential2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGCPCredential(ctx context.Context, sel ast.SelectionSet, v objects.GCPCredential) graphql.Marshaler {
+	return ec._GCPCredential(ctx, sel, &v)
+}
+
+func (ec *executionContext) unmarshalNGCPCredentialInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGCPCredential(ctx context.Context, v any) (objects.GCPCredential, error) {
+	res, err := ec.unmarshalInputGCPCredentialInput(ctx, v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
 func (ec *executionContext) marshalNGcCleanupPreviewItem2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋgcᚐGcCleanupPreviewItemᚄ(ctx context.Context, sel ast.SelectionSet, v []*gc.GcCleanupPreviewItem) graphql.Marshaler {
 	ret := make(graphql.Array, len(v))
 	var wg sync.WaitGroup
@@ -128292,6 +129891,20 @@ func (ec *executionContext) marshalNModelCardModalities2githubᚗcomᚋloopljᚋ
 
 func (ec *executionContext) marshalNModelCardReasoning2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐModelCardReasoning(ctx context.Context, sel ast.SelectionSet, v objects.ModelCardReasoning) graphql.Marshaler {
 	return ec._ModelCardReasoning(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNModelCatalogOffersPage2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐModelCatalogOffersPage(ctx context.Context, sel ast.SelectionSet, v biz.ModelCatalogOffersPage) graphql.Marshaler {
+	return ec._ModelCatalogOffersPage(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNModelCatalogOffersPage2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐModelCatalogOffersPage(ctx context.Context, sel ast.SelectionSet, v *biz.ModelCatalogOffersPage) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._ModelCatalogOffersPage(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalNModelChannelConnection2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐModelChannelConnectionᚄ(ctx context.Context, sel ast.SelectionSet, v []*biz.ModelChannelConnection) graphql.Marshaler {
@@ -129440,6 +131053,23 @@ func (ec *executionContext) marshalNPluginUIActionEffect2githubᚗcomᚋlooplj�
 	return ec._PluginUIActionEffect(ctx, sel, &v)
 }
 
+func (ec *executionContext) unmarshalNPluginUIBadgeTone2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋpluginᚐUIBadgeTone(ctx context.Context, v any) (plugin.UIBadgeTone, error) {
+	tmp, err := graphql.UnmarshalString(v)
+	res := plugin.UIBadgeTone(tmp)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNPluginUIBadgeTone2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋpluginᚐUIBadgeTone(ctx context.Context, sel ast.SelectionSet, v plugin.UIBadgeTone) graphql.Marshaler {
+	_ = sel
+	res := graphql.MarshalString(string(v))
+	if res == graphql.Null {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+	}
+	return res
+}
+
 func (ec *executionContext) marshalNPluginUIEntries2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋpluginᚐUIEntries(ctx context.Context, sel ast.SelectionSet, v plugin.UIEntries) graphql.Marshaler {
 	return ec._PluginUIEntries(ctx, sel, &v)
 }
@@ -130370,6 +132000,11 @@ func (ec *executionContext) unmarshalNQueryChannelInput2githubᚗcomᚋloopljᚋ
 
 func (ec *executionContext) unmarshalNQueryModelsInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋgqlᚐQueryModelsInput(ctx context.Context, v any) (QueryModelsInput, error) {
 	res, err := ec.unmarshalInputQueryModelsInput(ctx, v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) unmarshalNQueryRequestInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐQueryRequestsInput(ctx context.Context, v any) (biz.QueryRequestsInput, error) {
+	res, err := ec.unmarshalInputQueryRequestInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 
@@ -133955,6 +135590,21 @@ func (ec *executionContext) unmarshalOChannelRateLimitInput2ᚖgithubᚗcomᚋlo
 	return &res, graphql.ErrorOnPath(ctx, err)
 }
 
+func (ec *executionContext) marshalOChannelRealtimeConfig2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐChannelRealtimeConfig(ctx context.Context, sel ast.SelectionSet, v *objects.ChannelRealtimeConfig) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._ChannelRealtimeConfig(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalOChannelRealtimeConfigInput2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐChannelRealtimeConfig(ctx context.Context, v any) (*objects.ChannelRealtimeConfig, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := ec.unmarshalInputChannelRealtimeConfigInput(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
 func (ec *executionContext) marshalOChannelRegexAssociation2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐChannelRegexAssociation(ctx context.Context, sel ast.SelectionSet, v *objects.ChannelRegexAssociation) graphql.Marshaler {
 	if v == nil {
 		return graphql.Null
@@ -135043,11 +136693,76 @@ func (ec *executionContext) marshalOFloat2ᚖfloat64(ctx context.Context, sel as
 	return graphql.WrapContextMarshaler(ctx, res)
 }
 
+func (ec *executionContext) marshalOGCPCredential2ᚕgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGCPCredentialᚄ(ctx context.Context, sel ast.SelectionSet, v []objects.GCPCredential) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNGCPCredential2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGCPCredential(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
 func (ec *executionContext) marshalOGCPCredential2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGCPCredential(ctx context.Context, sel ast.SelectionSet, v *objects.GCPCredential) graphql.Marshaler {
 	if v == nil {
 		return graphql.Null
 	}
 	return ec._GCPCredential(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalOGCPCredentialInput2ᚕgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGCPCredentialᚄ(ctx context.Context, v any) ([]objects.GCPCredential, error) {
+	if v == nil {
+		return nil, nil
+	}
+	var vSlice []any
+	vSlice = graphql.CoerceList(v)
+	var err error
+	res := make([]objects.GCPCredential, len(vSlice))
+	for i := range vSlice {
+		ctx := graphql.WithPathContext(ctx, graphql.NewPathWithIndex(i))
+		res[i], err = ec.unmarshalNGCPCredentialInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGCPCredential(ctx, vSlice[i])
+		if err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
 }
 
 func (ec *executionContext) unmarshalOGCPCredentialInput2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGCPCredential(ctx context.Context, v any) (*objects.GCPCredential, error) {
@@ -136133,6 +137848,13 @@ func (ec *executionContext) marshalOPluginManifestRequestHook2ᚖgithubᚗcomᚋ
 		return graphql.Null
 	}
 	return ec._PluginManifestRequestHook(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalOPluginUIBadge2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋpluginᚐUIBadge(ctx context.Context, sel ast.SelectionSet, v *plugin.UIBadge) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._PluginUIBadge(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalOPluginUpgradePreview2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋpluginᚐUpgradePreview(ctx context.Context, sel ast.SelectionSet, v *plugin.UpgradePreview) graphql.Marshaler {

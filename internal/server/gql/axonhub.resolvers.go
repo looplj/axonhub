@@ -93,6 +93,7 @@ func (r *channelResolver) Credentials(ctx context.Context, obj *ent.Channel) (*o
 
 	if obj.Type != channel.TypeGeminiVertex {
 		creds.VertexAPIKeys = nil
+		creds.VertexServiceAccounts = nil
 	}
 
 	if len(apiKeys) == 0 {
@@ -983,6 +984,19 @@ func (r *queryResolver) QueryChannels(ctx context.Context, input biz.QueryChanne
 		input.OrderBy.Field = ent.DefaultChannelOrder.Field
 	}
 	return r.channelService.QueryChannels(ctx, input)
+}
+
+// QueryRequests is the resolver for the queryRequests field.
+func (r *queryResolver) QueryRequests(ctx context.Context, input biz.QueryRequestsInput) (*ent.RequestConnection, error) {
+	if err := validatePaginationArgs(input.First, input.Last); err != nil {
+		return nil, err
+	}
+
+	if input.OrderBy != nil && input.OrderBy.Field.String() == "CREATED_AT" {
+		input.OrderBy.Field = ent.DefaultRequestOrder.Field
+	}
+
+	return r.requestService.QueryRequests(ctx, input)
 }
 
 // APIKeyQuotaUsages is the resolver for the apiKeyQuotaUsages field.

@@ -1022,7 +1022,11 @@ func getResponseWebSearchCallsFromMetadata(metadata map[string]any) []Item {
 
 	result := make([]Item, 0, len(items))
 	for _, item := range items {
-		if item.Type != "web_search_call" || item.Action == nil || item.Action.WebSearch == nil {
+		if item.Type != "web_search_call" || item.ID == "" {
+			continue
+		}
+		if item.Action == nil || item.Action.WebSearch == nil {
+			result = append(result, Item{Type: item.Type, ID: item.ID, Status: item.Status})
 			continue
 		}
 

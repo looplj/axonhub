@@ -3,10 +3,10 @@ package video_storage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
@@ -22,7 +22,12 @@ import (
 	"github.com/looplj/axonhub/internal/server/biz"
 	"github.com/looplj/axonhub/internal/server/scheduler"
 	"github.com/looplj/axonhub/llm"
+	"github.com/looplj/axonhub/llm/httpclient"
 )
+
+const maxVideoBytes = 512 * 1024 * 1024
+
+var errVideoTooLarge = errors.New("video exceeds size limit")
 
 type Params struct {
 	fx.In
@@ -184,19 +189,25 @@ func (w *Worker) processOne(ctx context.Context, ds *ent.DataStorage, req *ent.R
 	downloadCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 
-	resp, filename, err := openVideoStream(downloadCtx, videoURL)
+	allowedHosts, err := w.videoProviderHosts(ctx, req)
+	if err != nil {
+		return fmt.Errorf("failed to get video provider host: %w", err)
+	}
+
+	resp, filename, err := openVideoStream(downloadCtx, videoURL, allowedHosts...)
 	if err != nil {
 		return err
 	}
 	defer resp.Close()
 
-	const maxBytes = 512 * 1024 * 1024
-	reader := io.LimitReader(resp, maxBytes)
-
 	storageKey := GenerateVideoKey(req.ProjectID, req.ID, filename)
 
-	_, n, err := w.dataStorageService.SaveDataFromReader(ctx, ds, storageKey, reader)
+	_, n, err := w.dataStorageService.SaveDataFromReader(ctx, ds, storageKey, resp)
 	if err != nil {
+		if cleanupErr := w.dataStorageService.DeleteData(ctx, ds, storageKey); cleanupErr != nil {
+			log.Warn(ctx, "Failed to clean up partial video", log.Cause(cleanupErr), log.String("key", storageKey))
+		}
+
 		return fmt.Errorf("failed to save video to storage: %w", err)
 	}
 
@@ -221,6 +232,50 @@ func (w *Worker) processOne(ctx context.Context, ds *ent.DataStorage, req *ent.R
 	return nil
 }
 
+func (w *Worker) videoProviderHosts(ctx context.Context, req *ent.Request) ([]string, error) {
+	if req.ChannelID == 0 {
+		return nil, nil
+	}
+
+	ch, err := w.ent.Channel.Get(ctx, req.ChannelID)
+	if ent.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	return channelProviderHosts(ch), nil
+}
+
+func channelProviderHosts(ch *ent.Channel) []string {
+	if ch == nil {
+		return nil
+	}
+
+	hosts := make([]string, 0, len(ch.Endpoints)+1)
+	seen := make(map[string]struct{}, cap(hosts))
+	add := func(rawURL string) {
+		rawURL = strings.TrimSpace(rawURL)
+		if rawURL == "" {
+			return
+		}
+		if _, ok := seen[rawURL]; ok {
+			return
+		}
+
+		seen[rawURL] = struct{}{}
+		hosts = append(hosts, rawURL)
+	}
+
+	add(ch.BaseURL)
+	for _, endpoint := range ch.Endpoints {
+		add(endpoint.BaseURL)
+	}
+
+	return hosts
+}
+
 func GenerateVideoKey(projectID, requestID int, filename string) string {
 	name := strings.TrimSpace(filename)
 	if name == "" {
@@ -243,14 +298,9 @@ func extractVideoURLFromResponseBody(raw []byte) (string, error) {
 	return v.VideoURL, nil
 }
 
-func openVideoStream(ctx context.Context, videoURL string) (io.ReadCloser, string, error) {
-	parsedURL, err := url.Parse(videoURL)
-	if err != nil {
-		return nil, "", fmt.Errorf("invalid video URL: %w", err)
-	}
-
-	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
-		return nil, "", fmt.Errorf("invalid URL scheme: %s", parsedURL.Scheme)
+func openVideoStream(ctx context.Context, videoURL string, allowedHosts ...string) (io.ReadCloser, string, error) {
+	if _, err := httpclient.ValidatePublicURL(ctx, videoURL, allowedHosts...); err != nil {
+		return nil, "", fmt.Errorf("unsafe video URL: %w", err)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, videoURL, nil)
@@ -258,19 +308,76 @@ func openVideoStream(ctx context.Context, videoURL string) (io.ReadCloser, strin
 		return nil, "", fmt.Errorf("failed to create request: %w", err)
 	}
 
-	// nolint:gosec
-	resp, err := http.DefaultClient.Do(req)
+	client := httpclient.NewSSRFSafeClient(allowedHosts...)
+	resp, err := client.Do(req)
 	if err != nil {
+		client.CloseIdleConnections()
 		return nil, "", fmt.Errorf("failed to download video: %w", err)
 	}
 
 	if resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close()
+		client.CloseIdleConnections()
 		return nil, "", fmt.Errorf("failed to download video: HTTP %d", resp.StatusCode)
 	}
 
+	if resp.ContentLength > maxVideoBytes {
+		_ = resp.Body.Close()
+		client.CloseIdleConnections()
+		return nil, "", fmt.Errorf("video exceeds %d bytes", maxVideoBytes)
+	}
+
 	filename := filenameFromResponse(resp, videoURL)
-	return resp.Body, filename, nil
+	body := &closeIdleReadCloser{ReadCloser: resp.Body, client: client}
+
+	return &maxBytesReadCloser{ReadCloser: body, remaining: maxVideoBytes}, filename, nil
+}
+
+type closeIdleReadCloser struct {
+	io.ReadCloser
+
+	client *http.Client
+}
+
+func (r *closeIdleReadCloser) Close() error {
+	err := r.ReadCloser.Close()
+	r.client.CloseIdleConnections()
+
+	return err
+}
+
+type maxBytesReadCloser struct {
+	io.ReadCloser
+
+	remaining int
+}
+
+func (r *maxBytesReadCloser) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+
+	if r.remaining > 0 {
+		if len(p) > r.remaining {
+			p = p[:r.remaining]
+		}
+
+		n, err := r.ReadCloser.Read(p)
+		r.remaining -= n
+
+		return n, err
+	}
+
+	var probe [1]byte
+	for {
+		n, err := r.ReadCloser.Read(probe[:])
+		if n > 0 {
+			return 0, errVideoTooLarge
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
 }
 
 func filenameFromResponse(resp *http.Response, fallbackURL string) string {
