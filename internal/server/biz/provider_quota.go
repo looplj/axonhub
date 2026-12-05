@@ -83,7 +83,8 @@ var providerQuotaChannelTypes = []channel.Type{
 	channel.TypeCommandcodeAnthropic,
 	channel.TypeOllama,
 	channel.TypeOllamaAnthropic,
-	channel.TypeMistral,
+	channel.TypeMistralStudio,
+	channel.TypeMistralVibe,
 }
 
 // quotaErrorBackoff returns the next-check delay after `failures` consecutive
@@ -1593,7 +1594,7 @@ func (svc *ProviderQuotaService) getProviderType(ch *ent.Channel) string {
 		return "commandcode"
 	case channel.TypeOllama, channel.TypeOllamaAnthropic:
 		return "ollama"
-	case channel.TypeMistral:
+	case channel.TypeMistralStudio, channel.TypeMistralVibe:
 		return "mistral"
 	default:
 		return ""

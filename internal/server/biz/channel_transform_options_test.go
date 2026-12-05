@@ -21,22 +21,26 @@ import (
 
 func TestApplyDefaultTransformOptions(t *testing.T) {
 	t.Run("populates default max images on new Mistral channels", func(t *testing.T) {
-		got := applyDefaultTransformOptions(channel.TypeMistral, nil)
-		require.NotNil(t, got)
-		require.Equal(t, lo.ToPtr(20), got.TransformOptions.MaxImages)
-		require.Nil(t, got.TransformOptions.ImagePruneBatchSize)
+		for _, chType := range []channel.Type{channel.TypeMistralStudio, channel.TypeMistralVibe} {
+			got := applyDefaultTransformOptions(chType, nil)
+			require.NotNil(t, got)
+			require.Equal(t, lo.ToPtr(20), got.TransformOptions.MaxImages)
+			require.Nil(t, got.TransformOptions.ImagePruneBatchSize)
+		}
 	})
 
 	t.Run("preserves caller-provided values on Mistral channels", func(t *testing.T) {
-		input := &objects.ChannelSettings{
-			TransformOptions: objects.TransformOptions{
-				MaxImages: lo.ToPtr(8),
-			},
+		for _, chType := range []channel.Type{channel.TypeMistralStudio, channel.TypeMistralVibe} {
+			input := &objects.ChannelSettings{
+				TransformOptions: objects.TransformOptions{
+					MaxImages: lo.ToPtr(8),
+				},
+			}
+			got := applyDefaultTransformOptions(chType, input)
+			require.Same(t, input, got)
+			require.Equal(t, lo.ToPtr(8), got.TransformOptions.MaxImages)
+			require.Nil(t, got.TransformOptions.ImagePruneBatchSize)
 		}
-		got := applyDefaultTransformOptions(channel.TypeMistral, input)
-		require.Same(t, input, got)
-		require.Equal(t, lo.ToPtr(8), got.TransformOptions.MaxImages)
-		require.Nil(t, got.TransformOptions.ImagePruneBatchSize)
 	})
 
 	t.Run("leaves non-Mistral channels disabled by default", func(t *testing.T) {
@@ -112,41 +116,51 @@ func TestChannelService_MistralDefaultMaxImages(t *testing.T) {
 
 	ctx := channelAutoPriceTestContext(client)
 
-	// Mirror the frontend Create Channel form, which sends non-nil Settings
-	// (e.g. apiKeyStrategy) without setting TransformOptions.MaxImages.
-	created, err := svc.CreateChannel(ctx, ent.CreateChannelInput{
-		Type:             channel.TypeMistral,
-		Name:             "create-mistral",
-		BaseURL:          lo.ToPtr("https://api.mistral.ai/v1"),
-		Credentials:      objects.ChannelCredentials{APIKeys: []string{"test-key"}},
-		SupportedModels:  []string{"mistral-small-latest"},
-		DefaultTestModel: "mistral-small-latest",
-		Settings: &objects.ChannelSettings{
-			APIKeyStrategy: lo.ToPtr(objects.APIKeyStrategySticky),
-		},
-	})
-	require.NoError(t, err)
-	require.NotNil(t, created.Settings)
-	require.Equal(t, lo.ToPtr(20), created.Settings.TransformOptions.MaxImages)
-	require.Nil(t, created.Settings.TransformOptions.ImagePruneBatchSize)
+	for _, chType := range []channel.Type{channel.TypeMistralStudio, channel.TypeMistralVibe} {
+		// Mirror the frontend Create Channel form, which sends non-nil Settings
+		// (e.g. apiKeyStrategy) without setting TransformOptions.MaxImages.
+		created, err := svc.CreateChannel(ctx, ent.CreateChannelInput{
+			Type:             chType,
+			Name:             "create-" + string(chType),
+			BaseURL:          lo.ToPtr("https://api.mistral.ai/v1"),
+			Credentials:      objects.ChannelCredentials{APIKeys: []string{"test-key"}},
+			SupportedModels:  []string{"mistral-small-latest"},
+			DefaultTestModel: "mistral-small-latest",
+			Settings: &objects.ChannelSettings{
+				APIKeyStrategy: lo.ToPtr(objects.APIKeyStrategySticky),
+			},
+		})
+		require.NoError(t, err)
+		require.NotNil(t, created.Settings)
+		require.Equal(t, lo.ToPtr(20), created.Settings.TransformOptions.MaxImages)
+		require.Nil(t, created.Settings.TransformOptions.ImagePruneBatchSize)
 
-	// Clearing MaxImages through UpdateChannelSettings must not re-apply the default.
-	updated, err := svc.UpdateChannelSettings(ctx, created.ID, &UpdateChannelSettingsInput{
-		TransformOptions: &objects.TransformOptions{},
-	})
-	require.NoError(t, err)
-	require.NotNil(t, updated.Settings)
-	require.Nil(t, updated.Settings.TransformOptions.MaxImages)
+		// Clearing MaxImages through UpdateChannelSettings must not re-apply the default.
+		updated, err := svc.UpdateChannelSettings(ctx, created.ID, &UpdateChannelSettingsInput{
+			TransformOptions: &objects.TransformOptions{},
+		})
+		require.NoError(t, err)
+		require.NotNil(t, updated.Settings)
+		require.Nil(t, updated.Settings.TransformOptions.MaxImages)
+	}
 
-	// BulkImportChannels should apply the same default for Mistral channels.
+	// BulkImportChannels should apply the same default for both Mistral types.
 	res, err := svc.BulkImportChannels(ctx, []*BulkImportChannelItem{
 		{
-			Type:             string(channel.TypeMistral),
-			Name:             "import-mistral",
+			Type:             string(channel.TypeMistralStudio),
+			Name:             "import-mistral-studio",
 			BaseURL:          lo.ToPtr("https://api.mistral.ai/v1"),
 			APIKey:           lo.ToPtr("test-key"),
 			SupportedModels:  []string{"mistral-small-latest"},
 			DefaultTestModel: "mistral-small-latest",
+		},
+		{
+			Type:             string(channel.TypeMistralVibe),
+			Name:             "import-mistral-vibe",
+			BaseURL:          lo.ToPtr("https://api.mistral.ai/v1"),
+			APIKey:           lo.ToPtr("test-key"),
+			SupportedModels:  []string{"mistral-large-4-0"},
+			DefaultTestModel: "mistral-large-4-0",
 		},
 		{
 			Type:             string(channel.TypeOpenai),
@@ -159,10 +173,16 @@ func TestChannelService_MistralDefaultMaxImages(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.True(t, res.Success)
-	require.Len(t, res.Channels, 2)
+	require.Len(t, res.Channels, 3)
 
-	require.NotNil(t, res.Channels[0].Settings)
-	require.Equal(t, lo.ToPtr(20), res.Channels[0].Settings.TransformOptions.MaxImages)
-	require.Nil(t, res.Channels[0].Settings.TransformOptions.ImagePruneBatchSize)
-	require.Nil(t, res.Channels[1].Settings)
+	for _, ch := range res.Channels[:2] {
+		require.NotNil(t, ch.Settings)
+		require.NotNil(t, ch.Settings.ModelMappings)
+		require.Equal(t, lo.ToPtr(20), ch.Settings.TransformOptions.MaxImages)
+		require.Nil(t, ch.Settings.TransformOptions.ImagePruneBatchSize)
+	}
+	// Non-Mistral channels preserve Ent's default ChannelSettings instead of writing nil.
+	require.NotNil(t, res.Channels[2].Settings)
+	require.NotNil(t, res.Channels[2].Settings.ModelMappings)
+	require.Nil(t, res.Channels[2].Settings.TransformOptions.MaxImages)
 }

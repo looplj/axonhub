@@ -1,14 +1,34 @@
 // 职责: 把 Mistral 逐 key 额度加成按币种条，并映射类型/套餐标签。
 // 关联文件:
-// frontend/src/components/quota-badges.tsx
+//   frontend/src/components/quota-badges.tsx
 // 注意事项:
-// 不同币种不能相加，每个 ISO 币种一条独立的条；没有币种的 key 不参与汇总。
-// 同一工作区同一产品的多个 key（相同 budget_group）共享同一月度预算，只计一次。
-// PAYG 用量可以超过额度，percent 不做 100 封顶，封顶只发生在进度条填充处。
-// 本文件必须保持无导入，单测直接用 node 加载它。
+//   不同币种不能相加，每个 ISO 币种一条独立的条；没有币种的 key 不参与汇总。
+//   同一工作区同一渠道额度池的多个 key（相同 budget_group）共享同一月度预算，只计一次。
+//   PAYG 用量可以超过额度，percent 不做 100 封顶，封顶只发生在进度条填充处。
+//   本文件必须保持无导入，单测直接用 node 加载它。
 
 export type MistralKind = 'vibe' | 'studio' | 'codestral';
+export type MistralBudgetPool = 'vibe' | 'studio';
 export type MistralPlan = 'free' | 'pro' | 'student' | 'team' | 'codestral_free' | 'codestral_enterprise' | string;
+
+export function isMistralChannelType(type: string): type is 'mistral_studio' | 'mistral_vibe' {
+  return type === 'mistral_studio' || type === 'mistral_vibe';
+}
+
+export function mistralChannelBudgetPool(type?: string): MistralBudgetPool | undefined {
+  if (type === 'mistral_vibe') return 'vibe';
+  if (type === 'mistral_studio') return 'studio';
+  return undefined;
+}
+
+export function mistralAccountBudgetPool(
+  raw: { budget_pool?: unknown } | undefined,
+  channelType?: string
+): MistralBudgetPool | undefined {
+  const pool = typeof raw?.budget_pool === 'string' ? raw.budget_pool.toLowerCase() : '';
+  if (pool === 'vibe' || pool === 'studio') return pool;
+  return mistralChannelBudgetPool(channelType);
+}
 
 export function mistralKeyCaption(raw: { plan_type?: string; plan_name?: string; payg?: boolean; codestral_plan?: string }): {
   kind: MistralKind | undefined;

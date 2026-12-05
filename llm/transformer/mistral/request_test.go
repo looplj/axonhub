@@ -382,3 +382,66 @@ func TestTransformRequest_ImageURLShapeAlignmentAfterInPlacePruning(t *testing.T
 	require.Equal(t, gjson.String, gjson.GetBytes(body, "messages.0.content.2.image_url").Type)
 	require.Equal(t, "https://example.com/kept-string.png", gjson.GetBytes(body, "messages.0.content.2.image_url").String())
 }
+
+func TestTransformRequest_ImageURLShapeFallbackPreservesTrailingStringsAfterObjectAndUnmatchedParts(t *testing.T) {
+	out := testOutbound(t)
+	raw := []byte(`{
+		"model":"mistral-small-2603",
+		"messages":[{
+			"role":"user",
+			"content":[
+				{"type":"image_url","image_url":{"url":"https://example.com/obj.png"}},
+				{"type":"image_url","image_url":"https://example.com/rewritten-orig.png"},
+				{"type":"image_url","image_url":"https://example.com/trailing-string.png"}
+			]
+		}]
+	}`)
+
+	// len(rawParts) != len(contentParts) triggers URL-matching fallback.
+	body := transformBody(t, out, &llm.Request{
+		Model:      "mistral-small-2603",
+		APIFormat:  llm.APIFormatOpenAIChatCompletion,
+		RawRequest: jsonHTTPRequest(raw),
+		Messages: []llm.Message{{
+			Role: "user",
+			Content: llm.MessageContent{MultipleContent: []llm.MessageContentPart{
+				{Type: "text", Text: lo.ToPtr("injected prefix")},
+				{Type: "image_url", ImageURL: &llm.ImageURL{URL: "https://example.com/obj.png"}},
+				{Type: "image_url", ImageURL: &llm.ImageURL{URL: "https://example.com/rewritten-new.png"}},
+				{Type: "image_url", ImageURL: &llm.ImageURL{URL: "https://example.com/trailing-string.png"}},
+			}},
+		}},
+	})
+
+	// Object stays object, unmatched rewritten URL stays object, and trailing string is still restored to string.
+	require.Equal(t, gjson.JSON, gjson.GetBytes(body, "messages.0.content.1.image_url").Type)
+	require.Equal(t, "https://example.com/obj.png", gjson.GetBytes(body, "messages.0.content.1.image_url.url").String())
+	require.Equal(t, gjson.JSON, gjson.GetBytes(body, "messages.0.content.2.image_url").Type)
+	require.Equal(t, "https://example.com/rewritten-new.png", gjson.GetBytes(body, "messages.0.content.2.image_url.url").String())
+	require.Equal(t, gjson.String, gjson.GetBytes(body, "messages.0.content.3.image_url").Type)
+	require.Equal(t, "https://example.com/trailing-string.png", gjson.GetBytes(body, "messages.0.content.3.image_url").String())
+}
+
+func TestTransformRequest_SanitizesMetadataAndSetsAcceptHeader(t *testing.T) {
+	out := testOutbound(t)
+
+	nonStreamReq, err := out.TransformRequest(t.Context(), &llm.Request{
+		Model:    "ministral-3b-2512",
+		Messages: []llm.Message{{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("hi")}}},
+		Metadata: map[string]string{"empty": "", "kept": "value"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "application/json", nonStreamReq.Headers.Get("Accept"))
+	require.False(t, gjson.GetBytes(nonStreamReq.Body, "metadata.empty").Exists())
+	require.Equal(t, "value", gjson.GetBytes(nonStreamReq.Body, "metadata.kept").String())
+
+	allEmptyReq, err := out.TransformRequest(t.Context(), &llm.Request{
+		Model:    "ministral-3b-2512",
+		Stream:   lo.ToPtr(true),
+		Messages: []llm.Message{{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("hi")}}},
+		Metadata: map[string]string{"user_id": ""},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "text/event-stream", allEmptyReq.Headers.Get("Accept"))
+	require.False(t, gjson.GetBytes(allEmptyReq.Body, "metadata").Exists())
+}

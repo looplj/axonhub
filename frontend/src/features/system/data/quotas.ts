@@ -967,7 +967,7 @@ export type ProviderQuotaChannel = {
     }
   | {
       // Mistral's payload lives per key under apiKeyQuotas; the channel-level data is only the common shape.
-      type: 'mistral';
+      type: 'mistral_studio' | 'mistral_vibe';
       quotaStatus: {
         quotaData: ProviderQuotaDataCommon;
       };

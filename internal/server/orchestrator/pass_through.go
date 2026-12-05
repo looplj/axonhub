@@ -515,8 +515,9 @@ func applyUserAgentPassThrough(outbound *PersistentOutboundTransformer) pipeline
 			request.Headers = make(http.Header)
 		}
 
-		if passThroughEnabled {
-			// Pass-through enabled: use the original client's User-Agent
+		if passThroughEnabled && (request.SkipInboundHeaderFilter == nil || !request.SkipInboundHeaderFilter("User-Agent")) {
+			// Pass-through enabled: use the original client's User-Agent, unless the
+			// outbound transformer explicitly owns and blocks inbound User-Agent.
 			if outbound.state.LlmRequest != nil && outbound.state.LlmRequest.RawRequest != nil {
 				if clientUA := outbound.state.LlmRequest.RawRequest.Headers.Get("User-Agent"); clientUA != "" {
 					request.Headers.Set("User-Agent", clientUA)

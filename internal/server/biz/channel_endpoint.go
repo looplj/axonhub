@@ -252,8 +252,9 @@ var defaultEndpointsForChannelType = map[channel.Type][]objects.ChannelEndpoint{
 	channel.TypeAtlascloud:      openAICompatibleDefaultEndpoints,
 	channel.TypeQiniu:           {{APIFormat: llm.APIFormatOpenAIChatCompletion.String()}},
 	channel.TypeQiniuAnthropic:  {{APIFormat: llm.APIFormatAnthropicMessage.String()}},
-	channel.TypeCline:           openAIChatOnlyDefaultEndpoints,
-	channel.TypeMistral:         openAIChatOnlyDefaultEndpoints,
+	channel.TypeCline:         openAIChatOnlyDefaultEndpoints,
+	channel.TypeMistralStudio: openAIChatOnlyDefaultEndpoints,
+	channel.TypeMistralVibe:   openAIChatOnlyDefaultEndpoints,
 	channel.TypeCodex: {
 		{APIFormat: llm.APIFormatOpenAIResponse.String()},
 		{APIFormat: llm.APIFormatOpenAIResponseWebSocket.String()},

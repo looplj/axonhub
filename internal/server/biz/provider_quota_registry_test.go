@@ -71,7 +71,8 @@ func TestProviderQuotaService_RegistryCoverageMatrix(t *testing.T) {
 		{"commandcode", channel.TypeCommandcodeAnthropic, ""},
 		{"ollama", channel.TypeOllama, ""},
 		{"ollama", channel.TypeOllamaAnthropic, ""},
-		{"mistral", channel.TypeMistral, ""},
+		{"mistral", channel.TypeMistralStudio, ""},
+		{"mistral", channel.TypeMistralVibe, ""},
 	}
 
 	for _, relation := range expectedRelations {

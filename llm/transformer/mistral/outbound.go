@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net/http"
 
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/auth"
@@ -81,6 +82,14 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 	}
 	if httpReq.APIFormat != string(llm.APIFormatOpenAIChatCompletion) {
 		return httpReq, nil
+	}
+	if httpReq.Headers == nil {
+		httpReq.Headers = make(http.Header)
+	}
+	if llmReq != nil && llmReq.Stream != nil && *llmReq.Stream {
+		httpReq.Headers.Set("Accept", "text/event-stream")
+	} else {
+		httpReq.Headers.Set("Accept", "application/json")
 	}
 	httpReq.Body, err = rewriteRequestBody(httpReq.Body, llmReq.Messages, rawChatRequestBody(llmReq))
 	if err != nil {

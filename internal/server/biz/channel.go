@@ -775,14 +775,16 @@ const mistralDefaultMaxImages = 20
 // automatically derives max(1, MaxImages/4)). Updates never re-apply this
 // default, so clearing MaxImages disables pruning cleanly.
 func applyDefaultTransformOptions(channelType channel.Type, settings *objects.ChannelSettings) *objects.ChannelSettings {
-	if channelType != channel.TypeMistral {
+	if channelType != channel.TypeMistralStudio && channelType != channel.TypeMistralVibe {
 		return settings
 	}
 	if settings != nil && (settings.TransformOptions.MaxImages != nil || settings.TransformOptions.ImagePruneBatchSize != nil) {
 		return settings
 	}
 
-	out := objects.ChannelSettings{}
+	out := objects.ChannelSettings{
+		ModelMappings: []objects.ModelMapping{},
+	}
 	if settings != nil {
 		out = *settings
 	}

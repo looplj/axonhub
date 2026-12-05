@@ -301,7 +301,19 @@ func MergeInboundRequest(dest, src *Request) *Request {
 		return dest
 	}
 
-	dest.Headers = MergeHTTPHeaders(dest.Headers, src.Headers)
+	srcHeaders := src.Headers
+	if dest.SkipInboundHeaderFilter != nil && len(srcHeaders) > 0 {
+		filtered := make(http.Header, len(srcHeaders))
+		for k, v := range srcHeaders {
+			if dest.SkipInboundHeaderFilter(http.CanonicalHeaderKey(k)) {
+				continue
+			}
+			filtered[k] = v
+		}
+		srcHeaders = filtered
+	}
+
+	dest.Headers = MergeHTTPHeaders(dest.Headers, srcHeaders)
 
 	if !dest.SkipInboundQueryMerge {
 		dest.Query = MergeHTTPQuery(dest.Query, src.Query)

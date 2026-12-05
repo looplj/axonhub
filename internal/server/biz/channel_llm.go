@@ -37,6 +37,7 @@ import (
 	"github.com/looplj/axonhub/llm/transformer/longcat"
 	"github.com/looplj/axonhub/llm/transformer/minimax"
 	"github.com/looplj/axonhub/llm/transformer/mistral"
+	mistralvibe "github.com/looplj/axonhub/llm/transformer/mistral/vibe"
 	"github.com/looplj/axonhub/llm/transformer/modelscope"
 	"github.com/looplj/axonhub/llm/transformer/moonshot"
 	"github.com/looplj/axonhub/llm/transformer/nanogpt"
@@ -501,9 +502,18 @@ func (svc *ChannelService) buildNonDefaultEndpointOutbound(
 				})
 			})
 		}
-		if c.Type == channel.TypeMistral {
+		if c.Type == channel.TypeMistralStudio {
 			return withAPIKey(func(provider auth.APIKeyProvider) (transformer.Outbound, error) {
 				return mistral.NewOutboundTransformerWithConfig(&mistral.Config{
+					BaseURL:        baseURL,
+					EndpointPath:   ep.Path,
+					APIKeyProvider: provider,
+				})
+			})
+		}
+		if c.Type == channel.TypeMistralVibe {
+			return withAPIKey(func(provider auth.APIKeyProvider) (transformer.Outbound, error) {
+				return mistralvibe.NewOutboundTransformerWithConfig(&mistralvibe.Config{
 					BaseURL:        baseURL,
 					EndpointPath:   ep.Path,
 					APIKeyProvider: provider,
@@ -547,6 +557,16 @@ func (svc *ChannelService) buildNonDefaultEndpointOutbound(
 		if (c.Type == channel.TypeCodex || c.Type == channel.TypeFenno) &&
 			(ep.APIFormat == llm.APIFormatOpenAIResponse.String() || ep.APIFormat == llm.APIFormatOpenAIResponseWebSocket.String()) {
 			return svc.buildCodexOutbound(c, ch, baseURL, transport, "", ch.HTTPClient, ep.Path)
+		}
+		if c.Type == channel.TypeMistralVibe && ep.APIFormat == llm.APIFormatOpenAIResponse.String() {
+			return withAPIKey(func(provider auth.APIKeyProvider) (transformer.Outbound, error) {
+				return mistralvibe.NewResponsesOutboundTransformerWithConfig(&responses.Config{
+					BaseURL:        baseURL,
+					APIKeyProvider: provider,
+					EndpointPath:   ep.Path,
+					Transport:      transport,
+				})
+			})
 		}
 
 		return withAPIKey(func(provider auth.APIKeyProvider) (transformer.Outbound, error) {
@@ -917,12 +937,28 @@ func (svc *ChannelService) buildChannelWithTransformer(c *ent.Channel, apiKeyOve
 		ch.Outbound = transformer
 
 		return ch, nil
-	case channel.TypeMistral:
+	case channel.TypeMistralStudio:
 		apiKeyProvider, err := getAPIKeyProvider(ch)
 		if err != nil {
 			return nil, err
 		}
 		transformer, err := mistral.NewOutboundTransformerWithConfig(&mistral.Config{
+			BaseURL:        c.BaseURL,
+			APIKeyProvider: apiKeyProvider,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to create outbound transformer: %w", err)
+		}
+
+		ch.Outbound = transformer
+
+		return ch, nil
+	case channel.TypeMistralVibe:
+		apiKeyProvider, err := getAPIKeyProvider(ch)
+		if err != nil {
+			return nil, err
+		}
+		transformer, err := mistralvibe.NewOutboundTransformerWithConfig(&mistralvibe.Config{
 			BaseURL:        c.BaseURL,
 			APIKeyProvider: apiKeyProvider,
 		})

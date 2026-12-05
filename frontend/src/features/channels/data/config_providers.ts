@@ -318,11 +318,17 @@ export const PROVIDER_CONFIGS: Record<string, ProviderConfig> = {
     color: 'bg-purple-100 text-purple-800 border-purple-200',
     channelTypes: ['cline'],
   },
-  mistral: {
-    provider: 'mistral',
+  mistral_vibe: {
+    provider: 'mistral_vibe',
     icon: Mistral,
     color: 'bg-orange-100 text-orange-800 border-orange-200',
-    channelTypes: ['mistral'],
+    channelTypes: ['mistral_vibe'],
+  },
+  mistral_studio: {
+    provider: 'mistral_studio',
+    icon: Mistral,
+    color: 'bg-orange-100 text-orange-800 border-orange-200',
+    channelTypes: ['mistral_studio'],
   },
   groq: {
     provider: 'groq',

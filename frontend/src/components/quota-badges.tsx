@@ -31,7 +31,15 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { ClaudeResetCredits } from '@/components/claude-reset-credits';
 import type { ChannelQuotaRoutingMode } from '@/features/channels/data/schema';
 import { getChannelQuotaRoutingIndicator } from '@/features/channels/utils/quota-routing-status';
-import { mistralBarPercent, mistralKeyCaption, sumMistralCurrencyBars } from '@/features/system/data/mistral-quota';
+import {
+  isMistralChannelType,
+  mistralAccountBudgetPool,
+  mistralBarPercent,
+  mistralChannelBudgetPool,
+  mistralKeyCaption,
+  sumMistralCurrencyBars,
+  type MistralBudgetPool,
+} from '@/features/system/data/mistral-quota';
 import {
   useProviderQuotaStatuses,
   ProviderQuotaBalance,
@@ -229,7 +237,7 @@ function getChannelPercentage(channel: ProviderQuotaChannel): number | undefined
   // Mistral keys report monthly money, not rate windows: spend adds up per
   // currency, and the channel battery follows the least-used currency pool
   // that still has a usable key (mirroring other multi-key channels).
-  if (channel.type === 'mistral') {
+  if (isMistralChannelType(channel.type)) {
     if (channel.quotaStatus.status === 'exhausted') return 100;
     const bars = sumMistralCurrencyBars(channel.quotaStatus.apiKeyQuotas);
     const activeBars = bars.filter((bar) => bar.hasUsableKey);
@@ -850,9 +858,11 @@ function APIKeyQuotaList({
 
 // MistralKeyDetails renders the expanded per-key rows of a Mistral channel.
 function MistralKeyDetails({
+  channelType,
   accounts,
   formatTimeToReset,
 }: {
+  channelType?: string;
   accounts: ProviderAPIKeyQuota[];
   formatTimeToReset: (resetAt?: string) => string;
 }) {
@@ -885,11 +895,20 @@ function MistralKeyDetails({
           caption.payg ? t('quota.label.mistral.payg') : '',
         ].filter(Boolean);
         const currency = typeof account.quotaData?.currency === 'string' ? account.quotaData.currency : '';
+        const pool = mistralAccountBudgetPool(account.quotaData as { budget_pool?: unknown } | undefined, channelType);
+        const poolLabel = pool ? t(`quota.label.mistral.pool_monthly.${pool}`) : monthlyLabel;
         // Codestral keys carry no spend allowance, so they show the caption only.
         const limit =
           caption.kind === 'codestral' || !currency
             ? undefined
             : account.limits.find((l) => (!l.type || l.type === 'token') && l.periodQuota != null && l.periodQuota > 0);
+        const noBudget =
+          !limit &&
+          caption.kind !== 'codestral' &&
+          !account.errorCode &&
+          account.status === 'exhausted' &&
+          Boolean(currency) &&
+          pool != null;
         const used = limit?.periodCost ?? 0;
         const percent = limit ? mistralBarPercent(used, limit.periodQuota as number) : 0;
         const money = limit ? `${formatMoney(used, currency)} / ${formatMoney(limit.periodQuota as number, currency)}` : '';
@@ -906,20 +925,21 @@ function MistralKeyDetails({
               <span className={`shrink-0 text-[11px] ${state.className}`}>{state.label}</span>
             </div>
             {captionParts.length > 0 && <div className='text-muted-foreground text-[11px]'>{captionParts.join(' · ')}</div>}
+            {noBudget && <div className='text-muted-foreground text-[11px]'>{t(`quota.label.mistral.no_budget.${pool}`)}</div>}
             {limit && (
               <div className='min-w-0 space-y-1'>
                 <div className='flex items-baseline justify-between gap-2 text-xs'>
-                  <span className='text-muted-foreground truncate font-medium'>{`${monthlyLabel} · ${currency}`}</span>
+                  <span className='text-muted-foreground truncate font-medium'>{`${poolLabel} · ${currency}`}</span>
                   <span className={`shrink-0 font-normal tabular-nums ${quotaPercentClass(percent)}`}>{Math.round(percent)}%</span>
                 </div>
                 <UsageTimeBar
                   usagePercent={Math.min(100, percent)}
                   durationPercent={getLimitDurationPercent(limit)}
-                  ariaLabel={t('quota.label.key_usage', { window: monthlyLabel, key: keyLabel })}
+                  ariaLabel={t('quota.label.key_usage', { window: poolLabel, key: keyLabel })}
                   ariaValueText={`${Math.round(percent)}% · ${money}`}
                   tooltip={
                     <div className='space-y-0.5'>
-                      <div className='font-medium'>{`${monthlyLabel} · ${currency}`}</div>
+                      <div className='font-medium'>{`${poolLabel} · ${currency}`}</div>
                       <div>{money}</div>
                       <div>{t('quota.label.percent_used', { percent: Math.round(percent) })}</div>
                       {limit.nextResetAt && <div>{formatTimeToReset(limit.nextResetAt)}</div>}
@@ -956,9 +976,11 @@ function MistralKeyDetails({
 // (one bar each, never mixing currencies); the expanded rows name each key's
 // product, subscription plan and PAYG state.
 function MistralQuotaList({
+  channelType,
   accounts,
   formatTimeToReset,
 }: {
+  channelType?: string;
   accounts: ProviderAPIKeyQuota[];
   formatTimeToReset: (resetAt?: string) => string;
 }) {
@@ -981,6 +1003,23 @@ function MistralQuotaList({
   const exhaustedCount = accounts.filter((account) => account.status === 'exhausted').length;
   const bars = sumMistralCurrencyBars(accounts);
   const monthlyLabel = t('quota.window.monthly');
+  const channelPool =
+    mistralChannelBudgetPool(channelType) ??
+    accounts
+      .map((account) => mistralAccountBudgetPool(account.quotaData as { budget_pool?: unknown } | undefined))
+      .find((pool): pool is MistralBudgetPool => pool != null);
+  const poolLabel = channelPool ? t(`quota.label.mistral.pool_monthly.${channelPool}`) : monthlyLabel;
+  const hasOnlyNoBudgetKeys =
+    bars.length === 0 &&
+    channelPool != null &&
+    accounts.some(
+      (account) =>
+        !(account.disabled && !account.quotaDisabled) &&
+        !account.errorCode &&
+        account.status === 'exhausted' &&
+        typeof account.quotaData?.currency === 'string' &&
+        account.quotaData.currency !== ''
+    );
 
   return (
     <div className='@container mt-3 space-y-2'>
@@ -993,10 +1032,14 @@ function MistralQuotaList({
         )}
       </div>
 
+      {hasOnlyNoBudgetKeys && (
+        <div className='text-muted-foreground text-[11px]'>{t(`quota.label.mistral.no_budget.${channelPool}`)}</div>
+      )}
+
       {bars.length > 0 && (
         <div className='space-y-1.5'>
           {bars.map((bar) => {
-            const label = `${monthlyLabel} · ${bar.currency}`;
+            const label = `${poolLabel} · ${bar.currency}`;
             const money = `${formatMoney(bar.used, bar.currency)} / ${formatMoney(bar.cap, bar.currency)}`;
             const percent = Math.round(bar.percent);
 
@@ -1040,7 +1083,7 @@ function MistralQuotaList({
         {showKeys ? t('quota.label.hide_key_details') : t('quota.label.show_key_details', { count: accounts.length })}
       </button>
       <div id={detailId} hidden={!showKeys} className='space-y-2.5'>
-        {showKeys && <MistralKeyDetails accounts={accounts} formatTimeToReset={formatTimeToReset} />}
+        {showKeys && <MistralKeyDetails channelType={channelType} accounts={accounts} formatTimeToReset={formatTimeToReset} />}
       </div>
     </div>
   );
@@ -2026,13 +2069,13 @@ function QuotaRow({
       )}
 
       {/* One key has nothing to compare: keep that channel's native window rows. */}
-      {quota.apiKeyQuotas.length > 1 && channel.type !== 'mistral' && (
+      {quota.apiKeyQuotas.length > 1 && !isMistralChannelType(channel.type) && (
         <APIKeyQuotaList accounts={quota.apiKeyQuotas} formatTimeToReset={formatTimeToReset} />
       )}
 
       {/* Mistral keys are summed per currency even when there is only one key. */}
-      {channel.type === 'mistral' && quota.apiKeyQuotas.length !== 0 && (
-        <MistralQuotaList accounts={quota.apiKeyQuotas} formatTimeToReset={formatTimeToReset} />
+      {isMistralChannelType(channel.type) && quota.apiKeyQuotas.length !== 0 && (
+        <MistralQuotaList channelType={channel.type} accounts={quota.apiKeyQuotas} formatTimeToReset={formatTimeToReset} />
       )}
 
       {quota.apiKeyQuotas.length < 2 && (channel.type === 'opencode_go' || channel.type === 'opencode_go_anthropic') && (
@@ -3273,7 +3316,7 @@ function QuotaRow({
       )}
 
       {/* Mistral reports provider-side spend; the log-derived estimate would repeat it as an approximation. */}
-      {channel.type !== 'mistral' && (
+      {!isMistralChannelType(channel.type) && (
         <PeriodQuotaEstimate limits={quota.limits} currency={channel.providerType === 'synthetic' ? 'USD' : undefined} />
       )}
     </div>

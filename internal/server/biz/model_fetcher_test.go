@@ -563,15 +563,21 @@ func TestPrepareModelsEndpoint(t *testing.T) {
 			expectedURL: "https://api.commandcode.ai/provider/v1/models",
 		},
 		{
-			name:        "Mistral with /v1 suffix",
-			channelType: channel.TypeMistral,
+			name:        "Mistral Studio with /v1 suffix",
+			channelType: channel.TypeMistralStudio,
 			baseURL:     "https://api.mistral.ai/v1",
 			expectedURL: "https://api.mistral.ai/v1/models",
 		},
 		{
-			name:        "Mistral without /v1 suffix",
-			channelType: channel.TypeMistral,
+			name:        "Mistral Studio without /v1 suffix",
+			channelType: channel.TypeMistralStudio,
 			baseURL:     "https://api.mistral.ai",
+			expectedURL: "https://api.mistral.ai/v1/models",
+		},
+		{
+			name:        "Mistral Vibe with /v1 suffix",
+			channelType: channel.TypeMistralVibe,
+			baseURL:     "https://api.mistral.ai/v1",
 			expectedURL: "https://api.mistral.ai/v1/models",
 		},
 	}

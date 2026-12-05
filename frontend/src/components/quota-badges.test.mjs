@@ -1257,8 +1257,7 @@ const affectedQuotaBranches = quotaJsx.children.filter((node) => {
       "channel.type === 'opencode_go'",
       "channel.type === 'zhipu'",
       "channel.type === 'deepseek'",
-      "channel.type === 'mistral'",
-      "channel.type !== 'mistral'",
+      'isMistralChannelType(channel.type)',
     ].some((provider) => condition.includes(provider))
   );
 });
@@ -1781,89 +1780,129 @@ function mistralKey(index, currency, periodCost, periodQuota, quotaData = {}, ov
   });
 }
 
-function renderMistralRow(accounts, limits = []) {
-  return renderKeyDetails(perKeyChannel(accounts, { type: 'mistral', providerType: 'mistral', limits }));
+function renderMistralRow(accounts, limits = [], type = 'mistral_vibe') {
+  return renderKeyDetails(perKeyChannel(accounts, { type, providerType: 'mistral', limits }));
 }
 
-function renderMistralExpanded(accounts) {
+function renderMistralExpanded(accounts, channelType = 'mistral_vibe') {
   const realNow = Date.now;
   Date.now = () => API_KEY_NOW;
   try {
-    return renderToStaticMarkup(React.createElement(MistralKeyDetails, { accounts, formatTimeToReset: badgeFormatTimeToReset }));
+    return renderToStaticMarkup(
+      React.createElement(MistralKeyDetails, { channelType, accounts, formatTimeToReset: badgeFormatTimeToReset })
+    );
   } finally {
     Date.now = realNow;
   }
 }
 
-test('Mistral channel percent sums spend per currency and uses the least-used active currency pool', () => {
-  const channel = (accounts) => perKeyChannel(accounts, { type: 'mistral', providerType: 'mistral' });
-  assert.equal(
-    badgePercent(
-      channel([
-        mistralKey(1, 'USD', 1, 10),
-        mistralKey(2, 'USD', 15, 15, {}, { disabled: true, quotaDisabled: true, status: 'exhausted', ready: false }),
-        mistralKey(3, 'USD', 50, 50, {}, { disabled: true, quotaDisabled: false }),
-      ])
-    ),
-    64,
-    'single currency sums active and quota-parked spend while skipping manually disabled keys'
-  );
-  assert.equal(
-    badgePercent(
-      channel([
-        mistralKey(1, 'USD', 1, 10),
-        mistralKey(2, 'USD', 15, 15, {}, { disabled: true, quotaDisabled: true, status: 'exhausted', ready: false }),
-        mistralKey(3, 'USD', 50, 50, {}, { disabled: true, quotaDisabled: false }),
-        mistralKey(4, 'EUR', 2, 20),
-      ])
-    ),
-    10,
-    'multi-currency channels follow the least-used currency pool that still has a usable key'
-  );
-  assert.equal(
-    badgePercent(
-      channel([
-        mistralKey(1, 'USD', 15, 15, {}, { disabled: true, quotaDisabled: true, status: 'exhausted', ready: false }),
-        mistralKey(2, 'EUR', 2, 20),
-      ])
-    ),
-    10,
-    'an exhausted currency pool does not mask a fresh pool in another currency'
-  );
-  assert.equal(
-    badgePercent(
-      channel([
-        mistralKey(1, 'USD', 15, 15, {}, { disabled: true, quotaDisabled: true, status: 'exhausted', ready: false }),
-        keyAccount(2, { status: 'available', ready: true, quotaData: { plan_type: 'mistral_code', codestral_plan: 'F' } }),
-      ])
-    ),
-    0,
-    'an exhausted spend pool does not mask a healthy Codestral key'
-  );
-  assert.equal(badgePercent(channel([mistralKey(1, 'USD', 195, 150, { payg: true }, { status: 'warning' })])), 130, 'PAYG spend may pass 100%');
-  assert.equal(
-    badgePercent(channel([keyAccount(1, { status: 'available', ready: true, quotaData: { plan_type: 'mistral_code', codestral_plan: 'F' } })])),
-    0,
-    'healthy Codestral keys without spend bars report 0% instead of an unknown warning battery'
-  );
-  assert.equal(badgePercent(channel([keyAccount(1, { errorCode: 'check_failed', status: 'unknown' })])), undefined);
+test('Mistral channel percent sums spend per currency and uses the least-used active currency pool for both mistral_studio and mistral_vibe', () => {
+  for (const channelType of ['mistral_studio', 'mistral_vibe']) {
+    const channel = (accounts, overrides = {}) => perKeyChannel(accounts, { type: channelType, providerType: 'mistral', ...overrides });
+    assert.equal(
+      badgePercent(
+        channel([
+          mistralKey(1, 'USD', 1, 10),
+          mistralKey(2, 'USD', 15, 15, {}, { disabled: true, quotaDisabled: true, status: 'exhausted', ready: false }),
+          mistralKey(3, 'USD', 50, 50, {}, { disabled: true, quotaDisabled: false }),
+        ])
+      ),
+      64,
+      `${channelType}: single currency sums active and quota-parked spend while skipping manually disabled keys`
+    );
+    assert.equal(
+      badgePercent(
+        channel([
+          mistralKey(1, 'USD', 1, 10),
+          mistralKey(2, 'USD', 15, 15, {}, { disabled: true, quotaDisabled: true, status: 'exhausted', ready: false }),
+          mistralKey(3, 'USD', 50, 50, {}, { disabled: true, quotaDisabled: false }),
+          mistralKey(4, 'EUR', 2, 20),
+        ])
+      ),
+      10,
+      `${channelType}: multi-currency channels follow the least-used currency pool that still has a usable key`
+    );
+    assert.equal(
+      badgePercent(
+        channel([
+          mistralKey(1, 'USD', 15, 15, {}, { disabled: true, quotaDisabled: true, status: 'exhausted', ready: false }),
+          mistralKey(2, 'EUR', 2, 20),
+        ])
+      ),
+      10,
+      `${channelType}: an exhausted currency pool does not mask a fresh pool in another currency`
+    );
+    assert.equal(
+      badgePercent(
+        channel([
+          mistralKey(1, 'USD', 15, 15, {}, { disabled: true, quotaDisabled: true, status: 'exhausted', ready: false }),
+          keyAccount(2, { status: 'available', ready: true, quotaData: { plan_type: 'mistral_code', codestral_plan: 'F' } }),
+        ])
+      ),
+      0,
+      `${channelType}: an exhausted spend pool does not mask a healthy Codestral key`
+    );
+    assert.equal(
+      badgePercent(channel([mistralKey(1, 'USD', 195, 150, { payg: true }, { status: 'warning' })])),
+      130,
+      `${channelType}: PAYG spend may pass 100%`
+    );
+    assert.equal(
+      badgePercent(channel([keyAccount(1, { status: 'available', ready: true, quotaData: { plan_type: 'mistral_code', codestral_plan: 'F' } })])),
+      0,
+      `${channelType}: healthy Codestral keys without spend bars report 0% instead of an unknown warning battery`
+    );
+    assert.equal(
+      badgePercent(
+        channel([keyAccount(1, { status: 'exhausted', ready: false, quotaData: { plan_type: 'API', plan_name: 'FREE', currency: 'USD' }, limits: [] })], {
+          status: 'exhausted',
+          ready: false,
+        })
+      ),
+      100,
+      `${channelType}: zero-budget exhausted channel reports 100%`
+    );
+    assert.equal(badgePercent(channel([keyAccount(1, { errorCode: 'check_failed', status: 'unknown' })])), undefined);
+  }
 });
 
-test('Mistral QuotaRow renders one collapsed bar per currency and suppresses PeriodQuotaEstimate', () => {
+test('Mistral QuotaRow renders one collapsed pool-labeled bar per currency and suppresses PeriodQuotaEstimate for both mistral_studio and mistral_vibe', () => {
   const pricedLimits = [{ type: 'token', window: 'monthly', periodStart: API_KEY_START, periodCost: 16, periodQuota: 25 }];
-  const html = renderMistralRow(
-    [mistralKey(1, 'USD', 1, 10), mistralKey(2, 'USD', 15, 15), mistralKey(3, 'EUR', 2, 20)],
-    pricedLimits
+  for (const [channelType, expectedPoolLabel] of [
+    ['mistral_studio', 'Studio monthly budget'],
+    ['mistral_vibe', 'Vibe monthly budget'],
+  ]) {
+    const html = renderMistralRow(
+      [mistralKey(1, 'USD', 1, 10), mistralKey(2, 'USD', 15, 15), mistralKey(3, 'EUR', 2, 20)],
+      pricedLimits,
+      channelType
+    );
+    assert.match(html, new RegExp(`${expectedPoolLabel} · USD`));
+    assert.match(html, new RegExp(`${expectedPoolLabel} · EUR`));
+    assert.match(html, /\$16\.00 \/ \$25\.00/);
+    assert.match(html, /€2\.00 \/ €20\.00/);
+    assert.match(html, />64%</);
+    assert.match(html, />10%</);
+    assert.equal((html.match(/role="progressbar"/g) || []).length, 2);
+    assert.doesNotMatch(html, /Studio key|Vibe key|Team/, 'per-key captions stay hidden until expanded');
+    assert.ok(!html.includes(enSystem['quota.label.period_quota']), `${channelType} rows omit PeriodQuotaEstimate even when limits carry periodQuota`);
+  }
+
+  const zeroBudgetStudio = renderMistralRow(
+    [
+      keyAccount(1, {
+        disabled: true,
+        quotaDisabled: true,
+        status: 'exhausted',
+        ready: false,
+        quotaData: { plan_type: 'CHAT', plan_name: 'FREE', budget_pool: 'studio', currency: 'USD' },
+        limits: [],
+      }),
+    ],
+    [],
+    'mistral_studio'
   );
-  assert.match(html, /Monthly window · USD/);
-  assert.match(html, /Monthly window · EUR/);
-  assert.match(html, /\$16\.00 \/ \$25\.00/);
-  assert.match(html, /€2\.00 \/ €20\.00/);
-  assert.match(html, />64%</);
-  assert.match(html, />10%</);
-  assert.equal((html.match(/role="progressbar"/g) || []).length, 2);
-  assert.doesNotMatch(html, /Studio|Team/, 'per-key captions stay hidden until expanded');
-  assert.ok(!html.includes(enSystem['quota.label.period_quota']), 'Mistral rows omit PeriodQuotaEstimate even when limits carry periodQuota');
+  assert.match(zeroBudgetStudio, /No Studio budget configured/);
 
   const nonMistral = renderKeyDetails(perKeyChannel([keyAccount(1, { limits: [keyWindow('monthly', 0.5)] })], { limits: pricedLimits }));
   assert.ok(nonMistral.includes(enSystem['quota.label.period_quota']), 'non-Mistral rows still render PeriodQuotaEstimate');
@@ -1877,20 +1916,43 @@ test('Mistral PAYG overage shows the true percent but fills the bar at most 100%
   assert.match(html, /€195\.00 \/ €150\.00/);
 });
 
-test('Mistral expanded rows name product, subscription plan and PAYG, hide manually disabled keys behind toggle, and omit Codestral bars', () => {
-  const html = renderMistralExpanded([
-    mistralKey(1, 'EUR', 2, 20, { plan_type: 'API', plan_name: 'EDU', payg: true }),
-    mistralKey(2, 'USD', 5, 50, { plan_type: 'CHAT', plan_name: 'INDIVIDUAL' }),
-    keyAccount(3, { quotaData: { plan_type: 'mistral_code', codestral_plan: 'E' }, limits: [] }),
-    mistralKey(4, 'USD', 8, 10, { plan_type: 'API', plan_name: 'TEAM' }, { disabled: true, quotaDisabled: false }),
-  ]);
-  assert.match(html, /Key #1/);
-  assert.match(html, /Studio · Student · PAYG/);
-  assert.match(html, /Vibe · Pro/);
-  assert.match(html, /Codestral · Enterprise/);
-  assert.doesNotMatch(html, /Key #4/, 'manually disabled key stays hidden until toggled');
-  assert.match(html, /Show disabled \(1\)/);
-  assert.equal((html.match(/role="progressbar"/g) || []).length, 2);
+test('Mistral expanded rows name key origin, budget pool, subscription plan and PAYG, hide manually disabled keys behind toggle, and clarify zero-budget keys', () => {
+  const vibeHtml = renderMistralExpanded(
+    [
+      mistralKey(1, 'EUR', 2, 20, { plan_type: 'API', plan_name: 'EDU', budget_pool: 'vibe', payg: true }),
+      mistralKey(2, 'USD', 5, 50, { plan_type: 'CHAT', plan_name: 'INDIVIDUAL', budget_pool: 'vibe' }),
+      keyAccount(3, { quotaData: { plan_type: 'mistral_code', codestral_plan: 'E' }, limits: [] }),
+      mistralKey(4, 'USD', 8, 10, { plan_type: 'API', plan_name: 'TEAM', budget_pool: 'vibe' }, { disabled: true, quotaDisabled: false }),
+    ],
+    'mistral_vibe'
+  );
+  assert.match(vibeHtml, /Key #1/);
+  assert.match(vibeHtml, /Studio key · Student · PAYG/);
+  assert.match(vibeHtml, /Vibe monthly budget · EUR/);
+  assert.match(vibeHtml, /Vibe key · Pro/);
+  assert.match(vibeHtml, /Vibe monthly budget · USD/);
+  assert.match(vibeHtml, /Codestral · Enterprise/);
+  assert.doesNotMatch(vibeHtml, /Key #4/, 'manually disabled key stays hidden until toggled');
+  assert.match(vibeHtml, /Show disabled \(1\)/);
+  assert.equal((vibeHtml.match(/role="progressbar"/g) || []).length, 2);
+
+  const studioHtml = renderMistralExpanded(
+    [
+      mistralKey(1, 'USD', 15, 15, { plan_type: 'CHAT', plan_name: 'EDU', budget_pool: 'studio' }, { status: 'exhausted', ready: false }),
+      keyAccount(2, {
+        status: 'exhausted',
+        ready: false,
+        quotaData: { plan_type: 'CHAT', plan_name: 'FREE', budget_pool: 'studio', currency: 'USD' },
+        limits: [],
+      }),
+    ],
+    'mistral_studio'
+  );
+  assert.match(studioHtml, /Vibe key · Student/);
+  assert.match(studioHtml, /Studio monthly budget · USD/);
+  assert.match(studioHtml, /Vibe key · Free/);
+  assert.match(studioHtml, /No Studio budget configured/);
+  assert.equal((studioHtml.match(/role="progressbar"/g) || []).length, 1);
 });
 
 test('recovered or ignore-quota snapshots show available keys without stale ownership labels', () => {

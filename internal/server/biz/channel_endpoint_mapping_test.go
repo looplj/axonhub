@@ -92,8 +92,13 @@ func TestDefaultEndpointsForChannelType_UseLLMAPIFormatValues(t *testing.T) {
 			expected: []string{llm.APIFormatOpenAIChatCompletion.String()},
 		},
 		{
-			name:     "mistral exposes chat only",
-			typ:      channel.TypeMistral,
+			name:     "mistral studio exposes chat only",
+			typ:      channel.TypeMistralStudio,
+			expected: []string{llm.APIFormatOpenAIChatCompletion.String()},
+		},
+		{
+			name:     "mistral vibe exposes chat only",
+			typ:      channel.TypeMistralVibe,
 			expected: []string{llm.APIFormatOpenAIChatCompletion.String()},
 		},
 		{

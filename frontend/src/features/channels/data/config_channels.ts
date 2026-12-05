@@ -868,8 +868,16 @@ export const CHANNEL_CONFIGS: Record<ChannelType, ChannelConfig> = {
     color: 'bg-purple-100 text-purple-800 border-purple-200',
     icon: Cline,
   },
-  mistral: {
-    channelType: 'mistral',
+  mistral_vibe: {
+    channelType: 'mistral_vibe',
+    baseURL: 'https://api.mistral.ai/v1',
+    defaultModels: ['mistral-large-4-0', 'mistral-vibe-cli-latest'],
+    apiFormat: OPENAI_CHAT_COMPLETIONS,
+    color: 'bg-orange-100 text-orange-800 border-orange-200',
+    icon: Mistral,
+  },
+  mistral_studio: {
+    channelType: 'mistral_studio',
     baseURL: 'https://api.mistral.ai/v1',
     defaultModels: ['mistral-small-latest', 'mistral-large-latest'],
     apiFormat: OPENAI_CHAT_COMPLETIONS,
@@ -970,7 +978,8 @@ export type Provider =
   | 'qiniu'
   | 'fenno'
   | 'cline'
-  | 'mistral'
+  | 'mistral_vibe'
+  | 'mistral_studio'
   | 'anthropic'
   | 'claudecode'
   | 'deepseek'
@@ -1022,7 +1031,8 @@ export const CHANNEL_TYPE_TO_PROVIDER: Record<ChannelType, Provider> = {
   qiniu_anthropic: 'qiniu',
   fenno: 'fenno',
   cline: 'cline',
-  mistral: 'mistral',
+  mistral_vibe: 'mistral_vibe',
+  mistral_studio: 'mistral_studio',
   openai_fake: 'openai',
   anthropic: 'anthropic',
   anthropic_aws: 'anthropic',

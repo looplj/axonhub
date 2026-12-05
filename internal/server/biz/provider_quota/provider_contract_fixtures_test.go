@@ -111,14 +111,14 @@ func quotaCheckerFixture(checker string) (QuotaData, error) {
 			case req.URL.Host == "api.mistral.ai" && req.URL.Path == "/v1/billing/subscription":
 				body = `{"plan_name":"INDIVIDUAL","payg_enabled":false}`
 			case req.URL.Host == "api.mistral.ai" && req.URL.Path == "/v1/billing/budget":
-				body = `{"api_budget":{"usage_percentage":25,"initial_budget":20,"currency":"USD","reset_at":"2099-02-01T00:00:00Z","payg_enabled":false}}`
+				body = `{"vibe_budget":{"usage_percentage":25,"initial_budget":20,"currency":"USD","reset_at":"2099-02-01T00:00:00Z","payg_enabled":false},"api_budget":{"usage_percentage":25,"initial_budget":20,"currency":"USD","reset_at":"2099-02-01T00:00:00Z","payg_enabled":false}}`
 			default:
 				return nil, fmt.Errorf("unexpected Mistral fixture URL %q", req.URL.String())
 			}
 			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
 		})})
 		return NewMistralQuotaChecker(client).CheckQuota(context.Background(), &ent.Channel{
-			Type:        channel.TypeMistral,
+			Type:        channel.TypeMistralVibe,
 			BaseURL:     "https://api.mistral.ai/v1",
 			Credentials: objects.ChannelCredentials{APIKey: "fixture-token"},
 		})

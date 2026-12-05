@@ -2629,6 +2629,46 @@ func TestApplyUserAgentPassThrough(t *testing.T) {
 	}
 }
 
+// TestApplyUserAgentPassThrough_RespectsSkipInboundHeaderFilter verifies that
+// transformers owning the wire User-Agent (e.g. Mistral Vibe CLI simulation)
+// are not overwritten by global or channel-level User-Agent pass-through while
+// leaving the shared inbound RawRequest.Headers untouched for failovers.
+func TestApplyUserAgentPassThrough_RespectsSkipInboundHeaderFilter(t *testing.T) {
+	ctx := context.Background()
+	ch := &biz.Channel{
+		Channel: &ent.Channel{
+			ID:       1,
+			Name:     "vibe-channel",
+			Settings: &objects.ChannelSettings{PassThroughUserAgent: lo.ToPtr(true)},
+		},
+		Outbound: &mockTransformer{},
+	}
+	rawHeaders := http.Header{"User-Agent": []string{"Mistral-Vibe/3.2.1"}}
+	outbound := &PersistentOutboundTransformer{
+		wrapped: &mockTransformer{},
+		state: &PersistenceState{
+			CurrentCandidate: &ChannelModelsCandidate{Channel: ch},
+			LlmRequest: &llm.Request{
+				Model:      "mistral-large-4-0",
+				RawRequest: &httpclient.Request{Headers: rawHeaders},
+			},
+			Settings: &RequestSettings{UserAgentPassThrough: true},
+		},
+	}
+
+	rawRequest := &httpclient.Request{
+		Headers: http.Header{"User-Agent": []string{"mistral-client-python/Mistral-Vibe/3.2.1"}},
+		SkipInboundHeaderFilter: func(canonicalKey string) bool {
+			return canonicalKey == "User-Agent"
+		},
+	}
+
+	processed, err := applyUserAgentPassThrough(outbound).OnOutboundRawRequest(ctx, rawRequest)
+	require.NoError(t, err)
+	require.Equal(t, "mistral-client-python/Mistral-Vibe/3.2.1", processed.Headers.Get("User-Agent"))
+	require.Equal(t, "Mistral-Vibe/3.2.1", rawHeaders.Get("User-Agent"))
+}
+
 // TestApplyUserAgentPassThrough_NoChannel tests the middleware when no channel is selected.
 func TestApplyUserAgentPassThrough_NoChannel(t *testing.T) {
 	ctx := context.Background()

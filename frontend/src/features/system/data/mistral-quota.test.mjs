@@ -1,6 +1,30 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mistralKeyCaption, sumMistralCurrencyBars, mistralBarPercent } from './mistral-quota.ts';
+import {
+  isMistralChannelType,
+  mistralAccountBudgetPool,
+  mistralChannelBudgetPool,
+  mistralKeyCaption,
+  sumMistralCurrencyBars,
+  mistralBarPercent,
+} from './mistral-quota.ts';
+
+test('recognizes mistral_studio and mistral_vibe channel types and resolves their budget pools', () => {
+  assert.equal(isMistralChannelType('mistral_studio'), true);
+  assert.equal(isMistralChannelType('mistral_vibe'), true);
+  assert.equal(isMistralChannelType('mistral'), false);
+  assert.equal(isMistralChannelType('openai'), false);
+
+  assert.equal(mistralChannelBudgetPool('mistral_vibe'), 'vibe');
+  assert.equal(mistralChannelBudgetPool('mistral_studio'), 'studio');
+  assert.equal(mistralChannelBudgetPool('openai'), undefined);
+
+  assert.equal(mistralAccountBudgetPool({ budget_pool: 'vibe' }, 'mistral_studio'), 'vibe');
+  assert.equal(mistralAccountBudgetPool({ budget_pool: 'STUDIO' }, 'mistral_vibe'), 'studio');
+  assert.equal(mistralAccountBudgetPool({}, 'mistral_vibe'), 'vibe');
+  assert.equal(mistralAccountBudgetPool(undefined, 'mistral_studio'), 'studio');
+  assert.equal(mistralAccountBudgetPool({}, 'openai'), undefined);
+});
 
 test('sums active and quota-parked keys per currency, deduplicates shared budget_group, and skips manually disabled or failed keys', () => {
   const bars = sumMistralCurrencyBars([

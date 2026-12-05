@@ -87,6 +87,10 @@ func rewriteRequestBody(body []byte, source []llm.Message, raw []byte) ([]byte, 
 	if err != nil {
 		return nil, err
 	}
+	body, err = sanitizeMetadata(body)
+	if err != nil {
+		return nil, err
+	}
 
 	sourceNonSystem := make([]llm.Message, 0, len(source))
 	for _, msg := range source {
@@ -413,14 +417,18 @@ func applyImageURLShapes(body []byte, base string, rawMsg gjson.Result) ([]byte,
 		if currentURL.Type != gjson.String {
 			continue
 		}
-		for rawIndex < len(rawImages) && rawImages[rawIndex].String() != currentURL.String() {
-			rawIndex++
+		matchedIdx := -1
+		for searchIdx := rawIndex; searchIdx < len(rawImages); searchIdx++ {
+			if rawImageURLValue(rawImages[searchIdx]) == currentURL.String() {
+				matchedIdx = searchIdx
+				break
+			}
 		}
-		if rawIndex >= len(rawImages) {
-			break
+		if matchedIdx < 0 {
+			continue
 		}
-		rawURL := rawImages[rawIndex]
-		rawIndex++
+		rawURL := rawImages[matchedIdx]
+		rawIndex = matchedIdx + 1
 		if rawURL.Type != gjson.String {
 			continue
 		}
@@ -431,6 +439,18 @@ func applyImageURLShapes(body []byte, base string, rawMsg gjson.Result) ([]byte,
 	}
 
 	return body, nil
+}
+
+func rawImageURLValue(imageURL gjson.Result) string {
+	if imageURL.Type == gjson.String {
+		return imageURL.String()
+	}
+	if imageURL.IsObject() {
+		if urlField := imageURL.Get("url"); urlField.Type == gjson.String {
+			return urlField.String()
+		}
+	}
+	return ""
 }
 
 func rawNonSystemMessages(raw []byte) []gjson.Result {
@@ -489,4 +509,40 @@ func encodeToolArguments(body []byte, base string) ([]byte, error) {
 		}
 	}
 	return body, nil
+}
+
+// sanitizeMetadata drops non-string or empty-string values from top-level
+// metadata because Mistral rejects them with HTTP 422.
+func sanitizeMetadata(body []byte) ([]byte, error) {
+	meta := gjson.GetBytes(body, "metadata")
+	if !meta.Exists() {
+		return body, nil
+	}
+	if !meta.IsObject() {
+		return sjson.DeleteBytes(body, "metadata")
+	}
+
+	cleaned := make(map[string]string)
+	dirty := false
+	meta.ForEach(func(key, value gjson.Result) bool {
+		if value.Type != gjson.String || value.String() == "" {
+			dirty = true
+			return true
+		}
+		cleaned[key.String()] = value.String()
+		return true
+	})
+
+	if len(cleaned) == 0 {
+		return sjson.DeleteBytes(body, "metadata")
+	}
+	if !dirty {
+		return body, nil
+	}
+
+	encoded, err := json.Marshal(cleaned)
+	if err != nil {
+		return nil, err
+	}
+	return sjson.SetRawBytes(body, "metadata", encoded)
 }
