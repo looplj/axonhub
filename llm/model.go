@@ -866,7 +866,6 @@ type ResponseMeta struct {
 	AccountingEvidence AccountingEvidence `json:"-"`
 }
 
-// Usage Represents the total token usage per request to OpenAI.
 // RealtimeUsageDetails preserves modality and cache intersections for independent billing.
 // Input modality totals include their cached subsets.
 type RealtimeUsageDetails struct {
@@ -881,8 +880,13 @@ type RealtimeUsageDetails struct {
 	OutputAudioTokens        int64 `json:"output_audio_tokens"`
 }
 
+// Usage represents the total token usage per request to OpenAI.
 type Usage struct {
 	Realtime *RealtimeUsageDetails `json:"realtime_details,omitempty"`
+
+	// CacheReadStatus records whether upstream explicitly reported cache-read tokens.
+	// Empty values from older serialized usages are unknown, never reported zero.
+	CacheReadStatus CacheReadStatus `json:"cache_read_status,omitempty"`
 
 	// Number of tokens in the prompt, including cached tokens.
 	PromptTokens int64 `json:"prompt_tokens"`

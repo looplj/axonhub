@@ -462,6 +462,26 @@ func TestUsageLogService_CreateRealtimeUsage_MissingDetailsBillsText(t *testing.
 	require.Equal(t, int64(0), costItemByCode(t, created.CostItems, objects.PriceItemCodeRealtimeOutputAudio).Quantity)
 }
 
+func TestUsageLogService_CreateRealtimeUsage_CacheReadReporting(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status llm.CacheReadStatus
+		want   llm.CacheReadStatus
+	}{
+		{name: "omitted", want: llm.CacheReadUnknown},
+		{name: "explicit zero", status: llm.CacheReadReported, want: llm.CacheReadReported},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRealtimeBillingFixture(t, objects.ModelPrice{})
+			usage := &llm.Usage{PromptTokens: 1, TotalTokens: 1, CacheReadStatus: tc.status}
+			created, err := f.svc.CreateRealtimeUsage(f.ctx, f.createParams(usage), nil)
+			require.NoError(t, err)
+			require.Zero(t, created.PromptCachedTokens)
+			require.Equal(t, string(tc.want), created.CacheReadStatus)
+		})
+	}
+}
+
 func TestUsageLogService_CreateRealtimeUsage_APIKeyBinding(t *testing.T) {
 	f := newRealtimeBillingFixture(t, realtimePrice("1", "2", "3", "4"))
 

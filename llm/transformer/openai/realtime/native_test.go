@@ -5,8 +5,12 @@
 package realtime
 
 import (
-	"github.com/stretchr/testify/require"
+	"fmt"
 	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/looplj/axonhub/llm"
 )
 
 func TestNativePreservesGAFieldsAndBytes(t *testing.T) {
@@ -41,6 +45,7 @@ func TestNativeUsageModalitiesAndCachedSubsets(t *testing.T) {
 	require.EqualValues(t, 100, u.PromptTokens)
 	require.EqualValues(t, 50, u.PromptTokensDetails.AudioTokens)
 	require.EqualValues(t, 30, u.PromptTokensDetails.CachedTokens)
+	require.Equal(t, llm.CacheReadReported, u.CacheReadReporting())
 	require.EqualValues(t, 15, u.Realtime.CachedInputAudioTokens)
 	require.EqualValues(t, 10, u.Realtime.InputImageTokens)
 	for _, bad := range []string{`{"type":"response.done","response":{"id":"r1"}}`, `{"type":"response.done","response":{"id":"r1","usage":{"input_tokens":-1,"output_tokens":0,"total_tokens":-1}}}`, `{"type":"response.done","response":{"id":"r1","usage":{"input_tokens":1,"output_tokens":0,"total_tokens":1,"input_token_details":{"text_tokens":1,"audio_tokens":1},"output_token_details":{"text_tokens":0,"audio_tokens":0}}}}`} {
@@ -48,6 +53,27 @@ func TestNativeUsageModalitiesAndCachedSubsets(t *testing.T) {
 		require.Error(t, err)
 	}
 }
+
+func TestNativeUsageCacheReadReporting(t *testing.T) {
+	const event = `{"type":"response.done","response":{"id":"r1","usage":{"input_tokens":1,"output_tokens":0,"total_tokens":1,"input_token_details":{"text_tokens":1%s},"output_token_details":{}}}}`
+	for _, tc := range []struct {
+		name   string
+		field  string
+		status llm.CacheReadStatus
+	}{
+		{name: "omitted", status: llm.CacheReadUnknown},
+		{name: "null", field: `,"cached_tokens":null`, status: llm.CacheReadUnknown},
+		{name: "explicit zero", field: `,"cached_tokens":0`, status: llm.CacheReadReported},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, usage, err := ParseUsage([]byte(fmt.Sprintf(event, tc.field)))
+			require.NoError(t, err)
+			require.Zero(t, usage.PromptTokensDetails.CachedTokens)
+			require.Equal(t, tc.status, usage.CacheReadReporting())
+		})
+	}
+}
+
 func TestNativeEndpointAllowsWebSocketHosts(t *testing.T) {
 	for _, suffix := range []string{"/api-ws/v1", "/v1/realtime", "/v1//", "/v1?", "/v1#", ":", ":0", ":99999"} {
 		require.Error(t, ValidateEndpoint("wss://api.openai.com"+suffix, ""))
