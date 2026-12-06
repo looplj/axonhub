@@ -455,6 +455,11 @@ type ComplexityRoot struct {
 		UsageLogs               func(childComplexity int, after *entgql.Cursor[int], first *int, before *entgql.Cursor[int], last *int, orderBy *ent.UsageLogOrder, where *ent.UsageLogWhereInput) int
 	}
 
+	ChannelAPIKey struct {
+		Key  func(childComplexity int) int
+		Name func(childComplexity int) int
+	}
+
 	ChannelConnection struct {
 		Edges      func(childComplexity int) int
 		PageInfo   func(childComplexity int) int
@@ -463,7 +468,7 @@ type ComplexityRoot struct {
 
 	ChannelCredentials struct {
 		APIKey                func(childComplexity int) int
-		APIKeys               func(childComplexity int) int
+		APIKeyEntries         func(childComplexity int) int
 		GCP                   func(childComplexity int) int
 		IsOAuth               func(childComplexity int) int
 		OAuth                 func(childComplexity int) int
@@ -1893,6 +1898,7 @@ type ComplexityRoot struct {
 	RequestExecution struct {
 		Channel                    func(childComplexity int) int
 		ChannelAPIKeyIndex         func(childComplexity int) int
+		ChannelAPIKeyName          func(childComplexity int) int
 		ChannelAPIKeySuffix        func(childComplexity int) int
 		ChannelID                  func(childComplexity int) int
 		CreatedAt                  func(childComplexity int) int
@@ -2893,6 +2899,7 @@ type RequestExecutionResolver interface {
 	DataStorageID(ctx context.Context, obj *ent.RequestExecution) (*objects.GUID, error)
 
 	ChannelAPIKeySuffix(ctx context.Context, obj *ent.RequestExecution) (*string, error)
+	ChannelAPIKeyName(ctx context.Context, obj *ent.RequestExecution) (*string, error)
 	RequestBody(ctx context.Context, obj *ent.RequestExecution) (objects.JSONRawMessage, error)
 
 	ResponseBody(ctx context.Context, obj *ent.RequestExecution) (objects.JSONRawMessage, error)
@@ -4384,6 +4391,19 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.Channel.UsageLogs(childComplexity, args["after"].(*entgql.Cursor[int]), args["first"].(*int), args["before"].(*entgql.Cursor[int]), args["last"].(*int), args["orderBy"].(*ent.UsageLogOrder), args["where"].(*ent.UsageLogWhereInput)), true
 
+	case "ChannelAPIKey.key":
+		if e.complexity.ChannelAPIKey.Key == nil {
+			break
+		}
+
+		return e.complexity.ChannelAPIKey.Key(childComplexity), true
+	case "ChannelAPIKey.name":
+		if e.complexity.ChannelAPIKey.Name == nil {
+			break
+		}
+
+		return e.complexity.ChannelAPIKey.Name(childComplexity), true
+
 	case "ChannelConnection.edges":
 		if e.complexity.ChannelConnection.Edges == nil {
 			break
@@ -4410,11 +4430,11 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.ChannelCredentials.APIKey(childComplexity), true
 	case "ChannelCredentials.apiKeys":
-		if e.complexity.ChannelCredentials.APIKeys == nil {
+		if e.complexity.ChannelCredentials.APIKeyEntries == nil {
 			break
 		}
 
-		return e.complexity.ChannelCredentials.APIKeys(childComplexity), true
+		return e.complexity.ChannelCredentials.APIKeyEntries(childComplexity), true
 	case "ChannelCredentials.gcp":
 		if e.complexity.ChannelCredentials.GCP == nil {
 			break
@@ -11307,6 +11327,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.RequestExecution.ChannelAPIKeyIndex(childComplexity), true
+	case "RequestExecution.channelAPIKeyName":
+		if e.complexity.RequestExecution.ChannelAPIKeyName == nil {
+			break
+		}
+
+		return e.complexity.RequestExecution.ChannelAPIKeyName(childComplexity), true
 	case "RequestExecution.channelAPIKeySuffix":
 		if e.complexity.RequestExecution.ChannelAPIKeySuffix == nil {
 			break
@@ -13812,6 +13838,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputCatalogImportScope,
 		ec.unmarshalInputCatalogImportSelection,
 		ec.unmarshalInputCatalogRouteChoice,
+		ec.unmarshalInputChannelAPIKeyInput,
 		ec.unmarshalInputChannelCredentialsInput,
 		ec.unmarshalInputChannelEndpointInput,
 		ec.unmarshalInputChannelModelAssociationInput,
@@ -25511,6 +25538,64 @@ func (ec *executionContext) fieldContext_Channel_liveLimiterStats(_ context.Cont
 	return fc, nil
 }
 
+func (ec *executionContext) _ChannelAPIKey_key(ctx context.Context, field graphql.CollectedField, obj *objects.ChannelAPIKey) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelAPIKey_key,
+		func(ctx context.Context) (any, error) {
+			return obj.Key, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelAPIKey_key(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelAPIKey",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ChannelAPIKey_name(ctx context.Context, field graphql.CollectedField, obj *objects.ChannelAPIKey) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelAPIKey_name,
+		func(ctx context.Context) (any, error) {
+			return obj.Name, nil
+		},
+		nil,
+		ec.marshalOString2string,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelAPIKey_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelAPIKey",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _ChannelConnection_edges(ctx context.Context, field graphql.CollectedField, obj *ent.ChannelConnection) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -25679,10 +25764,10 @@ func (ec *executionContext) _ChannelCredentials_apiKeys(ctx context.Context, fie
 		field,
 		ec.fieldContext_ChannelCredentials_apiKeys,
 		func(ctx context.Context) (any, error) {
-			return obj.APIKeys, nil
+			return obj.APIKeyEntries(), nil
 		},
 		nil,
-		ec.marshalOString2ᚕstringᚄ,
+		ec.marshalOChannelAPIKey2ᚕgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐChannelAPIKeyᚄ,
 		true,
 		false,
 	)
@@ -25692,10 +25777,16 @@ func (ec *executionContext) fieldContext_ChannelCredentials_apiKeys(_ context.Co
 	fc = &graphql.FieldContext{
 		Object:     "ChannelCredentials",
 		Field:      field,
-		IsMethod:   false,
+		IsMethod:   true,
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type String does not have child fields")
+			switch field.Name {
+			case "key":
+				return ec.fieldContext_ChannelAPIKey_key(ctx, field)
+			case "name":
+				return ec.fieldContext_ChannelAPIKey_name(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type ChannelAPIKey", field.Name)
 		},
 	}
 	return fc, nil
@@ -61174,6 +61265,35 @@ func (ec *executionContext) fieldContext_RequestExecution_channelAPIKeySuffix(_ 
 	return fc, nil
 }
 
+func (ec *executionContext) _RequestExecution_channelAPIKeyName(ctx context.Context, field graphql.CollectedField, obj *ent.RequestExecution) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RequestExecution_channelAPIKeyName,
+		func(ctx context.Context) (any, error) {
+			return ec.resolvers.RequestExecution().ChannelAPIKeyName(ctx, obj)
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_RequestExecution_channelAPIKeyName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RequestExecution",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _RequestExecution_requestBody(ctx context.Context, field graphql.CollectedField, obj *ent.RequestExecution) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -61986,6 +62106,8 @@ func (ec *executionContext) fieldContext_RequestExecutionEdge_node(_ context.Con
 				return ec.fieldContext_RequestExecution_reasoningEffort(ctx, field)
 			case "channelAPIKeySuffix":
 				return ec.fieldContext_RequestExecution_channelAPIKeySuffix(ctx, field)
+			case "channelAPIKeyName":
+				return ec.fieldContext_RequestExecution_channelAPIKeyName(ctx, field)
 			case "requestBody":
 				return ec.fieldContext_RequestExecution_requestBody(ctx, field)
 			case "responseHeaders":
@@ -77501,6 +77623,40 @@ func (ec *executionContext) unmarshalInputCatalogRouteChoice(ctx context.Context
 	return it, nil
 }
 
+func (ec *executionContext) unmarshalInputChannelAPIKeyInput(ctx context.Context, obj any) (objects.ChannelAPIKey, error) {
+	var it objects.ChannelAPIKey
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"key", "name"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "key":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("key"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Key = data
+		case "name":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("name"))
+			data, err := ec.unmarshalOString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Name = data
+		}
+	}
+
+	return it, nil
+}
+
 func (ec *executionContext) unmarshalInputChannelCredentialsInput(ctx context.Context, obj any) (objects.ChannelCredentials, error) {
 	var it objects.ChannelCredentials
 	asMap := map[string]any{}
@@ -77524,11 +77680,15 @@ func (ec *executionContext) unmarshalInputChannelCredentialsInput(ctx context.Co
 			it.APIKey = data
 		case "apiKeys":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("apiKeys"))
-			data, err := ec.unmarshalOString2ᚕstringᚄ(ctx, v)
+			data, err := ec.unmarshalOChannelAPIKeyInput2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐChannelAPIKeyᚄ(ctx, v)
 			if err != nil {
 				return it, err
 			}
-			it.APIKeys = data
+			converted, err := objects.ConvertChannelAPIKeyInputs(data)
+			if err != nil {
+				return it, graphql.ErrorOnPath(ctx, err)
+			}
+			it.APIKeys = converted
 		case "vertexApiKeys":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("vertexApiKeys"))
 			data, err := ec.unmarshalOVertexAPIKeyInput2ᚕgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐVertexAPIKeyᚄ(ctx, v)
@@ -105988,6 +106148,47 @@ func (ec *executionContext) _Channel(ctx context.Context, sel ast.SelectionSet, 
 	return out
 }
 
+var channelAPIKeyImplementors = []string{"ChannelAPIKey"}
+
+func (ec *executionContext) _ChannelAPIKey(ctx context.Context, sel ast.SelectionSet, obj *objects.ChannelAPIKey) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, channelAPIKeyImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ChannelAPIKey")
+		case "key":
+			out.Values[i] = ec._ChannelAPIKey_key(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "name":
+			out.Values[i] = ec._ChannelAPIKey_name(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var channelConnectionImplementors = []string{"ChannelConnection"}
 
 func (ec *executionContext) _ChannelConnection(ctx context.Context, sel ast.SelectionSet, obj *ent.ChannelConnection) graphql.Marshaler {
@@ -119802,6 +120003,39 @@ func (ec *executionContext) _RequestExecution(ctx context.Context, sel ast.Selec
 			}
 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+		case "channelAPIKeyName":
+			field := field
+
+			innerFunc := func(ctx context.Context, _ *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._RequestExecution_channelAPIKeyName(ctx, field, obj)
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "requestBody":
 			field := field
 
@@ -127641,6 +127875,15 @@ func (ec *executionContext) marshalNChannel2ᚖgithubᚗcomᚋloopljᚋaxonhub�
 	return ec._Channel(ctx, sel, v)
 }
 
+func (ec *executionContext) marshalNChannelAPIKey2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐChannelAPIKey(ctx context.Context, sel ast.SelectionSet, v objects.ChannelAPIKey) graphql.Marshaler {
+	return ec._ChannelAPIKey(ctx, sel, &v)
+}
+
+func (ec *executionContext) unmarshalNChannelAPIKeyInput2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐChannelAPIKey(ctx context.Context, v any) (*objects.ChannelAPIKey, error) {
+	res, err := ec.unmarshalInputChannelAPIKeyInput(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
 func (ec *executionContext) marshalNChannelConnection2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚐChannelConnection(ctx context.Context, sel ast.SelectionSet, v ent.ChannelConnection) graphql.Marshaler {
 	return ec._ChannelConnection(ctx, sel, &v)
 }
@@ -134860,6 +135103,71 @@ func (ec *executionContext) marshalOChannel2ᚖgithubᚗcomᚋloopljᚋaxonhub�
 		return graphql.Null
 	}
 	return ec._Channel(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalOChannelAPIKey2ᚕgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐChannelAPIKeyᚄ(ctx context.Context, sel ast.SelectionSet, v []objects.ChannelAPIKey) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNChannelAPIKey2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐChannelAPIKey(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) unmarshalOChannelAPIKeyInput2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐChannelAPIKeyᚄ(ctx context.Context, v any) ([]*objects.ChannelAPIKey, error) {
+	if v == nil {
+		return nil, nil
+	}
+	var vSlice []any
+	vSlice = graphql.CoerceList(v)
+	var err error
+	res := make([]*objects.ChannelAPIKey, len(vSlice))
+	for i := range vSlice {
+		ctx := graphql.WithPathContext(ctx, graphql.NewPathWithIndex(i))
+		res[i], err = ec.unmarshalNChannelAPIKeyInput2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐChannelAPIKey(ctx, vSlice[i])
+		if err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
 }
 
 func (ec *executionContext) marshalOChannelCredentials2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐChannelCredentials(ctx context.Context, sel ast.SelectionSet, v *objects.ChannelCredentials) graphql.Marshaler {

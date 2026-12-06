@@ -202,7 +202,7 @@ func TestOpenCodeGo_CheckQuota_SecondAPIKey(t *testing.T) {
 
 	quota, err := checker.CheckQuota(context.Background(), &ent.Channel{
 		Type:        channel.TypeOpencodeGo,
-		Credentials: objects.ChannelCredentials{APIKeys: []string{"", "key-two"}},
+		Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("", "key-two")},
 	})
 	require.NoError(t, err)
 	require.Equal(t, "available", quota.Status)

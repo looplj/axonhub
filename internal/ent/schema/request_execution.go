@@ -12,6 +12,7 @@ import (
 	"entgo.io/ent/schema/field"
 	"entgo.io/ent/schema/index"
 
+	entgen "github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/objects"
 )
 
@@ -23,6 +24,10 @@ func (RequestExecution) Mixin() []ent.Mixin {
 	return []ent.Mixin{
 		TimeMixin{},
 	}
+}
+
+func (RequestExecution) Interceptors() []ent.Interceptor {
+	return []ent.Interceptor{ent.TraverseFunc(entgen.PrepareGraphQLRequestChannel)}
 }
 
 func (RequestExecution) Indexes() []ent.Index {
@@ -94,6 +99,16 @@ func (RequestExecution) Fields() []ent.Field {
 				return nil
 			}).
 			Comment("Last 4 characters of the channel API key used for this execution").
+			Annotations(
+				entgql.Directives(forceResolver()),
+				entgql.Skip(entgql.SkipWhereInput),
+			),
+		field.String("channel_api_key_name").
+			Optional().
+			Nillable().
+			Immutable().
+			MaxRuneLen(objects.MaxChannelAPIKeyNameRunes).
+			Comment("Configured name of the channel API key used for this execution").
 			Annotations(
 				entgql.Directives(forceResolver()),
 				entgql.Skip(entgql.SkipWhereInput),

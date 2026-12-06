@@ -154,10 +154,10 @@ test('keeps API keys and service accounts on the same channel', () => {
   assert.equal(result.data.credentials.vertexServiceAccounts[0].region, 'europe-west4');
 });
 
-test('requires at least one Vertex credential across both lists', () => {
+test('requires at least one Vertex credential across both lists even with a named flat key', () => {
   const result = createChannelInputSchema.safeParse(
     vertexCreateInput({
-      apiKeys: [],
+      apiKeys: [{ key: 'flat-key', name: '主账号' }],
       vertexApiKeys: [{ projectID: '', apiKey: '', region: 'global' }],
       vertexServiceAccounts: [{ projectID: '', region: 'global', jsonData: '' }],
     })

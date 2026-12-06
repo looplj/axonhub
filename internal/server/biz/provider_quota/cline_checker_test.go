@@ -1098,7 +1098,7 @@ func TestCline_CheckQuota_UsageLedgerRateLimitedKeepsOfficialWindows(t *testing.
 }
 
 func TestCline_CheckQuota_APIKeysFallbackSkipsBlankEntries(t *testing.T) {
-	ch := &ent.Channel{Credentials: objects.ChannelCredentials{APIKeys: []string{"", " fallback-key "}}}
+	ch := &ent.Channel{Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("", " fallback-key ")}}
 	require.Equal(t, "fallback-key", clineAPIKey(ch))
 }
 

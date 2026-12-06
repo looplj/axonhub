@@ -232,12 +232,24 @@ models:
   ChannelResponseTimeoutMode:
     model:
       - github.com/looplj/axonhub/internal/objects.ChannelResponseTimeoutMode
+  ChannelAPIKey:
+    model:
+      - github.com/looplj/axonhub/internal/objects.ChannelAPIKey
+  ChannelAPIKeyInput:
+    model:
+      - github.com/looplj/axonhub/internal/objects.ChannelAPIKey
   ChannelCredentials:
     model:
       - github.com/looplj/axonhub/internal/objects.ChannelCredentials
+    fields:
+      apiKeys:
+        fieldName: APIKeyEntries
   ChannelCredentialsInput:
     model:
       - github.com/looplj/axonhub/internal/objects.ChannelCredentials
+    fields:
+      apiKeys:
+        converter: github.com/looplj/axonhub/internal/objects.ConvertChannelAPIKeyInputs
   OAuthCredentials:
     model:
       - github.com/looplj/axonhub/internal/objects.OAuthCredentials

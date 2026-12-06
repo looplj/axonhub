@@ -62,7 +62,7 @@ func (c *NanoGPTQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (
 	// Extract API key: prefer APIKey field, then first from APIKeys
 	apiKey := strings.TrimSpace(ch.Credentials.APIKey)
 	if apiKey == "" && len(ch.Credentials.APIKeys) > 0 {
-		apiKey = ch.Credentials.APIKeys[0]
+		apiKey = ch.Credentials.APIKeys[0].Key
 	}
 
 	if apiKey == "" {

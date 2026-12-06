@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"entgo.io/ent"
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
 )
@@ -43,6 +44,8 @@ const (
 	FieldReasoningEffort = "reasoning_effort"
 	// FieldChannelAPIKeySuffix holds the string denoting the channel_api_key_suffix field in the database.
 	FieldChannelAPIKeySuffix = "channel_api_key_suffix"
+	// FieldChannelAPIKeyName holds the string denoting the channel_api_key_name field in the database.
+	FieldChannelAPIKeyName = "channel_api_key_name"
 	// FieldRequestBody holds the string denoting the request_body field in the database.
 	FieldRequestBody = "request_body"
 	// FieldRequestBodyChunked holds the string denoting the request_body_chunked field in the database.
@@ -129,6 +132,7 @@ var Columns = []string{
 	FieldFormat,
 	FieldReasoningEffort,
 	FieldChannelAPIKeySuffix,
+	FieldChannelAPIKeyName,
 	FieldRequestBody,
 	FieldRequestBodyChunked,
 	FieldResponseHeaders,
@@ -156,7 +160,13 @@ func ValidColumn(column string) bool {
 	return false
 }
 
+// Note that the variables below are initialized by the runtime
+// package on the initialization of the application. Therefore,
+// it should be imported in the main as follows:
+//
+//	import _ "github.com/looplj/axonhub/internal/ent/runtime"
 var (
+	Interceptors [1]ent.Interceptor
 	// DefaultCreatedAt holds the default value on creation for the "created_at" field.
 	DefaultCreatedAt func() time.Time
 	// DefaultUpdatedAt holds the default value on creation for the "updated_at" field.
@@ -171,6 +181,8 @@ var (
 	DefaultFormat string
 	// ChannelAPIKeySuffixValidator is a validator for the "channel_api_key_suffix" field. It is called by the builders before save.
 	ChannelAPIKeySuffixValidator func(string) error
+	// ChannelAPIKeyNameValidator is a validator for the "channel_api_key_name" field. It is called by the builders before save.
+	ChannelAPIKeyNameValidator func(string) error
 	// DefaultRequestBodyChunked holds the default value on creation for the "request_body_chunked" field.
 	DefaultRequestBodyChunked bool
 	// DefaultStream holds the default value on creation for the "stream" field.
@@ -276,6 +288,11 @@ func ByReasoningEffort(opts ...sql.OrderTermOption) OrderOption {
 // ByChannelAPIKeySuffix orders the results by the channel_api_key_suffix field.
 func ByChannelAPIKeySuffix(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldChannelAPIKeySuffix, opts...).ToFunc()
+}
+
+// ByChannelAPIKeyName orders the results by the channel_api_key_name field.
+func ByChannelAPIKeyName(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldChannelAPIKeyName, opts...).ToFunc()
 }
 
 // ByRequestBodyChunked orders the results by the request_body_chunked field.

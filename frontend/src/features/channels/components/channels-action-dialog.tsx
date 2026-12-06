@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, memo } from 'react';
 import { z } from 'zod';
-import { useFieldArray, useForm } from 'react-hook-form';
+import { useFieldArray, useForm, type SubmitErrorHandler } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { RESPONSE_TIMEOUT_MAX_SECONDS } from '@/config/retry-policy';
 import { useVirtualizer } from '@tanstack/react-virtual';
@@ -92,13 +92,16 @@ import {
 } from '../data/protocol-options';
 import {
   Channel,
+  ChannelAPIKey,
   ChannelType,
   ApiFormat,
   ChannelSettings,
   ChannelQuotaRoutingMode,
   RetryableErrorPattern,
   ModelPrice,
+  MAX_CHANNEL_API_KEY_NAME_LENGTH,
   createChannelInputSchema,
+  type CreateChannelInput,
   updateChannelInputSchema,
 } from '../data/schema';
 import { useChannelModelPreview } from '../data/use-channel-model-preview';
@@ -449,8 +452,8 @@ function isClaudeCodeOAuthCredential(raw: string): boolean {
 
 function isOfficialClaudeCodeChannel(channel: Pick<Channel, 'baseURL' | 'credentials'>): boolean {
   const { apiKey, apiKeys, isOAuth } = channel.credentials ?? {};
-  if (isOAuth || isClaudeCodeOAuthCredential(apiKey || '') || apiKeys?.some(isClaudeCodeOAuthCredential)) return true;
-  if (apiKey || apiKeys?.some((key) => key.trim())) return false;
+  if (isOAuth || isClaudeCodeOAuthCredential(apiKey || '') || apiKeys?.some(({ key }) => isClaudeCodeOAuthCredential(key))) return true;
+  if (apiKey || apiKeys?.some(({ key }) => key.trim())) return false;
   return channel.baseURL === getDefaultBaseURL('claudecode');
 }
 
@@ -509,7 +512,7 @@ function parseOauthToken(oauthApiKey: string): string {
 // or auth.json row that is copied/edited into third-party mode still carries its
 // old JSON in `credentials.apiKey`; the backend replaces credentials wholesale,
 // so the inherited value must be dropped before submit or it silently revives.
-function getThirdPartySubmitCredentials<T extends { apiKey?: string | null; apiKeys?: string[] | null }>(
+function getThirdPartySubmitCredentials<T extends { apiKey?: string | null; apiKeys?: ChannelAPIKey[] | null }>(
   credentials: T,
   channel: { type?: ChannelType | null; authMode: string }
 ): T {
@@ -525,14 +528,14 @@ function getFetchModelsApiKey(input: {
   type?: string | null;
   authMode: string;
   oauthApiKey?: string | null;
-  apiKeys?: (string | null | undefined)[] | null;
+  apiKeys?: ChannelAPIKey[] | null;
 }): string {
-  const plainApiKey = (input.apiKeys || []).find((key) => (key || '').trim().length > 0)?.trim() || '';
+  const plainApiKey = input.apiKeys?.find(({ key }) => key.trim().length > 0)?.key.trim() || '';
   const oauthApiKey = input.oauthApiKey || '';
 
   if (input.type === 'claudecode') {
     if (input.authMode === 'official') {
-      return isClaudeCodeOAuthCredential(oauthApiKey) ? oauthApiKey : (input.apiKeys || []).find((key) => key && isClaudeCodeOAuthCredential(key)) || '';
+      return isClaudeCodeOAuthCredential(oauthApiKey) ? oauthApiKey : input.apiKeys?.find(({ key }) => isClaudeCodeOAuthCredential(key))?.key || '';
     }
     // Older API-key channels stored a single plain key in apiKey.
     return plainApiKey || (isClaudeCodeOAuthCredential(oauthApiKey) ? '' : oauthApiKey);
@@ -555,19 +558,19 @@ function getThirdPartyCredentialError(channel: {
   type?: string | null;
   authMode: string;
   oauthApiKey?: string | null;
-  apiKeys?: (string | null | undefined)[] | null;
+  apiKeys?: ChannelAPIKey[] | null;
 }): string | undefined {
   if (channel.authMode !== 'third-party') return undefined;
   if (channel.type === 'claudecode') {
     const key = getFetchModelsApiKey(channel);
-    if (!key || channel.apiKeys?.some((key) => key && isClaudeCodeOAuthCredential(key))) {
+    if (!key || channel.apiKeys?.some(({ key }) => isClaudeCodeOAuthCredential(key))) {
       return 'channels.dialogs.oauth.errors.thirdPartyPlainKeyRequired';
     }
     return undefined;
   }
   if (channel.type !== 'codex') return undefined;
 
-  const apiKeys = (channel.apiKeys || []).map((key) => (key || '').trim()).filter((key) => key.length > 0);
+  const apiKeys = (channel.apiKeys || []).map(({ key }) => key.trim()).filter((key) => key.length > 0);
   if (apiKeys.length === 0) {
     return 'channels.dialogs.oauth.errors.codexThirdPartyApiKeyRequired';
   }
@@ -575,6 +578,44 @@ function getThirdPartyCredentialError(channel: {
     return 'channels.dialogs.oauth.errors.codexThirdPartyApiKeyInvalid';
   }
 
+  return undefined;
+}
+
+function getUniqueAPIKeyEntries(entries: ChannelAPIKey[] = []) {
+  const unique = new Map<string, ChannelAPIKey>();
+  for (const entry of entries) {
+    const key = entry.key.trim();
+    if (key && !unique.has(key)) {
+      unique.set(key, { ...entry, key });
+    }
+  }
+  return unique;
+}
+
+function rememberAPIKeyName(knownKeyNames: Map<string, string>, key: string, name?: string | null) {
+  if (name?.trim()) {
+    knownKeyNames.set(key, name);
+  } else {
+    knownKeyNames.delete(key);
+  }
+}
+
+function replaceAPIKeyLines(text: string, entries?: ChannelAPIKey[], knownKeyNames?: ReadonlyMap<string, string>): ChannelAPIKey[] {
+  const existing = getUniqueAPIKeyEntries(entries);
+  return text.split('\n').map((key) => {
+    const trimmedKey = key.trim();
+    const entry = existing.get(trimmedKey);
+    return { key, name: entry ? entry.name : knownKeyNames?.get(trimmedKey) };
+  });
+}
+
+function findFirstAPIKeyEntryError(apiKeysErrors: unknown, nameTooLongMessage: string): string | undefined {
+  if (!apiKeysErrors || typeof apiKeysErrors !== 'object') return undefined;
+  for (const entry of Object.values(apiKeysErrors)) {
+    if (entry?.name?.message) return nameTooLongMessage;
+    const message = entry?.key?.message;
+    if (typeof message === 'string' && message) return message;
+  }
   return undefined;
 }
 
@@ -643,6 +684,8 @@ export function ChannelsActionDialog({
   const [showOllamaAuthCookie, setShowOllamaAuthCookie] = useState(false);
   const [showApiKeysPanel, setShowApiKeysPanel] = useState(false);
   const [apiKeysSearch, setApiKeysSearch] = useState('');
+  const [editingAPIKeyName, setEditingAPIKeyName] = useState<string | null>(null);
+  const knownKeyNamesRef = useRef(new Map<string, string>());
   const [selectedKeysToRemove, setSelectedKeysToRemove] = useState<Set<string>>(new Set());
   const [confirmRemoveSelectedOpen, setConfirmRemoveSelectedOpen] = useState(false);
   const [confirmRemoveKey, setConfirmRemoveKey] = useState<string | null>(null);
@@ -888,12 +931,23 @@ export function ChannelsActionDialog({
   }, []);
 
   useEffect(() => {
+    const knownKeyNames = knownKeyNamesRef.current;
+    knownKeyNames.clear();
+    if (open) {
+      for (const [key, entry] of getUniqueAPIKeyEntries(initialRow?.credentials?.apiKeys ?? [])) {
+        rememberAPIKeyName(knownKeyNames, key, entry.name?.trim());
+      }
+    }
+  }, [open, initialRow]);
+
+  useEffect(() => {
     if (!open) {
       setShowApiKey(false);
       setShowCommandCodeAuthCookie(false);
       setShowOllamaAuthCookie(false);
       setShowApiKeysPanel(false);
       setApiKeysSearch('');
+      setEditingAPIKeyName(null);
       setSelectedKeysToRemove(new Set());
       setConfirmRemoveSelectedOpen(false);
       setConfirmRemoveKey(null);
@@ -1024,7 +1078,7 @@ export function ChannelsActionDialog({
 
   const formSchema = isEdit ? updateChannelInputSchema : createChannelInputSchema;
 
-  const form = useForm<z.infer<typeof formSchema>>({
+  const form = useForm<z.input<typeof formSchema>>({
     resolver: zodResolver(formSchema),
     defaultValues:
       isEdit && currentRow
@@ -1174,7 +1228,12 @@ export function ChannelsActionDialog({
   // operator explicitly reopens it; new and blank rows start revealed.
   const [revealedServiceAccountIds, setRevealedServiceAccountIds] = useState<Set<string>>(new Set());
   const apiKeys = form.watch('credentials.apiKeys');
-  const apiKeysCount = useMemo(() => (apiKeys || []).filter((k) => k.trim().length > 0).length, [apiKeys]);
+  const apiKeyEntryError = findFirstAPIKeyEntryError(
+    form.formState.errors.credentials?.apiKeys,
+    t('channels.dialogs.fields.apiKey.nameTooLong')
+  );
+  const uniqueAPIKeys = useMemo(() => getUniqueAPIKeyEntries(apiKeys), [apiKeys]);
+  const apiKeysCount = uniqueAPIKeys.size;
   const isSubmitting = createChannel.isPending || duplicateChannel.isPending || updateChannelSettings.isPending;
 
   const { data: disabledKeys = [], isFetching: isFetchingDisabledKeys } = useChannelDisabledAPIKeys(currentRow?.id || '', {
@@ -1183,9 +1242,9 @@ export function ChannelsActionDialog({
 
   const disabledKeySet = useMemo(() => new Set(disabledKeys.map((dk) => dk.key)), [disabledKeys]);
 
-  // Keys that exist in the backend (used to hide disable/enable button for unsaved new keys)
+  // Immediate disable/enable actions require an exact match with a stored key.
   const savedAPIKeySet = useMemo(
-    () => new Set((currentRow?.credentials?.apiKeys || []).filter((k) => k.trim().length > 0)),
+    () => new Set((currentRow?.credentials?.apiKeys ?? []).map(({ key }) => key).filter((key) => key.length > 0)),
     [currentRow?.credentials?.apiKeys]
   );
 
@@ -1682,7 +1741,10 @@ export function ChannelsActionDialog({
     }
   }, [codexAuthJSONText, form, t]);
 
-  const onSubmit = async (values: z.infer<typeof formSchema>) => {
+  const onSubmit = async (input: z.input<typeof formSchema>) => {
+    // A successful resolver supplies the parsed values, including schema defaults.
+    const values = input as z.output<typeof formSchema>;
+
     // Check if there are selected fetched models that haven't been confirmed
     if (selectedFetchedModels.length > 0) {
       toast.error(t('channels.messages.modelsNotConfirmed'));
@@ -1691,7 +1753,16 @@ export function ChannelsActionDialog({
 
     try {
       if (values.credentials?.apiKeys) {
-        values.credentials.apiKeys = [...new Set(values.credentials.apiKeys.map((key) => key.trim()).filter((key) => key.length > 0))];
+        const entries: ChannelAPIKey[] = [];
+        for (const { key, name: draftName } of getUniqueAPIKeyEntries(values.credentials.apiKeys).values()) {
+          const name = draftName?.trim();
+          if (name && Array.from(name).length > MAX_CHANNEL_API_KEY_NAME_LENGTH) {
+            form.setError('credentials.apiKeys', { message: t('channels.dialogs.fields.apiKey.nameTooLong') });
+            return;
+          }
+          entries.push(name ? { key, name } : { key });
+        }
+        values.credentials.apiKeys = entries;
       }
 
       const retryableStatusCodes = parseRetryableStatusCodesInput(retryableStatusCodesText);
@@ -1896,7 +1967,7 @@ export function ChannelsActionDialog({
         const apiKey = values.credentials?.apiKey || '';
         const hasApiKey = apiKey.trim().length > 0;
         const apiKeys = values.credentials?.apiKeys || [];
-        const hasApiKeys = apiKeys.length > 0 && apiKeys.some((k) => k.trim() !== '');
+        const hasApiKeys = apiKeys.some(({ key }) => key.trim() !== '');
         const hasManagementApiKey = (values.credentials?.managementApiKey || '').trim().length > 0;
         const hasGcpCredentials =
           values.credentials?.gcp?.region &&
@@ -1959,10 +2030,10 @@ export function ChannelsActionDialog({
           ...webSocketPreferencePatch,
         });
 
-        const createInput = {
-          ...(dataWithModels as z.infer<typeof createChannelInputSchema>),
+        const createInput: CreateChannelInput = {
+          ...(dataWithModels as CreateChannelInput),
           settings: nextSettings,
-        } as z.infer<typeof createChannelInputSchema>;
+        };
         if (currentRealtime && !matchingRealtime && createInput.settings) createInput.settings.modelProtocols = withoutRealtimeModelProtocols(createInput.settings.modelProtocols);
 
         if (isDuplicate && duplicateFromRow) {
@@ -1987,12 +2058,21 @@ export function ChannelsActionDialog({
       }
 
       form.reset();
+      knownKeyNamesRef.current.clear();
       setSupportedModels([]);
       setManualModels([]);
       onOpenChange(false);
     } catch (_error) {
       void _error;
     }
+  };
+
+  const onInvalid: SubmitErrorHandler<z.input<typeof formSchema>> = (errors) => {
+    if (!isEdit || !findFirstAPIKeyEntryError(errors.credentials?.apiKeys, t('channels.dialogs.fields.apiKey.nameTooLong'))) return;
+    setShowApiKeysPanel(true);
+    setShowFetchedModelsPanel(false);
+    setShowSupportedModelsPanel(false);
+    setApiKeysSearch('');
   };
 
   const addModel = () => {
@@ -2072,7 +2152,7 @@ export function ChannelsActionDialog({
     const oauthApiKey = form.getValues('credentials.apiKey');
     const vertexApiKeys = channelType === 'gemini_vertex' ? form.getValues('credentials.vertexApiKeys') : undefined;
     const selectedVertexCredential = vertexApiKeys?.find(
-      (credential) => credential.apiKey.trim().length > 0 && credential.projectID.trim().length > 0 && credential.region.trim().length > 0
+      (credential) => credential.apiKey.trim().length > 0 && credential.projectID.trim().length > 0 && credential.region?.trim()
     );
 
     if (!channelType || !baseURL) {
@@ -2106,7 +2186,7 @@ export function ChannelsActionDialog({
           ? { type: proxyType, ...proxyConfig, disableConnectionReuse: currentRow?.settings?.proxy?.disableConnectionReuse ?? undefined }
           : undefined,
         projectID: selectedVertexCredential?.projectID.trim() || undefined,
-        region: selectedVertexCredential?.region.trim() || undefined,
+        region: selectedVertexCredential?.region?.trim() || undefined,
         channelID: includeChannelID ? currentRow?.id : undefined,
       });
 
@@ -2178,7 +2258,7 @@ export function ChannelsActionDialog({
   const canFetchModels = () => {
     const baseURL = getModelFetchBaseURL(selectedApiFormat, form.watch('baseURL'), realtimeHost);
     const apiKeys = form.watch('credentials.apiKeys');
-    const hasApiKey = apiKeys?.some((key) => key.trim().length > 0);
+    const hasApiKey = apiKeys?.some(({ key }) => key.trim().length > 0);
     const vertexApiKeys = form.watch('credentials.vertexApiKeys');
     const vertexServiceAccounts = form.watch('credentials.vertexServiceAccounts');
     const hasVertexCredential =
@@ -2300,6 +2380,7 @@ export function ChannelsActionDialog({
   const closeApiKeysPanel = useCallback(() => {
     setShowApiKeysPanel(false);
     setApiKeysSearch('');
+    setEditingAPIKeyName(null);
     setSelectedKeysToRemove(new Set());
     setConfirmRemoveSelectedOpen(false);
     setConfirmRemoveKey(null);
@@ -2310,7 +2391,7 @@ export function ChannelsActionDialog({
     (keysToRemove: string[]) => {
       const currentKeys = form.getValues('credentials.apiKeys') || [];
       const keysToRemoveSet = new Set(keysToRemove.map((key) => key.trim()));
-      const validNextKeys = currentKeys.map((key) => key.trim()).filter((key) => key.length > 0 && !keysToRemoveSet.has(key));
+      const validNextKeys = currentKeys.filter(({ key }) => key.trim() && !keysToRemoveSet.has(key.trim()));
       if (validNextKeys.length === 0) {
         toast.error(t('channels.dialogs.fields.apiKey.mustKeepOne'));
         setConfirmRemoveSelectedOpen(false);
@@ -2385,6 +2466,7 @@ export function ChannelsActionDialog({
   // to alias settings after the user agreed to discard unsaved changes.
   const resetDialogState = () => {
     form.reset();
+    knownKeyNamesRef.current.clear();
     setAuthMode(getSavedAuthMode(initialRow) ?? 'official');
     setNewModel('');
     setSupportedModels(initialRow?.supportedModels || []);
@@ -2393,17 +2475,12 @@ export function ChannelsActionDialog({
     resetFetchedCatalog();
     // Reset expandable panel states
     setShowSupportedModelsPanel(false);
-    setShowApiKeysPanel(false);
+    closeApiKeysPanel();
     setFetchedModelsSearch('');
     setSupportedModelsSearch('');
     setShowNotAddedModelsOnly(false);
     setApplyPatternFilter(false);
     setSupportedModelsExpanded(false);
-    setApiKeysSearch('');
-    setSelectedKeysToRemove(new Set());
-    setConfirmRemoveSelectedOpen(false);
-    setConfirmRemoveKey(null);
-    setConfirmDisableKey(null);
     setShowApiKey(false);
     // Reset proxy state
     if (initialRow?.settings?.proxy?.type) {
@@ -2486,7 +2563,7 @@ export function ChannelsActionDialog({
               className={`flex min-h-0 flex-1 flex-col overflow-hidden py-1 transition-all duration-300 ${showFetchedModelsPanel || showSupportedModelsPanel || showApiKeysPanel ? 'pr-2' : 'pr-0'}`}
             >
               <Form {...form}>
-                <form id='channel-form' onSubmit={form.handleSubmit(onSubmit)} className='flex min-h-0 flex-1 flex-col space-y-6 p-0.5'>
+                <form id='channel-form' onSubmit={form.handleSubmit(onSubmit, onInvalid)} className='flex min-h-0 flex-1 flex-col space-y-6 p-0.5'>
                   {/* Provider Selection - Left Side */}
                   <div className='flex min-h-0 flex-1 flex-col gap-4 overflow-hidden md:flex-row md:gap-6'>
                     <div className='flex max-h-48 min-h-0 w-full flex-shrink-0 flex-col md:max-h-none md:w-60'>
@@ -3366,15 +3443,14 @@ export function ChannelsActionDialog({
                                           <Textarea
                                             value={
                                               showApiKey
-                                                ? field.value?.join('\n') || ''
+                                                ? field.value?.map(({ key }) => key).join('\n') || ''
                                                 : (field.value || [])
-                                                    .map((k) => (k.length > 8 ? k.slice(0, 4) + '****' + k.slice(-4) : '****'))
+                                                    .map(({ key }) => (key.length > 8 ? key.slice(0, 4) + '****' + key.slice(-4) : '****'))
                                                     .join('\n')
                                             }
                                             onChange={(e) => {
                                               if (!showApiKey) return;
-                                              const keys = e.target.value.split('\n');
-                                              field.onChange(keys);
+                                              field.onChange(replaceAPIKeyLines(e.target.value, field.value, knownKeyNamesRef.current));
                                             }}
                                             onBlur={() => {
                                               if (!showApiKey) return;
@@ -3405,15 +3481,13 @@ export function ChannelsActionDialog({
                                             setShowApiKey(next);
 
                                             if (!next) {
-                                              setShowApiKeysPanel(false);
+                                              closeApiKeysPanel();
                                               return;
                                             }
 
-                                            if (next) {
-                                              setShowApiKeysPanel(true);
-                                              setShowFetchedModelsPanel(false);
-                                              setShowSupportedModelsPanel(false);
-                                            }
+                                            setShowApiKeysPanel(true);
+                                            setShowFetchedModelsPanel(false);
+                                            setShowSupportedModelsPanel(false);
                                           }}
                                         >
                                           {showApiKey ? <EyeOff className='h-4 w-4' /> : <Eye className='h-4 w-4' />}
@@ -3427,7 +3501,7 @@ export function ChannelsActionDialog({
                                             const keys = field.value || [];
                                             if (keys.length > 0) {
                                               try {
-                                                await copyTextToClipboard(keys.join('\n'));
+                                                await copyTextToClipboard(keys.map(({ key }) => key).join('\n'));
                                                 toast.success(t('channels.messages.credentialsCopied'));
                                               } catch {
                                                 toast.error(t('common.errors.copyFailed'));
@@ -3441,15 +3515,26 @@ export function ChannelsActionDialog({
                                       <p className='text-muted-foreground mt-1 text-xs'>
                                         {t('channels.dialogs.fields.apiKey.multiLineHint')}
                                       </p>
+                                      <Button
+                                        type='button'
+                                        variant='outline'
+                                        size='sm'
+                                        className='mt-2'
+                                        data-testid='channel-api-keys-panel-trigger'
+                                        onClick={() => {
+                                          setShowApiKeysPanel(true);
+                                          setShowFetchedModelsPanel(false);
+                                          setShowSupportedModelsPanel(false);
+                                        }}
+                                      >
+                                        {t('channels.dialogs.fields.apiKey.panelTitle', { count: apiKeysCount })}
+                                      </Button>
                                     </div>
                                   ) : (
                                     <>
                                       <Textarea
-                                        value={field.value?.join('\n') || ''}
-                                        onChange={(e) => {
-                                          const keys = e.target.value.split('\n');
-                                          field.onChange(keys);
-                                        }}
+                                        value={field.value?.map(({ key }) => key).join('\n') || ''}
+                                        onChange={(e) => field.onChange(replaceAPIKeyLines(e.target.value, field.value, knownKeyNamesRef.current))}
                                         onBlur={() => field.onBlur()}
                                         placeholder={t('channels.dialogs.fields.apiKey.placeholder')}
                                         className='min-h-[80px] resize-y font-mono text-sm md:col-span-6'
@@ -3463,6 +3548,11 @@ export function ChannelsActionDialog({
                                     </>
                                   )}
                                   <FormMessage />
+                                  {!fieldState.error?.message && apiKeyEntryError && (
+                                    <p role='alert' className='text-destructive text-sm'>
+                                      {apiKeyEntryError}
+                                    </p>
+                                  )}
                                 </div>
                               </FormItem>
                             )}
@@ -4421,6 +4511,7 @@ export function ChannelsActionDialog({
               {/* API Keys Panel Content */}
               <div
                 className={`flex h-full min-h-0 flex-col transition-opacity duration-200 ${showApiKeysPanel ? 'opacity-100' : 'pointer-events-none absolute opacity-0'}`}
+                inert={!showApiKeysPanel}
               >
                 <div className='mb-3 flex items-center justify-between'>
                   <h3 className='text-sm font-semibold'>{t('channels.dialogs.fields.apiKey.panelTitle', { count: apiKeysCount })}</h3>
@@ -4439,6 +4530,7 @@ export function ChannelsActionDialog({
                     value={apiKeysSearch}
                     onChange={(e) => setApiKeysSearch(e.target.value)}
                     className='h-8 pl-8 text-sm'
+                    data-testid='channel-api-key-search'
                   />
                 </div>
 
@@ -4446,20 +4538,20 @@ export function ChannelsActionDialog({
                 <ScrollArea className='min-h-0 flex-1' type='always'>
                   <div className='space-y-1 pr-3'>
                     {(() => {
-                      const validKeys = [...new Set((apiKeys || []).map((key) => key.trim()).filter((key) => key.length > 0))];
-                      const isLastKey = validKeys.length <= 1;
-                      const enabledKeysCount = validKeys.filter((k) => savedAPIKeySet.has(k) && !disabledKeySet.has(k)).length;
-                      return validKeys
-                        .filter((k) => {
-                          if (!apiKeysSearch.trim()) return true;
-                          const search = apiKeysSearch.trim().toLowerCase();
-                          return k.toLowerCase().includes(search) || k.slice(-4).toLowerCase().includes(search);
-                        })
-                        .map((key) => {
+                      const entries = [...uniqueAPIKeys.values()];
+                      const isLastKey = entries.length <= 1;
+                      const enabledKeysCount = entries.filter(({ key }) => savedAPIKeySet.has(key) && !disabledKeySet.has(key)).length;
+                      const search = apiKeysSearch.trim().toLowerCase();
+                      return entries
+                        .filter(
+                          ({ key, name }) => key === editingAPIKeyName || key.toLowerCase().includes(search) || name?.toLowerCase().includes(search)
+                        )
+                        .map(({ key, name }) => {
                           const isSelected = selectedKeysToRemove.has(key);
                           const isDisabled = disabledKeySet.has(key);
                           const isSavedKey = savedAPIKeySet.has(key);
-                          const masked = key.length > 8 ? `${key.slice(0, 4)}****${key.slice(-4)}` : `****${key.slice(-4)}`;
+                          const masked = key.length > 8 ? `${key.slice(0, 4)}****${key.slice(-4)}` : '****';
+                          const nameTooLong = Array.from(name?.trim() ?? '').length > MAX_CHANNEL_API_KEY_NAME_LENGTH;
 
                           return (
                             <div key={key} className='hover:bg-accent flex items-center justify-between gap-2 rounded-md p-2 text-sm'>
@@ -4490,6 +4582,33 @@ export function ChannelsActionDialog({
                                       </Badge>
                                     )}
                                   </div>
+                                  {showApiKeysPanel && isEdit && !isGeminiVertex && selectedType !== 'antigravity' && (
+                                    <>
+                                      <Input
+                                        value={name ?? ''}
+                                        onFocus={() => setEditingAPIKeyName(key)}
+                                        onBlur={() => setEditingAPIKeyName(null)}
+                                        onChange={(event) => {
+                                          const nextName = event.target.value;
+                                          rememberAPIKeyName(knownKeyNamesRef.current, key, nextName);
+                                          const entries = form.getValues('credentials.apiKeys') ?? [];
+                                          form.setValue(
+                                            'credentials.apiKeys',
+                                            entries.map((entry) => (entry.key.trim() === key ? { ...entry, name: nextName } : entry)),
+                                            { shouldDirty: true }
+                                          );
+                                        }}
+                                        placeholder={t('channels.dialogs.fields.apiKey.namePlaceholder')}
+                                        aria-label={t('channels.dialogs.fields.apiKey.namePlaceholder')}
+                                        aria-invalid={nameTooLong}
+                                        data-testid='channel-api-key-name-input'
+                                        className='mt-1 h-8 text-sm'
+                                      />
+                                      {nameTooLong && (
+                                        <p className='text-destructive mt-1 text-xs'>{t('channels.dialogs.fields.apiKey.nameTooLong')}</p>
+                                      )}
+                                    </>
+                                  )}
                                   {isDisabled && (
                                     <p className='text-muted-foreground mt-1 text-xs'>{t('channels.dialogs.fields.apiKey.disabledHint')}</p>
                                   )}

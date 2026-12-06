@@ -59,7 +59,7 @@ func TestChannelService_BuildResponsesWebSocketOutbound(t *testing.T) {
 		Name:        "responses-ws",
 		Type:        channel.TypeOpenaiResponses,
 		BaseURL:     "https://provider.test",
-		Credentials: objects.ChannelCredentials{APIKeys: []string{"test-key"}},
+		Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("test-key")},
 	}
 	ch := &Channel{Channel: entity, cachedEnabledAPIKeys: []string{"test-key"}}
 

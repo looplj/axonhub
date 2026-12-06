@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aptible/supercronic/cronexpr"
 	"github.com/samber/lo"
@@ -565,6 +566,138 @@ func (svc *ChannelService) ListModels(ctx context.Context, input ListModelsInput
 	return models, nil
 }
 
+func channelSupportsAPIKeyNames(typ channel.Type, credentials objects.ChannelCredentials) bool {
+	return typ != channel.TypeAntigravity && typ != channel.TypeGeminiVertex && !credentials.IsOAuth()
+}
+
+// NormalizeChannelAPIKeys normalizes ordinary API keys for storage on the given channel type.
+func NormalizeChannelAPIKeys(typ channel.Type, credentials *objects.ChannelCredentials) error {
+	vertexKeys := slices.Clone(credentials.VertexAPIKeys)
+	boundVertexKeys := make(map[string]struct{}, len(vertexKeys))
+	for i := range vertexKeys {
+		vertexKeys[i].APIKey = strings.TrimSpace(vertexKeys[i].APIKey)
+		boundVertexKeys[vertexKeys[i].APIKey] = struct{}{}
+	}
+	legacyKey := strings.TrimSpace(credentials.APIKey)
+	foldLegacyKey := typ != channel.TypeAntigravity && !credentials.IsOAuth() && legacyKey != ""
+	_, legacyKeyIsBound := boundVertexKeys[legacyKey]
+	if len(credentials.APIKeys) == 0 {
+		if foldLegacyKey && legacyKeyIsBound {
+			credentials.APIKey = ""
+		}
+		credentials.VertexAPIKeys = vertexKeys
+		return nil
+	}
+
+	supportsNames := channelSupportsAPIKeyNames(typ, *credentials)
+	entries := make(objects.ChannelAPIKeys, 0, len(credentials.APIKeys)+1)
+	seen := make(map[string]struct{}, len(credentials.APIKeys)+1)
+	prependLegacyKey := foldLegacyKey && !legacyKeyIsBound
+	if prependLegacyKey {
+		entries = append(entries, objects.ChannelAPIKey{Key: legacyKey})
+		seen[legacyKey] = struct{}{}
+	}
+
+	legacyKeyMatchedInList := false
+	for _, entry := range credentials.APIKeys {
+		entry.Key = strings.TrimSpace(entry.Key)
+		if entry.Key == "" {
+			continue
+		}
+		if _, isBound := boundVertexKeys[entry.Key]; isBound {
+			continue
+		}
+		_, exists := seen[entry.Key]
+		// Keep the scalar's routing position and take its name from the first list match.
+		inheritName := prependLegacyKey && entry.Key == legacyKey && !legacyKeyMatchedInList
+		legacyKeyMatchedInList = legacyKeyMatchedInList || inheritName
+		if exists && !inheritName {
+			continue
+		}
+		if supportsNames {
+			entry.Name = strings.TrimSpace(entry.Name)
+			if utf8.RuneCountInString(entry.Name) > objects.MaxChannelAPIKeyNameRunes {
+				return xerrors.ValidationError("API key name must be at most 64 characters")
+			}
+		} else {
+			entry.Name = ""
+		}
+		if inheritName {
+			entries[0].Name = entry.Name
+		} else {
+			entries = append(entries, entry)
+			seen[entry.Key] = struct{}{}
+		}
+	}
+	if foldLegacyKey {
+		credentials.APIKey = ""
+	}
+	credentials.APIKeys = entries
+	credentials.VertexAPIKeys = vertexKeys
+	return nil
+}
+
+// CanonicalizeDisabledAPIKeys keeps disable records attached to normalized credentials.
+func CanonicalizeDisabledAPIKeys(disabled []objects.DisabledAPIKey, canonicalRefs []string) ([]objects.DisabledAPIKey, bool) {
+	if len(disabled) == 0 || len(canonicalRefs) == 0 {
+		return disabled, false
+	}
+
+	refs := make(map[string]struct{}, len(canonicalRefs))
+	for _, ref := range canonicalRefs {
+		refs[ref] = struct{}{}
+	}
+	positions := make(map[string]int, len(refs))
+	var result []objects.DisabledAPIKey
+	for i, entry := range disabled {
+		key := entry.Key
+		if _, exact := refs[key]; !exact {
+			key = strings.TrimSpace(key)
+		}
+		if _, matches := refs[key]; matches {
+			previous, duplicate := positions[key]
+			if result == nil && (entry.Key != key || duplicate) {
+				result = make([]objects.DisabledAPIKey, i, len(disabled))
+				copy(result, disabled[:i])
+			}
+			entry.Key = key
+			if duplicate {
+				result[previous] = mergeDisabledAPIKeyEntries(result[previous], entry)
+				continue
+			}
+			positions[key] = i
+			if result != nil {
+				positions[key] = len(result)
+			}
+		}
+		if result != nil {
+			result = append(result, entry)
+		}
+	}
+	if result == nil {
+		return disabled, false
+	}
+	return result, true
+}
+
+func mergeDisabledAPIKeyEntries(a, b objects.DisabledAPIKey) objects.DisabledAPIKey {
+	aActive, bActive := !a.IsExpired(), !b.IsExpired()
+	if aActive && !bActive {
+		return a
+	}
+	if bActive && !aActive {
+		return b
+	}
+	merged := a
+	if a.ExpiresAt != nil && (b.ExpiresAt == nil || b.ExpiresAt.After(*a.ExpiresAt)) {
+		merged = b
+	}
+	if aActive && bActive {
+		merged.QuotaDisabled = a.QuotaDisabled && b.QuotaDisabled
+	}
+	return merged
+}
+
 // createChannel creates a new channel without triggering a reload.
 // This is useful for batch operations where reload should happen once at the end.
 func (svc *ChannelService) createChannel(ctx context.Context, input ent.CreateChannelInput) (*ent.Channel, error) {
@@ -669,6 +802,9 @@ func (svc *ChannelService) createChannel(ctx context.Context, input ent.CreateCh
 	}
 
 	if err := ValidateVertexAPIKeys(input.Type, input.Credentials); err != nil {
+		return nil, err
+	}
+	if err := NormalizeChannelAPIKeys(input.Type, &input.Credentials); err != nil {
 		return nil, err
 	}
 
@@ -1163,7 +1299,8 @@ func (svc *ChannelService) UpdateChannel(ctx context.Context, id int, input *ent
 		}
 	}
 
-	if input.Credentials != nil {
+	lockAPIKeyOps := input.Credentials != nil || input.Type != nil
+	if lockAPIKeyOps {
 		svc.apiKeyOpsLock.Lock()
 	}
 
@@ -1174,9 +1311,7 @@ func (svc *ChannelService) UpdateChannel(ctx context.Context, id int, input *ent
 	err = svc.RunInTransaction(ctx, func(ctx context.Context) error {
 		db := svc.entFromContext(ctx)
 
-		// Only identity changes, Command Code quota-related settings and
-		// caller-supplied version expectations need optimistic locking;
-		// unrelated channel edits retain their prior behavior.
+		// Guard against changes since the initial provider or caller snapshot.
 		mut := db.Channel.UpdateOneID(id).
 			SetNillableType(input.Type).
 			SetNillableBaseURL(input.BaseURL).
@@ -1227,11 +1362,14 @@ func (svc *ChannelService) UpdateChannel(ctx context.Context, id int, input *ent
 		if input.Credentials != nil || input.Type != nil {
 			existing, err := db.Channel.Query().
 				Where(channel.IDEQ(id)).
-				Select(channel.FieldType, channel.FieldCredentials, channel.FieldDisabledAPIKeys,
+				Select(channel.FieldType, channel.FieldCredentials, channel.FieldDisabledAPIKeys, channel.FieldUpdatedAt,
 					channel.FieldStatus, channel.FieldErrorMessage, channel.FieldAutoDisabledAt, channel.FieldName).
 				Only(ctx)
 			if err != nil {
 				return fmt.Errorf("failed to load existing channel credentials: %w", err)
+			}
+			if !guardProviderIdentity {
+				mut.Where(channel.UpdatedAtEQ(existing.UpdatedAt))
 			}
 			effectiveType := existing.Type
 			if input.Type != nil {
@@ -1247,16 +1385,25 @@ func (svc *ChannelService) UpdateChannel(ctx context.Context, id int, input *ent
 			if err := ValidateVertexAPIKeys(effectiveType, credentials); err != nil {
 				return err
 			}
-			if input.Credentials != nil {
+			if err := NormalizeChannelAPIKeys(effectiveType, &credentials); err != nil {
+				return err
+			}
+			if input.Credentials != nil || credentials.APIKey != existing.Credentials.APIKey ||
+				!slices.Equal(credentials.APIKeys, existing.Credentials.APIKeys) ||
+				!slices.Equal(credentials.VertexAPIKeys, existing.Credentials.VertexAPIKeys) {
 				mut.SetCredentials(credentials)
-				if len(existing.Credentials.VertexServiceAccounts) > 0 || len(credentials.VertexServiceAccounts) > 0 {
-					refs := credentials.GetAllCredentialRefs()
-					disabledKeys := lo.Filter(existing.DisabledAPIKeys, func(disabled objects.DisabledAPIKey, _ int) bool {
-						return lo.Contains(refs, disabled.Key)
-					})
-					mut.SetDisabledAPIKeys(disabledKeys)
-					mut = applyRecoveredChannelStatus(ctx, mut, existing, credentials, disabledKeys)
-				}
+			}
+			refs := credentials.GetAllCredentialRefs()
+			disabledKeys, changed := CanonicalizeDisabledAPIKeys(existing.DisabledAPIKeys, refs)
+			if input.Credentials != nil && (len(existing.Credentials.VertexServiceAccounts) > 0 || len(credentials.VertexServiceAccounts) > 0) {
+				disabledKeys = lo.Filter(disabledKeys, func(disabled objects.DisabledAPIKey, _ int) bool {
+					return slices.Contains(refs, disabled.Key)
+				})
+				changed = true
+				mut = applyRecoveredChannelStatus(ctx, mut, existing, credentials, disabledKeys)
+			}
+			if changed {
+				mut.SetDisabledAPIKeys(disabledKeys)
 			}
 		}
 
@@ -1304,7 +1451,7 @@ func (svc *ChannelService) UpdateChannel(ctx context.Context, id int, input *ent
 
 		return nil
 	})
-	if input.Credentials != nil {
+	if lockAPIKeyOps {
 		svc.apiKeyOpsLock.Unlock()
 	}
 	if err != nil {

@@ -323,7 +323,7 @@ func TestRoundRobinStrategy_WithRealDatabase(t *testing.T) {
 			SetType("openai").
 			SetSupportedModels([]string{"gpt-4"}).
 			SetDefaultTestModel("gpt-4").
-			SetCredentials(objects.ChannelCredentials{APIKeys: []string{fmt.Sprintf("test-key-%d", i)}}).
+			SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys(fmt.Sprintf("test-key-%d", i))}).
 			Save(ctx)
 		require.NoError(t, err)
 

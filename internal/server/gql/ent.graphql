@@ -4617,6 +4617,10 @@ type RequestExecution implements Node {
   Last 4 characters of the channel API key used for this execution
   """
   channelAPIKeySuffix: String @goField(forceResolver: true)
+  """
+  Configured name of the channel API key used for this execution
+  """
+  channelAPIKeyName: String @goField(forceResolver: true)
   requestBody: JSONRawMessage! @goField(forceResolver: true)
   """
   Response headers received from the upstream provider, with sensitive values masked

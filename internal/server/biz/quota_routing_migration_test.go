@@ -195,7 +195,7 @@ func (f *quotaRoutingMigrationFixture) createChannel(id int, settings objects.Ch
 		SetName(fmt.Sprintf("channel-%d", id)).
 		SetType(channel.TypeOpenai).
 		SetBaseURL("https://api.openai.com").
-		SetCredentials(objects.ChannelCredentials{APIKeys: []string{"key"}}).
+		SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("key")}).
 		SetSupportedModels([]string{"gpt-4"}).
 		SetDefaultTestModel("gpt-4").
 		SetSettings(&settings).
@@ -209,7 +209,7 @@ func (f *quotaRoutingMigrationFixture) createChannelWithoutSettings(id int) {
 		SetName(fmt.Sprintf("channel-%d", id)).
 		SetType(channel.TypeOpenai).
 		SetBaseURL("https://api.openai.com").
-		SetCredentials(objects.ChannelCredentials{APIKeys: []string{"key"}}).
+		SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("key")}).
 		SetSupportedModels([]string{"gpt-4"}).
 		SetDefaultTestModel("gpt-4").
 		SetSettings(nil).
