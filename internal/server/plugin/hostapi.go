@@ -9,6 +9,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -336,7 +337,7 @@ func (h *hostCall) enter(write bool) error {
 }
 
 func (h *hostCall) beginWrite() error {
-	if h.writes >= maxWritesPerCall {
+	if h.writes >= h.manager.kvWritesPerCallOr() {
 		return h.fail(hostRateLimited, "plugin write limit reached")
 	}
 	if h.manager == nil || !h.manager.allowWrite(h.pluginID) {
@@ -546,25 +547,26 @@ func (h *hostCall) optionTTL(opts moejs.Value) (time.Duration, error) {
 }
 
 func (h *hostCall) optionFirst(opts moejs.Value) (int, error) {
+	limit := kvListLimitOr()
 	if opts.IsUndefined() {
-		return kvListLimit, nil
+		return limit, nil
 	}
 	value, err := h.rt.Get(opts, "first")
 	if err != nil {
 		return 0, err
 	}
 	if value.IsUndefined() {
-		return kvListLimit, nil
+		return limit, nil
 	}
 	number, ok := finiteNumber(value)
 	if !ok || number != math.Trunc(number) {
 		return 0, h.fail(hostInvalidArgument, "first must be an integer")
 	}
 	if number < 1 {
-		return 0, h.fail(hostInvalidArgument, "first must be between 1 and 100")
+		return 0, h.fail(hostInvalidArgument, "first must be between 1 and "+strconv.Itoa(limit))
 	}
-	if number > kvListLimit {
-		return 0, h.fail(hostLimitExceeded, "first must be between 1 and 100")
+	if number > float64(limit) {
+		return 0, h.fail(hostLimitExceeded, "first must be between 1 and "+strconv.Itoa(limit))
 	}
 	return int(number), nil
 }

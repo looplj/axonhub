@@ -229,12 +229,18 @@ func (m *Manager) closeRedis() {
 
 // pluginWriteLimiter is the per-plugin sliding window of host write calls.
 type pluginWriteLimiter struct {
-	mu    sync.Mutex
-	calls map[string][]time.Time
+	mu        sync.Mutex
+	calls     map[string][]time.Time
+	perMinute int
 }
 
 func newPluginWriteLimiter() *pluginWriteLimiter {
-	return &pluginWriteLimiter{calls: map[string][]time.Time{}}
+	perMinute := positiveIntFromEnv(kvWritesPerMinuteEnv)
+	if perMinute <= 0 {
+		perMinute = maxWritesPerMinute
+	}
+
+	return &pluginWriteLimiter{calls: map[string][]time.Time{}, perMinute: perMinute}
 }
 
 func (l *pluginWriteLimiter) allow(now time.Time, pluginID string) bool {
@@ -251,7 +257,7 @@ func (l *pluginWriteLimiter) allow(now time.Time, pluginID string) bool {
 			kept = append(kept, at)
 		}
 	}
-	if len(kept) >= maxWritesPerMinute {
+	if len(kept) >= l.perMinute {
 		l.calls[pluginID] = kept
 		return false
 	}
@@ -264,4 +270,15 @@ func (m *Manager) allowWrite(pluginID string) bool {
 		return false
 	}
 	return m.writes.allow(m.now(), pluginID)
+}
+
+// kvWritesPerCallOr returns how many host KV writes one hook call may make.
+// Resolved once per manager so a busy request path does not read the
+// environment on every write.
+func (m *Manager) kvWritesPerCallOr() int {
+	if m != nil && m.kvWritesPerCall > 0 {
+		return m.kvWritesPerCall
+	}
+
+	return maxWritesPerCall
 }

@@ -155,8 +155,9 @@ type KVPage struct {
 // KVList returns unexpired keys in ascending key order after the exclusive cursor.
 // first must be between 1 and 100. An empty after starts at the first key.
 func (m *Manager) KVList(ctx context.Context, manifestID string, installationID int, namespace, prefix string, first int, after string) (*KVPage, error) {
-	if first < 1 || first > kvListLimit {
-		return nil, fmt.Errorf("plugin kv page size must be between 1 and %d", kvListLimit)
+	limit := kvListLimitOr()
+	if first < 1 || first > limit {
+		return nil, fmt.Errorf("plugin kv page size must be between 1 and %d", limit)
 	}
 	if after != "" {
 		if err := validateKVName("cursor", after); err != nil {

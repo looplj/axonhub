@@ -166,14 +166,15 @@ type Manager struct {
 	// Larger inputs skip the hook.
 	hookInputLimit int
 
-	counterMu      sync.Mutex
-	countersClosed bool
-	redis          redis.UniversalClient
-	memCounters    *memoryCounters
-	writes         *pluginWriteLimiter
-	channels       *biz.ChannelService
-	webhooks       *biz.WebhookNotifier
-	dispatcher     *eventDispatcher
+	counterMu       sync.Mutex
+	countersClosed  bool
+	redis           redis.UniversalClient
+	memCounters     *memoryCounters
+	writes          *pluginWriteLimiter
+	kvWritesPerCall int
+	channels        *biz.ChannelService
+	webhooks        *biz.WebhookNotifier
+	dispatcher      *eventDispatcher
 
 	// kvNow is the clock for KV expiry. Nil means time.Now.
 	// Tests in this package may set it.
@@ -297,6 +298,7 @@ func newManager(params ManagerParams, cfg managerConfig) (*Manager, error) {
 		hookInputLimit:  limit,
 		execs:           map[int]*pluginExec{},
 		writes:          newPluginWriteLimiter(),
+		kvWritesPerCall: positiveIntFromEnv(kvWritesPerCallEnv),
 		channels:        params.Channels,
 		webhooks:        params.Webhooks,
 		sqlSlots:        make(chan struct{}, pluginSQLConcurrency),
