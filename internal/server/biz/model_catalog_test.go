@@ -643,10 +643,21 @@ func TestCatalogImportMalformedMetadataFailsOnlyItsRow(t *testing.T) {
 
 func TestCatalogCanonicalAliasMatchesOnlyUnambiguousVariants(t *testing.T) {
 	f := catalogFixture(t)
-	f.changeCatalog(string(fallbackCatalogJSON()))
-	f.channel(t, channel.StatusEnabled, "kimi-k3", "moonshotai/kimi-k3", "kimi-k3.1-pro", "moonshotai/kimi-k3.1-pro")
+	f.changeCatalog(`{"providers":{
+		"alibaba":{"models":[
+			{"id":"kimi-k3","canonical_model_id":"moonshotai/kimi-k3","release_date":"2026-07-16"},
+			{"id":"kimi/kimi-k3","canonical_model_id":"moonshotai/kimi-k3","release_date":"2026-07-16"},
+			{"id":"kimi-k3.1-pro","canonical_model_id":"moonshotai/kimi-k3.1-pro","release_date":"2026-10-23"},
+			{"id":"kimi-k3.1-pro-prime","canonical_model_id":"moonshotai/kimi-k3.1-pro","release_date":"2026-10-23"}
+		]},
+		"moonshot":{"models":[
+			{"id":"kimi-k3","canonical_model_id":"moonshotai/kimi-k3","release_date":"2026-07-16"},
+			{"id":"kimi-k3.1-pro","canonical_model_id":"moonshotai/kimi-k3.1-pro","release_date":"2026-10-23"}
+		]}
+	}}`)
+	f.channel(t, channel.StatusEnabled, "kimi-k3", "kimi/kimi-k3", "moonshotai/kimi-k3", "kimi-k3.1-pro", "moonshotai/kimi-k3.1-pro")
 	p := f.preview(t, CatalogImportScope{Channels: true, IgnorePrefix: true})
 	require.Len(t, p.Rows, 3)
-	require.Equal(t, []string{"kimi-k3", "moonshotai/kimi-k3"}, memberIDs(selection(t, p, "kimi-k3")))
+	require.Equal(t, []string{"kimi-k3", "kimi/kimi-k3", "moonshotai/kimi-k3"}, memberIDs(selection(t, p, "kimi-k3")))
 	require.Len(t, selection(t, p, "moonshotai/kimi-k3.1-pro").Members, 1)
 }

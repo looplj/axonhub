@@ -295,14 +295,15 @@ func preferredOffer(offers []*CatalogImportOffer) *CatalogImportOffer {
 }
 
 // A canonical name can refer to several separately priced variants. Only use
-// it as an exact alias when all matching providers list the same raw model ID.
+// it as an exact alias when every matching offer shares the canonical model's
+// unprefixed name.
 func (idx *catalogIndex) matchingOffers(id string, allowCanonical bool) []*CatalogImportOffer {
 	if offers := idx.exact[id]; len(offers) > 0 || !allowCanonical {
 		return offers
 	}
 	offers := idx.canonical[id]
 	for _, offer := range offers {
-		if offer.ModelID != offers[0].ModelID || catalogLastIDSegment(offer.ModelID) != catalogLastIDSegment(id) {
+		if catalogLastIDSegment(offer.ModelID) != catalogLastIDSegment(id) {
 			return nil
 		}
 	}
