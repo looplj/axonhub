@@ -313,7 +313,7 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 		payload.Include = append(append([]string(nil), payload.Include...), "web_search_call.action.sources")
 	}
 
-	if lo.FromPtr(payload.PromptCacheKey) == "" {
+	if payload.PromptCacheKey == nil {
 		if sessionID, ok := shared.GetSessionID(ctx); ok {
 			// A session may multiplex several concurrent conversations
 			// (e.g. Claude Code subagents); scope the cache key to the
@@ -322,7 +322,7 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 				sessionID = sessionID + "-" + anchor
 			}
 
-			payload.PromptCacheKey = lo.ToPtr(sessionID)
+			payload.PromptCacheKey = lo.ToPtr(shared.ClampGeneratedPromptCacheKey(sessionID))
 		}
 	}
 
