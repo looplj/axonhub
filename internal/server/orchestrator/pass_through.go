@@ -67,6 +67,38 @@ func (p *PersistentOutboundTransformer) isPassThroughEnabled() bool {
 	return p.state.settings().PassThrough
 }
 
+// isGeminiDowngradeBodyPassThroughEnabled allows reusing the raw Gemini request body
+// when a streaming Gemini request is downgraded to non-streaming (:generateContent),
+// because Gemini encodes streaming only in the URL rather than the JSON payload.
+func (p *PersistentOutboundTransformer) isGeminiDowngradeBodyPassThroughEnabled() bool {
+	channel := p.GetCurrentChannel()
+	if channel == nil || p.state == nil {
+		return false
+	}
+
+	rawReq := p.state.RawProviderRequest
+	llmReq := p.state.LlmRequest
+	if rawReq == nil || llmReq == nil {
+		return false
+	}
+
+	if llmReq.APIFormat != llm.APIFormatGeminiContents || rawReq.APIFormat != string(llm.APIFormatGeminiContents) {
+		return false
+	}
+
+	originalStream := p.state.OriginalRequestStream != nil && *p.state.OriginalRequestStream
+	effectiveStream := llmReq.Stream != nil && *llmReq.Stream
+	if !originalStream || effectiveStream {
+		return false
+	}
+
+	if channel.Settings != nil && channel.Settings.PassThroughBody != nil {
+		return *channel.Settings.PassThroughBody
+	}
+
+	return p.state.settings().PassThrough
+}
+
 func passThroughStreamAligned(originalStream, effectiveStream *bool) bool {
 	originalEnabled := originalStream != nil && *originalStream
 	effectiveEnabled := effectiveStream != nil && *effectiveStream
@@ -208,7 +240,7 @@ func applyPassThroughRequestBody(outbound *PersistentOutboundTransformer, hooks 
 	return pipeline.OnRawRequest("pass-through-request-body", func(ctx context.Context, request *httpclient.Request) (*httpclient.Request, error) {
 		outbound.state.RawProviderRequest = request
 
-		if !outbound.isPassThroughEnabled() && !responsesTransportAdaptationEnabled(outbound) {
+		if !outbound.isPassThroughEnabled() && !outbound.isGeminiDowngradeBodyPassThroughEnabled() && !responsesTransportAdaptationEnabled(outbound) {
 			return request, nil
 		}
 

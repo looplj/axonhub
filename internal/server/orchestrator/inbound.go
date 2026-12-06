@@ -546,6 +546,35 @@ func (p *PersistentInboundTransformer) TransformStream(ctx context.Context, stre
 	return persistentStream, nil
 }
 
+// TransformRawNonStreamToStream forwards same-format raw non-streaming conversion to the
+// wrapped inbound transformer when supported, still wrapping the result in
+// InboundPersistentStream so request persistence and terminal tracking stay intact.
+func (p *PersistentInboundTransformer) TransformRawNonStreamToStream(
+	ctx context.Context,
+	response *httpclient.Response,
+) (streams.Stream[*httpclient.StreamEvent], error) {
+	rawAdapter, ok := p.wrapped.(transformer.RawNonStreamToStreamTransformer)
+	if !ok {
+		return nil, nil
+	}
+
+	channelStream, err := rawAdapter.TransformRawNonStreamToStream(ctx, response)
+	if err != nil || channelStream == nil {
+		return channelStream, err
+	}
+
+	return NewInboundPersistentStream(
+		ctx,
+		channelStream,
+		p.state.Request,
+		p.state.RequestExec,
+		p.state.RequestService,
+		p,
+		p.state.Perf,
+		p.state,
+	), nil
+}
+
 func (p *PersistentInboundTransformer) AggregateStreamChunks(ctx context.Context, chunks []*httpclient.StreamEvent) ([]byte, llm.ResponseMeta, error) {
 	return p.wrapped.AggregateStreamChunks(ctx, chunks)
 }

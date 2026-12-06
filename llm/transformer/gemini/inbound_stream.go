@@ -1,6 +1,7 @@
 package gemini
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"maps"
@@ -360,4 +361,43 @@ func (t *InboundTransformer) AggregateStreamChunks(
 	chunks []*httpclient.StreamEvent,
 ) ([]byte, llm.ResponseMeta, error) {
 	return AggregateStreamChunks(ctx, chunks)
+}
+
+// TransformRawNonStreamToStream wraps a same-format Gemini generateContent JSON response
+// into a single SSE StreamEvent without lossy round-trip conversion, preserving
+// thoughtSignature, tool calls, usageMetadata, and any provider-native fields.
+func (t *InboundTransformer) TransformRawNonStreamToStream(
+	_ context.Context,
+	response *httpclient.Response,
+) (streams.Stream[*httpclient.StreamEvent], error) {
+	if response == nil || response.Request == nil || response.Request.APIFormat != string(llm.APIFormatGeminiContents) {
+		return nil, nil
+	}
+
+	body := bytes.TrimSpace(bytes.TrimPrefix(response.Body, []byte("\xEF\xBB\xBF")))
+	if len(body) == 0 {
+		return nil, nil
+	}
+
+	var envelope struct {
+		Candidates     json.RawMessage `json:"candidates"`
+		PromptFeedback json.RawMessage `json:"promptFeedback"`
+	}
+	// Fall back to the unified stream path if the raw payload is not valid Gemini JSON.
+	if json.Unmarshal(body, &envelope) != nil {
+		return nil, nil
+	}
+	if len(envelope.Candidates) == 0 && len(envelope.PromptFeedback) == 0 {
+		return nil, nil
+	}
+
+	var compact bytes.Buffer
+	compact.Grow(len(body))
+	if json.Compact(&compact, body) != nil {
+		return nil, nil
+	}
+
+	return streams.SliceStream([]*httpclient.StreamEvent{
+		{Data: compact.Bytes()},
+	}), nil
 }

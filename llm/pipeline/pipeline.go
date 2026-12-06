@@ -310,6 +310,7 @@ func (p *pipeline) Process(ctx context.Context, request *httpclient.Request) (*R
 	}
 
 	originalStream := llmRequest.Stream
+	originalStreamOptions := llmRequest.StreamOptions
 
 	var lastErr error
 
@@ -319,6 +320,7 @@ func (p *pipeline) Process(ctx context.Context, request *httpclient.Request) (*R
 	// Step 3: Process the request
 	for {
 		llmRequest.Stream = originalStream
+		llmRequest.StreamOptions = originalStreamOptions
 
 		result, err := p.processRequest(ctx, llmRequest)
 		if err == nil {
@@ -450,7 +452,7 @@ func (p *pipeline) processRequest(ctx context.Context, request *llm.Request) (*R
 
 	var result *Result
 	switch {
-	case originalWantStream:
+	case originalWantStream && effectiveWantStream:
 		result = &Result{
 			Stream: true,
 		}
@@ -458,6 +460,21 @@ func (p *pipeline) processRequest(ctx context.Context, request *llm.Request) (*R
 		stream, err := p.stream(ctx, executor, httpReq, streamFirstEventTimeout)
 		if err != nil {
 			return nil, fmt.Errorf("failed to stream request: %w", err)
+		}
+
+		result.EventStream = stream
+	case originalWantStream:
+		result = &Result{
+			Stream: true,
+		}
+
+		stream, err := p.autoStreamFromNonStream(ctx, executor, httpReq, nonStreamTimeout)
+		if err != nil {
+			if errors.Is(err, ErrNonStreamResponseTimeout) {
+				return nil, ErrNonStreamResponseTimeout
+			}
+
+			return nil, fmt.Errorf("failed to stream non-streaming response: %w", err)
 		}
 
 		result.EventStream = stream
