@@ -3,6 +3,7 @@ package openai
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/samber/lo"
@@ -121,6 +122,44 @@ func TestRequestFromLLM(t *testing.T) {
 			tt.validate(t, result)
 		})
 	}
+}
+
+func TestRequestFromLLM_PromptCacheKeyFallbackLength(t *testing.T) {
+	tests := []struct {
+		name      string
+		sessionID string
+		unchanged bool
+	}{
+		{name: "short chat session", sessionID: "chat-session", unchanged: true},
+		{name: "64-character chat session", sessionID: strings.Repeat("s", 64), unchanged: true},
+		{name: "65-character chat session", sessionID: strings.Repeat("t", 65)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := shared.WithSessionID(context.Background(), tt.sessionID)
+			req := RequestFromLLM(ctx, &llm.Request{}, ReasoningFieldNone)
+			require.NotNil(t, req.PromptCacheKey)
+
+			got := *req.PromptCacheKey
+			if tt.unchanged {
+				require.Equal(t, tt.sessionID, got)
+				return
+			}
+
+			require.Len(t, got, 32)
+			require.Regexp(t, `^[0-9a-f]{32}$`, got)
+			require.Equal(t, got, *RequestFromLLM(ctx, &llm.Request{}, ReasoningFieldNone).PromptCacheKey)
+		})
+	}
+
+	t.Run("long client key remains unchanged", func(t *testing.T) {
+		clientKey := strings.Repeat("client-key-", 8)
+		ctx := shared.WithSessionID(context.Background(), strings.Repeat("session-", 12))
+		req := RequestFromLLM(ctx, &llm.Request{PromptCacheKey: lo.ToPtr(clientKey)}, ReasoningFieldNone)
+		require.NotNil(t, req.PromptCacheKey)
+		require.Equal(t, clientKey, *req.PromptCacheKey)
+	})
 }
 
 func TestRequestFromLLM_FiltersResponsesCustomTools(t *testing.T) {

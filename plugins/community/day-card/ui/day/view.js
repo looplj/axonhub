@@ -4,80 +4,85 @@
 (() => {
   const TEXT = {
     en: {
-      title: "DAILY AI STATEMENT", tagline: "Routed through AxonHub.",
+      title: "DAILY AI STATEMENT", titleWeek: "WEEKLY AI STATEMENT", titleMonth: "MONTHLY AI STATEMENT", tagline: "Routed through AxonHub.",
       date: "DATE", issued: "ISSUED", at: "AT",
       total: "TOTAL API COST", totalNote: "API-EQUIVALENT COST · NOT AN INVOICE",
-      streak: "STREAK", days: (n) => (n === 1 ? "1 DAY" : `${n} DAYS`), requests: "REQUESTS", errors: "ERRORS", vsAverage: "VS AVERAGE DAY",
+      streak: "STREAK", days: (n) => (n === 1 ? "1 DAY" : `${n} DAYS`), weeks: (n) => (n === 1 ? "1 WEEK" : `${n} WEEKS`), months: (n) => (n === 1 ? "1 MONTH" : `${n} MONTHS`), requests: "REQUESTS", errors: "ERRORS", vsAverage: "VS AVERAGE DAY", vsAverageWeek: "VS AVERAGE WEEK", vsAverageMonth: "VS AVERAGE MONTH",
       agentModel: "API KEY / MODEL", cost: "COST",
       totalTokens: "TOTAL TOKENS", input: "INPUT", output: "OUTPUT", hit: "CACHE HIT RATE",
       footer: [["Routed through ", "AxonHub", ""], ["Each API key, then the models it called"]],
-      noCalls: "No calls on this day.", more: (n) => `+${n} MORE`, unpriced: (n) => (n === 1 ? "1 request without a price" : `${n} requests without a price`),
+      noCalls: "No calls on this day.", noCallsWeek: "No calls this week.", noCallsMonth: "No calls this month.", more: (n) => `+${n} MORE`, unpriced: (n) => (n === 1 ? "1 request without a price" : `${n} requests without a price`),
       noAgent: "NO API KEY",
-      today: "Today", prev: "Previous day", next: "Next day", copy: "Copy image", copied: "Copied", save: "Save PNG", saved: "Saved",
+      today: "Today", prev: "Previous day", next: "Next day", prevWeek: "Previous week", nextWeek: "Next week", prevMonth: "Previous month", nextMonth: "Next month", copy: "Copy image", copied: "Copied", save: "Save PNG", saved: "Saved",
+      period: "Period", periodDay: "Daily", periodWeek: "Weekly", periodMonth: "Monthly",
       failed: "Couldn't read usage", shareFailed: "Couldn't share the picture", bridge: "AxonHub bridge did not load.",
       loading: "Reading usage…",
       background: "Background", padding: "Padding", blur: "Blur", dim: "Dim", upload: "Add your own picture", imageFailed: "Couldn't use that picture", keepFailed: "Couldn't keep the background",
       "bg-teal": "Teal", "bg-gingham": "Gingham", "bg-grid": "Graph paper", "bg-kraft": "Kraft paper", "bg-cyan": "Cyanotype", "bg-dots": "Night dots", "bg-deck": "Deckchair stripes", "bg-linen": "Olive linen", "bg-seigaiha": "Seigaiha waves", "bg-xuan": "Xuan paper", "bg-zigzag": "Zigzag", "bg-terracotta": "Terracotta", "bg-lilac": "Lilac lines", "bg-velvet": "Green velvet", "bg-polka": "Apricot polka", "bg-alpine": "Alpine dawn", "bg-sea": "Misty shore", "bg-dunes": "Dunes", "bg-lake": "Forest lake", "bg-custom": "Your picture",
     },
     zh: {
-      title: "每日 AI 账单", tagline: "经 AxonHub 路由",
+      title: "每日 AI 账单", titleWeek: "每周 AI 账单", titleMonth: "每月 AI 账单", tagline: "经 AxonHub 路由",
       date: "日期", issued: "开具", at: "",
       total: "API 总费用", totalNote: "按 API 价格折算 · 非发票",
-      streak: "连续使用", days: (n) => `${n} 天`, requests: "请求数", errors: "错误", vsAverage: "对比日均",
+      streak: "连续使用", days: (n) => `${n} 天`, weeks: (n) => `${n} 周`, months: (n) => `${n} 个月`, requests: "请求数", errors: "错误", vsAverage: "对比日均", vsAverageWeek: "对比周均", vsAverageMonth: "对比月均",
       agentModel: "API KEY / 模型", cost: "费用",
       totalTokens: "TOKEN 总量", input: "输入", output: "输出", hit: "缓存命中率",
       footer: [["经 ", "AxonHub", " 路由"], ["每把 API Key，以及它调用的模型"]],
-      noCalls: "这一天没有调用。", more: (n) => `还有 ${n} 个`, unpriced: (n) => `${n} 次请求没有价格`,
+      noCalls: "这一天没有调用。", noCallsWeek: "这一周没有调用。", noCallsMonth: "这一个月没有调用。", more: (n) => `还有 ${n} 个`, unpriced: (n) => `${n} 次请求没有价格`,
       noAgent: "未关联 API KEY",
-      today: "今天", prev: "前一天", next: "后一天", copy: "复制图片", copied: "已复制", save: "保存 PNG", saved: "已保存",
+      today: "今天", prev: "前一天", next: "后一天", prevWeek: "上一周", nextWeek: "下一周", prevMonth: "上个月", nextMonth: "下个月", copy: "复制图片", copied: "已复制", save: "保存 PNG", saved: "已保存",
+      period: "周期", periodDay: "每日", periodWeek: "每周", periodMonth: "每月",
       failed: "读取用量失败", shareFailed: "分享图片失败", bridge: "AxonHub bridge 没有加载。",
       loading: "正在读取用量…",
       background: "背景", padding: "边距", blur: "模糊", dim: "压暗", upload: "用自己的图片", imageFailed: "这张图片用不了", keepFailed: "背景没能保存",
       "bg-teal": "青绿", "bg-gingham": "野餐格", "bg-grid": "方格纸", "bg-kraft": "牛皮纸", "bg-cyan": "蓝晒", "bg-dots": "夜色网点", "bg-deck": "躺椅条纹", "bg-linen": "橄榄亚麻", "bg-seigaiha": "青海波", "bg-xuan": "宣纸", "bg-zigzag": "人字纹", "bg-terracotta": "赤陶", "bg-lilac": "雾紫细线", "bg-velvet": "墨绿丝绒", "bg-polka": "杏色波点", "bg-alpine": "雪山晨光", "bg-sea": "雾中海岸", "bg-dunes": "沙丘", "bg-lake": "林间湖", "bg-custom": "自己的图片",
     },
     "zh-TW": {
-      title: "每日 AI 帳單", tagline: "經 AxonHub 路由",
+      title: "每日 AI 帳單", titleWeek: "每週 AI 帳單", titleMonth: "每月 AI 帳單", tagline: "經 AxonHub 路由",
       date: "日期", issued: "開立", at: "",
       total: "API 總費用", totalNote: "按 API 價格折算 · 非發票",
-      streak: "連續使用", days: (n) => `${n} 天`, requests: "請求數", errors: "錯誤", vsAverage: "對比日均",
+      streak: "連續使用", days: (n) => `${n} 天`, weeks: (n) => `${n} 週`, months: (n) => `${n} 個月`, requests: "請求數", errors: "錯誤", vsAverage: "對比日均", vsAverageWeek: "對比週均", vsAverageMonth: "對比月均",
       agentModel: "API KEY / 模型", cost: "費用",
       totalTokens: "TOKEN 總量", input: "輸入", output: "輸出", hit: "快取命中率",
       footer: [["經 ", "AxonHub", " 路由"], ["每把 API Key，以及它呼叫的模型"]],
-      noCalls: "這一天沒有呼叫。", more: (n) => `還有 ${n} 個`, unpriced: (n) => `${n} 次請求沒有價格`,
+      noCalls: "這一天沒有呼叫。", noCallsWeek: "這一週沒有呼叫。", noCallsMonth: "這一個月沒有呼叫。", more: (n) => `還有 ${n} 個`, unpriced: (n) => `${n} 次請求沒有價格`,
       noAgent: "未關聯 API KEY",
-      today: "今天", prev: "前一天", next: "後一天", copy: "複製圖片", copied: "已複製", save: "儲存 PNG", saved: "已儲存",
+      today: "今天", prev: "前一天", next: "後一天", prevWeek: "上一週", nextWeek: "下一週", prevMonth: "上個月", nextMonth: "下個月", copy: "複製圖片", copied: "已複製", save: "儲存 PNG", saved: "已儲存",
+      period: "週期", periodDay: "每日", periodWeek: "每週", periodMonth: "每月",
       failed: "讀取用量失敗", shareFailed: "分享圖片失敗", bridge: "AxonHub bridge 沒有載入。",
       loading: "正在讀取用量…",
       background: "背景", padding: "邊距", blur: "模糊", dim: "壓暗", upload: "用自己的圖片", imageFailed: "這張圖片用不了", keepFailed: "背景沒能儲存",
       "bg-teal": "青綠", "bg-gingham": "野餐格", "bg-grid": "方格紙", "bg-kraft": "牛皮紙", "bg-cyan": "藍曬", "bg-dots": "夜色網點", "bg-deck": "躺椅條紋", "bg-linen": "橄欖亞麻", "bg-seigaiha": "青海波", "bg-xuan": "宣紙", "bg-zigzag": "人字紋", "bg-terracotta": "赤陶", "bg-lilac": "霧紫細線", "bg-velvet": "墨綠絲絨", "bg-polka": "杏色波點", "bg-alpine": "雪山晨光", "bg-sea": "霧中海岸", "bg-dunes": "沙丘", "bg-lake": "林間湖", "bg-custom": "自己的圖片",
     },
     ja: {
-      title: "1日の AI 明細", tagline: "AxonHub 経由",
+      title: "1日の AI 明細", titleWeek: "1週間の AI 明細", titleMonth: "1か月の AI 明細", tagline: "AxonHub 経由",
       date: "日付", issued: "発行", at: "",
       total: "API 合計コスト", totalNote: "API 料金換算 · 請求書ではありません",
-      streak: "連続日数", days: (n) => `${n} 日`, requests: "リクエスト", errors: "エラー", vsAverage: "平均日との比較",
+      streak: "連続日数", days: (n) => `${n} 日`, weeks: (n) => `${n} 週間`, months: (n) => `${n} か月`, requests: "リクエスト", errors: "エラー", vsAverage: "平均日との比較", vsAverageWeek: "平均週との比較", vsAverageMonth: "平均月との比較",
       agentModel: "API キー / モデル", cost: "コスト",
       totalTokens: "合計トークン", input: "入力", output: "出力", hit: "キャッシュヒット率",
       footer: [["", "AxonHub", " 経由"], ["各 API キーと、そのモデル"]],
-      noCalls: "この日の呼び出しはありません。", more: (n) => `ほか ${n} 件`, unpriced: (n) => `価格のないリクエスト ${n} 件`,
+      noCalls: "この日の呼び出しはありません。", noCallsWeek: "この週の呼び出しはありません。", noCallsMonth: "この月の呼び出しはありません。", more: (n) => `ほか ${n} 件`, unpriced: (n) => `価格のないリクエスト ${n} 件`,
       noAgent: "API キーなし",
-      today: "今日", prev: "前の日", next: "次の日", copy: "画像をコピー", copied: "コピーしました", save: "PNG を保存", saved: "保存しました",
+      today: "今日", prev: "前の日", next: "次の日", prevWeek: "前の週", nextWeek: "次の週", prevMonth: "前の月", nextMonth: "次の月", copy: "画像をコピー", copied: "コピーしました", save: "PNG を保存", saved: "保存しました",
+      period: "期間", periodDay: "毎日", periodWeek: "毎週", periodMonth: "毎月",
       failed: "使用量を読み込めませんでした", shareFailed: "画像を共有できませんでした", bridge: "AxonHub bridge が読み込まれていません。",
       loading: "使用量を読み込んでいます…",
       background: "背景", padding: "余白", blur: "ぼかし", dim: "暗さ", upload: "自分の画像を使う", imageFailed: "この画像は使えません", keepFailed: "背景を保存できませんでした",
       "bg-teal": "ティール", "bg-gingham": "ギンガム", "bg-grid": "方眼紙", "bg-kraft": "クラフト紙", "bg-cyan": "青写真", "bg-dots": "夜のドット", "bg-deck": "デッキチェア", "bg-linen": "オリーブリネン", "bg-seigaiha": "青海波", "bg-xuan": "宣紙", "bg-zigzag": "ジグザグ", "bg-terracotta": "テラコッタ", "bg-lilac": "ライラック", "bg-velvet": "深緑ベルベット", "bg-polka": "アプリコット水玉", "bg-alpine": "雪山の朝", "bg-sea": "霧の海辺", "bg-dunes": "砂丘", "bg-lake": "森の湖", "bg-custom": "自分の画像",
     },
     de: {
-      title: "TÄGLICHE KI-ABRECHNUNG", tagline: "Geroutet über AxonHub.",
+      title: "TÄGLICHE KI-ABRECHNUNG", titleWeek: "WÖCHENTLICHE KI-ABRECHNUNG", titleMonth: "MONATLICHE KI-ABRECHNUNG", tagline: "Geroutet über AxonHub.",
       date: "DATUM", issued: "AUSGESTELLT", at: "UM",
       total: "API-GESAMTKOSTEN", totalNote: "API-ÄQUIVALENT · KEINE RECHNUNG",
-      streak: "SERIE", days: (n) => (n === 1 ? "1 TAG" : `${n} TAGE`), requests: "ANFRAGEN", errors: "FEHLER", vsAverage: "VS. DURCHSCHNITTSTAG",
+      streak: "SERIE", days: (n) => (n === 1 ? "1 TAG" : `${n} TAGE`), weeks: (n) => (n === 1 ? "1 WOCHE" : `${n} WOCHEN`), months: (n) => (n === 1 ? "1 MONAT" : `${n} MONATE`), requests: "ANFRAGEN", errors: "FEHLER", vsAverage: "VS. DURCHSCHNITTSTAG", vsAverageWeek: "VS. DURCHSCHNITTSWOCHE", vsAverageMonth: "VS. DURCHSCHNITTSMONAT",
       agentModel: "API-SCHLÜSSEL / MODELL", cost: "KOSTEN",
       totalTokens: "TOKENS GESAMT", input: "EINGABE", output: "AUSGABE", hit: "CACHE-TREFFERQUOTE",
       footer: [["Geroutet über ", "AxonHub", ""], ["Jeder API-Schlüssel, dann seine Modelle"]],
-      noCalls: "An diesem Tag keine Aufrufe.", more: (n) => `+${n} WEITERE`, unpriced: (n) => (n === 1 ? "1 Anfrage ohne Preis" : `${n} Anfragen ohne Preis`),
+      noCalls: "An diesem Tag keine Aufrufe.", noCallsWeek: "Diese Woche keine Aufrufe.", noCallsMonth: "Diesen Monat keine Aufrufe.", more: (n) => `+${n} WEITERE`, unpriced: (n) => (n === 1 ? "1 Anfrage ohne Preis" : `${n} Anfragen ohne Preis`),
       noAgent: "OHNE API-SCHLÜSSEL",
-      today: "Heute", prev: "Vorheriger Tag", next: "Nächster Tag", copy: "Bild kopieren", copied: "Kopiert", save: "PNG sichern", saved: "Gesichert",
+      today: "Heute", prev: "Vorheriger Tag", next: "Nächster Tag", prevWeek: "Vorherige Woche", nextWeek: "Nächste Woche", prevMonth: "Vorheriger Monat", nextMonth: "Nächster Monat", copy: "Bild kopieren", copied: "Kopiert", save: "PNG sichern", saved: "Gesichert",
+      period: "Zeitraum", periodDay: "Täglich", periodWeek: "Wöchentlich", periodMonth: "Monatlich",
       failed: "Nutzung nicht lesbar", shareFailed: "Bild nicht teilbar", bridge: "AxonHub-Bridge wurde nicht geladen.",
       loading: "Nutzung wird gelesen…",
       background: "Hintergrund", padding: "Rand", blur: "Weichzeichnen", dim: "Abdunkeln", upload: "Eigenes Bild wählen", imageFailed: "Dieses Bild geht nicht", keepFailed: "Hintergrund nicht gesichert",
@@ -146,6 +151,65 @@
     return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
   }
 
+  const pad2 = (n) => String(n).padStart(2, "0");
+  const parts = (date) => {
+    const [y, m, d] = String(date).split("-").map(Number);
+    return { y, m, d };
+  };
+  const localeOf = (lang) => (langOf(lang) === "zh-TW" ? "zh-TW" : langOf(lang));
+
+  // 自然周是周一 00:00 到周日 24:00，自然月就是日历月。
+  // 日期字符串本身不带时区；真正的起止时刻仍然交给 startOfDay / endOfDay。
+  function periodStart(date, period) {
+    const { y, m, d } = parts(date);
+    if (!y || !m || !d) return String(date || "");
+    if (period === "week") {
+      const day = (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7;
+      return shift(date, -day);
+    }
+    if (period === "month") return `${y}-${pad2(m)}-01`;
+    return String(date);
+  }
+
+  function periodEnd(date, period) {
+    const { y, m, d } = parts(date);
+    if (!y || !m || !d) return String(date || "");
+    if (period === "week") return shift(periodStart(date, "week"), 6);
+    if (period === "month") return `${y}-${pad2(m)}-${pad2(new Date(Date.UTC(y, m, 0)).getUTCDate())}`;
+    return String(date);
+  }
+
+  function shiftPeriod(date, period, n) {
+    if (period === "week") return shift(periodStart(date, "week"), 7 * n);
+    if (period === "month") {
+      const { y, m } = parts(date);
+      const at = new Date(Date.UTC(y, m - 1 + n, 1));
+      return `${at.getUTCFullYear()}-${pad2(at.getUTCMonth() + 1)}-01`;
+    }
+    return shift(date, n);
+  }
+
+  // ISO 8601 周号：周四落在哪一年，这一周就算哪一年。
+  function isoWeek(date) {
+    const { y, m, d } = parts(date);
+    const day = (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7;
+    const thu = Date.UTC(y, m - 1, d) + (3 - day) * 86400000;
+    const year = new Date(thu).getUTCFullYear();
+    return { year, week: Math.floor((thu - Date.UTC(year, 0, 1)) / 86400000 / 7) + 1 };
+  }
+
+  function periodKey(date, period) {
+    if (period === "week") {
+      const w = isoWeek(date);
+      return `${w.year}-W${pad2(w.week)}`;
+    }
+    if (period === "month") {
+      const { y, m } = parts(date);
+      return `${y}-${pad2(m)}`;
+    }
+    return String(date);
+  }
+
   function dateLabel(date, lang, short) {
     const [y, m, d] = String(date).split("-").map(Number);
     if (!y || !m || !d) return String(date || "");
@@ -158,6 +222,45 @@
     }
   }
 
+  function monthLabel(date, lang) {
+    const { y, m } = parts(date);
+    if (!y || !m) return String(date || "");
+    try {
+      return new Date(Date.UTC(y, m - 1, 1, 12)).toLocaleDateString(localeOf(lang), { year: "numeric", month: "long", timeZone: "UTC" });
+    } catch {
+      return String(date || "");
+    }
+  }
+
+  // 一周写成一个区间：同一年只在末尾写一次年份，跨年时两端都写。
+  function rangeLabel(start, end, lang) {
+    const l = langOf(lang);
+    const a = parts(start), b = parts(end);
+    if (!a.y || !a.m || !a.d || !b.y || !b.m || !b.d) return `${start} – ${end}`;
+    const fmt = (p, opts) => {
+      try {
+        return new Date(Date.UTC(p.y, p.m - 1, p.d, 12)).toLocaleDateString(localeOf(lang), { ...opts, timeZone: "UTC" });
+      } catch {
+        return `${p.y}-${pad2(p.m)}-${pad2(p.d)}`;
+      }
+    };
+    if (l === "zh" || l === "zh-TW" || l === "ja") {
+      const head = fmt(a, { year: "numeric", month: "long", day: "numeric" });
+      const tail = a.y === b.y ? fmt(b, { month: "long", day: "numeric" }) : fmt(b, { year: "numeric", month: "long", day: "numeric" });
+      return `${head} – ${tail}`;
+    }
+    const head = fmt(a, { month: "short", day: "numeric" });
+    const tail = fmt(b, { month: "short", day: "numeric" });
+    if (a.y === b.y) return l === "de" ? `${head} – ${tail} ${b.y}` : `${head} – ${tail}, ${b.y}`;
+    return l === "de" ? `${head} ${a.y} – ${tail} ${b.y}` : `${head}, ${a.y} – ${tail}, ${b.y}`;
+  }
+
+  function periodLabel(date, period, lang) {
+    if (period === "week") return rangeLabel(periodStart(date, "week"), periodEnd(date, "week"), lang);
+    if (period === "month") return monthLabel(date, lang);
+    return dateLabel(date, lang);
+  }
+
   function receiptDate(date, lang) {
     const [y, m, d] = String(date).split("-").map(Number);
     if (!y || !m || !d) return String(date || "");
@@ -168,6 +271,12 @@
     }
   }
 
+  function periodReceipt(date, period, lang) {
+    if (period === "week") return rangeLabel(periodStart(date, "week"), periodEnd(date, "week"), lang).toLocaleUpperCase();
+    if (period === "month") return monthLabel(date, lang).toLocaleUpperCase();
+    return receiptDate(date, lang);
+  }
+
   function issued(now, lang) {
     const p = (n) => String(n).padStart(2, "0");
     const day = `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
@@ -175,20 +284,56 @@
     return [receiptDate(day, lang), at, `${p(now.getHours())}:${p(now.getMinutes())}`].filter(Boolean).join(" ");
   }
 
-  function streak(days, date, today) {
-    const had = new Set((days || []).filter((d) => Number(d.calls) > 0).map((d) => d.date));
-    let at = date;
-    if (!had.has(at) && at === today) at = shift(at, -1);
+  // 把小票的按日行折叠成周/月的桶。streak、average 和日期菜单都读这同一份。
+  function periodBuckets(days, period) {
+    const list = (days || []).filter((d) => Number(d.calls) > 0);
+    if (!period || period === "day") return list.slice();
+    const buckets = new Map();
+    for (const d of list) {
+      const key = periodStart(d.date, period);
+      const b = buckets.get(key) || { date: key, calls: 0, tokens: 0, cost: 0 };
+      b.calls += Number(d.calls) || 0;
+      b.tokens += Number(d.tokens) || 0;
+      b.cost += Number(d.cost) || 0;
+      buckets.set(key, b);
+    }
+    return [...buckets.values()].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  }
+
+  // 日期菜单用：把历史窗口拆成连续的周/月。窗口开头不完整的周期跳过，
+  // 截断处之后没有数据就不列，token 来自上面同一份 periodBuckets。
+  function periodMenu(days, period, today, windowDays = 400) {
+    const buckets = new Map(periodBuckets(days, period).map((x) => [x.date, x]));
+    const oldest = shift(today, -(windowDays - 1));
+    let at = periodStart(oldest, period);
+    if (at < oldest) at = shiftPeriod(at, period, 1);
+    const current = periodStart(today, period);
+    const list = [];
+    for (let key = at; key <= current; key = shiftPeriod(key, period, 1)) {
+      list.push(buckets.get(key) || { date: key, calls: 0, tokens: 0, cost: 0 });
+    }
+    return list;
+  }
+
+  function streak(days, date, today, period = "day") {
+    const buckets = period === "day" ? (days || []).filter((d) => Number(d.calls) > 0) : periodBuckets(days, period);
+    const had = new Set(buckets.map((d) => d.date));
+    const step = (d, n) => (period === "day" ? shift(d, n) : shiftPeriod(d, period, n));
+    let at = period === "day" ? date : periodStart(date, period);
+    const now = period === "day" ? today : periodStart(today, period);
+    if (!had.has(at) && at === now) at = step(at, -1);
     let n = 0;
     while (had.has(at)) {
       n++;
-      at = shift(at, -1);
+      at = step(at, -1);
     }
     return n;
   }
 
-  function average(days, date) {
-    const list = (days || []).filter((d) => d.date < date && Number(d.calls) > 0);
+  function average(days, date, period = "day") {
+    const buckets = period === "day" ? (days || []).filter((d) => Number(d.calls) > 0) : periodBuckets(days, period);
+    const at = period === "day" ? date : periodStart(date, period);
+    const list = buckets.filter((d) => d.date < at && Number(d.calls) > 0);
     if (!list.length) return null;
     const sum = list.reduce((s, d) => ({ tokens: s.tokens + (Number(d.tokens) || 0), cost: s.cost + (Number(d.cost) || 0) }), { tokens: 0, cost: 0 });
     return { days: list.length, tokens: sum.tokens / list.length, cost: sum.cost / list.length };
@@ -209,6 +354,11 @@
 
   function card(day, lang, limits = {}, now = new Date()) {
     const t = text(lang);
+    const period = day.period || "day";
+    const unit = period === "week" ? t.weeks : period === "month" ? t.months : t.days;
+    const vsLabel = period === "week" ? t.vsAverageWeek : period === "month" ? t.vsAverageMonth : t.vsAverage;
+    const emptyText = period === "week" ? t.noCallsWeek : period === "month" ? t.noCallsMonth : t.noCalls;
+    const title = period === "week" ? t.titleWeek : period === "month" ? t.titleMonth : t.title;
     const maxAgents = limits.agents ?? 8;
     const maxModels = limits.models ?? 5;
     const cur = day.currency;
@@ -228,16 +378,16 @@
     });
     const hiddenAgents = Math.max(0, agents.length - maxAgents) + (Number(day.moreAgents) || 0);
     const stats = [
-      { label: t.streak, value: t.days(streak(day.days, day.date, day.today)) },
+      { label: t.streak, value: unit(streak(day.days, day.date, day.today, period)) },
       { label: t.requests, value: calls.toLocaleString("en-US") },
     ];
     if (errors) stats.push({ label: t.errors, value: errors.toLocaleString("en-US") });
-    stats.push({ label: t.vsAverage, value: versus(day, average(day.days, day.date)) });
+    stats.push({ label: vsLabel, value: versus(day, average(day.days, day.date, period)) });
     return {
-      title: t.title,
+      title,
       tagline: t.tagline,
       head: [
-        { label: t.date, value: receiptDate(day.date, lang) },
+        { label: t.date, value: periodReceipt(day.date, period, lang) },
         { label: t.issued, value: issued(now, lang) },
       ],
       totalLabel: t.total,
@@ -254,12 +404,12 @@
         { label: t.hit, value: percent(hitRate(day)) },
       ],
       note: Number(day.unpriced) > 0 ? t.unpriced(Number(day.unpriced)) : "",
-      empty: calls === 0 ? t.noCalls : "",
+      empty: calls === 0 ? emptyText : "",
       footer: t.footer,
     };
   }
 
-  const fileName = (date) => `axonhub ${date}`;
+  const fileName = (date, period = "day") => `axonhub ${periodKey(date, period)}`;
 
   // analyticsDimensionStats returns a raw integer id. The filter wants a GUID.
   function apiKeyGUID(id) {
@@ -390,6 +540,7 @@
   }
 
   // One day, in the shape card() already draws. keys and models are server aggregates.
+  // period 只影响小票上的文案和 streak/average 的折算，服务端聚合仍是一整段起止时间。
   function assemble(input) {
     const overview = asUsage(input.overview);
     const ranked = rankedKeys(input.keys, input.overview, input.limit ?? 8);
@@ -403,6 +554,7 @@
     return {
       date: input.date,
       today: input.today,
+      period: input.period || "day",
       calls: overview.calls,
       errors: Number(input.errors) || 0,
       input: overview.input,
@@ -454,6 +606,7 @@
 
   globalThis.DayView = {
     TEXT, langOf, text, count, money, tokensOf, hitRate, percent, shift, dateLabel, receiptDate, issued, streak, average, versus, card, fileName,
+    periodStart, periodEnd, shiftPeriod, isoWeek, periodKey, periodLabel, monthLabel, rangeLabel, periodReceipt, periodBuckets, periodMenu,
     apiKeyGUID, calendarDate, startOfDay, endOfDay, asUsage, rankedKeys, assemble, modelsQuery,
     HISTORY_QUERY, DAY_QUERY, SETTINGS_QUERY, KV_READ, KV_WRITE,
   };
