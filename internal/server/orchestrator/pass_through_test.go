@@ -411,6 +411,54 @@ func TestApplyResponsesTransportRequestBody_SkipsWhenSkipRequestBodyPassThrough(
 	require.JSONEq(t, prunedBody, string(result.Body))
 }
 
+func TestApplyResponsesContinuationBody_PreservesPrunedInputWhenSkipRequestBodyPassThrough(t *testing.T) {
+	prunedInput := `[{"role":"user","content":[{"type":"input_text","text":"[Image removed: earlier image omitted]"}]}]`
+
+	t.Run("expanded continuation deletes previous_response_id without restoring unpruned input", func(t *testing.T) {
+		state := &PersistenceState{
+			SkipRequestBodyPassThrough: true,
+			LlmRequest:                 &llm.Request{APIFormat: llm.APIFormatOpenAIResponse},
+			ResponsesContinuation: &responsesContinuation{
+				previous:  "resp_prev",
+				complete:  true,
+				effective: []byte(`{"model":"mistral-small-2603","input":[{"role":"user","content":[{"type":"input_image","image_url":"https://example.com/old.png"}]}]}`),
+			},
+		}
+		outbound := &PersistentOutboundTransformer{state: state}
+		request := &httpclient.Request{
+			APIFormat: llm.APIFormatOpenAIResponse.String(),
+			Body:      []byte(`{"model":"mistral-small-2603","previous_response_id":"resp_prev","input":` + prunedInput + `}`),
+		}
+
+		result, err := applyResponsesContinuationBody(outbound).OnOutboundRawRequest(t.Context(), request)
+		require.NoError(t, err)
+		require.False(t, gjson.GetBytes(result.Body, "previous_response_id").Exists())
+		require.JSONEq(t, prunedInput, gjson.GetBytes(result.Body, "input").Raw)
+	})
+
+	t.Run("native continuation preserves previous_response_id without restoring unpruned input", func(t *testing.T) {
+		state := &PersistenceState{
+			SkipRequestBodyPassThrough: true,
+			LlmRequest:                 &llm.Request{APIFormat: llm.APIFormatOpenAIResponse},
+			ResponsesContinuation: &responsesContinuation{
+				previous:  "resp_prev",
+				complete:  false,
+				effective: []byte(`{"model":"gpt-5","previous_response_id":"resp_prev","input":[{"role":"user","content":[{"type":"input_image","image_url":"https://example.com/old.png"}]}]}`),
+			},
+		}
+		outbound := &PersistentOutboundTransformer{state: state}
+		request := &httpclient.Request{
+			APIFormat: llm.APIFormatOpenAIResponse.String(),
+			Body:      []byte(`{"model":"gpt-5","input":` + prunedInput + `}`),
+		}
+
+		result, err := applyResponsesContinuationBody(outbound).OnOutboundRawRequest(t.Context(), request)
+		require.NoError(t, err)
+		require.Equal(t, "resp_prev", gjson.GetBytes(result.Body, "previous_response_id").String())
+		require.JSONEq(t, prunedInput, gjson.GetBytes(result.Body, "input").Raw)
+	})
+}
+
 func TestPassThroughRequestHeadersSupportsResponsesWebSocket(t *testing.T) {
 	state := &PersistenceState{
 		PassThroughApplied: true,

@@ -12,10 +12,26 @@ import (
 	"github.com/looplj/axonhub/llm/transformer/openai/responses"
 )
 
+func applyResponsesContinuationPreviousID(body, effective []byte) ([]byte, error) {
+	if previous := gjson.GetBytes(effective, "previous_response_id"); previous.Exists() {
+		return sjson.SetRawBytes(body, "previous_response_id", []byte(previous.Raw))
+	}
+
+	return sjson.DeleteBytes(body, "previous_response_id")
+}
+
 func applyResponsesContinuationBody(p *PersistentOutboundTransformer) pipeline.Middleware {
 	return pipeline.OnRawRequest("apply_responses_continuation_body", func(ctx context.Context, request *httpclient.Request) (*httpclient.Request, error) {
 		c := p.state.ResponsesContinuation
 		if c == nil || c.previous == "" || !responses.IsResponsesFormat(llm.APIFormat(request.APIFormat)) {
+			return request, nil
+		}
+		if p.state.SkipRequestBodyPassThrough {
+			body, err := applyResponsesContinuationPreviousID(request.Body, c.effective)
+			if err != nil {
+				return nil, err
+			}
+			request.Body = body
 			return request, nil
 		}
 		effective, err := mergePassThroughRequestBodyWithPromptProtection(c.effective, p.state.LlmRequest.APIFormat, p.GetCurrentModelID(), p.state.PromptProtectionMaskRules)
@@ -27,19 +43,14 @@ func applyResponsesContinuationBody(p *PersistentOutboundTransformer) pipeline.M
 				return request, nil //nolint:nilerr // Keep the already-transformed protected body.
 			}
 		}
-		payload := gjson.ParseBytes(effective)
 		body := request.Body
-		if input := payload.Get("input"); input.Exists() {
+		if input := gjson.GetBytes(effective, "input"); input.Exists() {
 			body, err = sjson.SetRawBytes(body, "input", []byte(input.Raw))
 			if err != nil {
 				return nil, err
 			}
 		}
-		if previous := payload.Get("previous_response_id"); previous.Exists() {
-			body, err = sjson.SetRawBytes(body, "previous_response_id", []byte(previous.Raw))
-		} else {
-			body, err = sjson.DeleteBytes(body, "previous_response_id")
-		}
+		body, err = applyResponsesContinuationPreviousID(body, effective)
 		if err != nil {
 			return nil, err
 		}

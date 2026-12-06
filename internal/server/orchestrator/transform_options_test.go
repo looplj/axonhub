@@ -4,6 +4,9 @@ package orchestrator
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/samber/lo"
@@ -14,10 +17,14 @@ import (
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/server/biz"
 	"github.com/looplj/axonhub/llm"
+	"github.com/looplj/axonhub/llm/auth"
 	"github.com/looplj/axonhub/llm/httpclient"
+	"github.com/looplj/axonhub/llm/pipeline"
 	"github.com/looplj/axonhub/llm/transformer/anthropic"
 	"github.com/looplj/axonhub/llm/transformer/mistral"
 	"github.com/looplj/axonhub/llm/transformer/openai"
+	"github.com/looplj/axonhub/llm/transformer/openai/responses"
+	"github.com/looplj/axonhub/llm/transformer/shared"
 )
 
 func TestApplyTransformOptions_ReplaceDeveloperRoleWithSystem(t *testing.T) {
@@ -677,4 +684,88 @@ func TestApplyTransformOptions_ImagePruning(t *testing.T) {
 		require.Equal(t, "text", gjson.GetBytes(finalReq.Body, "messages.0.content.1.type").String())
 		require.Equal(t, "image_url", gjson.GetBytes(finalReq.Body, "messages.2.content.0.type").String())
 	})
+}
+
+func TestPruneHistoricalImages_ResponsesContinuationWire(t *testing.T) {
+	frames := make(chan []byte, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		frames <- body
+		w.Header().Set("Content-Type", "application/json")
+		_, err = w.Write([]byte(`{"id":"resp_next","object":"response","status":"completed","model":"mistral-small-2603","output":[]}`))
+		if err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	ctx := shared.WithResponsesAttempt(shared.WithSessionScope(t.Context(), "api_key:1:project:1"), &shared.ResponsesAttempt{})
+	store := newResponsesSessionStore()
+	turn1 := []byte(`{"model":"mistral-small-2603","input":[{"role":"user","content":[{"type":"input_image","image_url":"https://example.com/1.png"},{"type":"input_image","image_url":"https://example.com/2.png"}]}]}`)
+	store.record(ctx, turn1, []byte(`{"id":"resp_prev","status":"completed","output":[{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"seen"}]}]}`))
+
+	outbound, err := mistral.NewResponsesOutboundTransformerWithConfig(&responses.Config{
+		BaseURL:        server.URL,
+		APIKeyProvider: auth.NewStaticKeyProvider("sk-test"),
+	})
+	require.NoError(t, err)
+
+	channel := &biz.Channel{
+		Channel: &ent.Channel{
+			ID:   1,
+			Name: "mistral-responses",
+			Settings: &objects.ChannelSettings{
+				PassThroughBody: lo.ToPtr(true),
+				TransformOptions: objects.TransformOptions{
+					MaxImages:           lo.ToPtr(2),
+					ImagePruneBatchSize: lo.ToPtr(2),
+				},
+			},
+		},
+		Outbound: outbound,
+	}
+	candidate := &ChannelModelsCandidate{
+		Channel:   channel,
+		APIFormat: llm.APIFormatOpenAIResponse.String(),
+		Models:    []biz.ChannelModelEntry{{RequestModel: "mistral-small-2603", ActualModel: "mistral-small-2603"}},
+	}
+
+	turn2 := []byte(`{"model":"mistral-small-2603","previous_response_id":"resp_prev","input":[{"role":"user","content":[{"type":"input_image","image_url":"https://example.com/3.png"}]}]}`)
+	state := &PersistenceState{
+		ChannelModelsCandidates: []*ChannelModelsCandidate{candidate},
+		ResponsesContinuation:   newResponsesContinuation(store, turn2),
+	}
+	inbound, persistent := NewPersistentTransformers(state, responses.NewInboundTransformer())
+	pipe := pipeline.NewFactory(httpclient.NewHttpClientWithClient(server.Client())).Pipeline(
+		inbound,
+		persistent,
+		pipeline.WithRetry(2, 2, 0),
+		pipeline.WithMiddlewares(
+			applyPassThroughRequestBody(persistent, nil),
+			applyResponsesTransportRequestBody(persistent),
+			applyResponsesContinuationBody(persistent),
+			verifyResponsesAttempt(persistent),
+			finalizeTransportRequest(persistent),
+			captureResponsesProvider(persistent),
+		),
+	)
+
+	_, err = pipe.Process(ctx, &httpclient.Request{
+		APIFormat: llm.APIFormatOpenAIResponse.String(),
+		Body:      turn2,
+		JSONBody:  turn2,
+		Headers:   make(http.Header),
+	})
+	require.NoError(t, err)
+
+	sent := <-frames
+	require.False(t, gjson.GetBytes(sent, "previous_response_id").Exists())
+	require.NotContains(t, string(sent), "https://example.com/1.png")
+	require.NotContains(t, string(sent), "https://example.com/2.png")
+	require.Contains(t, string(sent), "https://example.com/3.png")
+	require.Contains(t, string(sent), prunedImagePlaceholderText)
 }
