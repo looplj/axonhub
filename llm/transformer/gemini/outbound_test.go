@@ -395,7 +395,7 @@ func TestTransformRequestWithExtraBody(t *testing.T) {
 				}`),
 			},
 			expectError: false,
-			description: "Should convert string thinking budget to thinking level",
+			description: "Should convert a string effort to a numeric budget on Gemini 2.5",
 		},
 		{
 			name: "request with extra body and reasoning effort (extra body should take priority)",
@@ -479,7 +479,7 @@ func TestTransformRequestWithExtraBody(t *testing.T) {
 
 					// Verify thinking config values based on the test case
 					// After optimization: only ThinkingBudget OR ThinkingLevel should be set, not both
-					// Integer budgets are preserved as ThinkingBudget, string budgets convert to ThinkingLevel
+					// Both integer budgets and string efforts must use ThinkingBudget on Gemini 2.5.
 					if strings.Contains(string(tt.request.ExtraBody), "8192") {
 						require.NotNil(t, geminiReq.GenerationConfig.ThinkingConfig.ThinkingBudget)
 						require.Equal(t, int64(8192), *geminiReq.GenerationConfig.ThinkingConfig.ThinkingBudget)
@@ -491,9 +491,8 @@ func TestTransformRequestWithExtraBody(t *testing.T) {
 						require.Empty(t, geminiReq.GenerationConfig.ThinkingConfig.ThinkingLevel)
 						require.True(t, geminiReq.GenerationConfig.ThinkingConfig.IncludeThoughts)
 					} else if strings.Contains(string(tt.request.ExtraBody), `"thinking_budget": "low"`) {
-						// String budget should convert to ThinkingLevel
-						require.Equal(t, "low", geminiReq.GenerationConfig.ThinkingConfig.ThinkingLevel)
-						require.Nil(t, geminiReq.GenerationConfig.ThinkingConfig.ThinkingBudget)
+						require.Empty(t, geminiReq.GenerationConfig.ThinkingConfig.ThinkingLevel)
+						require.Equal(t, lo.ToPtr(int64(1024)), geminiReq.GenerationConfig.ThinkingConfig.ThinkingBudget)
 						require.True(t, geminiReq.GenerationConfig.ThinkingConfig.IncludeThoughts)
 					}
 				}
@@ -533,9 +532,43 @@ func TestReasoningEffortFallback(t *testing.T) {
 	require.NotNil(t, geminiReq.GenerationConfig)
 	require.NotNil(t, geminiReq.GenerationConfig.ThinkingConfig)
 	require.True(t, geminiReq.GenerationConfig.ThinkingConfig.IncludeThoughts)
-	// Should use ThinkingLevel for standard "medium" reasoning effort
-	require.Equal(t, "medium", geminiReq.GenerationConfig.ThinkingConfig.ThinkingLevel)
-	require.Nil(t, geminiReq.GenerationConfig.ThinkingConfig.ThinkingBudget)
+	// Gemini 2.5 represents medium effort as an 8192-token budget.
+	require.Empty(t, geminiReq.GenerationConfig.ThinkingConfig.ThinkingLevel)
+	require.Equal(t, lo.ToPtr(int64(8192)), geminiReq.GenerationConfig.ThinkingConfig.ThinkingBudget)
+}
+
+func TestReasoningBudgetOverridesAreBoundedAndBudgetOnly(t *testing.T) {
+	outbound, err := NewOutboundTransformerWithConfig(Config{
+		ReasoningEffortToBudget: map[string]int64{"medium": 35000, "minimal": 64, "other": 8192},
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		model  string
+		effort string
+		want   *ThinkingConfig
+	}{
+		{"gemini-2.5-pro", "medium", &ThinkingConfig{IncludeThoughts: true, ThinkingBudget: lo.ToPtr(int64(32768))}},
+		{"gemini-2.5-pro", "minimal", &ThinkingConfig{IncludeThoughts: true, ThinkingBudget: lo.ToPtr(int64(128))}},
+		{"gemini-2.5-pro", "other", nil},
+		{"gemini-4-carbon", "medium", &ThinkingConfig{IncludeThoughts: true, ThinkingLevel: "medium"}},
+	} {
+		t.Run(tc.model+"/"+tc.effort, func(t *testing.T) {
+			request, err := outbound.TransformRequest(t.Context(), &llm.Request{
+				Model: tc.model, ReasoningEffort: tc.effort,
+				Messages: []llm.Message{{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("Hello")}}},
+			})
+			require.NoError(t, err)
+			var body GenerateContentRequest
+			require.NoError(t, json.Unmarshal(request.Body, &body))
+			if tc.want == nil {
+				require.Nil(t, body.GenerationConfig)
+				return
+			}
+			require.NotNil(t, body.GenerationConfig)
+			require.Equal(t, tc.want, body.GenerationConfig.ThinkingConfig)
+		})
+	}
 }
 
 func TestOutboundTransformer_TransformResponse_MultipleFunctionCalls(t *testing.T) {

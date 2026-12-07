@@ -50,7 +50,7 @@ type Config struct {
 	// PlatformType distinguishes different platform configurations (e.g., "vertex").
 	PlatformType string `json:"platform_type,omitempty"`
 
-	// ReasoningEffortToBudget maps reasoning effort levels to thinking budget tokens.
+	// ReasoningEffortToBudget overrides the numeric budgets for minimal, low, medium and high on Gemini 2.5 text models.
 	ReasoningEffortToBudget map[string]int64 `json:"reasoning_effort_to_budget,omitempty"`
 }
 
@@ -166,7 +166,7 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 	}
 
 	// Convert to Gemini request format with config
-	geminiReq := convertLLMToGeminiRequestWithConfig(llmReq, &t.config)
+	geminiReq := convertLLMToGeminiRequestWithConfig(ctx, llmReq, &t.config)
 
 	// System and developer messages become systemInstruction, so a request made
 	// up only of them leaves contents empty. Gemini requires at least one

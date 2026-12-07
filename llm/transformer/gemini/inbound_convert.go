@@ -80,10 +80,9 @@ func convertGeminiToLLMRequest(geminiReq *GenerateContentRequest) (*llm.Request,
 			} else if gc.ThinkingConfig.ThinkingBudget != nil {
 				// No ThinkingLevel, convert from ThinkingBudget
 				chatReq.ReasoningEffort = thinkingBudgetToReasoningEffort(*gc.ThinkingConfig.ThinkingBudget)
-			} else {
-				// No level or budget, use default
-				chatReq.ReasoningEffort = "medium"
 			}
+			// A config with neither level nor budget only selects thought summaries,
+			// which ExtraBody carries; leave the effort to the provider default.
 			// Always preserve the original budget if present
 			if gc.ThinkingConfig.ThinkingBudget != nil {
 				chatReq.ReasoningBudget = gc.ThinkingConfig.ThinkingBudget

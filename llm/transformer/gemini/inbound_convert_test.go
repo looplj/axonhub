@@ -232,7 +232,13 @@ func TestConvertGeminiToLLMRequest_Basic(t *testing.T) {
 			},
 			validate: func(t *testing.T, result *llm.Request) {
 				t.Helper()
-				require.Equal(t, "medium", result.ReasoningEffort)
+				// Summaries alone do not select an effort.
+				require.Empty(t, result.ReasoningEffort)
+				require.Nil(t, result.ReasoningBudget)
+
+				var extra geminioai.ExtraBody
+				require.NoError(t, json.Unmarshal(result.ExtraBody, &extra))
+				require.True(t, extra.Google.ThinkingConfig.IncludeThoughts)
 			},
 		},
 		{
