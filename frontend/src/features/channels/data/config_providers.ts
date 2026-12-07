@@ -1,8 +1,18 @@
+// 职责: 按供应商分组渠道类型，并提供供应商图标与配色。
+// 关联文件:
+//   frontend/src/features/channels/data/config_channels.ts
+//   frontend/src/features/channels/data/schema.ts
+//   frontend/src/locales/en/channels.json
+//   frontend/src/locales/zh-CN/channels.json
+// 遵循的 Rules:
+//   .agents/rules/frontend-general.md
+//   .agents/rules/frontend-i18n.md
 import type { ComponentType } from 'react';
 import {
   OpenAI,
   Anthropic,
   Cline,
+  Mistral,
   Google,
   DeepSeek,
   Doubao,
@@ -307,6 +317,18 @@ export const PROVIDER_CONFIGS: Record<string, ProviderConfig> = {
     icon: Cline,
     color: 'bg-purple-100 text-purple-800 border-purple-200',
     channelTypes: ['cline'],
+  },
+  mistral_vibe: {
+    provider: 'mistral_vibe',
+    icon: Mistral,
+    color: 'bg-orange-100 text-orange-800 border-orange-200',
+    channelTypes: ['mistral_vibe'],
+  },
+  mistral_studio: {
+    provider: 'mistral_studio',
+    icon: Mistral,
+    color: 'bg-orange-100 text-orange-800 border-orange-200',
+    channelTypes: ['mistral_studio'],
   },
   groq: {
     provider: 'groq',

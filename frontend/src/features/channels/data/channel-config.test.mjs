@@ -421,6 +421,47 @@ test('Cloudflare has localized channel and provider labels', () => {
   }
 });
 
+test('Mistral Studio and Mistral Vibe are available as channel types in frontend schemas, configs, and locales', () => {
+  const schema = read('features/channels/data/schema.ts');
+  const channelsConfig = read('features/channels/data/config_channels.ts');
+  const providersConfig = read('features/channels/data/config_providers.ts');
+  const protocolOptions = read('features/channels/data/protocol-options.ts');
+
+  for (const type of ['mistral_studio', 'mistral_vibe']) {
+    assert.match(schema, new RegExp(`channelTypeSchema[\\s\\S]*'${type}'`), `channelTypeSchema should accept ${type}`);
+    assert.match(
+      channelsConfig,
+      new RegExp(`${type}:\\s*\\{[\\s\\S]*?channelType:\\s*'${type}'[\\s\\S]*?baseURL:\\s*'https:\\/\\/api\\.mistral\\.ai\\/v1'[\\s\\S]*?apiFormat:\\s*OPENAI_CHAT_COMPLETIONS,`),
+      `${type} should use the official API base URL with OpenAI chat completions`
+    );
+    assert.match(
+      channelsConfig,
+      new RegExp(`CHANNEL_TYPE_TO_PROVIDER[\\s\\S]*${type}:\\s*'${type}'`),
+      `${type} should map to its own provider`
+    );
+    assert.match(
+      providersConfig,
+      new RegExp(`${type}:\\s*\\{[\\s\\S]*?channelTypes:\\s*\\[\\s*'${type}'\\s*\\]`),
+      `PROVIDER_CONFIGS should expose ${type}`
+    );
+    assert.match(
+      protocolOptions,
+      new RegExp(`systemOneCompatibleChannelTypes:[\\s\\S]*'${type}'`),
+      `${type} should be included among channels with configurable System One endpoints`
+    );
+  }
+  assert.doesNotMatch(schema, /'mistral'/, 'legacy mistral channel type should be replaced');
+
+  for (const locale of ['en', 'zh-CN']) {
+    const channels = parseLocale(locale);
+
+    assert.equal(channels['channels.types.mistral_studio'], 'Mistral Studio');
+    assert.equal(channels['channels.providers.mistral_studio'], 'Mistral Studio');
+    assert.equal(channels['channels.types.mistral_vibe'], 'Mistral Vibe');
+    assert.equal(channels['channels.providers.mistral_vibe'], 'Mistral Vibe');
+  }
+});
+
 test('Ollama has localized channel, provider, and cookie-field labels', () => {
   for (const locale of ['en', 'zh-CN']) {
     const channels = parseLocale(locale);
@@ -512,4 +553,42 @@ test('Claude, ZenMux, AiHubMix and OpenRouter channels default to current models
   assert.doesNotMatch(defaultsOf('openrouter'), /claude-(opus|sonnet)-4'|kimi-k2:free/);
   assert.match(defaultsOf('openrouter'), /anthropic\/claude-opus-5\.5/);
   assert.match(defaultsOf('openrouter'), /anthropic\/claude-sonnet-5\.5/);
+});
+
+test('Image pruning transform options are wired across schema, GraphQL queries, dialog, and locales for all channels', () => {
+  const schema = read('features/channels/data/schema.ts');
+  const channelsGql = read('features/channels/data/channels.ts');
+  const dialog = read('features/channels/components/channels-transform-options-dialog.tsx');
+  const en = parseLocale('en');
+  const zh = parseLocale('zh-CN');
+
+  assert.match(schema, /transformOptionsSchema[\s\S]*maxImages:\s*z\.number\(\)\.int\(\)\.positive\(\)\.nullish\(\)/);
+  assert.match(schema, /transformOptionsSchema[\s\S]*imagePruneBatchSize:\s*z\.number\(\)\.int\(\)\.positive\(\)\.nullish\(\)/);
+
+  const transformOptionBlocks = [...channelsGql.matchAll(/transformOptions\s*\{([\s\S]*?)\n\s*\}/g)];
+  assert.ok(transformOptionBlocks.length >= 7, 'expected all channel GraphQL operations to select transformOptions');
+  for (const [, block] of transformOptionBlocks) {
+    assert.match(block, /\bmaxImages\b/, 'every transformOptions GraphQL selection must include maxImages');
+    assert.match(block, /\bimagePruneBatchSize\b/, 'every transformOptions GraphQL selection must include imagePruneBatchSize');
+  }
+
+  assert.doesNotMatch(dialog, /currentRow\.type === 'mistral(?:_studio|_vibe)?'/);
+  assert.match(dialog, /name='maxImages'/);
+  assert.match(dialog, /name='imagePruneBatchSize'/);
+
+  const keys = [
+    'channels.dialogs.fields.transformOptions.maxImages.label',
+    'channels.dialogs.fields.transformOptions.maxImages.placeholder',
+    'channels.dialogs.fields.transformOptions.maxImages.description',
+    'channels.dialogs.fields.transformOptions.maxImages.invalid',
+    'channels.dialogs.fields.transformOptions.imagePruneBatchSize.label',
+    'channels.dialogs.fields.transformOptions.imagePruneBatchSize.placeholder',
+    'channels.dialogs.fields.transformOptions.imagePruneBatchSize.description',
+    'channels.dialogs.fields.transformOptions.imagePruneBatchSize.invalid',
+    'channels.dialogs.fields.transformOptions.imagePruneBatchSize.exceedsMax',
+  ];
+  for (const key of keys) {
+    assert.ok(typeof en[key] === 'string' && en[key].trim().length > 0, `en missing ${key}`);
+    assert.ok(typeof zh[key] === 'string' && zh[key].trim().length > 0, `zh-CN missing ${key}`);
+  }
 });

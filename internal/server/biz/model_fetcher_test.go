@@ -21,6 +21,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/enttest"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/llm/httpclient"
+	mistralvibe "github.com/looplj/axonhub/llm/transformer/mistral/vibe"
 	"github.com/looplj/axonhub/llm/transformer/xai/subscription"
 )
 
@@ -562,6 +563,24 @@ func TestPrepareModelsEndpoint(t *testing.T) {
 			baseURL:     "https://api.commandcode.ai/provider/v1/",
 			expectedURL: "https://api.commandcode.ai/provider/v1/models",
 		},
+		{
+			name:        "Mistral Studio with /v1 suffix",
+			channelType: channel.TypeMistralStudio,
+			baseURL:     "https://api.mistral.ai/v1",
+			expectedURL: "https://api.mistral.ai/v1/models",
+		},
+		{
+			name:        "Mistral Studio without /v1 suffix",
+			channelType: channel.TypeMistralStudio,
+			baseURL:     "https://api.mistral.ai",
+			expectedURL: "https://api.mistral.ai/v1/models",
+		},
+		{
+			name:        "Mistral Vibe with /v1 suffix",
+			channelType: channel.TypeMistralVibe,
+			baseURL:     "https://api.mistral.ai/v1",
+			expectedURL: "https://api.mistral.ai/v1/models",
+		},
 	}
 
 	for _, tt := range tests {
@@ -613,6 +632,37 @@ func TestPrepareModelsEndpointHeaders(t *testing.T) {
 			t.Errorf("Expected no Anthropic-Version header for Anthropic-like channels, got %q", headers.Get("Anthropic-Version"))
 		}
 	})
+
+	t.Run("Mistral Vibe sets Vibe CLI User-Agent header", func(t *testing.T) {
+		_, headers := fetcher.prepareModelsEndpoint(channel.TypeMistralVibe, "https://api.mistral.ai/v1")
+		assert.Equal(t, mistralvibe.DefaultUserAgent, headers.Get("User-Agent"))
+	})
+
+	t.Run("Mistral Studio does not set Vibe CLI User-Agent header", func(t *testing.T) {
+		_, headers := fetcher.prepareModelsEndpoint(channel.TypeMistralStudio, "https://api.mistral.ai/v1")
+		assert.Empty(t, headers.Get("User-Agent"))
+	})
+}
+
+func TestFetchModelsMistralVibeUserAgent(t *testing.T) {
+	var gotUA string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUA = r.Header.Get("User-Agent")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"mistral-vibe-cli-latest"}]}`))
+	}))
+	defer srv.Close()
+
+	fetcher := NewModelFetcher(httpclient.NewHttpClientWithClient(srv.Client()), nil)
+	res, err := fetcher.FetchModels(t.Context(), FetchModelsInput{
+		ChannelType: string(channel.TypeMistralVibe),
+		BaseURL:     srv.URL + "/v1",
+		APIKey:      lo.ToPtr("sk-vibe-test"),
+	})
+	require.NoError(t, err)
+	require.Nil(t, res.Error)
+	require.Equal(t, mistralvibe.DefaultUserAgent, gotUA)
+	require.Equal(t, []ModelIdentify{{ID: "mistral-vibe-cli-latest"}}, res.Models)
 }
 
 func TestPrepareModelsEndpointWithVertexBinding(t *testing.T) {

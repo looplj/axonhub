@@ -943,6 +943,28 @@ func convertOutputToMessage(output []Item, transformerMetadata map[string]any) l
 				reasoningContent.WriteString(summary.Text)
 				itemReasoning.WriteString(summary.Text)
 			}
+			if itemReasoning.Len() == 0 && outputItem.Content != nil {
+				if outputItem.Content.Text != nil {
+					reasoningContent.WriteString(*outputItem.Content.Text)
+					itemReasoning.WriteString(*outputItem.Content.Text)
+				}
+				for _, part := range outputItem.Content.Items {
+					if part.Text != nil && (part.Type == "" || part.Type == "reasoning_text" || part.Type == "summary_text" || part.Type == "text") {
+						reasoningContent.WriteString(*part.Text)
+						itemReasoning.WriteString(*part.Text)
+					}
+				}
+			}
+			if itemReasoning.Len() == 0 && outputItem.ReasoningContent != nil {
+				if outputItem.ReasoningContent.Text != nil {
+					reasoningContent.WriteString(*outputItem.ReasoningContent.Text)
+					itemReasoning.WriteString(*outputItem.ReasoningContent.Text)
+				}
+				for _, part := range outputItem.ReasoningContent.Items {
+					reasoningContent.WriteString(part.Text)
+					itemReasoning.WriteString(part.Text)
+				}
+			}
 
 			itemSignature := ""
 			if outputItem.EncryptedContent != nil && *outputItem.EncryptedContent != "" {

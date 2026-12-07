@@ -24,6 +24,8 @@ import (
 	"github.com/looplj/axonhub/llm/pipeline"
 	"github.com/looplj/axonhub/llm/streams"
 	"github.com/looplj/axonhub/llm/transformer/anthropic"
+	"github.com/looplj/axonhub/llm/transformer/mistral"
+	"github.com/looplj/axonhub/llm/transformer/openai"
 	"github.com/looplj/axonhub/llm/transformer/openai/codex"
 	responsestransformer "github.com/looplj/axonhub/llm/transformer/openai/responses"
 )
@@ -381,6 +383,80 @@ func TestResponsesCrossTransportBodySkipsCodexBlockedPassThroughFields(t *testin
 	require.NoError(t, err)
 	require.Same(t, request, result)
 	require.JSONEq(t, `{"model":"mapped-model","input":"hello"}`, string(result.Body))
+}
+
+func TestApplyResponsesTransportRequestBody_SkipsWhenSkipRequestBodyPassThrough(t *testing.T) {
+	state := &PersistenceState{
+		SkipRequestBodyPassThrough: true,
+		LlmRequest: &llm.Request{
+			APIFormat: llm.APIFormatOpenAIResponseWebSocket,
+			Model:     "mapped-model",
+			RawRequest: &httpclient.Request{
+				APIFormat: llm.APIFormatOpenAIResponseWebSocket.String(),
+				Body:      []byte(`{"model":"client-model","input":[{"role":"user","content":[{"type":"input_image","image_url":"https://example.com/old.png"}]}]}`),
+			},
+		},
+		RawProviderRequest: &httpclient.Request{APIFormat: llm.APIFormatOpenAIResponse.String()},
+	}
+	outbound := &PersistentOutboundTransformer{state: state, wrapped: &mockTransformer{}}
+	prunedBody := `{"model":"mapped-model","input":[{"role":"user","content":[{"type":"input_text","text":"[Image removed: earlier image omitted]"}]}]}`
+	request := &httpclient.Request{
+		APIFormat: llm.APIFormatOpenAIResponse.String(),
+		Body:      []byte(prunedBody),
+	}
+
+	result, err := applyResponsesTransportRequestBody(outbound).OnOutboundRawRequest(context.Background(), request)
+	require.NoError(t, err)
+	require.Same(t, request, result)
+	require.JSONEq(t, prunedBody, string(result.Body))
+}
+
+func TestApplyResponsesContinuationBody_PreservesPrunedInputWhenSkipRequestBodyPassThrough(t *testing.T) {
+	prunedInput := `[{"role":"user","content":[{"type":"input_text","text":"[Image removed: earlier image omitted]"}]}]`
+
+	t.Run("expanded continuation deletes previous_response_id without restoring unpruned input", func(t *testing.T) {
+		state := &PersistenceState{
+			SkipRequestBodyPassThrough: true,
+			LlmRequest:                 &llm.Request{APIFormat: llm.APIFormatOpenAIResponse},
+			ResponsesContinuation: &responsesContinuation{
+				previous:  "resp_prev",
+				complete:  true,
+				effective: []byte(`{"model":"mistral-small-2603","input":[{"role":"user","content":[{"type":"input_image","image_url":"https://example.com/old.png"}]}]}`),
+			},
+		}
+		outbound := &PersistentOutboundTransformer{state: state}
+		request := &httpclient.Request{
+			APIFormat: llm.APIFormatOpenAIResponse.String(),
+			Body:      []byte(`{"model":"mistral-small-2603","previous_response_id":"resp_prev","input":` + prunedInput + `}`),
+		}
+
+		result, err := applyResponsesContinuationBody(outbound).OnOutboundRawRequest(t.Context(), request)
+		require.NoError(t, err)
+		require.False(t, gjson.GetBytes(result.Body, "previous_response_id").Exists())
+		require.JSONEq(t, prunedInput, gjson.GetBytes(result.Body, "input").Raw)
+	})
+
+	t.Run("native continuation preserves previous_response_id without restoring unpruned input", func(t *testing.T) {
+		state := &PersistenceState{
+			SkipRequestBodyPassThrough: true,
+			LlmRequest:                 &llm.Request{APIFormat: llm.APIFormatOpenAIResponse},
+			ResponsesContinuation: &responsesContinuation{
+				previous:  "resp_prev",
+				complete:  false,
+				effective: []byte(`{"model":"gpt-5","previous_response_id":"resp_prev","input":[{"role":"user","content":[{"type":"input_image","image_url":"https://example.com/old.png"}]}]}`),
+			},
+		}
+		outbound := &PersistentOutboundTransformer{state: state}
+		request := &httpclient.Request{
+			APIFormat: llm.APIFormatOpenAIResponse.String(),
+			Body:      []byte(`{"model":"gpt-5","input":` + prunedInput + `}`),
+		}
+
+		result, err := applyResponsesContinuationBody(outbound).OnOutboundRawRequest(t.Context(), request)
+		require.NoError(t, err)
+		require.Equal(t, "resp_prev", gjson.GetBytes(result.Body, "previous_response_id").String())
+		require.JSONEq(t, prunedInput, gjson.GetBytes(result.Body, "input").Raw)
+	})
 }
 
 func TestPassThroughRequestHeadersSupportsResponsesWebSocket(t *testing.T) {
@@ -2601,6 +2677,46 @@ func TestApplyUserAgentPassThrough(t *testing.T) {
 	}
 }
 
+// TestApplyUserAgentPassThrough_RespectsSkipInboundHeaderFilter verifies that
+// transformers owning the wire User-Agent (e.g. Mistral Vibe CLI simulation)
+// are not overwritten by global or channel-level User-Agent pass-through while
+// leaving the shared inbound RawRequest.Headers untouched for failovers.
+func TestApplyUserAgentPassThrough_RespectsSkipInboundHeaderFilter(t *testing.T) {
+	ctx := context.Background()
+	ch := &biz.Channel{
+		Channel: &ent.Channel{
+			ID:       1,
+			Name:     "vibe-channel",
+			Settings: &objects.ChannelSettings{PassThroughUserAgent: lo.ToPtr(true)},
+		},
+		Outbound: &mockTransformer{},
+	}
+	rawHeaders := http.Header{"User-Agent": []string{"Mistral-Vibe/3.2.1"}}
+	outbound := &PersistentOutboundTransformer{
+		wrapped: &mockTransformer{},
+		state: &PersistenceState{
+			CurrentCandidate: &ChannelModelsCandidate{Channel: ch},
+			LlmRequest: &llm.Request{
+				Model:      "mistral-large-4-0",
+				RawRequest: &httpclient.Request{Headers: rawHeaders},
+			},
+			Settings: &RequestSettings{UserAgentPassThrough: true},
+		},
+	}
+
+	rawRequest := &httpclient.Request{
+		Headers: http.Header{"User-Agent": []string{"mistral-client-python/Mistral-Vibe/3.2.1"}},
+		SkipInboundHeaderFilter: func(canonicalKey string) bool {
+			return canonicalKey == "User-Agent"
+		},
+	}
+
+	processed, err := applyUserAgentPassThrough(outbound).OnOutboundRawRequest(ctx, rawRequest)
+	require.NoError(t, err)
+	require.Equal(t, "mistral-client-python/Mistral-Vibe/3.2.1", processed.Headers.Get("User-Agent"))
+	require.Equal(t, "Mistral-Vibe/3.2.1", rawHeaders.Get("User-Agent"))
+}
+
 // TestApplyUserAgentPassThrough_NoChannel tests the middleware when no channel is selected.
 func TestApplyUserAgentPassThrough_NoChannel(t *testing.T) {
 	ctx := context.Background()
@@ -2854,4 +2970,136 @@ func TestWithPassThroughDelivery_AcknowledgesTransformedStream(t *testing.T) {
 	require.NoError(t, boundary.Deliver(context.Background(), func() (bool, error) { return true, nil }))
 	assert.True(t, transformed.acknowledged)
 	assert.True(t, stream.(streams.DeliveryAcknowledger).DeliveryAcknowledged())
+}
+
+func TestPassThroughStream_ResponsePolicyVeto(t *testing.T) {
+	ctx := context.Background()
+	format := llm.APIFormatOpenAIChatCompletion
+
+	channel := &biz.Channel{
+		Channel: &ent.Channel{
+			ID:   1,
+			Name: "test",
+			Settings: &objects.ChannelSettings{
+				PassThroughBody: lo.ToPtr(true),
+			},
+		},
+	}
+	policy := &passthroughResponsePolicyOutbound{
+		format: format,
+		allow:  false,
+	}
+	state := &PersistenceState{
+		CurrentCandidate:      &ChannelModelsCandidate{Channel: channel},
+		OriginalRequestStream: lo.ToPtr(true),
+		LlmRequest: &llm.Request{
+			APIFormat: format,
+			Stream:    lo.ToPtr(true),
+			RawRequest: &httpclient.Request{
+				APIFormat: string(format),
+				Body:      []byte(`{"model":"mistral-small-latest","stream":true,"messages":[{"role":"user","content":"hi"}]}`),
+			},
+		},
+		RawProviderRequest: &httpclient.Request{
+			APIFormat: string(format),
+		},
+	}
+	outbound := &PersistentOutboundTransformer{
+		wrapped: policy,
+		state:   state,
+	}
+
+	rawEvents := []*httpclient.StreamEvent{{Data: json.RawMessage(`"raw-evt"`)}}
+	captured, err := captureRawProviderStream(outbound).OnOutboundRawStream(ctx, testHTTPStream(rawEvents))
+	require.NoError(t, err)
+	assert.Nil(t, state.PassThroughRecorder, "vetoed stream should not attach raw recorder")
+
+	// Even if a recorder were pre-populated, applyPassThroughStream must respect the veto.
+	state.PassThroughRecorder = &rawEventRecorder{source: captured}
+	transformed := testHTTPStream([]*httpclient.StreamEvent{{Data: json.RawMessage(`"transformed-evt"`)}})
+	result, err := applyPassThroughStream(outbound).OnInboundRawStream(ctx, transformed)
+	require.NoError(t, err)
+	require.True(t, result.Next())
+	assert.Equal(t, `"transformed-evt"`, string(result.Current().Data))
+	assert.False(t, result.Next())
+}
+
+func TestPassThroughStream_MistralChatVetoKeepsTransformedRequestAndStream(t *testing.T) {
+	const model = "mistral-small-2603"
+
+	provider, err := mistral.NewOutboundTransformer("https://api.mistral.ai/v1", "test-api-key")
+	require.NoError(t, err)
+
+	channel := &biz.Channel{
+		Channel: &ent.Channel{
+			ID:   2,
+			Name: "mistral",
+			Settings: &objects.ChannelSettings{
+				PassThroughBody: lo.ToPtr(true),
+			},
+		},
+		Outbound: provider,
+	}
+	candidate := &ChannelModelsCandidate{
+		Channel: channel,
+		Models: []biz.ChannelModelEntry{
+			{RequestModel: model, ActualModel: model, Source: "direct"},
+		},
+		APIFormat: string(llm.APIFormatOpenAIChatCompletion),
+	}
+	state := &PersistenceState{
+		OriginalModel:           model,
+		ChannelModelsCandidates: []*ChannelModelsCandidate{candidate},
+	}
+	inbound, outbound := NewPersistentTransformers(state, openai.NewInboundTransformer())
+	executor := &mockExecutor{
+		streamEvents: []*httpclient.StreamEvent{
+			{Data: json.RawMessage(`{"id":"cmpl-1","object":"chat.completion.chunk","created":1,"model":"mistral-small-2603","choices":[{"index":0,"delta":{"role":"assistant","content":[{"type":"thinking","thinking":[{"type":"text","text":"step 1"}]}]},"finish_reason":null}],"p":"abc"}`)},
+			{Data: json.RawMessage(`{"id":"cmpl-1","object":"chat.completion.chunk","created":1,"model":"mistral-small-2603","choices":[{"index":0,"delta":{"content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`)},
+			{Data: json.RawMessage(`[DONE]`)},
+		},
+	}
+	pipe := pipeline.NewFactory(executor).Pipeline(
+		inbound,
+		outbound,
+		pipeline.WithEmptyResponseDetection(),
+		pipeline.WithMiddlewares(
+			applyPassThroughStream(outbound),
+			applyPassThroughRequestBody(outbound, nil),
+			captureRawProviderStream(outbound),
+		),
+	)
+
+	requestBody := []byte(`{"model":"mistral-small-2603","stream":true,"seed":42,"user":"u1","max_completion_tokens":64,"messages":[{"role":"developer","content":"be brief"},{"role":"user","content":"hi"}]}`)
+	events := processPassThroughStream(t, pipe.Process, &httpclient.Request{
+		Method:      http.MethodPost,
+		URL:         "/v1/chat/completions",
+		ContentType: "application/json",
+		Headers:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:        requestBody,
+	})
+
+	// Request body pass-through was vetoed: OpenAI-only keys were rewritten/stripped.
+	require.NotNil(t, executor.lastRequest)
+	assert.False(t, gjson.GetBytes(executor.lastRequest.Body, "seed").Exists())
+	assert.False(t, gjson.GetBytes(executor.lastRequest.Body, "user").Exists())
+	assert.False(t, gjson.GetBytes(executor.lastRequest.Body, "max_completion_tokens").Exists())
+	assert.Equal(t, int64(42), gjson.GetBytes(executor.lastRequest.Body, "random_seed").Int())
+	assert.Equal(t, int64(64), gjson.GetBytes(executor.lastRequest.Body, "max_tokens").Int())
+	assert.Equal(t, "system", gjson.GetBytes(executor.lastRequest.Body, "messages.0.role").String())
+
+	// Response stream pass-through was vetoed: thinking chunk became OpenAI reasoning_content.
+	assert.Nil(t, state.PassThroughRecorder)
+	var reasoningText, contentText string
+	for _, ev := range events {
+		if string(ev.Data) == "[DONE]" {
+			continue
+		}
+		assert.False(t, gjson.GetBytes(ev.Data, "choices.0.delta.content").IsArray(),
+			"raw Mistral thinking content array must not leak to OpenAI client: %s", string(ev.Data))
+		reasoningText += gjson.GetBytes(ev.Data, "choices.0.delta.reasoning_content").String()
+		contentText += gjson.GetBytes(ev.Data, "choices.0.delta.content").String()
+	}
+	assert.Equal(t, "step 1", reasoningText)
+	assert.Equal(t, "hello", contentText)
 }
