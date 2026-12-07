@@ -3155,3 +3155,40 @@ func TestCopilotReasoningOpaqueUsesThoughtSignatureAsCarrier(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, geminiSignature, lo.FromPtr(realSignature.ReasoningSignature))
 }
+
+func TestConvertGeminiToLLMRequest_ToolSchemaQuotedIntegers(t *testing.T) {
+	// int64 keywords arrive as strings in proto3 JSON.
+	schema := json.RawMessage(`{
+		"type": "OBJECT",
+		"minProperties": "1",
+		"properties": {
+			"steps": {
+				"type": "ARRAY",
+				"minItems": "1",
+				"maxItems": "20",
+				"items": {"anyOf": [{"type": "STRING", "minLength": "1", "maxLength": "200"}]}
+			},
+			"minItems": {"type": "STRING", "default": "3"}
+		}
+	}`)
+	expected := `{
+		"type": "object",
+		"minProperties": 1,
+		"properties": {
+			"steps": {
+				"type": "array",
+				"minItems": 1,
+				"maxItems": 20,
+				"items": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 200}]}
+			},
+			"minItems": {"type": "string", "default": "3"}
+		}
+	}`
+
+	result, err := convertGeminiToLLMRequest(&GenerateContentRequest{
+		Tools: []*Tool{{FunctionDeclarations: []*FunctionDeclaration{{Name: "update_steps", Parameters: schema}}}},
+	})
+	require.NoError(t, err)
+	require.Len(t, result.Tools, 1)
+	require.JSONEq(t, expected, string(result.Tools[0].Function.Parameters))
+}
