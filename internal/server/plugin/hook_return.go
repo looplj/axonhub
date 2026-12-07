@@ -10,6 +10,11 @@ import (
 )
 
 // applyHookReturn always applies patches to the untouched pre-call JSON.
+// hookPatchCopyLimit bounds how much a JSON Patch return may accumulate through
+// copy and move operations. It is a return-value guard: without it a small patch
+// array could duplicate a large message list many times over.
+const hookPatchCopyLimit = 2 << 20
+
 func applyHookReturn(before, value json.RawMessage, limit int) (json.RawMessage, error) {
 	value = bytes.TrimSpace(value)
 	if len(value) == 0 {

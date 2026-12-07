@@ -90,7 +90,7 @@ export function onAttempt(ctx, body) { ctx.state.leaked=true; return body.patch;
 
 func TestProtectedFieldsValidatePatchFinalResult(t *testing.T) {
 	before := json.RawMessage(`{"model":"m","stream":false}`)
-	after, err := applyHookReturn(before, json.RawMessage(`[{"op":"replace","path":"/model","value":"temporary"},{"op":"replace","path":"/model","value":"m"}]`), defaultHookInputLimit)
+	after, err := applyHookReturn(before, json.RawMessage(`[{"op":"replace","path":"/model","value":"temporary"},{"op":"replace","path":"/model","value":"m"}]`), hookPatchCopyLimit)
 	require.NoError(t, err)
 	require.Empty(t, protectedAttemptFields(&httpclient.Request{APIFormat: string(llm.APIFormatOpenAIChatCompletion), Body: before}, after, "m"))
 }

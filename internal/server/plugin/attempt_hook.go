@@ -64,10 +64,6 @@ func (h *requestHookMiddleware) OnAttemptRawRequest(ctx context.Context, request
 			continue
 		}
 		before := request.Body
-		if limit := s.manager.hookInputLimitOr(); len(before) > limit {
-			s.manager.noteInputSkipped(ctx, item, onAttemptExport, len(before), limit)
-			continue
-		}
 		args, err := json.Marshal([]json.RawMessage{before})
 		if err != nil {
 			s.manager.noteCallFailure(item.ID)
@@ -82,7 +78,7 @@ func (h *requestHookMiddleware) OnAttemptRawRequest(ctx context.Context, request
 			HostRequest: s.requestJSON, HostAttempt: attemptJSON,
 			ValidateReturn: func(value json.RawMessage) error {
 				var err error
-				output, err = applyHookReturn(before, value, s.manager.hookInputLimitOr())
+				output, err = applyHookReturn(before, value, hookPatchCopyLimit)
 				if err != nil {
 					return err
 				}
