@@ -444,6 +444,36 @@ func rawResponseSessionValuesSize(values []json.RawMessage) int {
 	return total
 }
 
+// requestSessionID picks the upstream session identity for a Responses
+// request. The continued response's session wins, then the client session
+// (native session or trace header), then an identity derived from the
+// caller's prompt_cache_key. Only requests with none of these get a random ID.
+func (s *responsesSessionStore) requestSessionID(ctx context.Context, previousID string, body []byte) string {
+	sessionID, _ := shared.GetSessionID(ctx)
+	if record := s.lookup(ctx, previousID); record != nil && record.sessionID != "" {
+		sessionID = record.sessionID
+	}
+	if sessionID == "" {
+		sessionID = promptCacheSessionID(ctx, body)
+	}
+	return responseSessionID(sessionID)
+}
+
+// promptCacheSessionID derives a stable session ID from prompt_cache_key. The
+// trusted session scope is part of the hash, so two callers that send the same
+// key never share a generated session.
+func promptCacheSessionID(ctx context.Context, body []byte) string {
+	scope, ok := shared.GetSessionScope(ctx)
+	if !ok || strings.TrimSpace(scope) == "" {
+		return ""
+	}
+	key := gjson.GetBytes(body, "prompt_cache_key")
+	if key.Type != gjson.String || strings.TrimSpace(key.Str) == "" {
+		return ""
+	}
+	return "responses-" + uuid.NewSHA1(uuid.NameSpaceOID, []byte("responses-session\x00"+scope+"\x00"+key.Str)).String()
+}
+
 func responseSessionID(sessionID string) string {
 	if sessionID != "" {
 		return sessionID

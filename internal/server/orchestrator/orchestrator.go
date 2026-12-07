@@ -220,11 +220,7 @@ func (processor *ChatCompletionOrchestrator) Process(ctx context.Context, reques
 		}()
 		ctx = shared.WithResponsesAttempt(ctx, &shared.ResponsesAttempt{})
 		if shared.GetResponsesLane(ctx) == nil {
-			sessionID, _ := shared.GetSessionID(ctx)
-			if record := processor.responsesSessions.lookup(ctx, continuation.previous); record != nil && record.sessionID != "" {
-				sessionID = record.sessionID
-			}
-			ctx = shared.WithSessionID(ctx, responseSessionID(sessionID))
+			ctx = shared.WithSessionID(ctx, processor.responsesSessions.requestSessionID(ctx, continuation.previous, request.Body))
 		}
 	}
 
