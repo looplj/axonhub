@@ -177,7 +177,6 @@ ui/**              html/js/css/svg/png/woff2
 | 事件队列                                            | 每插件每实例 1024；满则丢弃并计数                                                                                                       |
 | 事件链深度                                          | 插件动作产生的事件 `Depth+1`，`Depth > 2` 丢弃；不投递给 `Origin` 对应的插件                                                            |
 | `onRequest` / `onAttempt`                           | 10 s，含 `await ctx.fetch`。不发起外部请求的改写仍按 [request.md](request.md) 的 5 ms 基准观察                                        |
-| 钩子输入                                            | 序列化后超过 2 MiB 则跳过并计数                                                                                                         |
 | VM 池                                               | 每插件每实例最多 16 个 VM，按次借用、调用返回即归还。事件 worker 每插件一个，最多占 1 个                                                |
 | 取 VM                                               | 请求钩子最多等 100 ms，不计入调用超时；等不到返回 429，不计入熔断。事件 worker 一直等到有空闲 VM，等待不计入 `onEvent` 的 10 s          |
 | `ctx.state`                                         | 每请求每插件 64 KiB，只存 JSON 值                                                                                                       |
