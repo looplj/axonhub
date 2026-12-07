@@ -444,19 +444,23 @@ func rawResponseSessionValuesSize(values []json.RawMessage) int {
 	return total
 }
 
-// requestSessionID picks the upstream session identity for a Responses
-// request. The continued response's session wins, then the client session
-// (native session or trace header), then an identity derived from the
-// caller's prompt_cache_key. Only requests with none of these get a random ID.
-func (s *responsesSessionStore) requestSessionID(ctx context.Context, previousID string, body []byte) string {
+// withRequestSession installs the session identities of a Responses request.
+// The context session ID keys upstream connections and continuation records,
+// so it keeps its existing rules: the continued response's session, then the
+// client session, then a random ID per request. When the client sent no
+// session, a stable identity derived from prompt_cache_key is installed
+// separately for transformers that need a per-conversation session header.
+func (s *responsesSessionStore) withRequestSession(ctx context.Context, previousID string, body []byte) context.Context {
 	sessionID, _ := shared.GetSessionID(ctx)
+	if sessionID == "" {
+		if derived := promptCacheSessionID(ctx, body); derived != "" {
+			ctx = shared.WithPromptCacheSessionID(ctx, derived)
+		}
+	}
 	if record := s.lookup(ctx, previousID); record != nil && record.sessionID != "" {
 		sessionID = record.sessionID
 	}
-	if sessionID == "" {
-		sessionID = promptCacheSessionID(ctx, body)
-	}
-	return responseSessionID(sessionID)
+	return shared.WithSessionID(ctx, responseSessionID(sessionID))
 }
 
 // promptCacheSessionID derives a stable session ID from prompt_cache_key. The
