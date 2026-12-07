@@ -986,6 +986,19 @@ func (r *queryResolver) QueryChannels(ctx context.Context, input biz.QueryChanne
 	return r.channelService.QueryChannels(ctx, input)
 }
 
+// QueryRequests is the resolver for the queryRequests field.
+func (r *queryResolver) QueryRequests(ctx context.Context, input biz.QueryRequestsInput) (*ent.RequestConnection, error) {
+	if err := validatePaginationArgs(input.First, input.Last); err != nil {
+		return nil, err
+	}
+
+	if input.OrderBy != nil && input.OrderBy.Field.String() == "CREATED_AT" {
+		input.OrderBy.Field = ent.DefaultRequestOrder.Field
+	}
+
+	return r.requestService.QueryRequests(ctx, input)
+}
+
 // APIKeyQuotaUsages is the resolver for the apiKeyQuotaUsages field.
 func (r *queryResolver) APIKeyQuotaUsages(ctx context.Context, apiKeyID objects.GUID) ([]*APIKeyProfileQuotaUsage, error) {
 	apiKey, err := r.client.APIKey.Get(ctx, apiKeyID.ID)

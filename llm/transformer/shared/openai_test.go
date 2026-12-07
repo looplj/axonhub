@@ -1,6 +1,9 @@
 package shared
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -84,6 +87,37 @@ func TestEncodeOpenAIEncryptedContent(t *testing.T) {
 				require.NotNil(t, result)
 				require.Equal(t, *tt.expected, *result)
 			}
+		})
+	}
+}
+
+func TestClampGeneratedPromptCacheKey(t *testing.T) {
+	tests := []struct {
+		name      string
+		key       string
+		unchanged bool
+	}{
+		{name: "short key", key: "session-123", unchanged: true},
+		{name: "64-character boundary", key: strings.Repeat("a", 64), unchanged: true},
+		{name: "65-character boundary", key: strings.Repeat("b", 65)},
+		{name: "64-character multibyte boundary", key: strings.Repeat("界", 64), unchanged: true},
+		{name: "65-character multibyte boundary", key: strings.Repeat("界", 65)},
+		{name: "long key", key: strings.Repeat("c", 128)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ClampGeneratedPromptCacheKey(tt.key)
+			if tt.unchanged {
+				require.Equal(t, tt.key, got)
+				return
+			}
+
+			digest := sha256.Sum256([]byte(tt.key))
+			require.Len(t, got, 32)
+			require.Regexp(t, `^[0-9a-f]{32}$`, got)
+			require.Equal(t, hex.EncodeToString(digest[:])[:32], got)
+			require.Equal(t, got, ClampGeneratedPromptCacheKey(tt.key))
 		})
 	}
 }

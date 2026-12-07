@@ -1241,6 +1241,43 @@ input QueryChannelInput {
   model: String
 }
 
+input QueryRequestInput {
+  """
+  Returns the elements in the list that come after the specified cursor.
+  """
+  after: Cursor
+
+  """
+  Returns the first _n_ elements from the list.
+  """
+  first: Int
+
+  """
+  Returns the elements in the list that come before the specified cursor.
+  """
+  before: Cursor
+
+  """
+  Returns the last _n_ elements from the list.
+  """
+  last: Int
+
+  """
+  Ordering options for Requests returned from the connection.
+  """
+  orderBy: RequestOrder
+
+  """
+  Filtering options for Requests returned from the connection.
+  """
+  where: RequestWhereInput
+
+  """
+  Filter requests by whether they have retries (more than one execution attempt).
+  """
+  hasRetries: Boolean
+}
+
 input CountChannelsByTypeInput {
   """
   Filtering options for Channels returned from the connection.
@@ -1257,6 +1294,11 @@ extend type Query {
   hasTag: String
   """
   queryChannels(input: QueryChannelInput!): ChannelConnection!
+
+  """
+  Query requests with extra options such as retry filtering.
+  """
+  queryRequests(input: QueryRequestInput!): RequestConnection!
 
   """
   Returns quota usage for profiles that have quota enabled for an API key.

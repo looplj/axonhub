@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -160,10 +161,22 @@ func TestRequestService_PreviousChannelUsesRedisCache(t *testing.T) {
 	req := createStickyRequest(t, ctx, client, traceEntity.ID, channelEntity.ID, request.StatusProcessing, time.Now())
 
 	service.AssignRequestChannel(ctx, req, channelEntity.ID, "upstream-model")
-	require.True(t, mr.Exists(buildPreviousTraceChannelCacheKey(traceEntity.ID)))
-	require.True(t, mr.Exists(buildPreviousThreadChannelCacheKey(threadEntity.ID)))
-	require.Equal(t, 30*time.Minute, mr.TTL(buildPreviousTraceChannelCacheKey(traceEntity.ID)))
-	require.Equal(t, 30*time.Minute, mr.TTL(buildPreviousThreadChannelCacheKey(threadEntity.ID)))
+	// 缓存键带类型前缀(NewRedisStoreWithDefaultPrefix),按后缀解析真实键再断言。
+	traceKeySuffix := buildPreviousTraceChannelCacheKey(traceEntity.ID)
+	threadKeySuffix := buildPreviousThreadChannelCacheKey(threadEntity.ID)
+	var traceKey, threadKey string
+	for _, key := range mr.Keys() {
+		switch {
+		case strings.HasSuffix(key, traceKeySuffix):
+			traceKey = key
+		case strings.HasSuffix(key, threadKeySuffix):
+			threadKey = key
+		}
+	}
+	require.NotEmpty(t, traceKey)
+	require.NotEmpty(t, threadKey)
+	require.Equal(t, 30*time.Minute, mr.TTL(traceKey))
+	require.Equal(t, 30*time.Minute, mr.TTL(threadKey))
 
 	channelID, upstreamModelID, err := service.GetPreviousRouting(ctx, traceEntity.ID)
 	require.NoError(t, err)

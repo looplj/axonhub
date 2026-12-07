@@ -1,5 +1,11 @@
 package shared
 
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"unicode/utf8"
+)
+
 // EncodeOpenAIEncryptedContent encodes raw OpenAI encrypted content for storage.
 // OpenAI encrypted_content is already base64-encoded, so this is a passthrough.
 func EncodeOpenAIEncryptedContent(content *string) *string {
@@ -23,4 +29,18 @@ func DecodeOpenAIEncryptedContent(content *string) *string {
 	}
 
 	return content
+}
+
+// maxGeneratedPromptCacheKeyLength is measured in characters (JSON Schema maxLength semantics).
+const maxGeneratedPromptCacheKeyLength = 64
+
+// ClampGeneratedPromptCacheKey keeps AxonHub-generated OpenAI fallback keys within the provider limit.
+// Client-supplied keys should not be passed to this function.
+func ClampGeneratedPromptCacheKey(key string) string {
+	if utf8.RuneCountInString(key) <= maxGeneratedPromptCacheKeyLength {
+		return key
+	}
+
+	digest := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(digest[:])[:32]
 }

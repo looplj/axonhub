@@ -129,6 +129,127 @@ test("every language has every word, and the port note stays off the card", () =
   );
 });
 
+test("weeks start on Monday and months follow the calendar", () => {
+  assert.equal(V.periodStart("2026-12-06", "week"), "2026-11-30");
+  assert.equal(V.periodEnd("2026-12-06", "week"), "2026-12-06");
+  assert.equal(V.periodStart("2026-12-07", "week"), "2026-12-07");
+  // 跨年周：周四落在 2026，整周仍属于 2026-W53
+  assert.equal(V.periodStart("2027-01-01", "week"), "2026-12-28");
+  assert.equal(V.periodEnd("2027-01-01", "week"), "2027-01-03");
+  assert.equal(V.periodKey("2026-12-06", "week"), "2026-W49");
+  assert.equal(V.periodKey("2027-01-01", "week"), "2026-W53");
+  assert.equal(V.periodStart("2026-12-31", "month"), "2026-12-01");
+  assert.equal(V.periodEnd("2026-12-31", "month"), "2026-12-31");
+  assert.equal(V.periodEnd("2026-02-14", "month"), "2026-02-28");
+  assert.equal(V.periodEnd("2028-02-10", "month"), "2028-02-29");
+  assert.equal(V.shiftPeriod("2026-12-31", "month", 1), "2027-01-01");
+  assert.equal(V.shiftPeriod("2026-01-15", "month", -1), "2025-12-01");
+  assert.equal(V.shiftPeriod("2026-12-31", "week", -1), "2026-12-21");
+  assert.equal(V.periodKey("2026-12-06", "month"), "2026-12");
+  assert.equal(V.fileName("2026-12-06"), "axonhub 2026-12-06");
+  assert.equal(V.fileName("2026-12-06", "week"), "axonhub 2026-W49");
+  assert.equal(V.fileName("2026-12-06", "month"), "axonhub 2026-12");
+});
+
+test("week and month labels stay readable across months and years", () => {
+  assert.equal(V.periodLabel("2026-12-02", "week", "en"), "Nov 30 – Dec 6, 2026");
+  assert.equal(V.periodLabel("2027-01-01", "week", "en"), "Dec 28, 2026 – Jan 3, 2027");
+  assert.equal(V.periodLabel("2026-12-06", "month", "en"), "December 2026");
+  assert.equal(V.periodLabel("2026-12-06", "week", "zh"), "2026年11月30日 – 12月6日");
+  assert.equal(V.periodLabel("2026-12-06", "month", "zh"), "2026年12月");
+  assert.equal(V.periodReceipt("2026-12-06", "week", "en"), "NOV 30 – DEC 6, 2026");
+  assert.equal(V.periodReceipt("2026-12-06", "month", "en"), "DECEMBER 2026");
+});
+
+test("a week or a month is folded from the daily history before it is read", () => {
+  const days = [
+    { date: "2026-11-02", calls: 9, tokens: 500, cost: 5 },
+    { date: "2026-11-23", calls: 5, tokens: 100, cost: 1 },
+    { date: "2026-11-24", calls: 5, tokens: 200, cost: 2 },
+    { date: "2026-11-30", calls: 0, tokens: 0, cost: 0 },
+    { date: "2026-12-01", calls: 7, tokens: 300, cost: 3 },
+    { date: "2026-12-06", calls: 3, tokens: 400, cost: 4 },
+  ];
+  assert.deepEqual(V.periodBuckets(days, "week"), [
+    { date: "2026-11-02", calls: 9, tokens: 500, cost: 5 },
+    { date: "2026-11-23", calls: 10, tokens: 300, cost: 3 },
+    { date: "2026-11-30", calls: 10, tokens: 700, cost: 7 },
+  ]);
+  assert.deepEqual(V.periodBuckets(days, "month"), [
+    { date: "2026-11-01", calls: 19, tokens: 800, cost: 8 },
+    { date: "2026-12-01", calls: 10, tokens: 700, cost: 7 },
+  ]);
+  assert.equal(V.streak(days, "2026-12-06", "2026-12-06", "week"), 2);
+  assert.deepEqual(V.average(days, "2026-12-06", "week"), { days: 2, tokens: 400, cost: 4 });
+  assert.equal(V.streak(days, "2026-12-06", "2026-12-06", "month"), 2);
+  assert.deepEqual(V.average(days, "2026-12-06", "month"), { days: 1, tokens: 800, cost: 8 });
+
+  // 菜单列连续的周/月，空周期保留；窗口开头不完整的周期跳过。
+  const weeks = V.periodMenu(days, "week", "2026-12-06", 40);
+  assert.deepEqual(weeks.map((x) => x.date), ["2026-11-02", "2026-11-09", "2026-11-16", "2026-11-23", "2026-11-30"]);
+  assert.deepEqual(weeks[1], { date: "2026-11-09", calls: 0, tokens: 0, cost: 0 });
+  assert.deepEqual(weeks.at(-1), { date: "2026-11-30", calls: 10, tokens: 700, cost: 7 });
+  const months = V.periodMenu(days, "month", "2026-12-06", 400);
+  assert.equal(months[0].date, "2025-12-01");
+  assert.equal(months.at(-1).date, "2026-12-01");
+  assert.equal(months.at(-1).tokens, 700);
+});
+
+test("the receipt speaks in days, weeks or months", () => {
+  const weekly = V.assemble({
+    date: "2026-12-06",
+    today: "2026-12-06",
+    currency: "USD",
+    period: "week",
+    overview,
+    keys: [],
+    days: [
+      { date: "2026-11-24", requestCount: 5, inputTokens: 100, cachedInputTokens: 0, outputTokens: 100, cost: 3 },
+      { date: "2026-12-06", requestCount: 5, inputTokens: 100, cachedInputTokens: 0, outputTokens: 100, cost: 1 },
+    ],
+  });
+  const wc = V.card(weekly, "en", {}, now);
+  assert.equal(wc.title, "WEEKLY AI STATEMENT");
+  assert.equal(wc.head[0].value, "NOV 30 – DEC 6, 2026");
+  assert.deepEqual(wc.stats[0], { label: "STREAK", value: "2 WEEKS" });
+  assert.equal(wc.stats.at(-1).label, "VS AVERAGE WEEK");
+  assert.equal(wc.stats.at(-1).value, "4.1×");
+  assert.equal(V.card({ ...weekly, calls: 0 }, "en", {}, now).empty, "No calls this week.");
+
+  const monthly = V.assemble({
+    date: "2026-12-06",
+    today: "2026-12-06",
+    currency: "USD",
+    period: "month",
+    overview,
+    keys: [],
+    days: [
+      { date: "2026-11-10", requestCount: 5, inputTokens: 100, cachedInputTokens: 0, outputTokens: 100, cost: 2 },
+      { date: "2026-12-06", requestCount: 5, inputTokens: 100, cachedInputTokens: 0, outputTokens: 100, cost: 1 },
+    ],
+  });
+  const mc = V.card(monthly, "de", {}, now);
+  assert.equal(mc.title, "MONATLICHE KI-ABRECHNUNG");
+  assert.equal(mc.head[0].value, "DEZEMBER 2026");
+  assert.deepEqual(mc.stats[0], { label: "SERIE", value: "2 MONATE" });
+  assert.equal(mc.stats.at(-1).label, "VS. DURCHSCHNITTSMONAT");
+  assert.equal(V.card({ ...monthly, calls: 0 }, "ja", {}, now).empty, "この月の呼び出しはありません。");
+});
+
+test("every language names the three periods and their receipt words", () => {
+  const keys = [
+    "titleWeek", "titleMonth", "weeks", "months", "vsAverageWeek", "vsAverageMonth",
+    "noCallsWeek", "noCallsMonth", "period", "periodDay", "periodWeek", "periodMonth",
+    "prevWeek", "nextWeek", "prevMonth", "nextMonth",
+  ];
+  for (const [lang, t] of Object.entries(V.TEXT)) {
+    for (const key of keys) assert.notEqual(t[key], undefined, `${lang}.${key}`);
+  }
+  const html = read("index.html");
+  assert.match(html, /id="period"/);
+  for (const value of ["day", "week", "month"]) assert.match(html, new RegExp(`value="${value}"`));
+});
+
 test("the receipt face and the photos come with the page", () => {
   const fonts = {};
   new Function("globalThis", read("fonts.js"))(fonts);
