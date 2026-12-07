@@ -499,6 +499,17 @@ func TestResponsesRequestSessionKeepsConnectionSessionPerRequest(t *testing.T) {
 	continuedDerived, _ := shared.GetPromptCacheSessionID(continued)
 	firstDerived, _ := shared.GetPromptCacheSessionID(recordCtx)
 	require.Equal(t, firstDerived, continuedDerived)
+
+	// A continuation that omits or changes prompt_cache_key keeps the identity
+	// of the turn it continues, so it reaches the same upstream connection.
+	for _, next := range [][]byte{
+		[]byte(`{"model":"gpt-5","previous_response_id":"resp_prev","input":"again"}`),
+		[]byte(`{"model":"gpt-5","previous_response_id":"resp_prev","prompt_cache_key":"other-key","input":"again"}`),
+	} {
+		restored, ok := shared.GetPromptCacheSessionID(store.withRequestSession(ctx, "resp_prev", next))
+		require.True(t, ok)
+		require.Equal(t, firstDerived, restored)
+	}
 }
 
 func TestResponsesRequestSessionClientSessionSkipsDerivedID(t *testing.T) {
