@@ -681,6 +681,7 @@ func (p *PersistentOutboundTransformer) TransformRequest(ctx context.Context, ll
 	p.state.StreamCompleted = false
 	p.state.OutboundStreamTerminal = streamTerminalNone
 	p.state.CleanEOFCompletionEvidence = false
+	p.state.DirectPassThroughStreamUsed = false
 	p.refreshCandidateAPIFormat(ctx, candidate, p.state.CurrentModelIndex, llmRequest)
 
 	p.wrapped = selectOutboundForCandidate(candidate)
@@ -850,7 +851,30 @@ func (p *PersistentOutboundTransformer) TransformStream(ctx context.Context, req
 		p.state,
 	)
 
+	if p.directPassThroughStreamEligible(ctx) {
+		p.state.DirectPassThroughStreamUsed = true
+
+		return newPassThroughTapStream(persistentStream, p.wrapped.APIFormat()), nil
+	}
+
 	return p.wrapped.TransformStream(ctx, req, persistentStream)
+}
+
+// directPassThroughStreamEligible reports whether the raw provider events can be
+// replayed without the per-chunk outbound transformation. Responses transport
+// adaptation is excluded: it rewrites the raw events, which only the existing
+// pass-through stream does.
+func (p *PersistentOutboundTransformer) directPassThroughStreamEligible(ctx context.Context) bool {
+	if !directPassThroughStreamEnabled() || p.state == nil || p.state.PassThroughRecorder == nil {
+		return false
+	}
+
+	enabled := p.isPassThroughEnabled()
+	if !enabled || !p.allowPassThroughResponse(ctx) {
+		return false
+	}
+
+	return !responsesTransportAdaptationEnabled(p.state)
 }
 
 func (p *PersistentOutboundTransformer) AggregateStreamChunks(
@@ -962,6 +986,8 @@ func (p *PersistentOutboundTransformer) resetPassThroughStreamState() {
 		_ = p.state.PassThroughRecorder.Close()
 		p.state.PassThroughRecorder = nil
 	}
+
+	p.state.DirectPassThroughStreamUsed = false
 }
 
 // NextChannel moves to the next available candidate for retry.
