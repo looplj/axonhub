@@ -643,7 +643,10 @@ func TestCatalogImportMalformedMetadataFailsOnlyItsRow(t *testing.T) {
 
 func TestCatalogCanonicalAliasMatchesOnlyUnambiguousVariants(t *testing.T) {
 	f := catalogFixture(t)
-	f.changeCatalog(string(fallbackCatalogJSON()))
+	// Pin the catalog instead of the bundled snapshot: the snapshot is synced weekly, and a
+	// new variant with a different raw ID under the same canonical name (alibaba's
+	// kimi/kimi-k3) removes the unambiguous case the assertions below rely on.
+	f.changeCatalog(`{"providers":{"alibaba":{"models":[{"id":"kimi-k3","canonical_model_id":"moonshotai/kimi-k3"},{"id":"kimi-k3.1-pro","canonical_model_id":"moonshotai/kimi-k3.1-pro"},{"id":"kimi-k3.1-pro-prime","canonical_model_id":"moonshotai/kimi-k3.1-pro"}]},"moonshot":{"models":[{"id":"kimi-k3","canonical_model_id":"moonshotai/kimi-k3"},{"id":"kimi-k3.1-pro","canonical_model_id":"moonshotai/kimi-k3.1-pro"},{"id":"kimi-k3.1-pro-highspeed","canonical_model_id":"moonshotai/kimi-k3.1-pro"}]}}}`)
 	f.channel(t, channel.StatusEnabled, "kimi-k3", "moonshotai/kimi-k3", "kimi-k3.1-pro", "moonshotai/kimi-k3.1-pro")
 	p := f.preview(t, CatalogImportScope{Channels: true, IgnorePrefix: true})
 	require.Len(t, p.Rows, 3)
