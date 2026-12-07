@@ -8,6 +8,7 @@
 // 注意事项:
 //
 //	使用共享 Ent 事务隔离 SQLite 写锁差异，通过保存钩子和 synctest 固定并发顺序。
+//	事务与并发操作在同一个 synctest bubble 内，避免 database/sql 跨 bubble 读取取消通道。
 package biz
 
 import (
@@ -62,13 +63,14 @@ func TestChannelService_UpdateVertexCredentialsPreservesConcurrentDisable(t *tes
 					return next.Mutate(ctx, mutation)
 				})
 			})
-			// RunInTransaction explicitly supports caller-owned transactions. Sharing
-			// one lets both real SQL mutations finish in a controlled order without
-			// SQLite's cross-transaction SQLITE_BUSY masking the lost-update bug.
-			tx, err := client.Tx(ctx)
-			require.NoError(t, err)
-			txCtx := ent.NewContext(ent.NewTxContext(ctx, tx), tx.Client())
 			synctest.Test(t, func(t *testing.T) {
+				// Sharing a caller-owned transaction avoids SQLite's cross-transaction
+				// SQLITE_BUSY masking the lost-update bug.
+				tx, err := client.Tx(ctx)
+				require.NoError(t, err)
+				defer func() { _ = tx.Rollback() }()
+				txCtx := ent.NewContext(ent.NewTxContext(ctx, tx), tx.Client())
+
 				prepared = make(chan struct{})
 				releaseSave = make(chan struct{})
 				updateDone := make(chan error, 1)
@@ -101,8 +103,8 @@ func TestChannelService_UpdateVertexCredentialsPreservesConcurrentDisable(t *tes
 				close(releaseSave)
 				require.NoError(t, <-updateDone)
 				require.NoError(t, <-disableDone)
+				require.NoError(t, tx.Commit())
 			})
-			require.NoError(t, tx.Commit())
 
 			persisted, err := client.Channel.Get(ctx, stored.ID)
 			require.NoError(t, err)
