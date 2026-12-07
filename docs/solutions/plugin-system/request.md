@@ -127,7 +127,7 @@ export function onAttempt(ctx, body) {
 
 `ctx.reject(status, message)` 仅在 onRequest 提供，status 为 400、403、429，message 非空。合法拒绝停止后续钩子，沿 `llm.ResponseError` 返回对应状态，不计失败；捕获内部控制异常仍然拒绝。非法参数按宿主 API 错误处理。
 
-抛错、超时、非法返回、patch 失败、类型解码失败、序列化输入超过 2 MiB：保留调用前值，丢弃本次 state，计一次失败，不改变 HTTP 状态。熔断时跳过钩子。调用预算 10 秒，含已等待的 Promise 和 ctx.fetch；state 限制 64 KiB。
+抛错、超时、非法返回、patch 失败、类型解码失败：保留调用前值，丢弃本次 state，计一次失败，不改变 HTTP 状态。熔断时跳过钩子。调用预算 10 秒，含已等待的 Promise 和 ctx.fetch；state 限制 64 KiB。
 
 借 VM 最多等待 100 ms，不计入调用预算。取不到时返回 429 `plugin_overloaded` / `rate_limit_error`，消息为 `plugin <id> is at capacity; please retry shortly`；记 overloaded 和 Warn，不计插件失败、不发上游、不重试同渠道、不切渠道、不发布 failover、不影响渠道或凭证健康。
 

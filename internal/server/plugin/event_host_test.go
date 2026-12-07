@@ -261,11 +261,11 @@ func TestInstallRejectsClosedEventsWithoutWrite(t *testing.T) {
 	})
 }
 
-func TestWriteLimitHasNoSideEffect(t *testing.T) {
+// Host KV writes are not rate limited: the plugin author and the operator own
+// the cost, and no ceiling should silently drop a write the plugin made.
+func TestWriteLimitRemoved(t *testing.T) {
 	client := newPluginDB(t)
 	manager := newTestManager(t, client)
-	now := time.Date(2026, 11, 6, 4, 0, 0, 0, time.UTC)
-	manager.kvNow = func() time.Time { return now }
 	installed := installJS(t, manager, "acme.writes", `
 export function onEvent(ctx, op) {
   try {
@@ -280,20 +280,18 @@ export function onEvent(ctx, op) {
   }
 }
 `)
-	require.Equal(t, "RATE_LIMITED", decodeValue(t, mustInvoke(t, manager, installed.ID, map[string]any{"op": "burst", "n": 11}, nil)))
+	// A single call may write past the old per-call ceiling of 10.
+	require.Equal(t, "ok", decodeValue(t, mustInvoke(t, manager, installed.ID, map[string]any{"op": "burst", "n": 40}, nil)))
 	require.Equal(t, "v", kvValue(t, manager, "acme.writes", installed.ID, "w0"))
-	require.Empty(t, kvValue(t, manager, "acme.writes", installed.ID, "w10"))
-	require.Equal(t, "ok", decodeValue(t, mustInvoke(t, manager, installed.ID, map[string]any{"key": "w10"}, nil)))
+	require.Equal(t, "v", kvValue(t, manager, "acme.writes", installed.ID, "w39"))
 
-	now = now.Add(time.Minute + time.Second)
-	for range maxWritesPerMinute {
-		require.True(t, manager.allowWrite("acme.writes"))
+	// Past the old per-minute ceiling of 60.
+	for i := range 80 {
+		key := fmt.Sprintf("minute%d", i)
+		require.Equal(t, "ok", decodeValue(t, mustInvoke(t, manager, installed.ID, map[string]any{"key": key}, nil)))
+		require.Equal(t, "v", kvValue(t, manager, "acme.writes", installed.ID, key))
 	}
-	require.Equal(t, "RATE_LIMITED", decodeValue(t, mustInvoke(t, manager, installed.ID, map[string]any{"key": "minute"}, nil)))
-	require.Empty(t, kvValue(t, manager, "acme.writes", installed.ID, "minute"))
-	require.Len(t, manager.writes.calls["acme.writes"], maxWritesPerMinute)
 }
-
 func runFailoverThreshold(t *testing.T, cache xcache.Config, mr *miniredis.Miniredis) {
 	t.Helper()
 	client := newPluginDB(t)
