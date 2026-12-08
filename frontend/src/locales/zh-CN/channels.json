@@ -1036,7 +1036,7 @@
   "channels.dialogs.availability.cronPresets.every6h": "每 6 小时",
   "channels.dialogs.availability.cronPresets.daily": "每天 0 点",
   "channels.dialogs.disabledAPIKeys.expiresIn": "将在 {{time}} 后自动恢复",
-  "channels.dialogs.availability.scope": "规则作用在渠道的单个凭证上：多 API Key 的渠道只禁用出错的那个 Key，其余 Key 继续服务；所有凭证都不可用时才禁用整个渠道，任一凭证恢复后渠道自动恢复。OAuth 渠道只有一个凭证，视作一个 Key。",
+  "channels.dialogs.availability.scope": "多凭证渠道命中规则时只禁用出错的凭证，其余凭证继续服务，所有凭证均不可用时才禁用整个渠道，任一凭证恢复后渠道自动恢复；单凭证渠道（单个 API Key、OAuth 等）或无凭证渠道命中规则时直接禁用渠道而非凭证，重新启用渠道即可恢复。",
   "channels.dialogs.availability.modes.inherit": "继承全局规则",
   "channels.dialogs.availability.modes.inheritDescription": "只执行系统设置里的全局自动禁用规则。",
   "channels.dialogs.availability.modes.custom": "自定义规则",
