@@ -854,7 +854,15 @@ func (p *PersistentOutboundTransformer) TransformStream(ctx context.Context, req
 	if p.directPassThroughStreamEligible(ctx) {
 		p.state.DirectPassThroughStreamUsed = true
 
-		return newPassThroughTapStream(persistentStream, p.wrapped.APIFormat()), nil
+		// Parse with the format actually sent upstream: an outbound transformer can
+		// report a different APIFormat() than the request it emits (Copilot reports
+		// chat completions while sending Responses for GPT-5+ models).
+		return newPassThroughTapStream(
+			ctx,
+			persistentStream,
+			llm.APIFormat(p.state.RawProviderRequest.APIFormat),
+			p.state,
+		), nil
 	}
 
 	return p.wrapped.TransformStream(ctx, req, persistentStream)

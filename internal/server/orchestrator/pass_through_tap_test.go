@@ -12,10 +12,14 @@
 package orchestrator
 
 import (
+	"context"
 	"testing"
 
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 
+	"github.com/looplj/axonhub/internal/ent"
+	"github.com/looplj/axonhub/internal/server/biz"
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/streams"
@@ -47,6 +51,16 @@ func TestExtractTapResponse(t *testing.T) {
 		require.Error(t, err)
 	})
 
+	t.Run("wrapped error payload without event type", func(t *testing.T) {
+		_, err := extractTapResponse(llm.APIFormatOpenAIChatCompletion, tapEvent("", `{"event":"error","data":{"error":{"message":"wrapped","type":"server_error"}}}`))
+		require.Error(t, err)
+
+		var respErr *llm.ResponseError
+		require.ErrorAs(t, err, &respErr)
+		require.Equal(t, "wrapped", respErr.Detail.Message)
+		require.Equal(t, "server_error", respErr.Detail.Type)
+	})
+
 	t.Run("empty and non-object payloads stay inert", func(t *testing.T) {
 		resp, err := extractTapResponse(llm.APIFormatOpenAIChatCompletion, tapEvent("", ""))
 		require.NoError(t, err)
@@ -70,6 +84,25 @@ func TestExtractTapResponse(t *testing.T) {
 		require.Equal(t, "think", *resp.Choices[0].Delta.ReasoningContent)
 		require.Len(t, resp.Choices[0].Delta.ToolCalls, 1)
 		require.Equal(t, "stop", *resp.Choices[0].FinishReason)
+	})
+
+	t.Run("openai chat tool call fields", func(t *testing.T) {
+		resp, err := extractTapResponse(llm.APIFormatOpenAIChatCompletion, tapEvent("", `{"choices":[{"index":0,"delta":{"tool_calls":[`+
+			`{"index":0,"id":"call-1","type":"function","function":{"name":"lookup","arguments":"{\"a\":1}"}}]}}]}`))
+		require.NoError(t, err)
+		require.Len(t, resp.Choices[0].Delta.ToolCalls, 1)
+		require.Equal(t, "call-1", resp.Choices[0].Delta.ToolCalls[0].ID)
+		require.Equal(t, "lookup", resp.Choices[0].Delta.ToolCalls[0].Function.Name)
+		require.Equal(t, `{"a":1}`, resp.Choices[0].Delta.ToolCalls[0].Function.Arguments)
+	})
+
+	t.Run("openai chat refusal and audio count as output", func(t *testing.T) {
+		resp, err := extractTapResponse(llm.APIFormatOpenAIChatCompletion, tapEvent("", `{"choices":[{"index":0,"delta":`+
+			`{"refusal":"no","audio":{"id":"a1","data":"YWJj","transcript":"hi"}}}]}`))
+		require.NoError(t, err)
+		require.Equal(t, "no", resp.Choices[0].Delta.Refusal)
+		require.Equal(t, "YWJj", resp.Choices[0].Delta.Audio.Data)
+		require.Equal(t, "hi", resp.Choices[0].Delta.Audio.Transcript)
 	})
 
 	t.Run("anthropic", func(t *testing.T) {
@@ -117,6 +150,21 @@ func TestExtractTapResponse(t *testing.T) {
 		require.Equal(t, "hello", *text.Choices[0].Delta.Content.Content)
 	})
 
+	t.Run("responses websocket format uses the responses parser", func(t *testing.T) {
+		resp, err := extractTapResponse(llm.APIFormatOpenAIResponseWebSocket, tapEvent("response.output_text.delta", `{"delta":"hello"}`))
+		require.NoError(t, err)
+		require.Equal(t, "hello", *resp.Choices[0].Delta.Content.Content)
+	})
+
+	t.Run("responses partial image counts as output", func(t *testing.T) {
+		resp, err := extractTapResponse(llm.APIFormatOpenAIResponse, tapEvent("response.image_generation_call.partial_image",
+			`{"partial_image_b64":"aGk="}`))
+		require.NoError(t, err)
+		require.Len(t, resp.Choices[0].Delta.Content.MultipleContent, 1)
+		require.Equal(t, "image_url", resp.Choices[0].Delta.Content.MultipleContent[0].Type)
+		require.Equal(t, "data:image/png;base64,aGk=", resp.Choices[0].Delta.Content.MultipleContent[0].ImageURL.URL)
+	})
+
 	t.Run("gemini", func(t *testing.T) {
 		resp, err := extractTapResponse(llm.APIFormatGeminiContents, tapEvent("", `{"responseId":"resp-2","modelVersion":"gemini",`+
 			`"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":2,"totalTokenCount":3},`+
@@ -138,7 +186,10 @@ func TestDirectRawPassThroughStreamReplaysRecordedEvents(t *testing.T) {
 	}
 
 	recorder := &rawEventRecorder{source: streams.SliceStream(rawEvents)}
-	stream := newDirectRawPassThroughStream(newPassThroughTapStream(recorder, llm.APIFormatAnthropicMessage), recorder)
+	stream := newDirectRawPassThroughStream(
+		newPassThroughTapStream(context.Background(), recorder, llm.APIFormatAnthropicMessage, nil),
+		recorder,
+	)
 
 	var replayed []*httpclient.StreamEvent
 	for stream.Next() {
@@ -148,6 +199,137 @@ func TestDirectRawPassThroughStreamReplaysRecordedEvents(t *testing.T) {
 	require.NoError(t, stream.Err())
 	require.NoError(t, stream.Close())
 	require.Equal(t, rawEvents, replayed)
+}
+
+func TestPassThroughTapStreamMarksCleanEOFCompletion(t *testing.T) {
+	content := tapEvent("", `{"choices":[{"index":0,"delta":{"content":"hi"}}]}`)
+	usage := tapEvent("", `{"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+
+	tests := []struct {
+		name   string
+		format llm.APIFormat
+		events []*httpclient.StreamEvent
+		want   bool
+	}{
+		{
+			name:   "output and usage without a terminal event",
+			format: llm.APIFormatOpenAIChatCompletion,
+			events: []*httpclient.StreamEvent{content, usage},
+			want:   true,
+		},
+		{
+			name:   "done marker",
+			format: llm.APIFormatOpenAIChatCompletion,
+			events: []*httpclient.StreamEvent{content, usage, tapEvent("", "[DONE]")},
+		},
+		{
+			name:   "no usage",
+			format: llm.APIFormatOpenAIChatCompletion,
+			events: []*httpclient.StreamEvent{content},
+		},
+		{
+			name:   "finish reason present",
+			format: llm.APIFormatOpenAIChatCompletion,
+			events: []*httpclient.StreamEvent{content, tapEvent("", `{"choices":[{"index":0,"finish_reason":"stop"}],`+
+				`"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)},
+		},
+		{
+			name:   "incomplete tool call arguments",
+			format: llm.APIFormatOpenAIChatCompletion,
+			events: []*httpclient.StreamEvent{
+				tapEvent("", `{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"lookup","arguments":"{\"a\":"}}]}}]}`),
+				usage,
+			},
+		},
+		{
+			name:   "no output",
+			format: llm.APIFormatOpenAIChatCompletion,
+			events: []*httpclient.StreamEvent{usage},
+		},
+		{
+			name:   "non chat format keeps the inbound transformer contract",
+			format: llm.APIFormatAnthropicMessage,
+			events: []*httpclient.StreamEvent{
+				tapEvent("content_block_delta", `{"delta":{"type":"text_delta","text":"hi"}}`),
+				tapEvent("message_delta", `{"delta":{},"usage":{"input_tokens":1,"output_tokens":1}}`),
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			state := &PersistenceState{}
+			tap := newPassThroughTapStream(context.Background(), streams.SliceStream(tt.events), tt.format, state)
+
+			for tap.Next() {
+				_ = tap.Current()
+			}
+
+			require.NoError(t, tap.Err())
+			require.Equal(t, tt.want, state.CleanEOFCompletionEvidence)
+		})
+	}
+}
+
+func TestPassThroughTapStreamKeepsProviderError(t *testing.T) {
+	state := &PersistenceState{}
+	tap := newPassThroughTapStream(context.Background(), streams.SliceStream([]*httpclient.StreamEvent{
+		tapEvent("", `{"choices":[{"index":0,"delta":{"content":"hi"}}]}`),
+		tapEvent("", `{"event":"error","data":{"error":{"message":"boom"}}}`),
+	}), llm.APIFormatOpenAIChatCompletion, state)
+
+	for tap.Next() {
+		_ = tap.Current()
+	}
+
+	var respErr *llm.ResponseError
+	require.ErrorAs(t, tap.Err(), &respErr)
+	require.Equal(t, "boom", respErr.Detail.Message)
+	require.False(t, state.CleanEOFCompletionEvidence)
+}
+
+func TestOutboundDirectPassThroughStreamUsesProviderFormat(t *testing.T) {
+	t.Setenv("AXONHUB_DIRECT_PASS_THROUGH_STREAM_ENABLED", "true")
+
+	state := &PersistenceState{
+		Settings: &RequestSettings{PassThrough: true},
+		CurrentCandidate: &ChannelModelsCandidate{
+			Channel:   &biz.Channel{Channel: &ent.Channel{ID: 7, Name: "copilot"}},
+			APIFormat: llm.APIFormatOpenAIResponse.String(),
+		},
+		LlmRequest: &llm.Request{
+			APIFormat:  llm.APIFormatOpenAIResponse,
+			Model:      "gpt-5",
+			Stream:     lo.ToPtr(true),
+			RawRequest: &httpclient.Request{APIFormat: llm.APIFormatOpenAIResponse.String()},
+		},
+		RawProviderRequest:    &httpclient.Request{APIFormat: llm.APIFormatOpenAIResponse.String()},
+		OriginalRequestStream: lo.ToPtr(true),
+		PassThroughRecorder:   &rawEventRecorder{source: streams.SliceStream([]*httpclient.StreamEvent{})},
+	}
+	// The wrapped transformer reports chat completions while the request it emits
+	// is a Responses request, as Copilot does for GPT-5+ models.
+	outbound := &PersistentOutboundTransformer{
+		wrapped: &passthroughOutbound{format: llm.APIFormatOpenAIChatCompletion},
+		state:   state,
+	}
+
+	llmStream, err := outbound.TransformStream(context.Background(), state.RawProviderRequest, streams.SliceStream(
+		[]*httpclient.StreamEvent{tapEvent("response.output_text.delta", `{"delta":"hello"}`)},
+	))
+	require.NoError(t, err)
+	require.True(t, state.DirectPassThroughStreamUsed)
+
+	var tapped []*llm.Response
+	for llmStream.Next() {
+		tapped = append(tapped, llmStream.Current())
+	}
+
+	require.NoError(t, llmStream.Err())
+	require.Len(t, tapped, 1)
+	require.Len(t, tapped[0].Choices, 1)
+	require.NotNil(t, tapped[0].Choices[0].Delta)
+	require.Equal(t, "hello", *tapped[0].Choices[0].Delta.Content.Content)
 }
 
 func TestDirectPassThroughStreamEnabled(t *testing.T) {

@@ -9,12 +9,16 @@
 // 注意事项:
 //   tap 只提取 ID、模型、用量、结束原因和内容是否出现，不重建完整响应结构；出站 LLM 中间件看到的是近似值。
 //   直接输出原始事件时不再经过入站转换器，Responses 身份保留必须在这里补上，否则客户端会看到上游模型名。
+//   解析器必须按实际发给上游的请求格式选择，不能用出站转换器自报的 APIFormat()（Copilot 自报 chat 却发 Responses）。
+//   直通跳过入站转换器后，chat 的 clean-EOF 完成证据要由 tap 自己补，否则有内容有 usage 但缺 finish_reason 的流会被记成失败。
 //   该路径由 AXONHUB_DIRECT_PASS_THROUGH_STREAM_ENABLED 显式开启，默认仍走逐块转换。
 
 package orchestrator
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"os"
 	"strings"
 
@@ -38,17 +42,32 @@ func directPassThroughStreamEnabled() bool {
 // deserialization. Unknown event types and new provider fields are ignored rather
 // than failing the stream, while outbound LLM middlewares and empty-response
 // detection keep running.
+//
+//nolint:containedctx // Checked: only ctx.Err() is read once the source ends.
 type passThroughTapStream struct {
+	ctx       context.Context
 	source    streams.Stream[*httpclient.StreamEvent]
 	apiFormat llm.APIFormat
+	state     *PersistenceState
+	chat      *chatCleanEOFTracker
 	current   *llm.Response
 	err       error
 }
 
 var _ streams.Stream[*llm.Response] = (*passThroughTapStream)(nil)
 
-func newPassThroughTapStream(source streams.Stream[*httpclient.StreamEvent], apiFormat llm.APIFormat) streams.Stream[*llm.Response] {
-	return &passThroughTapStream{source: source, apiFormat: apiFormat}
+func newPassThroughTapStream(
+	ctx context.Context,
+	source streams.Stream[*httpclient.StreamEvent],
+	apiFormat llm.APIFormat,
+	state *PersistenceState,
+) streams.Stream[*llm.Response] {
+	tap := &passThroughTapStream{ctx: ctx, source: source, apiFormat: apiFormat, state: state}
+	if apiFormat == llm.APIFormatOpenAIChatCompletion {
+		tap.chat = &chatCleanEOFTracker{choices: make(map[int]*chatCleanEOFChoice)}
+	}
+
+	return tap
 }
 
 func (s *passThroughTapStream) Next() bool {
@@ -68,6 +87,10 @@ func (s *passThroughTapStream) Next() bool {
 			continue
 		}
 
+		if s.chat != nil {
+			s.chat.observe(resp)
+		}
+
 		s.current = resp
 
 		return true
@@ -77,7 +100,22 @@ func (s *passThroughTapStream) Next() bool {
 		s.err = err
 	}
 
+	s.markCleanEOFCompletion()
+
 	return false
+}
+
+// markCleanEOFCompletion restores the completion evidence the bypassed inbound
+// transformer would have produced for a chat stream that ended without a finish
+// reason and without [DONE].
+func (s *passThroughTapStream) markCleanEOFCompletion() {
+	if s.state == nil || s.chat == nil || s.err != nil || s.ctx.Err() != nil {
+		return
+	}
+
+	if s.chat.completed() {
+		s.state.CleanEOFCompletionEvidence = true
+	}
 }
 
 func (s *passThroughTapStream) Current() *llm.Response { return s.current }
@@ -97,9 +135,11 @@ func extractTapResponse(apiFormat llm.APIFormat, event *httpclient.StreamEvent) 
 		return llm.DoneResponse, nil
 	}
 
-	if event.Type == "error" || isErrorPayload(event.Data) {
-		root := gjson.ParseBytes(event.Data)
+	root := gjson.ParseBytes(event.Data)
 
+	// Mirrors the chat transformer's error detection, including the wrapped
+	// {"event":"error","data":{"error":{...}}} form that carries no SSE event type.
+	if event.Type == "error" || root.Get("event").String() == "error" || isErrorPayload(event.Data) {
 		errObj := root.Get("error")
 		if !errObj.Exists() {
 			errObj = root.Get("data.error")
@@ -124,7 +164,6 @@ func extractTapResponse(apiFormat llm.APIFormat, event *httpclient.StreamEvent) 
 		return &llm.Response{}, nil
 	}
 
-	root := gjson.ParseBytes(event.Data)
 	if !root.IsObject() {
 		return &llm.Response{}, nil
 	}
@@ -132,7 +171,7 @@ func extractTapResponse(apiFormat llm.APIFormat, event *httpclient.StreamEvent) 
 	switch apiFormat {
 	case llm.APIFormatAnthropicMessage:
 		return extractAnthropicTapResponse(event.Type, root), nil
-	case llm.APIFormatOpenAIResponse, llm.APIFormatOpenAIResponseCompact:
+	case llm.APIFormatOpenAIResponse, llm.APIFormatOpenAIResponseWebSocket, llm.APIFormatOpenAIResponseCompact:
 		return extractResponsesTapResponse(event.Type, root), nil
 	case llm.APIFormatGeminiContents:
 		return extractGeminiTapResponse(root), nil
@@ -216,8 +255,38 @@ func openAIChatTapDelta(delta gjson.Result) (*llm.Message, bool) {
 		}
 	}
 
+	if refusal := delta.Get("refusal"); refusal.Type == gjson.String && refusal.String() != "" {
+		message.Refusal = refusal.String()
+		hasDelta = true
+	}
+
+	// An audio-only answer is real output; without this both empty-response
+	// detection and the clean-EOF rule would treat the stream as empty.
+	if audio := delta.Get("audio"); audio.IsObject() {
+		message.Audio = &llm.OutputAudio{
+			ID:         audio.Get("id").String(),
+			Data:       audio.Get("data").String(),
+			Transcript: audio.Get("transcript").String(),
+			ExpiresAt:  audio.Get("expires_at").Int(),
+		}
+		hasDelta = true
+	}
+
 	if toolCalls := delta.Get("tool_calls"); toolCalls.Exists() && toolCalls.IsArray() && len(toolCalls.Array()) > 0 {
-		message.ToolCalls = make([]llm.ToolCall, len(toolCalls.Array()))
+		message.ToolCalls = make([]llm.ToolCall, 0, len(toolCalls.Array()))
+
+		for _, call := range toolCalls.Array() {
+			message.ToolCalls = append(message.ToolCalls, llm.ToolCall{
+				Index: int(call.Get("index").Int()),
+				ID:    call.Get("id").String(),
+				Type:  call.Get("type").String(),
+				Function: llm.FunctionCall{
+					Name:      call.Get("function.name").String(),
+					Arguments: call.Get("function.arguments").String(),
+				},
+			})
+		}
+
 		hasDelta = true
 	}
 
@@ -321,6 +390,15 @@ func extractResponsesTapResponse(eventType string, root gjson.Result) *llm.Respo
 	}
 
 	switch {
+	case root.Get("partial_image_b64").String() != "":
+		// Image generation streams carry their output only here; without a content
+		// marker empty-response detection would retry an answer the provider billed.
+		resp.Choices = []llm.Choice{{Delta: &llm.Message{Content: llm.MessageContent{
+			MultipleContent: []llm.MessageContentPart{{
+				Type:     "image_url",
+				ImageURL: &llm.ImageURL{URL: "data:image/png;base64," + root.Get("partial_image_b64").String()},
+			}},
+		}}}}
 	case eventType == "response.completed" || eventType == "response.incomplete":
 		reason := "stop"
 		resp.Choices = []llm.Choice{{FinishReason: &reason}}
@@ -392,6 +470,111 @@ func extractGeminiTapResponse(root gjson.Result) *llm.Response {
 	}
 
 	return resp
+}
+
+// chatCleanEOFTracker mirrors the clean-EOF rule of the OpenAI chat inbound stream:
+// a stream that produced output and usage but ended without a finish reason and
+// without [DONE] still counts as completed. The direct path bypasses that inbound
+// transformer, so the evidence has to be rebuilt from the tapped responses.
+type chatCleanEOFTracker struct {
+	done    bool
+	usage   bool
+	choices map[int]*chatCleanEOFChoice
+}
+
+type chatCleanEOFChoice struct {
+	output   bool
+	finished bool
+	tools    map[int]*llm.ToolCall
+}
+
+func (t *chatCleanEOFTracker) observe(resp *llm.Response) {
+	if resp == nil {
+		return
+	}
+
+	if resp == llm.DoneResponse || resp.Object == "[DONE]" {
+		t.done = true
+
+		return
+	}
+
+	if resp.Usage != nil {
+		t.usage = true
+	}
+
+	for _, choice := range resp.Choices {
+		state := t.choices[choice.Index]
+		if state == nil {
+			state = &chatCleanEOFChoice{tools: make(map[int]*llm.ToolCall)}
+			t.choices[choice.Index] = state
+		}
+
+		if choice.FinishReason != nil && *choice.FinishReason != "" {
+			state.finished = true
+		}
+
+		for _, message := range []*llm.Message{choice.Delta, choice.Message} {
+			if message == nil {
+				continue
+			}
+
+			if tapMessageHasOutput(message) {
+				state.output = true
+			}
+
+			for _, tool := range message.ToolCalls {
+				state.output = true
+
+				acc := state.tools[tool.Index]
+				if acc == nil {
+					acc = &llm.ToolCall{}
+					state.tools[tool.Index] = acc
+				}
+
+				if tool.Function.Name != "" {
+					acc.Function.Name = tool.Function.Name
+				}
+
+				acc.Function.Arguments += tool.Function.Arguments
+			}
+		}
+	}
+}
+
+func (t *chatCleanEOFTracker) completed() bool {
+	if t.done || !t.usage || len(t.choices) == 0 {
+		return false
+	}
+
+	unfinished := 0
+
+	for _, choice := range t.choices {
+		if !choice.output {
+			return false
+		}
+
+		for _, tool := range choice.tools {
+			if strings.TrimSpace(tool.Function.Name) == "" || !json.Valid([]byte(tool.Function.Arguments)) {
+				return false
+			}
+		}
+
+		if !choice.finished {
+			unfinished++
+		}
+	}
+
+	return unfinished > 0
+}
+
+func tapMessageHasOutput(message *llm.Message) bool {
+	return message.Content.Content != nil && *message.Content.Content != "" ||
+		len(message.Content.MultipleContent) > 0 ||
+		message.ReasoningContent != nil && *message.ReasoningContent != "" ||
+		message.Reasoning != nil && *message.Reasoning != "" ||
+		message.Refusal != "" ||
+		message.Audio != nil
 }
 
 // directRawPassThroughStream drives the tap stream so outbound middlewares,
