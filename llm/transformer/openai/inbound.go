@@ -135,6 +135,13 @@ func (t *InboundTransformer) TransformStreamChunk(
 	// Convert to OpenAI Response format
 	oaiResp := ResponseFromLLM(chatResp)
 
+	// Chat Completions clients reject chunks with no choices unless they carry
+	// usage. Outbound transformers such as Responses emit metadata-only chunks.
+	if isEmptyStreamChunk(oaiResp) {
+		//nolint:nilnil // Skip this event
+		return nil, nil
+	}
+
 	// For OpenAI, we keep the original response format as the event data
 	eventData, err := json.Marshal(oaiResp)
 	if err != nil {
@@ -146,6 +153,12 @@ func (t *InboundTransformer) TransformStreamChunk(
 		Data:                       eventData,
 		CleanEOFCompletionEvidence: chatResp.StreamCompletionEvidence == llm.StreamCompletionEvidenceOpenAIChatEOF,
 	}, nil
+}
+
+// isEmptyStreamChunk reports whether a converted chunk has nothing a Chat
+// Completions client can consume: no choices, usage, error, or citations.
+func isEmptyStreamChunk(resp *Response) bool {
+	return len(resp.Choices) == 0 && resp.Usage == nil && resp.Error == nil && len(resp.Citations) == 0
 }
 
 // isReasoningSignatureEvent checks if the response contains ONLY ReasoningSignature.

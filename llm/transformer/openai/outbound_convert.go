@@ -469,6 +469,10 @@ func ToolCallFromLLM(tc llm.ToolCall) ToolCall {
 		}
 	}
 
+	if drop, _ := tc.TransformerMetadata[TransformerMetadataKeyMistralDropIndex].(bool); drop {
+		toolCall.DropIndex = true
+	}
+
 	return toolCall
 }
 

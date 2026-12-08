@@ -512,6 +512,13 @@ const QuotaCell = memo(({ row }: { row: Row<Channel> }) => {
   const allLimits = getQuotaLimits(channel);
 
   if (balances.length === 0 && allLimits.length === 0) {
+    if (quotaStatus.status === 'exhausted') {
+      return (
+        <div className='flex justify-center'>
+          <span className='text-xs font-medium text-red-500'>{t('quota.status.exhausted')}</span>
+        </div>
+      );
+    }
     return (
       <div className='flex justify-center'>
         <span className='text-muted-foreground text-xs'>{t('quota.label.unavailable')}</span>

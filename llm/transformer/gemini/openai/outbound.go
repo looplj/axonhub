@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/auth"
@@ -35,9 +34,7 @@ type OutboundTransformer struct {
 	APIKeyProvider auth.APIKeyProvider
 }
 
-// ThinkingBudget represents a thinking budget that can be either an int or a string.
-// For Gemini 2.5 models: 1024 (low), 8192 (medium), 24576 (high)
-// For Gemini 3 models: "low", "high".
+// ThinkingBudget accepts a numeric budget or a legacy string effort alias.
 type ThinkingBudget struct {
 	IntValue    *int
 	StringValue *string
@@ -77,12 +74,9 @@ func (tb *ThinkingBudget) UnmarshalJSON(data []byte) error {
 
 // ThinkingConfig represents Gemini's thinking configuration.
 type ThinkingConfig struct {
-	// ThinkingBudget is the token budget for thinking.
-	// For Gemini 2.5 models: 1024 (low), 8192 (medium), 24576 (high)
-	// For Gemini 3 models: can also be "low", "high"
+	// ThinkingBudget is emitted for the Gemini 2.5 text models.
 	ThinkingBudget *ThinkingBudget `json:"thinking_budget,omitempty"`
-	// ThinkingLevel is the thinking level for Gemini 3 models.
-	// Values: "low", "high"
+	// ThinkingLevel is emitted for level-based Gemini and Gemma models.
 	ThinkingLevel string `json:"thinking_level,omitempty"`
 	// IncludeThoughts indicates whether to include thought summaries in the response.
 	IncludeThoughts bool `json:"include_thoughts,omitempty"`
@@ -225,51 +219,64 @@ func ParseExtraBody(rawExtraBody json.RawMessage) *ExtraBody {
 	return &extraBody
 }
 
-func isGemini25Model(model string) bool {
-	return strings.Contains(strings.ToLower(model), "gemini-2.5")
+// ThinkingInput merges an explicit thinking_config into unified reasoning settings.
+// An explicit level or budget replaces the fallback's effort and budget; a config
+// with only include_thoughts keeps them and sets the summary choice alone.
+func (tc *ThinkingConfig) ThinkingInput(fallback shared.GeminiThinkingInput) shared.GeminiThinkingInput {
+	fallback.IncludeThoughts = &tc.IncludeThoughts
+
+	switch {
+	case tc.ThinkingLevel != "":
+		fallback.Effort = tc.ThinkingLevel
+		fallback.Budget = nil
+	case tc.ThinkingBudget != nil && tc.ThinkingBudget.IntValue != nil:
+		budget := int64(*tc.ThinkingBudget.IntValue)
+		fallback.Effort = ""
+		fallback.Budget = &budget
+	case tc.ThinkingBudget != nil && tc.ThinkingBudget.StringValue != nil:
+		fallback.Effort = *tc.ThinkingBudget.StringValue
+		fallback.Budget = nil
+	}
+
+	return fallback
 }
 
-func reasoningEffortToThinkingBudget(effort string) *ThinkingBudget {
-	switch strings.ToLower(effort) {
-	case "minimal", "low":
-		return NewThinkingBudgetInt(1024)
-	case "medium":
-		return NewThinkingBudgetInt(8192)
-	case "high":
-		return NewThinkingBudgetInt(24576)
-	case "none":
-		return NewThinkingBudgetInt(0)
-	default:
-		return nil
-	}
-}
+func outboundThinkingConfig(ctx context.Context, req *llm.Request) *ExtraBody {
+	extraBody := ParseExtraBody(req.ExtraBody)
+	input := shared.GeminiThinkingInput{Effort: req.ReasoningEffort, Budget: req.ReasoningBudget}
+	hasExplicitConfig := extraBody != nil && extraBody.Google != nil && extraBody.Google.ThinkingConfig != nil
 
-func fillThinkingConfigFromReasoningEffort(tc *ThinkingConfig, reasoningEffort string, model string) {
-	if tc == nil {
-		return
+	if hasExplicitConfig {
+		input = extraBody.Google.ThinkingConfig.ThinkingInput(input)
 	}
 
-	if tc.ThinkingLevel != "" {
-		tc.ThinkingBudget = nil
-		return
-	}
+	thinking := shared.ResolveGeminiThinking(ctx, req.Model, input, nil)
 
-	if tc.ThinkingBudget != nil {
-		return
-	}
-
-	if reasoningEffort == "" {
-		return
-	}
-
-	if isGemini25Model(model) {
-		if budget := reasoningEffortToThinkingBudget(reasoningEffort); budget != nil {
-			tc.ThinkingBudget = budget
-			return
+	// Google already maps these legacy 2.5 efforts to the same numeric budgets.
+	// Keep the existing wire format rather than emitting equivalent extra_body.
+	if !hasExplicitConfig && input.Budget == nil && thinking != nil && thinking.Budget != nil {
+		switch req.ReasoningEffort {
+		case "low", "medium", "high":
+			return extraBody
 		}
 	}
 
-	tc.ThinkingLevel = strings.ToLower(reasoningEffort)
+	// The endpoint rejects requests containing both reasoning_effort and thinking_config.
+	req.ReasoningEffort = ""
+	if thinking == nil {
+		if hasExplicitConfig {
+			return nil
+		}
+
+		return extraBody
+	}
+
+	tc := &ThinkingConfig{ThinkingLevel: thinking.Level, IncludeThoughts: thinking.IncludeThoughts}
+	if thinking.Budget != nil {
+		tc.ThinkingBudget = NewThinkingBudgetInt(int(*thinking.Budget))
+	}
+
+	return &ExtraBody{Google: &GoogleExtraBody{ThinkingConfig: tc}}
 }
 
 // TransformRequest transforms ChatCompletionRequest to Request with Gemini-specific handling.
@@ -324,23 +331,13 @@ func (t *OutboundTransformer) TransformRequest(
 			slog.Int("remaining_tools_count", len(req.Tools)))
 	}
 
-	var extraBody *ExtraBody
-	if len(req.ExtraBody) > 0 {
-		extraBody = ParseExtraBody(req.ExtraBody)
-		if extraBody != nil && extraBody.Google != nil && extraBody.Google.ThinkingConfig != nil {
-			fillThinkingConfigFromReasoningEffort(extraBody.Google.ThinkingConfig, req.ReasoningEffort, req.Model)
-			req.ReasoningEffort = ""
-		}
-	}
+	extraBody := outboundThinkingConfig(ctx, &req)
 
 	// Convert llm.Request to openai.Request
 	oaiReq := openai.RequestFromLLM(ctx, &req, openai.ReasoningFieldContent)
 	fillGeminiThoughtSignatureForGeminiOpenAIRequest(&req, oaiReq)
 
-	geminiReq := Request{Request: *oaiReq}
-	if extraBody != nil {
-		geminiReq.ExtraBody = extraBody
-	}
+	geminiReq := Request{Request: *oaiReq, ExtraBody: extraBody}
 
 	body, err := json.Marshal(geminiReq)
 	if err != nil {

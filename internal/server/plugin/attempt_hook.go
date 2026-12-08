@@ -64,10 +64,6 @@ func (h *requestHookMiddleware) OnAttemptRawRequest(ctx context.Context, request
 			continue
 		}
 		before := request.Body
-		if len(before) > hookInputLimit {
-			s.manager.noteCallFailure(item.ID)
-			continue
-		}
 		args, err := json.Marshal([]json.RawMessage{before})
 		if err != nil {
 			s.manager.noteCallFailure(item.ID)

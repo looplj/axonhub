@@ -1,8 +1,18 @@
+// 职责: 定义各渠道类型的默认 Base URL、模型、协议和图标。
+// 关联文件:
+//   frontend/src/features/channels/data/schema.ts
+//   frontend/src/features/channels/data/config_providers.ts
+//   frontend/src/locales/en/channels.json
+//   frontend/src/locales/zh-CN/channels.json
+// 遵循的 Rules:
+//   .agents/rules/frontend-general.md
+//   .agents/rules/frontend-i18n.md
 import type { ComponentType } from 'react';
 import {
   OpenAI,
   Anthropic,
   Cline,
+  Mistral,
   Google,
   DeepSeek,
   Doubao,
@@ -858,6 +868,22 @@ export const CHANNEL_CONFIGS: Record<ChannelType, ChannelConfig> = {
     color: 'bg-purple-100 text-purple-800 border-purple-200',
     icon: Cline,
   },
+  mistral_vibe: {
+    channelType: 'mistral_vibe',
+    baseURL: 'https://api.mistral.ai/v1',
+    defaultModels: ['mistral-large-4-0', 'mistral-vibe-cli-latest'],
+    apiFormat: OPENAI_CHAT_COMPLETIONS,
+    color: 'bg-orange-100 text-orange-800 border-orange-200',
+    icon: Mistral,
+  },
+  mistral_studio: {
+    channelType: 'mistral_studio',
+    baseURL: 'https://api.mistral.ai/v1',
+    defaultModels: ['mistral-small-latest', 'mistral-large-latest'],
+    apiFormat: OPENAI_CHAT_COMPLETIONS,
+    color: 'bg-orange-100 text-orange-800 border-orange-200',
+    icon: Mistral,
+  },
   groq: {
     channelType: 'groq',
     baseURL: 'https://api.groq.com/openai/v1',
@@ -952,6 +978,8 @@ export type Provider =
   | 'qiniu'
   | 'fenno'
   | 'cline'
+  | 'mistral_vibe'
+  | 'mistral_studio'
   | 'anthropic'
   | 'claudecode'
   | 'deepseek'
@@ -1003,6 +1031,8 @@ export const CHANNEL_TYPE_TO_PROVIDER: Record<ChannelType, Provider> = {
   qiniu_anthropic: 'qiniu',
   fenno: 'fenno',
   cline: 'cline',
+  mistral_vibe: 'mistral_vibe',
+  mistral_studio: 'mistral_studio',
   openai_fake: 'openai',
   anthropic: 'anthropic',
   anthropic_aws: 'anthropic',

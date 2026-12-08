@@ -102,6 +102,26 @@ func quotaCheckerFixture(checker string) (QuotaData, error) {
 		return NewCharmHyperQuotaChecker(nil).parseResponse([]byte(`{"balance":75}`))
 	case "commandcode":
 		return parseCommandCodeCredits([]byte(`{"windowLimits":{"five_hour":{"usage_percent":25,"cap_usd":10,"resetAt":"2099-01-01T05:00:00Z"},"weekly":{"usage_percent":50,"cap_usd":20,"resetAt":"2099-01-08T00:00:00Z"}}}`), nil)
+	case "mistral":
+		client := httpclient.NewHttpClientWithClient(&http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			var body string
+			switch {
+			case req.URL.Host == "console.mistral.ai" && req.URL.Path == "/api/vibe/whoami":
+				body = `{"plan_type":"API","plan_name":"FREE","customer_id":"cus_fixture"}`
+			case req.URL.Host == "api.mistral.ai" && req.URL.Path == "/v1/billing/subscription":
+				body = `{"plan_name":"INDIVIDUAL","payg_enabled":false}`
+			case req.URL.Host == "api.mistral.ai" && req.URL.Path == "/v1/billing/budget":
+				body = `{"vibe_budget":{"usage_percentage":25,"initial_budget":20,"currency":"USD","reset_at":"2099-02-01T00:00:00Z","payg_enabled":false},"api_budget":{"usage_percentage":25,"initial_budget":20,"currency":"USD","reset_at":"2099-02-01T00:00:00Z","payg_enabled":false}}`
+			default:
+				return nil, fmt.Errorf("unexpected Mistral fixture URL %q", req.URL.String())
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+		})})
+		return NewMistralQuotaChecker(client).CheckQuota(context.Background(), &ent.Channel{
+			Type:        channel.TypeMistralVibe,
+			BaseURL:     "https://api.mistral.ai/v1",
+			Credentials: objects.ChannelCredentials{APIKey: "fixture-token"},
+		})
 	default:
 		return QuotaData{}, fmt.Errorf("unknown quota checker fixture %q", checker)
 	}

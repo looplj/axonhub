@@ -616,6 +616,7 @@ func (svc *ChannelService) createChannel(ctx context.Context, input ent.CreateCh
 		}
 	}
 	input.Settings = normalizeModelProtocols(input.Settings, &ent.Channel{Type: input.Type, BaseURL: baseURL, Endpoints: input.Endpoints})
+	input.Settings = applyDefaultTransformOptions(input.Type, input.Settings)
 	input.Endpoints = NormalizeEndpoints(input.Endpoints, baseURL)
 	if err := validateVertexCredentialEndpoints(input.Type, input.Credentials, input.Endpoints); err != nil {
 		return nil, err
@@ -660,6 +661,10 @@ func (svc *ChannelService) createChannel(ctx context.Context, input ent.CreateCh
 		}
 
 		if err := ValidateMaxSingleChannelRetries(input.Settings); err != nil {
+			return nil, err
+		}
+
+		if err := ValidateTransformOptions(input.Settings); err != nil {
 			return nil, err
 		}
 
@@ -757,6 +762,58 @@ func ValidateMaxSingleChannelRetries(settings *objects.ChannelSettings) error {
 	value := *settings.MaxSingleChannelRetries
 	if value < 0 || value > 65535 {
 		return fmt.Errorf("invalid max single channel retries %d: must be between 0 and 65535", value)
+	}
+
+	return nil
+}
+
+const mistralDefaultMaxImages = 20
+
+// applyDefaultTransformOptions pre-populates an explicit default image cap
+// for newly created Mistral channels when neither image pruning field was
+// supplied by the caller (ImagePruneBatchSize stays nil so the orchestrator
+// automatically derives max(1, MaxImages/4)). Updates never re-apply this
+// default, so clearing MaxImages disables pruning cleanly.
+func applyDefaultTransformOptions(channelType channel.Type, settings *objects.ChannelSettings) *objects.ChannelSettings {
+	if channelType != channel.TypeMistralStudio && channelType != channel.TypeMistralVibe {
+		return settings
+	}
+	if settings != nil && (settings.TransformOptions.MaxImages != nil || settings.TransformOptions.ImagePruneBatchSize != nil) {
+		return settings
+	}
+
+	out := objects.ChannelSettings{
+		ModelMappings: []objects.ModelMapping{},
+	}
+	if settings != nil {
+		out = *settings
+	}
+	out.TransformOptions.MaxImages = lo.ToPtr(mistralDefaultMaxImages)
+
+	return &out
+}
+
+// ValidateTransformOptions rejects invalid image pruning settings on channel transform options.
+func ValidateTransformOptions(settings *objects.ChannelSettings) error {
+	if settings == nil {
+		return nil
+	}
+
+	opts := settings.TransformOptions
+	if opts.MaxImages != nil && *opts.MaxImages <= 0 {
+		return fmt.Errorf("invalid max images %d: must be greater than 0", *opts.MaxImages)
+	}
+
+	if opts.ImagePruneBatchSize != nil {
+		if *opts.ImagePruneBatchSize <= 0 {
+			return fmt.Errorf("invalid image prune batch size %d: must be greater than 0", *opts.ImagePruneBatchSize)
+		}
+		if opts.MaxImages == nil {
+			return fmt.Errorf("invalid image prune batch size %d: requires max images to be set", *opts.ImagePruneBatchSize)
+		}
+		if *opts.ImagePruneBatchSize > *opts.MaxImages {
+			return fmt.Errorf("invalid image prune batch size %d: must not exceed max images %d", *opts.ImagePruneBatchSize, *opts.MaxImages)
+		}
 	}
 
 	return nil
@@ -999,6 +1056,10 @@ func (svc *ChannelService) UpdateChannel(ctx context.Context, id int, input *ent
 		}
 
 		if err := ValidateMaxSingleChannelRetries(input.Settings); err != nil {
+			return nil, err
+		}
+
+		if err := ValidateTransformOptions(input.Settings); err != nil {
 			return nil, err
 		}
 	}

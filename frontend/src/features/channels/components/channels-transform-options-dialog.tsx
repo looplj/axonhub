@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { z } from 'zod';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -23,31 +23,79 @@ interface Props {
   currentRow: Channel;
 }
 
-// Form schema: reasoningEffortMapping is a list of {from, to} entries, validated for
-// uniqueness of `from` (duplicate from values would make the result order-dependent).
-const transformOptionsFormSchema = z.object({
-  forceArrayInstructions: z.boolean().optional(),
-  forceArrayInputs: z.boolean().optional(),
-  forceArrayStop: z.boolean().optional(),
-  replaceDeveloperRoleWithSystem: z.boolean().optional(),
-  reasoningEffortMapping: z
-    .array(
-      z.object({
-        from: z.string().min(1),
-        to: z.string().min(1),
-      })
-    )
-    .refine(
-      (mappings) => {
-        const fromValues = mappings.map((m) => m.from);
-        return new Set(fromValues).size === fromValues.length;
-      },
-      { message: 'Each source effort can only be mapped once' }
-    )
-    .optional(),
-});
+function parseOptionalPositiveInt(raw?: string): { empty: boolean; valid: boolean; value?: number } {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) {
+    return { empty: true, valid: true };
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    return { empty: false, valid: false };
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    return { empty: false, valid: false };
+  }
+  return { empty: false, valid: true, value: parsed };
+}
 
-type TransformOptionsFormValues = z.infer<typeof transformOptionsFormSchema>;
+function createTransformOptionsFormSchema(t: (key: string) => string) {
+  return z
+    .object({
+      forceArrayInstructions: z.boolean().optional(),
+      forceArrayInputs: z.boolean().optional(),
+      forceArrayStop: z.boolean().optional(),
+      replaceDeveloperRoleWithSystem: z.boolean().optional(),
+      reasoningEffortMapping: z
+        .array(
+          z.object({
+            from: z.string().min(1),
+            to: z.string().min(1),
+          })
+        )
+        .refine(
+          (mappings) => {
+            const fromValues = mappings.map((m) => m.from);
+            return new Set(fromValues).size === fromValues.length;
+          },
+          { message: 'Each source effort can only be mapped once' }
+        )
+        .optional(),
+      maxImages: z.string().optional(),
+      imagePruneBatchSize: z.string().optional(),
+    })
+    .superRefine((values, ctx) => {
+      const maxParsed = parseOptionalPositiveInt(values.maxImages);
+      if (!maxParsed.valid) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['maxImages'],
+          message: t('channels.dialogs.fields.transformOptions.maxImages.invalid'),
+        });
+        return;
+      }
+      if (maxParsed.empty) {
+        return;
+      }
+      const batchParsed = parseOptionalPositiveInt(values.imagePruneBatchSize);
+      if (!batchParsed.valid) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['imagePruneBatchSize'],
+          message: t('channels.dialogs.fields.transformOptions.imagePruneBatchSize.invalid'),
+        });
+        return;
+      }
+      if (!batchParsed.empty && batchParsed.value! > maxParsed.value!) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['imagePruneBatchSize'],
+          message: t('channels.dialogs.fields.transformOptions.imagePruneBatchSize.exceedsMax'),
+        });
+      }
+    });
+}
+
+type TransformOptionsFormValues = z.infer<ReturnType<typeof createTransformOptionsFormSchema>>;
 
 const EFFORT_SUGGESTIONS = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
 
@@ -55,14 +103,21 @@ export function ChannelsTransformOptionsDialog({ open, onOpenChange, currentRow 
   const { t } = useTranslation();
   const updateChannel = useUpdateChannel();
 
+  const formSchema = useMemo(() => createTransformOptionsFormSchema(t), [t]);
+
   const form = useForm<TransformOptionsFormValues>({
-    resolver: zodResolver(transformOptionsFormSchema),
+    resolver: zodResolver(formSchema),
     defaultValues: {
       forceArrayInstructions: currentRow.settings?.transformOptions?.forceArrayInstructions || false,
       forceArrayInputs: currentRow.settings?.transformOptions?.forceArrayInputs || false,
       forceArrayStop: currentRow.settings?.transformOptions?.forceArrayStop || false,
       replaceDeveloperRoleWithSystem: currentRow.settings?.transformOptions?.replaceDeveloperRoleWithSystem || false,
       reasoningEffortMapping: currentRow.settings?.transformOptions?.reasoningEffortMapping || [],
+      maxImages: currentRow.settings?.transformOptions?.maxImages != null ? String(currentRow.settings.transformOptions.maxImages) : '',
+      imagePruneBatchSize:
+        currentRow.settings?.transformOptions?.imagePruneBatchSize != null
+          ? String(currentRow.settings.transformOptions.imagePruneBatchSize)
+          : '',
     },
   });
 
@@ -78,12 +133,22 @@ export function ChannelsTransformOptionsDialog({ open, onOpenChange, currentRow 
         forceArrayStop: currentRow.settings?.transformOptions?.forceArrayStop || false,
         replaceDeveloperRoleWithSystem: currentRow.settings?.transformOptions?.replaceDeveloperRoleWithSystem || false,
         reasoningEffortMapping: currentRow.settings?.transformOptions?.reasoningEffortMapping || [],
+        maxImages: currentRow.settings?.transformOptions?.maxImages != null ? String(currentRow.settings.transformOptions.maxImages) : '',
+        imagePruneBatchSize:
+          currentRow.settings?.transformOptions?.imagePruneBatchSize != null
+            ? String(currentRow.settings.transformOptions.imagePruneBatchSize)
+            : '',
       });
       setDraft({ from: '', to: '' });
     }
   }, [open, currentRow, form]);
 
   const mappings = form.watch('reasoningEffortMapping') || [];
+  const maxImagesValue = form.watch('maxImages');
+  const parsedMaxImages = parseOptionalPositiveInt(maxImagesValue);
+  const showImagePruneBatchSize = !parsedMaxImages.empty && parsedMaxImages.valid;
+  const autoImagePruneBatchSize =
+    parsedMaxImages.value != null ? Math.max(1, Math.floor(parsedMaxImages.value / 4)) : 1;
 
   const addMapping = () => {
     const sanitized = { from: draft.from.trim(), to: draft.to.trim() };
@@ -116,6 +181,10 @@ export function ChannelsTransformOptionsDialog({ open, onOpenChange, currentRow 
       // Empty list is treated as "clear": send [] so the backend removes the mapping.
       // undefined would mean "don't touch", but the dialog is the sole editor here.
       transformOptions.reasoningEffortMapping = values.reasoningEffortMapping || [];
+      const maxParsed = parseOptionalPositiveInt(values.maxImages);
+      const batchParsed = parseOptionalPositiveInt(values.imagePruneBatchSize);
+      transformOptions.maxImages = maxParsed.value ?? null;
+      transformOptions.imagePruneBatchSize = maxParsed.value != null ? (batchParsed.value ?? null) : null;
       const nextSettings = mergeChannelSettingsForUpdate(currentRow.settings, {
         transformOptions,
       });
@@ -324,6 +393,65 @@ export function ChannelsTransformOptionsDialog({ open, onOpenChange, currentRow 
                       </FormItem>
                     )}
                   />
+
+                  <FormField
+                    control={form.control}
+                    name='maxImages'
+                    render={({ field }) => (
+                      <FormItem className='space-y-1.5'>
+                        <FormLabel className='text-sm font-normal'>
+                          {t('channels.dialogs.fields.transformOptions.maxImages.label')}
+                        </FormLabel>
+                        <p className='text-muted-foreground text-xs'>
+                          {t('channels.dialogs.fields.transformOptions.maxImages.description')}
+                        </p>
+                        <FormControl>
+                          <Input
+                            type='number'
+                            min={1}
+                            step={1}
+                            inputMode='numeric'
+                            placeholder={t('channels.dialogs.fields.transformOptions.maxImages.placeholder')}
+                            value={field.value ?? ''}
+                            onChange={(e) => field.onChange(e.target.value)}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  {showImagePruneBatchSize && (
+                    <FormField
+                      control={form.control}
+                      name='imagePruneBatchSize'
+                      render={({ field }) => (
+                        <FormItem className='space-y-1.5'>
+                          <FormLabel className='text-sm font-normal'>
+                            {t('channels.dialogs.fields.transformOptions.imagePruneBatchSize.label')}
+                          </FormLabel>
+                          <p className='text-muted-foreground text-xs'>
+                            {t('channels.dialogs.fields.transformOptions.imagePruneBatchSize.description')}
+                          </p>
+                          <FormControl>
+                            <Input
+                              type='number'
+                              min={1}
+                              max={parsedMaxImages.value}
+                              step={1}
+                              inputMode='numeric'
+                              placeholder={t('channels.dialogs.fields.transformOptions.imagePruneBatchSize.placeholder', {
+                                count: autoImagePruneBatchSize,
+                              })}
+                              value={field.value ?? ''}
+                              onChange={(e) => field.onChange(e.target.value)}
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  )}
                 </form>
               </Form>
             </CardContent>
