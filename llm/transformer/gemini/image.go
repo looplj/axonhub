@@ -110,26 +110,7 @@ func (t *OutboundTransformer) buildImageGenerationRequest(ctx context.Context, l
 // credential selected by the API key provider, so a Vertex key resolves to its own
 // project and region. Image generation uses generateContent (not streaming).
 func (t *OutboundTransformer) buildImageRequestURL(ctx context.Context, llmReq *llm.Request) string {
-	if t.config.EndpointPath != "" {
-		return strings.TrimRight(t.resolveBaseURL(ctx), "/") + t.config.EndpointPath
-	}
-	version := t.config.APIVersion
-	if version == "" {
-		version = DefaultAPIVersion
-	}
-
-	// For Vertex AI platform
-	if t.config.PlatformType == PlatformVertex {
-		baseURL := strings.TrimSuffix(t.resolveBaseURL(ctx), "/")
-		if strings.Contains(baseURL, "/v1/") {
-			return fmt.Sprintf("%s/publishers/google/models/%s:generateContent", baseURL, llmReq.Model)
-		}
-
-		return fmt.Sprintf("%s/v1/publishers/google/models/%s:generateContent", baseURL, llmReq.Model)
-	}
-
-	// Standard Gemini API format
-	return fmt.Sprintf("%s/%s/models/%s:generateContent", t.resolveBaseURL(ctx), version, llmReq.Model)
+	return t.buildModelActionURL(ctx, t.config.APIVersion, llmReq.Model, "generateContent")
 }
 
 // buildImageConfig builds the ImageConfig from ImageRequest parameters.

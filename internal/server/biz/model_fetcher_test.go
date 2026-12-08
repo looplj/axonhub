@@ -432,6 +432,12 @@ func TestPrepareModelsEndpoint(t *testing.T) {
 			expectedURL: "https://generativelanguage.googleapis.com/v1beta/models",
 		},
 		{
+			name:        "Gemini with version override marker",
+			channelType: channel.TypeGemini,
+			baseURL:     "https://gateway.example.com/api/google/#",
+			expectedURL: "https://gateway.example.com/api/google/models",
+		},
+		{
 			name:        "OpenAI with /v1 suffix",
 			channelType: channel.TypeOpenai,
 			baseURL:     "https://api.openai.com/v1",
