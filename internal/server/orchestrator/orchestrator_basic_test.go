@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/samber/lo"
@@ -16,6 +18,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/channel"
 	"github.com/looplj/axonhub/internal/ent/enttest"
+	"github.com/looplj/axonhub/internal/ent/model"
 	"github.com/looplj/axonhub/internal/ent/request"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/server/biz"
@@ -27,6 +30,119 @@ import (
 	geminitransformer "github.com/looplj/axonhub/llm/transformer/gemini"
 	"github.com/looplj/axonhub/llm/transformer/openai"
 )
+
+func TestChatCompletionOrchestrator_Process_GeminiVersionlessChannel(t *testing.T) {
+	const response = `{"candidates":[{"content":{"role":"model","parts":[{"text":"hello"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":4,"candidatesTokenCount":1,"totalTokenCount":5}}`
+	upstreamRequests := make(chan *http.Request, 4)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamRequests <- r.Clone(r.Context())
+		if r.URL.Query().Get("alt") == "sse" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: "+response+"\n\n")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, response)
+	}))
+	t.Cleanup(upstream.Close)
+
+	ctx, client := setupTest(t)
+	project := createTestProject(t, ctx, client)
+	ctx = contexts.WithProjectID(ctx, project.ID)
+
+	channelRow := client.Channel.Create().
+		SetName("Versionless Gemini").
+		SetType(channel.TypeGemini).
+		SetStatus(channel.StatusEnabled).
+		SetBaseURL(upstream.URL + "/api/google#").
+		SetCredentials(objects.ChannelCredentials{APIKey: "synthetic-key"}).
+		SetSettings(&objects.ChannelSettings{HeaderOverrideOperations: []objects.OverrideOperation{
+			{Op: objects.OverrideOpSet, Path: "Authorization", Value: "Bearer synthetic-key"},
+			{Op: objects.OverrideOpDelete, Path: "X-Goog-Api-Key"},
+		}}).
+		SetSupportedModels([]string{"ep-neon", "ep-carbon"}).
+		SetDefaultTestModel("ep-neon").
+		SaveX(ctx)
+
+	models := []struct{ alias, endpoint string }{
+		{alias: "gemini-neon", endpoint: "ep-neon"},
+		{alias: "gemini-carbon", endpoint: "ep-carbon"},
+	}
+	for _, entry := range models {
+		client.Model.Create().
+			SetModelID(entry.alias).
+			SetName(entry.alias).
+			SetDeveloper("google").
+			SetGroup("gemini").
+			SetIcon("gemini").
+			SetModelCard(&objects.ModelCard{}).
+			SetType(model.TypeChat).
+			SetStatus(model.StatusEnabled).
+			SetSettings(&objects.ModelSettings{Associations: []*objects.ModelAssociation{{
+				Type: "channel_model",
+				ChannelModel: &objects.ChannelModelAssociation{
+					ChannelID: channelRow.ID, ModelID: entry.endpoint,
+				},
+			}}}).SaveX(ctx)
+	}
+
+	channelService, requestService, systemService, usageLogService := setupTestServices(t, client)
+	builtChannel, err := channelService.GetChannel(ctx, channelRow.ID)
+	require.NoError(t, err)
+	channelService.SetEnabledChannelsForTest([]*biz.Channel{builtChannel})
+	processor := &ChatCompletionOrchestrator{
+		channelSelector:       NewDefaultSelector(channelService, newTestModelService(client), systemService),
+		Inbound:               geminitransformer.NewInboundTransformer(),
+		RequestService:        requestService,
+		ChannelService:        channelService,
+		PromptProvider:        &stubPromptProvider{},
+		SystemService:         systemService,
+		UsageLogService:       usageLogService,
+		PipelineFactory:       pipeline.NewFactory(httpclient.NewHttpClient()),
+		ModelMapper:           NewModelMapper(),
+		channelLimiterManager: NewChannelLimiterManager(),
+	}
+
+	for _, entry := range models {
+		for _, method := range []string{"generateContent", "streamGenerateContent"} {
+			t.Run(entry.alias+"/"+method, func(t *testing.T) {
+				isStream := method == "streamGenerateContent"
+				result, err := processor.Process(ctx, &httpclient.Request{
+					Method:  http.MethodPost,
+					Path:    "/gemini/v1beta/models/" + entry.alias + ":" + method,
+					Headers: http.Header{"Content-Type": []string{"application/json"}},
+					Body:    []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`),
+				})
+				require.NoError(t, err)
+				require.Equal(t, channelRow.ID, result.Route.ChannelID)
+				if isStream {
+					require.NotNil(t, result.ChatCompletionStream)
+					defer result.ChatCompletionStream.Close()
+					require.True(t, result.ChatCompletionStream.Next())
+					require.Contains(t, string(result.ChatCompletionStream.Current().Data), "hello")
+					for result.ChatCompletionStream.Next() {
+					}
+					require.NoError(t, result.ChatCompletionStream.Err())
+					if acknowledger, ok := result.ChatCompletionStream.(streams.DeliveryAcknowledger); ok {
+						acknowledger.AcknowledgeDelivery()
+					}
+				} else {
+					require.NotNil(t, result.ChatCompletion)
+					require.Contains(t, string(result.ChatCompletion.Body), "hello")
+				}
+
+				expectedURI := "/api/google/models/" + entry.endpoint + ":" + method
+				if isStream {
+					expectedURI += "?alt=sse"
+				}
+				upstreamRequest := <-upstreamRequests
+				require.Equal(t, expectedURI, upstreamRequest.URL.RequestURI())
+				require.Equal(t, "Bearer synthetic-key", upstreamRequest.Header.Get("Authorization"))
+				require.Empty(t, upstreamRequest.Header.Get("X-Goog-Api-Key"))
+			})
+		}
+	}
+}
 
 func TestChatCompletionOrchestrator_Process_NonStreaming_PreservesGeminiGroundingAnnotations(t *testing.T) {
 	ctx := context.Background()

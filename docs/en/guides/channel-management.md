@@ -204,6 +204,8 @@ https://custom-proxy.example.com/api#
 # Actual request: /api/messages (no /v1 added)
 ```
 
+For a Gemini-compatible upstream that serves versionless paths, set the Base URL to `https://gateway.example.com/api/google#` and leave the endpoint Path empty. AxonHub inserts the selected upstream model into `/api/google/models/{model}` and appends `:generateContent` or `:streamGenerateContent?alt=sse` according to the request.
+
 **Fully raw mode**: Add `##` at the end
 ```
 https://custom-gateway.example.com/api##

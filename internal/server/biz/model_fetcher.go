@@ -958,8 +958,8 @@ func (f *ModelFetcher) prepareModelsEndpointWithVertexBinding(channelType channe
 
 		return baseURL + "/v1/models", headers
 	case channelType.IsGemini():
-		if strings.Contains(baseURL, "/v1") {
-			return baseURL + "/models", headers
+		if useRawURL || strings.Contains(baseURL, "/v1") {
+			return strings.TrimRight(baseURL, "/") + "/models", headers
 		}
 
 		return baseURL + "/v1beta/models", headers

@@ -202,6 +202,8 @@ https://custom-proxy.example.com/api#
 # 实际请求: /api/messages（不会自动加 /v1）
 ```
 
+如果 Gemini 兼容上游使用无版本段的路径，可以把 Base URL 设为 `https://gateway.example.com/api/google#`，端点 Path 留空。AxonHub 会把渠道选出的上游模型填入 `/api/google/models/{model}`，再按请求拼接 `:generateContent` 或 `:streamGenerateContent?alt=sse`。
+
 **完全原始模式**：在 URL 末尾加 `##`
 ```
 https://custom-gateway.example.com/api##
