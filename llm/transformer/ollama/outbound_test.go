@@ -443,3 +443,47 @@ func TestTransformRequestMapsResponseFormat(t *testing.T) {
 		})
 	}
 }
+
+func TestTransformRequestMapsReasoningEffortNoneToThink(t *testing.T) {
+	transformer, err := NewOutboundTransformerWithConfig(&Config{
+		BaseURL: "http://localhost:11434",
+	})
+	require.NoError(t, err)
+
+	tests := []struct {
+		name   string
+		effort string
+		want   string
+	}{
+		{name: "no reasoning_effort"},
+		{name: "none disables thinking", effort: llm.ReasoningEffortNone, want: `false`},
+		{name: "minimal", effort: llm.ReasoningEffortMinimal},
+		{name: "high", effort: llm.ReasoningEffortHigh},
+		{name: "xhigh", effort: llm.ReasoningEffortXHigh},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := transformer.TransformRequest(context.Background(), &llm.Request{
+				Model:           "qwen3",
+				ReasoningEffort: tt.effort,
+				Messages: []llm.Message{
+					{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("hi")}},
+				},
+			})
+			require.NoError(t, err)
+
+			var raw map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(req.Body, &raw))
+
+			got, ok := raw["think"]
+			if tt.want == "" {
+				require.False(t, ok, "think should be omitted, got %s", got)
+				return
+			}
+
+			require.True(t, ok)
+			require.JSONEq(t, tt.want, string(got))
+		})
+	}
+}
