@@ -36,6 +36,7 @@ func transformSchemaRecursive(schema *jsonschema.Schema, transform func(*jsonsch
 		schema.Then,
 		schema.Else,
 		schema.PropertyNames,
+		schema.AdditionalProperties,
 		schema.UnevaluatedProperties,
 		schema.UnevaluatedItems,
 		schema.ContentSchema,
