@@ -21,6 +21,7 @@ import { type ProviderModel, type ProvidersData } from '@/features/models/data/p
 import { useGeneralSettings } from '@/features/system/data/system';
 import { useChannels } from '../context/channels-context';
 import { useChannelModelPrices, useSaveChannelModelPrices } from '../data/channels';
+import { getFallbackExchangeRate, isValidDefaultExchangeRate, resolveDefaultExchangeRate } from '../utils/default-exchange-rate';
 import {
   PricingMode,
   PriceItemCode,
@@ -47,20 +48,14 @@ const priceItemCodes = [
 const pricingModes = ['flat_fee', 'usage_per_unit', 'usage_tiered', 'usage_volume'] as const;
 const promptWriteCacheVariantCodes = ['five_min', 'one_hour'] as const;
 
-// Original USD-to-CNY fallback for prices from the model library.
-const FALLBACK_EXCHANGE_RATE = 7.14;
 const EXCHANGE_RATE_STORAGE_KEY = 'channels-model-price-default-exchange-rate';
 
-function isValidDefaultExchangeRate(rate: unknown): rate is number {
-  return typeof rate === 'number' && Number.isFinite(rate) && rate > 0;
-}
-
-function readDefaultExchangeRate(): number {
+function readDefaultExchangeRate(currencyCode?: string): number {
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(EXCHANGE_RATE_STORAGE_KEY) ?? 'null');
-    return isValidDefaultExchangeRate(stored) ? stored : FALLBACK_EXCHANGE_RATE;
+    return resolveDefaultExchangeRate(stored, currencyCode);
   } catch {
-    return FALLBACK_EXCHANGE_RATE;
+    return resolveDefaultExchangeRate(null, currencyCode);
   }
 }
 
@@ -766,7 +761,7 @@ export function ChannelsModelPriceDialog() {
   const [selectedProviderId, setSelectedProviderId] = useState<string>('');
   const [selectedModelId, setSelectedModelId] = useState<string>('');
   const [multiplier, setMultiplier] = useState<number>(1);
-  const [exchangeRate, setExchangeRate] = useState<number>(FALLBACK_EXCHANGE_RATE);
+  const [exchangeRate, setExchangeRate] = useState<number>(() => getFallbackExchangeRate(settings?.currencyCode));
 
   useEffect(() => {
     if (!isOpen || !providersData) return;
@@ -776,12 +771,24 @@ export function ChannelsModelPriceDialog() {
     setMultiplier(1);
   }, [defaultProviderId, isOpen, providersData]);
 
-  // Read once per open so a late catalog response preserves the user's current input.
+  // Reset once per open so a late catalog response preserves the user's current input.
+  // The system currency may load after the dialog opens; follow it until the user edits the rate.
+  const exchangeRateEdited = useRef(false);
+  const wasOpen = useRef(false);
+  const currencyCode = settings?.currencyCode;
   useEffect(() => {
-    if (isOpen) {
-      setExchangeRate(readDefaultExchangeRate());
+    if (!isOpen) {
+      wasOpen.current = false;
+      return;
     }
-  }, [isOpen]);
+    if (!wasOpen.current) {
+      wasOpen.current = true;
+      exchangeRateEdited.current = false;
+    }
+    if (!exchangeRateEdited.current) {
+      setExchangeRate(readDefaultExchangeRate(currencyCode));
+    }
+  }, [isOpen, currencyCode]);
 
   function saveDefaultExchangeRate() {
     try {
@@ -1265,7 +1272,10 @@ export function ChannelsModelPriceDialog() {
                         data-testid='price-exchange-rate'
                         type='number'
                         value={exchangeRate}
-                        onChange={(e) => setExchangeRate(parseFloat(e.target.value) || 0)}
+                        onChange={(e) => {
+                          exchangeRateEdited.current = true;
+                          setExchangeRate(parseFloat(e.target.value) || 0);
+                        }}
                         className='h-8 md:w-20'
                         step='any'
                         min='0'
