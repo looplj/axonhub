@@ -1,13 +1,16 @@
 import type { ProviderModel } from './providers.schema';
 
+// Retired MiniMax text/VL families hidden from model suggestions.
+// Using an explicit denylist ensures newly released models (e.g. MiniMax-M4+)
+// and gateway variants appear automatically without code changes.
+const RETIRED_MINIMAX_MODEL_PATTERN = /^(?:minimax[-_](?:m[12](?!\d)|text|vl[-_]\d)|abab\d)/;
+
 // Suggestions are separate from saved model IDs and the raw metadata catalog.
-// Match text families only: media models and custom aliases remain available.
+// Hide retired MiniMax text families only; newer releases, media models, and custom aliases remain available.
 export function isSuggestedModel(modelID: string): boolean {
   const id = modelID.toLowerCase();
   const name = id.slice(id.lastIndexOf('/') + 1);
-  const isMiniMaxText = /^(minimax[-_](m\d|text|vl-\d)|abab\d)/.test(name);
-  if (!isMiniMaxText) return true;
-  return ['minimax-m3', 'minimax-m3.1-flash', 'minimax-m3.1-flash:free', 'minimax-m3.1-flash-free'].includes(name);
+  return !RETIRED_MINIMAX_MODEL_PATTERN.test(name);
 }
 
 // Direct API metadata must never be applied to a gateway or subscription plan.
