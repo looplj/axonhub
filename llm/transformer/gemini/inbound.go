@@ -192,7 +192,7 @@ func (t *InboundTransformer) TransformError(ctx context.Context, rawErr error) *
 // mapHTTPStatusToGeminiStatus maps HTTP status codes to Gemini status strings.
 func mapHTTPStatusToGeminiStatus(statusCode int) string {
 	switch statusCode {
-	case http.StatusBadRequest:
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge:
 		return "INVALID_ARGUMENT"
 	case http.StatusUnauthorized:
 		return "UNAUTHENTICATED"
