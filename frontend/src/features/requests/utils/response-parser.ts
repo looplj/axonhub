@@ -4,6 +4,21 @@ export interface ParsedResponse {
   toolCalls: any[];
 }
 
+function getPrimaryOpenAIChoice(choices: unknown): { index: number; choice: any } | undefined {
+  if (!Array.isArray(choices)) return undefined;
+
+  let primary: { index: number; choice: any } | undefined;
+  for (const [position, choice] of choices.entries()) {
+    if (!choice) continue;
+    const index = Number.isInteger(choice.index) && choice.index >= 0 ? choice.index : position;
+    if (!primary || index < primary.index) {
+      primary = { index, choice };
+      if (index === 0) break;
+    }
+  }
+  return primary;
+}
+
 /**
  * Parses various AI response formats (OpenAI, Anthropic, Gemini, AI SDK)
  * including final bodies and streaming chunks.
@@ -16,6 +31,8 @@ export function parseResponse(body?: any, chunks?: any[] | null): ParsedResponse
 
   // 1. Try to parse from body first (final result)
   if (body) {
+    const openaiChoice = getPrimaryOpenAIChoice(body.choices)?.choice;
+
     // 1.1 Handle AxonHub / AI SDK 'parts' format
     if (Array.isArray(body.parts)) {
       body.parts.forEach((part: any) => {
@@ -25,7 +42,7 @@ export function parseResponse(body?: any, chunks?: any[] | null): ParsedResponse
     }
 
     // 1.2 Handle standard AI Message format (OpenAI/Anthropic)
-    const message = body.choices?.[0]?.message || (body.role && body.content ? body : null);
+    const message = openaiChoice?.message || (body.role && body.content ? body : null);
     if (message) {
       if (Array.isArray(message.content)) {
         message.content.forEach((part: any) => {
@@ -105,8 +122,8 @@ export function parseResponse(body?: any, chunks?: any[] | null): ParsedResponse
     }
 
     // 1.5 Handle legacy completions format (choices[].text)
-    if (!fullContent && body.choices?.[0]?.text != null) {
-      fullContent = body.choices[0].text;
+    if (!fullContent && openaiChoice?.text != null) {
+      fullContent = openaiChoice.text;
     }
 
     // 1.6 Handle direct content if it's just a string or has a content field
@@ -117,6 +134,15 @@ export function parseResponse(body?: any, chunks?: any[] | null): ParsedResponse
 
   // 2. Fallback to chunks aggregation (for live streaming or when body is not formatted)
   if (!fullContent && !fullReasoning && collectedToolCalls.length === 0 && normalizedChunks.length > 0) {
+    // The preview shows one reply. Pick its index across the stream, since a
+    // chunk may omit the primary choice or list it after another choice.
+    let primaryChoiceIndex = Infinity;
+    for (const chunk of normalizedChunks) {
+      const primary = getPrimaryOpenAIChoice((chunk.data || chunk).choices);
+      if (primary) primaryChoiceIndex = Math.min(primaryChoiceIndex, primary.index);
+      if (primaryChoiceIndex === 0) break;
+    }
+
     const openaiToolCallMap = new Map<number, any>();
 
     // Anthropic content block state: keyed by block index
@@ -212,14 +238,17 @@ export function parseResponse(body?: any, chunks?: any[] | null): ParsedResponse
         return;
       }
 
+      const primary = getPrimaryOpenAIChoice(data.choices);
+      const openaiChoice = primary?.index === primaryChoiceIndex ? primary.choice : undefined;
+
       // --- Custom AxonHub / AI SDK format ---
       if (data.type === 'text-delta' && typeof data.delta === 'string') {
         fullContent += data.delta;
       } else if (data.type === 'reasoning-delta' && typeof data.delta === 'string') {
         fullReasoning += data.delta;
-      } else if (data.choices?.[0]?.delta) {
+      } else if (openaiChoice?.delta) {
         // --- Standard OpenAI Chat Completions format ---
-        const delta = data.choices[0].delta;
+        const delta = openaiChoice.delta;
         if (delta.content) fullContent += delta.content;
         if (delta.reasoning_content) fullReasoning += delta.reasoning_content;
 
@@ -241,9 +270,9 @@ export function parseResponse(body?: any, chunks?: any[] | null): ParsedResponse
             }
           });
         }
-      } else if (data.choices?.[0]?.text != null) {
+      } else if (openaiChoice?.text != null) {
         // --- Legacy OpenAI Completions format (choices[].text) ---
-        fullContent += data.choices[0].text;
+        fullContent += openaiChoice.text;
       } else if (Array.isArray(data.candidates) && data.candidates.length > 0) {
         // --- Gemini streaming format ---
         isGeminiFormat = true;
