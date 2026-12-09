@@ -14,6 +14,7 @@ import (
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/streams"
+	"github.com/looplj/axonhub/llm/transformer/openai"
 )
 
 func TestOutboundTransformer_TransformStreamChunk(t *testing.T) {
@@ -1167,6 +1168,61 @@ func TestOutboundTransformer_PreservesMultipartThoughts(t *testing.T) {
 			require.Equal(t, int64(18), resp.Usage.TotalTokens)
 		})
 	}
+}
+
+func TestOutboundTransformer_ChatCompletionsToolCallArguments(t *testing.T) {
+	body := []byte(`{
+		"candidates":[{"index":0,"content":{"role":"model","parts":[
+			{"functionCall":{"name":"get_time"}},
+			{"functionCall":{"name":"get_date","args":null}},
+			{"functionCall":{"name":"get_status","args":{}}},
+			{"functionCall":{"name":"get_weather","args":{"city":"Toronto"}}}
+		]},"finishReason":"STOP"}]
+	}`)
+
+	outbound, err := NewOutboundTransformer("", "")
+	require.NoError(t, err)
+	inbound := openai.NewInboundTransformer()
+
+	check := func(t *testing.T, message *openai.Message) {
+		t.Helper()
+		require.NotNil(t, message)
+		var calls []openai.FunctionCall
+		for _, call := range message.ToolCalls {
+			calls = append(calls, call.Function)
+		}
+		require.Equal(t, []openai.FunctionCall{
+			{Name: "get_time", Arguments: "{}"},
+			{Name: "get_date", Arguments: "{}"},
+			{Name: "get_status", Arguments: "{}"},
+			{Name: "get_weather", Arguments: `{"city":"Toronto"}`},
+		}, calls)
+	}
+
+	t.Run("response", func(t *testing.T) {
+		response, err := outbound.TransformResponse(t.Context(), &httpclient.Response{StatusCode: 200, Body: body})
+		require.NoError(t, err)
+		wire, err := inbound.TransformResponse(t.Context(), response)
+		require.NoError(t, err)
+		var completion openai.Response
+		require.NoError(t, json.Unmarshal(wire.Body, &completion))
+		require.Len(t, completion.Choices, 1)
+		check(t, completion.Choices[0].Message)
+	})
+
+	t.Run("stream", func(t *testing.T) {
+		input := streams.SliceStream([]*httpclient.StreamEvent{{Data: body}})
+		converted, err := outbound.TransformStream(t.Context(), nil, input)
+		require.NoError(t, err)
+		wire, err := inbound.TransformStream(t.Context(), converted)
+		require.NoError(t, err)
+		defer wire.Close()
+		require.True(t, wire.Next())
+		var chunk openai.Response
+		require.NoError(t, json.Unmarshal(wire.Current().Data, &chunk))
+		require.Len(t, chunk.Choices, 1)
+		check(t, chunk.Choices[0].Delta)
+	})
 }
 
 func TestOutboundTransformer_TransformStream_ErrorChunk(t *testing.T) {
