@@ -463,6 +463,45 @@ func TestConvertGeminiToLLMRequest_ResponseFormat(t *testing.T) {
 			},
 		},
 		{
+			name: "request with ResponseSchema lowercases Gemini SDK types",
+			input: &GenerateContentRequest{
+				Contents: []*Content{{
+					Role:  "user",
+					Parts: []*Part{{Text: "Generate JSON"}},
+				}},
+				GenerationConfig: &GenerationConfig{
+					ResponseSchema: json.RawMessage(`{
+						"type": "OBJECT",
+						"properties": {
+							"name": {"type": "STRING", "nullable": true},
+							"tags": {"type": "ARRAY", "items": {"type": "STRING", "enum": ["A", "B"]}}
+						},
+						"required": ["name"],
+						"propertyOrdering": ["name", "tags"]
+					}`),
+				},
+			},
+			validate: func(t *testing.T, result *llm.Request) {
+				t.Helper()
+				require.NotNil(t, result.ResponseFormat)
+				require.Equal(t, "json_schema", result.ResponseFormat.Type)
+
+				var wrapper struct {
+					Schema json.RawMessage `json:"schema"`
+				}
+				require.NoError(t, json.Unmarshal(result.ResponseFormat.JSONSchema, &wrapper))
+				require.JSONEq(t, `{
+					"type": "object",
+					"properties": {
+						"name": {"type": "string", "nullable": true},
+						"tags": {"type": "array", "items": {"type": "string", "enum": ["A", "B"]}}
+					},
+					"required": ["name"],
+					"propertyOrdering": ["name", "tags"]
+				}`, string(wrapper.Schema))
+			},
+		},
+		{
 			name: "request with ResponseJsonSchema adds OpenAI schema name",
 			input: &GenerateContentRequest{
 				Contents: []*Content{{
@@ -578,6 +617,36 @@ func TestConvertGeminiToLLMRequest_ResponseFormat(t *testing.T) {
 			result, err := convertGeminiToLLMRequest(tt.input)
 			require.NoError(t, err)
 			tt.validate(t, result)
+		})
+	}
+}
+
+func TestLowercaseGeminiSchemaTypes(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		expected string
+	}{
+		{
+			name:     "nested types",
+			input:    `{"type":"OBJECT","properties":{"tags":{"type":"ARRAY","items":{"type":"STRING"}}}}`,
+			expected: `{"type":"object","properties":{"tags":{"type":"array","items":{"type":"string"}}}}`,
+		},
+		{
+			name:     "empty schema is not turned into true",
+			input:    `{}`,
+			expected: `{}`,
+		},
+		{
+			name:     "null is not turned into false",
+			input:    `null`,
+			expected: `null`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.JSONEq(t, tt.expected, string(lowercaseGeminiSchemaTypes(json.RawMessage(tt.input))))
 		})
 	}
 }

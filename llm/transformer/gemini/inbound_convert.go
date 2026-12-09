@@ -1,6 +1,7 @@
 package gemini
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 
@@ -98,7 +99,7 @@ func convertGeminiToLLMRequest(geminiReq *GenerateContentRequest) (*llm.Request,
 		if len(gc.ResponseJsonSchema) > 0 {
 			chatReq.ResponseFormat = geminiJSONSchemaResponseFormat(gc.ResponseJsonSchema)
 		} else if len(gc.ResponseSchema) > 0 {
-			chatReq.ResponseFormat = geminiJSONSchemaResponseFormat(gc.ResponseSchema)
+			chatReq.ResponseFormat = geminiJSONSchemaResponseFormat(lowercaseGeminiSchemaTypes(gc.ResponseSchema))
 		} else if gc.ResponseMIMEType == "application/json" {
 			// If only ResponseMIMEType is set to JSON, use json_object
 			chatReq.ResponseFormat = &llm.ResponseFormat{
@@ -141,31 +142,15 @@ func convertGeminiToLLMRequest(geminiReq *GenerateContentRequest) (*llm.Request,
 			// Handle function declarations
 			if tool.FunctionDeclarations != nil {
 				for _, fd := range tool.FunctionDeclarations {
-					// The gemini sdk use UPPER case for type, but the unified format use lower case.
-					transform := func(schema json.RawMessage) json.RawMessage {
-						if schema == nil {
-							return nil
-						}
-
-						transformed, err := xjson.Transform(schema, func(s *jsonschema.Schema) {
-							s.Type = strings.ToLower(s.Type)
-						})
-						if err != nil {
-							return schema // fallback to original on error
-						}
-
-						return transformed
-					}
-
 					// Determine which format was used and preserve it
 					var parameters, parametersJsonSchema json.RawMessage
 
 					if fd.Parameters != nil {
 						// Old format
-						parameters = transform(fd.Parameters)
+						parameters = lowercaseGeminiSchemaTypes(fd.Parameters)
 					} else if fd.ParametersJsonSchema != nil {
 						// New format
-						parametersJsonSchema = transform(fd.ParametersJsonSchema)
+						parametersJsonSchema = lowercaseGeminiSchemaTypes(fd.ParametersJsonSchema)
 					}
 
 					llmTool := llm.Tool{
@@ -306,6 +291,26 @@ func convertGeminiContentToLLMMessages(content *Content, previousContents []*Con
 	}
 
 	return messages, nil
+}
+
+// lowercaseGeminiSchemaTypes lowercases the type keywords of a Gemini schema.
+// The Gemini SDKs send upper case types such as "OBJECT", while the unified
+// format and JSON Schema use lower case. The schema is returned unchanged if
+// it cannot be decoded, or if it does not re-encode as an object: jsonschema
+// renders {} as true and null as false.
+func lowercaseGeminiSchemaTypes(schema json.RawMessage) json.RawMessage {
+	if schema == nil {
+		return nil
+	}
+
+	transformed, err := xjson.Transform(schema, func(s *jsonschema.Schema) {
+		s.Type = strings.ToLower(s.Type)
+	})
+	if err != nil || !bytes.HasPrefix(transformed, []byte("{")) {
+		return schema
+	}
+
+	return transformed
 }
 
 func geminiJSONSchemaResponseFormat(schema json.RawMessage) *llm.ResponseFormat {
