@@ -50,6 +50,7 @@ type ChatRequest struct {
 	Tools    []ollamaToolDefinition `json:"tools,omitempty"`
 	// Format is either the string "json" or a JSON schema object.
 	Format json.RawMessage `json:"format,omitempty"`
+	Think  *bool           `json:"think,omitempty"`
 }
 
 type ChatMessage struct {
@@ -193,6 +194,12 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 
 	ollamaReq.Options = t.buildOptions(llmReq)
 	ollamaReq.Format = buildFormat(llmReq.ResponseFormat)
+
+	// Thinking models default to think=true, so "none" has to be sent explicitly. Named
+	// levels are left out: bool-only models such as qwen3 reject them with a 400.
+	if llmReq.ReasoningEffort == llm.ReasoningEffortNone {
+		ollamaReq.Think = new(bool)
+	}
 
 	body, err := json.Marshal(ollamaReq)
 	if err != nil {
