@@ -572,7 +572,8 @@ const PriceCard = memo(function PriceCard({
   defaultTimezone?: string;
   portalContainer?: HTMLElement | null;
   onAddItem: (priceIndex: number) => void;
-  onModelSelected: (priceIndex: number, modelId: string) => void;
+  /** Returns false when the selection must not be committed. */
+  onModelSelected: (priceIndex: number, modelId: string) => boolean;
   onDuplicatePrice: (priceIndex: number) => void;
   onRemoveItem: (priceIndex: number, itemIndex: number) => void;
   onRemovePrice: (priceIndex: number) => void;
@@ -626,8 +627,8 @@ const PriceCard = memo(function PriceCard({
                 <FormItem>
                   <Select
                     onValueChange={(value) => {
-                      field.onChange(value);
-                      onModelSelected(priceIndex, value);
+                      // Keeping the old model avoids saving its prices under the new one.
+                      if (onModelSelected(priceIndex, value)) field.onChange(value);
                     }}
                     value={field.value}
                   >
@@ -1120,14 +1121,15 @@ export function ChannelsModelPriceDialog() {
 
   const onModelSelected = useCallback(
     (priceIndex: number, modelId: string) => {
-      if (!modelId || !providersData) return;
+      if (!modelId || !providersData) return true;
       const preferredProviderId = defaultProviderId && providersData.providers[defaultProviderId] ? defaultProviderId : selectedProviderId;
       const found = findProviderModelById(providersData, modelId, preferredProviderId);
-      if (!found) return;
+      if (!found) return true;
       const rate = requireExchangeRate();
-      if (rate === null) return;
+      if (rate === null) return false;
       applyProviderModelToIndex(priceIndex, found.model, rate);
       toast.success(t('price.apply.applied', { modelId }));
+      return true;
     },
     [applyProviderModelToIndex, defaultProviderId, providersData, requireExchangeRate, selectedProviderId, t]
   );

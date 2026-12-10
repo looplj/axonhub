@@ -988,6 +988,11 @@ test.describe('Admin Channels Management', () => {
         const skipTour = page.getByTestId(testId)
         await page.addLocatorHandler(skipTour, () => skipTour.click())
       }
+      // These tests expect CNY conversion; a fresh E2E database uses USD.
+      await page.route('**/admin/graphql', async route => {
+        if (!isGraphQLOperation(route.request(), 'SystemGeneralSettings')) return route.fallback()
+        await route.fulfill({ json: { data: { systemGeneralSettings: { currencyCode: 'CNY', timezone: 'UTC' } } } })
+      })
     })
     test.afterEach(async ({ page }) => {
       const ids = createdChannelIds.splice(0)
@@ -1059,6 +1064,35 @@ test.describe('Admin Channels Management', () => {
       await expect(dialog.getByTestId('price-set-default-exchange-rate')).toBeDisabled()
       await fill.click()
       await expect(promptPrice).toHaveValue('0.0000')
+    })
+
+    test('does not switch a card to a catalog model while the exchange rate is unknown', async ({ page }) => {
+      const channel = await createPriceChannel(page)
+      await page.route('**/admin/graphql', async route => {
+        // Left pending: the system currency stays unknown, as it does without read_settings.
+        if (isGraphQLOperation(route.request(), 'SystemGeneralSettings')) return
+        if (!isGraphQLOperation(route.request(), 'ProvidersCatalog')) return route.fallback()
+        const providers = { openai: { name: 'Test catalog', models: [{ id: modelId, cost: { input: 2, output: 3 } }] } }
+        await route.fulfill({ json: { data: { providersCatalog: { data: { providers }, source: 'test', filtered: false } } } })
+      })
+
+      const dialog = await openModelPriceDialog(page, await showChannel(page, channel))
+      await expect(dialog.getByTestId('price-provider').getByRole('combobox')).toHaveValue('Test catalog')
+      const rate = dialog.getByTestId('price-exchange-rate')
+      await expect(rate).toHaveValue('')
+
+      await dialog.getByTestId('price-add-button').click()
+      const modelSelect = dialog.getByTestId('price-list').getByRole('combobox').first()
+      await modelSelect.click()
+      await page.getByRole('option', { name: modelId }).click()
+      await expect(page.getByText(/Enter an exchange rate first|请先填写汇率/)).toBeVisible()
+      await expect(modelSelect).not.toContainText(modelId)
+
+      await rate.fill('7')
+      await modelSelect.click()
+      await page.getByRole('option', { name: modelId }).click()
+      await expect(modelSelect).toContainText(modelId)
+      await expect(dialog.getByTestId('price-per-unit-prompt_tokens')).toHaveValue('14.0000')
     })
 
     test('falls back when the default is invalid or browser storage is unavailable', async ({ page }) => {
