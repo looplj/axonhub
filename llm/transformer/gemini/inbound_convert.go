@@ -1,7 +1,9 @@
 package gemini
 
 import (
+	"bytes"
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -147,7 +149,7 @@ func convertGeminiToLLMRequest(geminiReq *GenerateContentRequest) (*llm.Request,
 							return nil
 						}
 
-						transformed, err := xjson.Transform(schema, func(s *jsonschema.Schema) {
+						transformed, err := xjson.Transform(unquoteSchemaIntegers(schema), func(s *jsonschema.Schema) {
 							s.Type = strings.ToLower(s.Type)
 						})
 						if err != nil {
@@ -752,4 +754,58 @@ func findMatchingFunctionCallID(functionName string, previousContents []*Content
 	}
 
 	return ""
+}
+
+// unquoteSchemaIntegers rewrites quoted integer keywords as numbers. Gemini's
+// Schema declares them as int64, which proto3 JSON encodes as strings
+// (e.g. "minItems": "1"), and JSON Schema rejects that form.
+// The input is returned unchanged if it cannot be decoded.
+func unquoteSchemaIntegers(raw json.RawMessage) json.RawMessage {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+
+	var schema any
+	if err := decoder.Decode(&schema); err != nil {
+		return raw
+	}
+
+	unquoteSchemaNodeIntegers(schema)
+
+	result, err := json.Marshal(schema)
+	if err != nil {
+		return raw
+	}
+
+	return result
+}
+
+func unquoteSchemaNodeIntegers(node any) {
+	schema, ok := node.(map[string]any)
+	if !ok {
+		return
+	}
+
+	for _, key := range []string{"minItems", "maxItems", "minLength", "maxLength", "minProperties", "maxProperties"} {
+		if value, ok := schema[key].(string); ok {
+			if n, err := strconv.ParseInt(value, 10, 64); err == nil {
+				schema[key] = n
+			}
+		}
+	}
+
+	// Only descend into sub-schemas, so data in default/enum/example is kept as is.
+	unquoteSchemaNodeIntegers(schema["items"])
+	unquoteSchemaNodeIntegers(schema["additionalProperties"])
+
+	if properties, ok := schema["properties"].(map[string]any); ok {
+		for _, property := range properties {
+			unquoteSchemaNodeIntegers(property)
+		}
+	}
+
+	if anyOf, ok := schema["anyOf"].([]any); ok {
+		for _, variant := range anyOf {
+			unquoteSchemaNodeIntegers(variant)
+		}
+	}
 }
