@@ -64,24 +64,42 @@ func TestModelHTTPRequestReadErrors(t *testing.T) {
 		wantStatus int
 		wantFields map[string]string
 	}{
-		{"/v1/responses", openAI.CreateResponse, httpclient.ErrRequestBodyTooLarge, http.StatusRequestEntityTooLarge,
-			map[string]string{"error.type": "request_too_large"}},
-		{"/v1/responses", openAI.CreateResponse, io.ErrUnexpectedEOF, http.StatusInternalServerError,
-			map[string]string{"error.type": "internal_error"}},
-		{"/v1/audio/speech", openAI.CreateSpeech, httpclient.ErrRequestBodyTooLarge, http.StatusRequestEntityTooLarge,
-			map[string]string{"error.type": "request_too_large"}},
-		{"/v1/videos", openAI.CreateVideo, httpclient.ErrRequestBodyTooLarge, http.StatusRequestEntityTooLarge,
-			map[string]string{"error.type": "request_too_large"}},
-		{"/v1/messages", claude.CreateMessage, httpclient.ErrRequestBodyTooLarge, http.StatusRequestEntityTooLarge,
-			map[string]string{"type": "error", "error.type": "request_too_large"}},
-		{"/v1beta/models/example:generateContent", geminiAPI.GenerateContent, httpclient.ErrRequestBodyTooLarge, http.StatusRequestEntityTooLarge,
-			map[string]string{"error.code": "413", "error.status": "INVALID_ARGUMENT"}},
-		{"/api/v3/contents/generations/tasks", doubaoAPI.CreateTask, httpclient.ErrRequestBodyTooLarge, http.StatusRequestEntityTooLarge,
-			map[string]string{"error.type": "request_too_large"}},
-		{"/playground", playground.ChatCompletion, httpclient.ErrRequestBodyTooLarge, http.StatusRequestEntityTooLarge,
-			map[string]string{"error.code": "413"}},
-		{"/playground", playground.ChatCompletion, io.ErrUnexpectedEOF, http.StatusBadRequest,
-			map[string]string{"error.code": "400"}},
+		{
+			"/v1/responses", openAI.CreateResponse, httpclient.ErrRequestBodyTooLarge, http.StatusRequestEntityTooLarge,
+			map[string]string{"error.type": "request_too_large"},
+		},
+		{
+			"/v1/responses", openAI.CreateResponse, io.ErrUnexpectedEOF, http.StatusInternalServerError,
+			map[string]string{"error.type": "internal_error"},
+		},
+		{
+			"/v1/audio/speech", openAI.CreateSpeech, httpclient.ErrRequestBodyTooLarge, http.StatusRequestEntityTooLarge,
+			map[string]string{"error.type": "request_too_large"},
+		},
+		{
+			"/v1/videos", openAI.CreateVideo, httpclient.ErrRequestBodyTooLarge, http.StatusRequestEntityTooLarge,
+			map[string]string{"error.type": "request_too_large"},
+		},
+		{
+			"/v1/messages", claude.CreateMessage, httpclient.ErrRequestBodyTooLarge, http.StatusRequestEntityTooLarge,
+			map[string]string{"type": "error", "error.type": "request_too_large"},
+		},
+		{
+			"/v1beta/models/example:generateContent", geminiAPI.GenerateContent, httpclient.ErrRequestBodyTooLarge, http.StatusRequestEntityTooLarge,
+			map[string]string{"error.code": "413", "error.status": "INVALID_ARGUMENT"},
+		},
+		{
+			"/api/v3/contents/generations/tasks", doubaoAPI.CreateTask, httpclient.ErrRequestBodyTooLarge, http.StatusRequestEntityTooLarge,
+			map[string]string{"error.type": "request_too_large"},
+		},
+		{
+			"/playground", playground.ChatCompletion, httpclient.ErrRequestBodyTooLarge, http.StatusRequestEntityTooLarge,
+			map[string]string{"error.code": "413"},
+		},
+		{
+			"/playground", playground.ChatCompletion, io.ErrUnexpectedEOF, http.StatusBadRequest,
+			map[string]string{"error.code": "400"},
+		},
 	}
 
 	for _, tt := range tests {
