@@ -539,12 +539,19 @@ func getResponsesReasoningItemMetadata(metadata map[string]any) (responsesReason
 	return item, item.ID != ""
 }
 
+// handleReasoningContent forwards one reasoning summary delta.
+//
+// Summary text for an item-scoped signature is held until the signature lands
+// so the text precedes its encrypted blob (#2054). A same-format stream needs
+// no such pairing: the client reads the upstream's own reasoning items, and a
+// thought that arrives as deltas is streamed while it is generated. Holding
+// those deltas would show the client a single token until the turn ends.
 func (s *responsesInboundStream) handleReasoningContent(content *string, metadata map[string]any) error {
 	sourceID := ""
 	if item, ok := getResponsesReasoningItemMetadata(metadata); ok {
 		sourceID = item.ID
 	}
-	if sourceID != "" {
+	if sourceID != "" && !llm.IsPassthroughStream(s.ctx) {
 		if _, exists := s.pendingReasoning[sourceID]; !exists {
 			s.pendingReasoningOrder = append(s.pendingReasoningOrder, sourceID)
 		}

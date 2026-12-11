@@ -13,6 +13,7 @@ import (
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/streams"
+	"github.com/looplj/axonhub/llm/transformer"
 )
 
 type firstEventTimeoutGuard struct {
@@ -465,6 +466,12 @@ func (p *pipeline) stream(
 	llmStream = preserveStreamCapabilities(llmStream, streams.MapErr(llmStream, func(resp *llm.Response) (*llm.Response, error) {
 		return withTransformerMetadata(request.TransformerMetadata, resp), nil
 	}))
+	// The provider's format is known once its transformer produced the stream.
+	// A same-format stream already reaches the pipeline in the client's wire
+	// shape, so the inbound transform must forward details that need no
+	// reshaping as they arrive instead of holding them for the turn's end.
+	ctx = markPassthroughStream(ctx, p.Outbound)
+
 	inboundStream, err := p.Inbound.TransformStream(ctx, llmStream)
 	if err != nil {
 		llmStream.Close()
@@ -505,4 +512,20 @@ func (p *pipeline) stream(
 	}
 
 	return httpclient.WithResponseHeaders(inboundStream, responseHeaders), nil
+}
+
+// markPassthroughStream marks ctx when the client and the provider speak the
+// same API format, so the inbound transform knows the upstream's own wire shape
+// already matches what the client reads.
+func markPassthroughStream(ctx context.Context, outbound transformer.Outbound) context.Context {
+	inboundFormat := llm.InboundAPIFormat(ctx)
+	if inboundFormat == "" || outbound == nil {
+		return ctx
+	}
+
+	if inboundFormat != outbound.APIFormat() {
+		return ctx
+	}
+
+	return llm.WithPassthroughStream(ctx)
 }
