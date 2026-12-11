@@ -14,8 +14,13 @@ test('USD system currency does not convert model-library prices', () => {
   assert.equal(resolveDefaultExchangeRate(null, 'USD'), 1);
 });
 
-test('unknown or unloaded currency does not convert prices', () => {
-  assert.equal(resolveDefaultExchangeRate(null, undefined), 1);
+test('unknown or unloaded currency has no default rate', () => {
+  assert.equal(resolveDefaultExchangeRate(null, undefined), null);
+  assert.equal(resolveDefaultExchangeRate(null, ''), null);
+  assert.equal(resolveDefaultExchangeRate(6.9, undefined), 6.9);
+});
+
+test('other known currencies do not convert prices', () => {
   assert.equal(resolveDefaultExchangeRate(null, 'EUR'), 1);
 });
 
