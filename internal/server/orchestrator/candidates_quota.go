@@ -1,7 +1,9 @@
 package orchestrator
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"time"
 
 	"github.com/looplj/axonhub/internal/log"
@@ -95,6 +97,38 @@ func (g *QuotaRoutingGate) Filter(
 
 	g.droppedCount = len(candidates) - len(filtered)
 	return filtered, lastResort
+}
+
+// OrderLastResort stably orders last-resort candidates for fallback routing:
+// channel priority first, then quota pressure ascending, so among channels of
+// equal priority the one with less quota headroom pressure is tried first.
+// Channels whose pressure cannot be evaluated sort as if they sat exactly at
+// the pressure line, keeping channels without quota data between the calm
+// and the pressured ones.
+func (g *QuotaRoutingGate) OrderLastResort(ctx context.Context, candidates []*ChannelModelsCandidate, req *llm.Request) {
+	if g == nil || g.provider == nil || len(candidates) < 2 || req == nil {
+		return
+	}
+
+	limitType := provider_quota.RequestModality(req.Image != nil)
+	now := time.Now()
+	pressures := make(map[int]float64, len(candidates))
+	for _, candidate := range candidates {
+		pressure := 0.0
+		if status := g.provider.GetQuotaStatus(ctx, candidate.Channel.ID); status != nil {
+			if p, ok := provider_quota.QuotaPressure(status.Limits, limitType, now); ok {
+				pressure = p
+			}
+		}
+		pressures[candidate.Channel.ID] = pressure
+	}
+
+	slices.SortStableFunc(candidates, func(a, b *ChannelModelsCandidate) int {
+		if c := cmp.Compare(a.Priority, b.Priority); c != 0 {
+			return c
+		}
+		return cmp.Compare(pressures[a.Channel.ID], pressures[b.Channel.ID])
+	})
 }
 
 type quotaRoutingDecision struct {
@@ -252,6 +286,7 @@ func (s *QuotaRoutingSelector) Select(ctx context.Context, req *llm.Request) ([]
 	}
 
 	preferred, lastResort := s.gate.Filter(ctx, candidates, req, 0)
+	s.gate.OrderLastResort(ctx, lastResort, req)
 	if pinned, remaining := extractStickyCandidate(preferred, guardianReviewParentChannelID(ctx)); pinned != nil {
 		preferred = append([]*ChannelModelsCandidate{pinned}, remaining...)
 	}

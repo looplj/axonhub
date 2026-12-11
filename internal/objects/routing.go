@@ -12,6 +12,7 @@ const (
 	LoadBalancerStrategyFailover       = "failover"
 	LoadBalancerStrategyCircuitBreaker = "circuit-breaker"
 	LoadBalancerStrategyRoundRobin     = "round-robin"
+	LoadBalancerStrategyQuotaPressure  = "quota-pressure"
 
 	TraceStickyModeDisabled              = "disabled"
 	TraceStickyModePreferPreviousChannel = "prefer_previous_channel"
@@ -32,7 +33,8 @@ func IsValidLoadBalancerStrategy(value string) bool {
 		LoadBalancerStrategyAdaptive,
 		LoadBalancerStrategyFailover,
 		LoadBalancerStrategyCircuitBreaker,
-		LoadBalancerStrategyRoundRobin:
+		LoadBalancerStrategyRoundRobin,
+		LoadBalancerStrategyQuotaPressure:
 		return true
 	default:
 		return false

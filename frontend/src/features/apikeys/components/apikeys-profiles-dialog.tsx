@@ -909,7 +909,9 @@ function ProfileCard({
                         ? t('system.retry.loadBalancerStrategy.documentation.circuit-breaker')
                         : field.value === 'round-robin'
                           ? t('system.retry.loadBalancerStrategy.documentation.round-robin')
-                          : t('apikeys.profiles.loadBalancerStrategyDescription');
+                          : field.value === 'quota-pressure'
+                            ? t('system.retry.loadBalancerStrategy.documentation.quota-pressure')
+                            : t('apikeys.profiles.loadBalancerStrategyDescription');
 
                 return (
                   <FormItem className='space-y-0'>
@@ -937,6 +939,7 @@ function ProfileCard({
                             <SelectItem value='failover'>{t('system.retry.loadBalancerStrategy.options.failover')}</SelectItem>
                             <SelectItem value='circuit-breaker'>{t('system.retry.loadBalancerStrategy.options.circuitBreaker')}</SelectItem>
                             <SelectItem value='round-robin'>{t('system.retry.loadBalancerStrategy.options.roundRobin')}</SelectItem>
+                            <SelectItem value='quota-pressure'>{t('system.retry.loadBalancerStrategy.options.quotaPressure')}</SelectItem>
                           </SelectContent>
                         </Select>
                       </FormControl>

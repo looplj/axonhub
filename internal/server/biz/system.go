@@ -279,6 +279,9 @@ const (
 	// LoadBalancerStrategyRoundRobin is a simple load balancer strategy that rotates channels based on historical request counts.
 	LoadBalancerStrategyRoundRobin = "round-robin"
 
+	// LoadBalancerStrategyQuotaPressure is a dynamic load balancer strategy that prefers channels whose provider quota windows burn slower than the window clock.
+	LoadBalancerStrategyQuotaPressure = "quota-pressure"
+
 	// TraceStickyDisabled disables trace and thread sticky channel selection.
 	TraceStickyDisabled TraceStickyMode = "disabled"
 
@@ -1248,7 +1251,8 @@ func normalizeRetryPolicy(policy *RetryPolicy) {
 	case LoadBalancerStrategyAdaptive,
 		LoadBalancerStrategyFailover,
 		LoadBalancerStrategyCircuitBreaker,
-		LoadBalancerStrategyRoundRobin:
+		LoadBalancerStrategyRoundRobin,
+		LoadBalancerStrategyQuotaPressure:
 	default:
 		policy.LoadBalancerStrategy = defaultRetryPolicy.LoadBalancerStrategy
 	}

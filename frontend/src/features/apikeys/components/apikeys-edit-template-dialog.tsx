@@ -236,7 +236,9 @@ export function ApiKeyEditTemplateDialog({ open, onOpenChange, template }: ApiKe
                                     ? t('system.retry.loadBalancerStrategy.documentation.circuit-breaker')
                                     : field.value === 'round-robin'
                                       ? t('system.retry.loadBalancerStrategy.documentation.round-robin')
-                                      : t('apikeys.profiles.loadBalancerStrategyDescription')}
+                                      : field.value === 'quota-pressure'
+                                        ? t('system.retry.loadBalancerStrategy.documentation.quota-pressure')
+                                        : t('apikeys.profiles.loadBalancerStrategyDescription')}
                             </FormDescription>
                           </div>
                           <FormControl>
@@ -252,6 +254,7 @@ export function ApiKeyEditTemplateDialog({ open, onOpenChange, template }: ApiKe
                                   {t('system.retry.loadBalancerStrategy.options.circuitBreaker')}
                                 </SelectItem>
                                 <SelectItem value='round-robin'>{t('system.retry.loadBalancerStrategy.options.roundRobin')}</SelectItem>
+                                <SelectItem value='quota-pressure'>{t('system.retry.loadBalancerStrategy.options.quotaPressure')}</SelectItem>
                               </SelectContent>
                             </Select>
                           </FormControl>
