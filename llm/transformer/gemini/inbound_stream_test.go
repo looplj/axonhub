@@ -552,18 +552,12 @@ func TestInboundTransformer_TransformStream_KeepsCitationOnlyChunks(t *testing.T
 				},
 			},
 		},
-		{
-			ID:     "chatcmpl-grounding-1",
-			Model:  "gemini-2.5-flash",
-			Object: "chat.completion.chunk",
-			Choices: []llm.Choice{
-				{
-					Index:               0,
-					Delta:               &llm.Message{Role: "assistant"},
-					TransformerMetadata: map[string]any{TransformerMetadataKeyGroundingMetadata: grounding},
-				},
-			},
-		},
+		// Gemini sends grounding in a candidate without content; the outbound conversion leaves Delta nil.
+		convertGeminiToLLMResponse(&GenerateContentResponse{
+			ResponseID:   "chatcmpl-grounding-1",
+			ModelVersion: "gemini-2.5-flash",
+			Candidates:   []*Candidate{{Index: 0, GroundingMetadata: grounding}},
+		}, true),
 		{
 			ID:     "chatcmpl-grounding-1",
 			Model:  "gemini-2.5-flash",
