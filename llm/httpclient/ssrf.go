@@ -373,6 +373,9 @@ func safeDialContext(allowedHosts ...string) func(context.Context, string, strin
 
 func isAllowedHost(host string, allowedHosts ...string) bool {
 	host = normalizeHost(host)
+	if host == "" {
+		return false
+	}
 	for _, allowed := range allowedHosts {
 		if host == normalizeHost(allowed) {
 			return true
