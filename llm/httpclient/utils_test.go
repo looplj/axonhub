@@ -459,3 +459,13 @@ func TestMergeInboundRequest_SkipInboundHeaderFilter(t *testing.T) {
 	assert.Equal(t, []string{"OpenCode"}, srcHeaders["X-Title"])
 	assert.Equal(t, []string{"linux"}, srcHeaders["x-stainless-os"])
 }
+
+func TestMergeHTTPHeaders_NilDestAndCanonicalKeys(t *testing.T) {
+	src := http.Header{
+		"x-custom-header": []string{"val1"},
+		"Authorization":   []string{"Bearer secret"},
+	}
+	merged := MergeHTTPHeaders(nil, src)
+	assert.Equal(t, "val1", merged.Get("X-Custom-Header"))
+	assert.Empty(t, merged.Get("Authorization"))
+}
