@@ -44,10 +44,13 @@ type responsesSessionRecord struct {
 	input     []json.RawMessage
 	output    []json.RawMessage
 	sessionID string
-	updatedAt time.Time
-	size      int
-	complete  bool
-	origin    shared.ResponsesOrigin
+	// promptCacheSessionID is the prompt_cache_key identity sent upstream on
+	// this turn, restored for continuations that omit the key.
+	promptCacheSessionID string
+	updatedAt            time.Time
+	size                 int
+	complete             bool
+	origin               shared.ResponsesOrigin
 }
 
 func newResponsesSessionStore(loaders ...responsesSessionLoadFunc) *responsesSessionStore {
@@ -193,6 +196,7 @@ func (s *responsesSessionStore) record(ctx context.Context, requestBody, respons
 		return
 	}
 	sessionID, _ := shared.GetSessionID(ctx)
+	promptCacheSessionID, _ := shared.GetPromptCacheSessionID(ctx)
 	key := responsesSessionKey{scope: scope, responseID: response.ID}
 
 	s.mu.Lock()
@@ -202,13 +206,14 @@ func (s *responsesSessionStore) record(ctx context.Context, requestBody, respons
 		s.totalBytes -= previous.size
 	}
 	s.byResponse[key] = &responsesSessionRecord{
-		input:     cloneResponseSessionValues(input),
-		output:    output,
-		sessionID: sessionID,
-		updatedAt: now,
-		size:      size,
-		complete:  complete,
-		origin:    origin,
+		input:                cloneResponseSessionValues(input),
+		output:               output,
+		sessionID:            sessionID,
+		promptCacheSessionID: promptCacheSessionID,
+		updatedAt:            now,
+		size:                 size,
+		complete:             complete,
+		origin:               origin,
 	}
 	s.totalBytes += size
 	for s.totalBytes > responsesSessionMaxBytes {
@@ -249,13 +254,14 @@ func (s *responsesSessionStore) lookup(ctx context.Context, responseID string) *
 	}
 
 	return &responsesSessionRecord{
-		input:     cloneResponseSessionValues(record.input),
-		output:    cloneResponseSessionValues(record.output),
-		sessionID: record.sessionID,
-		updatedAt: record.updatedAt,
-		size:      record.size,
-		complete:  record.complete,
-		origin:    record.origin,
+		input:                cloneResponseSessionValues(record.input),
+		output:               cloneResponseSessionValues(record.output),
+		sessionID:            record.sessionID,
+		promptCacheSessionID: record.promptCacheSessionID,
+		updatedAt:            record.updatedAt,
+		size:                 record.size,
+		complete:             record.complete,
+		origin:               record.origin,
 	}
 }
 
@@ -442,6 +448,49 @@ func rawResponseSessionValuesSize(values []json.RawMessage) int {
 		total += len(value)
 	}
 	return total
+}
+
+// withRequestSession installs the session identities of a Responses request.
+// The context session ID keys upstream connections and continuation records,
+// so it keeps its existing rules: the continued response's session, then the
+// client session, then a random ID per request. When the client sent no
+// session, a stable identity derived from prompt_cache_key (or recorded by the
+// continued turn) is installed separately for transformers that need a
+// per-conversation session header.
+func (s *responsesSessionStore) withRequestSession(ctx context.Context, previousID string, body []byte) context.Context {
+	sessionID, _ := shared.GetSessionID(ctx)
+	if sessionID == "" {
+		if derived := promptCacheSessionID(ctx, body); derived != "" {
+			ctx = shared.WithPromptCacheSessionID(ctx, derived)
+		}
+	}
+	if record := s.lookup(ctx, previousID); record != nil {
+		if record.sessionID != "" {
+			sessionID = record.sessionID
+		}
+		// A continuation keeps the identity of the turn it continues, even
+		// when it omits or changes prompt_cache_key, so it reaches the same
+		// upstream connection.
+		if record.promptCacheSessionID != "" {
+			ctx = shared.WithPromptCacheSessionID(ctx, record.promptCacheSessionID)
+		}
+	}
+	return shared.WithSessionID(ctx, responseSessionID(sessionID))
+}
+
+// promptCacheSessionID derives a stable session ID from prompt_cache_key. The
+// trusted session scope is part of the hash, so two callers that send the same
+// key never share a generated session.
+func promptCacheSessionID(ctx context.Context, body []byte) string {
+	scope, ok := shared.GetSessionScope(ctx)
+	if !ok || strings.TrimSpace(scope) == "" {
+		return ""
+	}
+	key := gjson.GetBytes(body, "prompt_cache_key")
+	if key.Type != gjson.String || strings.TrimSpace(key.Str) == "" {
+		return ""
+	}
+	return "responses-" + uuid.NewSHA1(uuid.NameSpaceOID, []byte("responses-session\x00"+scope+"\x00"+key.Str)).String()
 }
 
 func responseSessionID(sessionID string) string {
