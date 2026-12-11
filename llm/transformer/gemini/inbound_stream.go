@@ -294,12 +294,15 @@ func (s *geminiInboundStream) transformChunk(chunk *llm.Response) (*httpclient.S
 			outChoice.Message = &dstMsg
 		}
 
-		// Emit if there is any non-tool content, any flushed tool call, or a finish reason.
+		// Emit if there is any non-tool content, any flushed tool call, citations, or a finish reason.
+		// Gemini may send groundingMetadata in a chunk without text, so citations alone must be emitted.
 		hasNonToolContent := (dstMsg.Content.Content != nil && *dstMsg.Content.Content != "") ||
 			len(dstMsg.Content.MultipleContent) > 0 ||
 			(dstMsg.ReasoningContent != nil && *dstMsg.ReasoningContent != "") ||
 			dstMsg.Refusal != ""
-		if hasNonToolContent || len(completed) > 0 || outChoice.FinishReason != nil {
+		hasCitations := len(dstMsg.Annotations) > 0 ||
+			outChoice.TransformerMetadata[TransformerMetadataKeyGroundingMetadata] != nil
+		if hasNonToolContent || hasCitations || len(completed) > 0 || outChoice.FinishReason != nil {
 			emitAny = true
 			// Once we've emitted a chunk that can carry the signature, clear the pending buffer.
 			// This avoids re-attaching the same signature onto subsequent chunks.
