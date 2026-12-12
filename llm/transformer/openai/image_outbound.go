@@ -584,6 +584,7 @@ func transformImageGenerationResponse(httpResp *httpclient.Response) (*llm.Respo
 
 	// Build ImageResponse
 	imageResponse := &llm.ImageResponse{
+		RequestID:        imgResp.RequestID,
 		Created:          imgResp.Created,
 		Data:             make([]llm.ImageData, 0, len(imgResp.Data)),
 		Background:       imgResp.Background,
@@ -617,15 +618,7 @@ func transformImageGenerationResponse(httpResp *httpclient.Response) (*llm.Respo
 		}
 	}
 
-	// Convert each image to ImageData
-	for _, img := range imgResp.Data {
-		imageResponse.Data = append(imageResponse.Data, llm.ImageData{
-			B64JSON:       img.B64JSON,
-			URL:           img.URL,
-			RevisedPrompt: img.RevisedPrompt,
-			GenerationID:  img.GenerationID,
-		})
-	}
+	imageResponse.Data = append(imageResponse.Data, imgResp.Data...)
 
 	resp.Image = imageResponse
 
@@ -634,6 +627,8 @@ func transformImageGenerationResponse(httpResp *httpclient.Response) (*llm.Respo
 
 // ImagesResponse represents the response from OpenAI Image Generation/Edit API.
 type ImagesResponse struct {
+	RequestID string `json:"request_id,omitempty"`
+
 	Created          int64                `json:"created"`
 	Data             []ImageData          `json:"data"`
 	Background       string               `json:"background,omitempty"`
@@ -645,12 +640,7 @@ type ImagesResponse struct {
 }
 
 // ImageData represents a single image in the response.
-type ImageData struct {
-	B64JSON       string `json:"b64_json,omitempty"`
-	URL           string `json:"url,omitempty"`
-	RevisedPrompt string `json:"revised_prompt,omitempty"`
-	GenerationID  string `json:"generation_id,omitempty"`
-}
+type ImageData = llm.ImageData
 
 // ImagesResponseUsage represents usage information for image generation.
 type ImagesResponseUsage llm.ImageUsage

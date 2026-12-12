@@ -273,6 +273,10 @@ func (hc *HttpClient) Do(ctx context.Context, request *Request) (*Response, erro
 	if err != nil {
 		return nil, fmt.Errorf("failed to build HTTP request: %w", err)
 	}
+	// A non-replayable body also prevents transport retries and 307/308 replays.
+	if request.DisableRetries {
+		rawReq.GetBody = nil
+	}
 	slog.DebugContext(ctx, "execute http request",
 		slog.String("method", rawReq.Method),
 		slog.String("url", urlForLog(rawReq.URL)),

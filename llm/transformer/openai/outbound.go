@@ -536,7 +536,8 @@ func (t *OutboundTransformer) TransformError(ctx context.Context, rawErr *httpcl
 	// Use flexible types for code field to handle both string and number formats
 	// (e.g., NVIDIA returns {"error":{"code":400}} while OpenAI returns {"error":{"code":"invalid_model"}})
 	var openaiError struct {
-		Error struct {
+		RequestID string `json:"request_id"`
+		Error     struct {
 			Message   string `json:"message"`
 			Type      string `json:"type"`
 			Param     string `json:"param,omitempty"`
@@ -557,6 +558,9 @@ func (t *OutboundTransformer) TransformError(ctx context.Context, rawErr *httpcl
 		errDetail := openaiError.Error
 		if errDetail.Message == "" {
 			errDetail = openaiError.Errors
+		}
+		if errDetail.RequestID == "" {
+			errDetail.RequestID = openaiError.RequestID
 		}
 
 		return &llm.ResponseError{
