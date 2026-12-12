@@ -1,6 +1,6 @@
 module github.com/looplj/axonhub
 
-go 1.27.4
+go 1.27.5
 
 require (
 	ariga.io/atlas v1.4.0
@@ -74,8 +74,8 @@ require (
 	go.uber.org/fx v1.24.0
 	go.uber.org/mock v0.6.0
 	go.uber.org/zap v1.28.0
-	golang.org/x/crypto v0.59.0
-	golang.org/x/net v0.63.0
+	golang.org/x/crypto v0.60.0
+	golang.org/x/net v0.64.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sync v0.25.0
 	google.golang.org/api v0.317.0
