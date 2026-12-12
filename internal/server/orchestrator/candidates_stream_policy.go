@@ -28,11 +28,18 @@ func (s *StreamPolicySelector) Select(ctx context.Context, req *llm.Request) ([]
 	}
 
 	if req.Stream != nil && *req.Stream {
-		filtered := lo.Filter(candidates, func(c *ChannelModelsCandidate, _ int) bool {
+		nativeCandidates := lo.Filter(candidates, func(c *ChannelModelsCandidate, _ int) bool {
 			return streamPolicyOf(c) != objects.CapabilityPolicyForbid
 		})
+		if len(nativeCandidates) > 0 {
+			return nativeCandidates, nil
+		}
 
-		return filtered, nil
+		if supportsAutoStreamRequest(req) {
+			return candidates, nil
+		}
+
+		return nil, nil
 	}
 
 	nativeCandidates := lo.Filter(candidates, func(c *ChannelModelsCandidate, _ int) bool {
@@ -65,7 +72,7 @@ func streamPolicyOf(candidate *ChannelModelsCandidate) objects.CapabilityPolicy 
 	return objects.CapabilityPolicyUnlimited
 }
 
-func supportsAutoAggregateRequest(req *llm.Request) bool {
+func supportsAutoStreamConversion(req *llm.Request) bool {
 	if req == nil {
 		return false
 	}
@@ -88,4 +95,12 @@ func supportsAutoAggregateRequest(req *llm.Request) bool {
 	default:
 		return false
 	}
+}
+
+func supportsAutoAggregateRequest(req *llm.Request) bool {
+	return supportsAutoStreamConversion(req)
+}
+
+func supportsAutoStreamRequest(req *llm.Request) bool {
+	return supportsAutoStreamConversion(req)
 }
