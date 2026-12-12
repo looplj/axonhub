@@ -152,6 +152,9 @@ func (s *geminiInboundStream) transformChunk(chunk *llm.Response) (*httpclient.S
 			}(),
 		}
 
+		// Gemini may send groundingMetadata in a candidate without content, so citations alone must be emitted.
+		hasGrounding := outChoice.TransformerMetadata[TransformerMetadataKeyGroundingMetadata] != nil
+
 		srcMsg := choice.Delta
 		targetIsDelta := true
 
@@ -161,7 +164,9 @@ func (s *geminiInboundStream) transformChunk(chunk *llm.Response) (*httpclient.S
 		}
 
 		if srcMsg == nil {
+			emitAny = emitAny || hasGrounding
 			out.Choices = append(out.Choices, outChoice)
+
 			continue
 		}
 
@@ -294,12 +299,13 @@ func (s *geminiInboundStream) transformChunk(chunk *llm.Response) (*httpclient.S
 			outChoice.Message = &dstMsg
 		}
 
-		// Emit if there is any non-tool content, any flushed tool call, or a finish reason.
+		// Emit if there is any non-tool content, any flushed tool call, citations, or a finish reason.
 		hasNonToolContent := (dstMsg.Content.Content != nil && *dstMsg.Content.Content != "") ||
 			len(dstMsg.Content.MultipleContent) > 0 ||
 			(dstMsg.ReasoningContent != nil && *dstMsg.ReasoningContent != "") ||
 			dstMsg.Refusal != ""
-		if hasNonToolContent || len(completed) > 0 || outChoice.FinishReason != nil {
+		hasCitations := hasGrounding || len(dstMsg.Annotations) > 0
+		if hasNonToolContent || hasCitations || len(completed) > 0 || outChoice.FinishReason != nil {
 			emitAny = true
 			// Once we've emitted a chunk that can carry the signature, clear the pending buffer.
 			// This avoids re-attaching the same signature onto subsequent chunks.
