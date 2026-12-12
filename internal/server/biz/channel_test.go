@@ -710,6 +710,48 @@ func TestChannelService_UpdateChannelStatus(t *testing.T) {
 	}
 }
 
+func TestChannelService_UpdateChannelStatus_EnableClearsSingleCredentialDisabledKeys(t *testing.T) {
+	svc, client := setupTestChannelService(t)
+	defer client.Close()
+
+	ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+
+	single, err := client.Channel.Create().
+		SetType(channel.TypeOpenai).
+		SetName("Single Key Channel").
+		SetBaseURL("https://api.openai.com/v1").
+		SetCredentials(objects.ChannelCredentials{APIKeys: []string{"only-key"}}).
+		SetSupportedModels([]string{"gpt-4"}).
+		SetDefaultTestModel("gpt-4").
+		SetStatus(channel.StatusDisabled).
+		SetDisabledAPIKeys([]objects.DisabledAPIKey{{Key: "only-key", ErrorCode: 401, Reason: "legacy disabled"}}).
+		Save(ctx)
+	require.NoError(t, err)
+
+	multi, err := client.Channel.Create().
+		SetType(channel.TypeOpenai).
+		SetName("Multi Key Channel").
+		SetBaseURL("https://api.openai.com/v1").
+		SetCredentials(objects.ChannelCredentials{APIKeys: []string{"key-1", "key-2"}}).
+		SetSupportedModels([]string{"gpt-4"}).
+		SetDefaultTestModel("gpt-4").
+		SetStatus(channel.StatusDisabled).
+		SetDisabledAPIKeys([]objects.DisabledAPIKey{{Key: "key-1", ErrorCode: 401, Reason: "bad key"}}).
+		Save(ctx)
+	require.NoError(t, err)
+
+	enabledSingle, err := svc.UpdateChannelStatus(ctx, single.ID, channel.StatusEnabled)
+	require.NoError(t, err)
+	require.Equal(t, channel.StatusEnabled, enabledSingle.Status)
+	require.Empty(t, enabledSingle.DisabledAPIKeys)
+
+	enabledMulti, err := svc.UpdateChannelStatus(ctx, multi.ID, channel.StatusEnabled)
+	require.NoError(t, err)
+	require.Equal(t, channel.StatusEnabled, enabledMulti.Status)
+	require.Len(t, enabledMulti.DisabledAPIKeys, 1)
+	require.Equal(t, "key-1", enabledMulti.DisabledAPIKeys[0].Key)
+}
+
 func TestChannelService_BulkImportChannels(t *testing.T) {
 	svc, client := setupTestChannelService(t)
 	defer client.Close()

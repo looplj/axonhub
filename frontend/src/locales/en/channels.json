@@ -1008,7 +1008,7 @@
   "channels.dialogs.apiKeyRules.title": "Custom rules",
   "channels.dialogs.apiKeyRules.description": "Configure rules for channel {{name}} based on HTTP status codes or response keywords.",
   "channels.dialogs.apiKeyRules.empty": "No rules yet. Add a rule or insert recommended rules in system settings.",
-  "channels.dialogs.availability.scope": "Rules act on a single credential. A channel with several API keys disables only the failing key and keeps serving on the rest; the channel itself is disabled once every credential is unavailable, and recovers as soon as one is available again. An OAuth channel has a single credential and counts as one key.",
+  "channels.dialogs.availability.scope": "For channels with multiple credentials, matching rules disable only the failing credential while the rest keep serving, disabling the channel once every credential is unavailable. For single-credential (such as one API key or OAuth) or keyless channels, matching rules disable the channel directly instead of the credential, so re-enabling the channel restores it.",
   "channels.dialogs.availability.modes.inherit": "Inherit global rules",
   "channels.dialogs.availability.modes.inheritDescription": "Only the global auto-disable rules in system settings apply.",
   "channels.dialogs.availability.modes.custom": "Custom rules",
