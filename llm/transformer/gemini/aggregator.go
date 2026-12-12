@@ -209,9 +209,9 @@ func buildGeminiResponse(
 			})
 		}
 
-		// Keep standalone signature parts in their original positions, without
-		// merging them into text or moving them onto a tool call.
-		if agg.hasSignatureOnly {
+		// Keep the original order when merging text would move it across inline
+		// media, or when a standalone signature must stay in its original part.
+		if agg.hasSignatureOnly || (agg.textParts.Len() > 0 && len(agg.inlineDataParts) > 0) {
 			parts = agg.originalParts
 		}
 		content.Parts = parts

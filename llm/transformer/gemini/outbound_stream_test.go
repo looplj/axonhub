@@ -16,6 +16,53 @@ import (
 	"github.com/looplj/axonhub/llm/streams"
 )
 
+func TestOutboundTransformer_PreservesMultipartResponseOrder(t *testing.T) {
+	ctx := context.Background()
+	outbound := &OutboundTransformer{}
+	inbound := NewInboundTransformer()
+	parts := []*Part{
+		{Text: "First illustration:"},
+		{InlineData: &Blob{MIMEType: "image/png", Data: "aW1hZ2Ux"}},
+		{Text: "Second illustration:"},
+		{InlineData: &Blob{MIMEType: "image/png", Data: "aW1hZ2Uy"}},
+		{Text: "The end."},
+	}
+	body := mustMarshal(&GenerateContentResponse{
+		Candidates: []*Candidate{{
+			Content:      &Content{Role: "model", Parts: parts},
+			FinishReason: "STOP",
+		}},
+	})
+	checkParts := func(t *testing.T, body []byte) {
+		t.Helper()
+		var response GenerateContentResponse
+		require.NoError(t, json.Unmarshal(body, &response))
+		require.Len(t, response.Candidates, 1)
+		require.NotNil(t, response.Candidates[0].Content)
+		require.Equal(t, parts, response.Candidates[0].Content.Parts)
+	}
+
+	t.Run("non-streaming response", func(t *testing.T) {
+		response, err := outbound.TransformResponse(ctx, &httpclient.Response{StatusCode: 200, Body: body})
+		require.NoError(t, err)
+		result, err := inbound.TransformResponse(ctx, response)
+		require.NoError(t, err)
+		checkParts(t, result.Body)
+	})
+
+	t.Run("streaming response", func(t *testing.T) {
+		upstream := streams.SliceStream([]*httpclient.StreamEvent{{Data: body}})
+		response, err := outbound.TransformStream(ctx, nil, upstream)
+		require.NoError(t, err)
+		result, err := inbound.TransformStream(ctx, response)
+		require.NoError(t, err)
+		require.True(t, result.Next())
+		checkParts(t, result.Current().Data)
+		require.False(t, result.Next())
+		require.NoError(t, result.Err())
+	})
+}
+
 func TestOutboundTransformer_TransformStreamChunk(t *testing.T) {
 	transformer := &OutboundTransformer{
 		config: Config{
