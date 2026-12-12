@@ -109,6 +109,7 @@ import { isValidModelPattern, matchesModelPattern } from '../utils/pattern';
 import { ApiKeyStrategyFields, type APIKeyStrategyValue } from './channel-api-key-strategy';
 import { ChannelModelAliases } from './channel-model-preview';
 import { ProxyType } from './channels-proxy-dialog';
+import { CodexResetAutomationPolicy } from './codex-reset-automation-policy';
 import { CopilotDeviceFlow } from './copilot-device-flow';
 import { ManualModelBadge } from './manual-model-badge';
 import { getChannelBaseURLInputValue, getModelFetchBaseURL, getRealtimeClientEventsPerSecondInputValue, getRealtimeHandshakeTimeoutInputValue, getRealtimeQuickModels, isRealtimeProtocol, isRealtimeQuickModel, realtimeForSelection, withoutRealtimeModelProtocols } from '../data/channel-realtime';
@@ -1213,6 +1214,11 @@ export function ChannelsActionDialog({
 
   const activeChannelType = selectedType || derivedChannelType;
   const isCodexType = activeChannelType === 'codex';
+  const watchedOAuthCredential = form.watch('credentials.apiKey');
+  const savedCodexLoginChannelId =
+    initialRow?.type === 'codex' && watchedOAuthCredential === (initialRow.credentials?.apiKey || undefined)
+      ? initialRow.id
+      : undefined;
   const isAntigravityType = activeChannelType === 'antigravity';
   const isClineType = activeChannelType === 'cline';
   const isClaudeCodeType = activeChannelType === 'claudecode';
@@ -2935,6 +2941,7 @@ export function ChannelsActionDialog({
                               <div className='space-y-2'>
                                 {authMode === 'official' &&
                                   renderOAuthSection(codexOAuth, t('channels.dialogs.fields.apiFormat.codex.description'))}
+                                <CodexResetAutomationPolicy channelId={savedCodexLoginChannelId} thirdParty={authMode === 'third-party'} />
                               </div>
                             )}
 

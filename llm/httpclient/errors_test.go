@@ -282,6 +282,17 @@ func TestParseRetryAfter_HTTPDate_MaxCooldownCap(t *testing.T) {
 	assert.Equal(t, MaxRetryAfterDuration, result)
 }
 
+func TestRetryAfterDeadlineKeepsFullDelay(t *testing.T) {
+	now := time.Date(2026, time.December, 2, 14, 0, 0, 0, time.UTC)
+	want := now.Add(20 * time.Minute)
+	for _, header := range []string{"1200", want.Format(http.TimeFormat)} {
+		err := &Error{StatusCode: http.StatusTooManyRequests, Headers: http.Header{"Retry-After": {header}}}
+		deadline, ok := RetryAfterDeadline(err, now)
+		assert.True(t, ok)
+		assert.True(t, want.Equal(deadline))
+	}
+}
+
 func TestError_Error(t *testing.T) {
 	err := &Error{
 		Method:     "POST",

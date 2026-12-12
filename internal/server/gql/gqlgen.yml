@@ -784,6 +784,18 @@ models:
   QuotaRoutingSettings:
     model:
       - github.com/looplj/axonhub/internal/server/biz.QuotaRoutingSettings
+  CodexResetAutomationSettings:
+    model:
+      - github.com/looplj/axonhub/internal/server/biz.CodexResetAutomationSettings
+  CodexResetAutomationAccount:
+    model:
+      - github.com/looplj/axonhub/internal/server/biz.CodexResetAutomationAccount
+  CodexResetAutomationChannel:
+    model:
+      - github.com/looplj/axonhub/internal/server/biz.CodexResetAutomationChannel
+  UpdateCodexResetAutomationSettingsInput:
+    model:
+      - github.com/looplj/axonhub/internal/server/biz.UpdateCodexResetAutomationSettingsInput
   ChannelQuotaRoutingMode:
     model:
       - github.com/looplj/axonhub/internal/objects.QuotaRoutingMode

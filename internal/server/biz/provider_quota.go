@@ -440,12 +440,19 @@ func (svc *ProviderQuotaService) registerProviderQuotaSupport() {
 
 func (svc *ProviderQuotaService) RegisterScheduledTasks(ctx context.Context, s *scheduler.Scheduler) error {
 	cronExpr := svc.intervalToCronExpr(svc.getCheckInterval())
-	return s.Register(ctx, scheduler.TaskSpec{
+	if err := s.Register(ctx, scheduler.TaskSpec{
 		Name:        "provider-quota-check",
 		Description: "Check provider quota usage periodically",
 		CronExpr:    cronExpr,
 		Timezone:    "UTC",
-	}, svc.runQuotaCheckScheduled)
+	}, svc.runQuotaCheckScheduled); err != nil {
+		return err
+	}
+	return s.Register(ctx, scheduler.TaskSpec{
+		Name:        "codex-reset-redemption",
+		Description: "Check opted-in Codex accounts for expiring reset credits",
+		FixRate:     time.Minute,
+	}, svc.runCodexResetScheduled)
 }
 
 func (svc *ProviderQuotaService) registerClaudeCodeSupport() {
@@ -757,6 +764,12 @@ func (svc *ProviderQuotaService) ResetChannelQuotaNow(ctx context.Context, chann
 			return fmt.Errorf("%w: selecting a reset for provider %q", provider_quota.ErrResetUnsupported, providerType)
 		}
 		resetErr = selective.ResetSelected(ctx, ch, resetIDs[0])
+	} else if exact, ok := checker.(codexResetChecker); providerType == "codex" && ok {
+		// The resolver has authorized the channel mutation. The claim is a
+		// host-owned write that must commit independently before the provider call.
+		_, resetErr = authz.RunAsHost(ctx, svc.db, "codex-manual-reset", func(hostCtx context.Context) (bool, error) {
+			return false, svc.manualCodexReset(hostCtx, exact, ch)
+		})
 	} else {
 		resetErr = resetter.Reset(ctx, ch)
 	}
@@ -764,16 +777,22 @@ func (svc *ProviderQuotaService) ResetChannelQuotaNow(ctx context.Context, chann
 		return fmt.Errorf("failed to reset %s quota: %w", providerType, resetErr)
 	}
 
+	svc.refreshAfterQuotaReset(ctx, ch, providerType)
+	return nil
+}
+
+func (svc *ProviderQuotaService) refreshAfterQuotaReset(ctx context.Context, ch *ent.Channel, providerType string) {
 	// Refresh the quota status immediately so the UI reflects the reset.
 	// Hold the service mutex to keep the in-memory cache consistent with the DB
 	// in case a scheduled quota check is running concurrently.
 	svc.mu.Lock()
+	defer svc.mu.Unlock()
 	// A scheduled check may have saved a fresh status while the provider
 	// reset was in flight; reload the edge under the lock so saveQuotaStatus
 	// computes the webhook transition against that status, not the
 	// pre-reset snapshot loaded before the reset call.
 	reloadFailed := false
-	reloaded, err := svc.db.Channel.Query().Where(channel.IDEQ(channelID)).WithProviderQuotaStatus().Only(ctx)
+	reloaded, err := svc.db.Channel.Query().Where(channel.IDEQ(ch.ID)).WithProviderQuotaStatus().Only(ctx)
 	if err != nil {
 		// The provider reset already succeeded upstream; a transient DB read
 		// failure here must not report the mutation as failed. Proceed with
@@ -787,6 +806,13 @@ func (svc *ProviderQuotaService) ResetChannelQuotaNow(ctx context.Context, chann
 			log.String("provider", providerType),
 			log.Cause(err))
 	} else {
+		if providerType == "codex" {
+			original, _ := provider_quota.CodexManualResetAccountKey(ch)
+			current, _ := provider_quota.CodexManualResetAccountKey(reloaded)
+			if original != current || reloaded.Type != ch.Type {
+				return
+			}
+		}
 		ch = reloaded
 	}
 
@@ -801,9 +827,6 @@ func (svc *ProviderQuotaService) ResetChannelQuotaNow(ctx context.Context, chann
 		// still emitted (see quotaCheckGroup.suppressWebhooks).
 		suppressWebhooks: reloadFailed,
 	}, now)
-	svc.mu.Unlock()
-
-	return nil
 }
 
 func (svc *ProviderQuotaService) runQuotaCheckForce(ctx context.Context) {
@@ -1106,6 +1129,9 @@ func (svc *ProviderQuotaService) checkChannelQuota(ctx context.Context, group qu
 			log.String("provider", providerType),
 			log.String("status", memberQuotaData.Status),
 			log.Bool("ready", memberQuotaData.Ready))
+	}
+	if providerType == "codex" {
+		svc.observeCodexResetQuota(ctx, ch, quotaData, now)
 	}
 }
 
