@@ -1,6 +1,7 @@
 package responses
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1043,4 +1044,172 @@ func TestInboundTransformer_TransformStream_UsageBeforeFinishReasonKeepsMappedSt
 	require.Equal(t, "incomplete", *completed.Status)
 	require.NotNil(t, completed.IncompleteDetails)
 	require.Equal(t, "max_output_tokens", completed.IncompleteDetails.Reason)
+}
+
+// reasoningDelta builds one chunk carrying item-scoped reasoning summary text.
+func reasoningDelta(id string, text string) *llm.Response {
+	return &llm.Response{
+		Object: "chat.completion.chunk",
+		ID:     "resp_reasoning_stream",
+		TransformerMetadata: map[string]any{
+			responsesReasoningItemTransformerMetadataKey: responsesReasoningItemMetadata{ID: id},
+		},
+		Choices: []llm.Choice{{Index: 0, Delta: &llm.Message{ID: id, ReasoningContent: lo.ToPtr(text)}}},
+	}
+}
+
+func transformStreamEvents(t *testing.T, ctx context.Context, chunks []*llm.Response) []StreamEvent {
+	t.Helper()
+
+	stream, err := NewInboundTransformer().TransformStream(ctx, streams.SliceStream(chunks))
+	require.NoError(t, err)
+
+	var events []StreamEvent
+	for stream.Next() {
+		var event StreamEvent
+		require.NoError(t, json.Unmarshal(stream.Current().Data, &event))
+		events = append(events, event)
+	}
+	require.NoError(t, stream.Err())
+
+	return events
+}
+
+func reasoningSummaryDeltas(events []StreamEvent) []string {
+	var deltas []string
+	for _, event := range events {
+		if event.Type == StreamEventTypeReasoningSummaryTextDelta {
+			deltas = append(deltas, event.Delta)
+		}
+	}
+
+	return deltas
+}
+
+// A Responses upstream streams an item's summary text as deltas and never sends
+// an encrypted signature. A same-format stream reads those items directly, so
+// every delta must reach the client as the upstream emitted it. Buffering them
+// would leave the client on one token until the turn's finish reason.
+// countingStream counts how many source chunks a transform pulled before it
+// produced an event, which is what tells a live stream from a held one.
+type countingStream struct {
+	chunks []*llm.Response
+	index  int
+	pulls  int
+	done   bool
+}
+
+func (s *countingStream) Next() bool {
+	if s.index >= len(s.chunks) {
+		s.done = true
+		return false
+	}
+
+	s.pulls++
+	s.index++
+
+	return true
+}
+
+func (s *countingStream) Current() *llm.Response { return s.chunks[s.index-1] }
+func (s *countingStream) Err() error             { return nil }
+func (s *countingStream) Close() error           { return nil }
+
+// pullsBeforeFirstDelta returns how many source chunks the transform consumed
+// before it emitted the first reasoning summary delta.
+func pullsBeforeFirstDelta(t *testing.T, ctx context.Context, chunks []*llm.Response) int {
+	t.Helper()
+
+	source := &countingStream{chunks: chunks}
+	stream, err := NewInboundTransformer().TransformStream(ctx, source)
+	require.NoError(t, err)
+
+	for stream.Next() {
+		var event StreamEvent
+		require.NoError(t, json.Unmarshal(stream.Current().Data, &event))
+		if event.Type == StreamEventTypeReasoningSummaryTextDelta {
+			return source.pulls
+		}
+	}
+	require.NoError(t, stream.Err())
+	t.Fatal("no reasoning summary delta was emitted")
+
+	return -1
+}
+
+// A Responses upstream streams an item's summary text as deltas and sends no
+// encrypted signature. A same-format stream reads those items directly, so the
+// first delta must leave the transform after a single source chunk. Holding it
+// (as the unsigned case does, to pair text with a signature that never arrives)
+// leaves a client showing one token until the turn ends.
+func TestInboundTransformer_TransformStream_StreamsPassthroughReasoningTextLive(t *testing.T) {
+	chunks := []*llm.Response{
+		reasoningDelta("rs_live", "The"),
+		reasoningDelta("rs_live", " user"),
+		reasoningDelta("rs_live", " asks"),
+		{
+			Object:  "chat.completion.chunk",
+			Choices: []llm.Choice{{Index: 0, Delta: &llm.Message{}, FinishReason: lo.ToPtr("stop")}},
+		},
+		{Object: "chat.completion.chunk", Usage: &llm.Usage{}},
+	}
+
+	require.Equal(t, 1, pullsBeforeFirstDelta(t, llm.WithPassthroughStream(t.Context()), chunks))
+
+	all := reasoningSummaryDeltas(transformStreamEvents(t, llm.WithPassthroughStream(t.Context()), chunks))
+	require.Equal(t, []string{"The", " user", " asks"}, all)
+}
+
+// Same-format or not, an item that pairs its text with an encrypted signature
+// keeps #2054's ordering: the summary text is emitted before the blob, and both
+// land in one reasoning item.
+// Same-format or not, an item that pairs its text with an encrypted signature
+// keeps #2054's ordering: the summary text is emitted before the blob, and both
+// land in one reasoning item.
+func TestInboundTransformer_TransformStream_KeepsSignedReasoningTextInItsItem(t *testing.T) {
+	chunks := []*llm.Response{
+		reasoningDelta("rs_signed", "first"),
+		reasoningDelta("rs_signed", " second"),
+		{
+			Object: "chat.completion.chunk",
+			TransformerMetadata: map[string]any{
+				responsesReasoningItemTransformerMetadataKey: responsesReasoningItemMetadata{ID: "rs_signed", Done: true},
+			},
+			Choices: []llm.Choice{{Index: 0, Delta: &llm.Message{
+				ID:                 "rs_signed",
+				ReasoningSignature: lo.ToPtr("gAAAA_signed"),
+			}}},
+		},
+		{
+			Object:  "chat.completion.chunk",
+			Choices: []llm.Choice{{Index: 0, Delta: &llm.Message{}, FinishReason: lo.ToPtr("stop")}},
+		},
+		{Object: "chat.completion.chunk", Usage: &llm.Usage{}},
+	}
+
+	// A live stream must keep the same pairing as a held one, so the assertions
+	// run on both paths.
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+	}{
+		{name: "held", ctx: t.Context()},
+		{name: "live", ctx: llm.WithPassthroughStream(t.Context())},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			events := transformStreamEvents(t, tc.ctx, chunks)
+			require.Equal(t, []string{"first", " second"}, reasoningSummaryDeltas(events))
+
+			var doneItems []Item
+			for _, event := range events {
+				if event.Type == StreamEventTypeOutputItemDone && event.Item != nil && event.Item.Type == "reasoning" {
+					doneItems = append(doneItems, *event.Item)
+				}
+			}
+			require.Len(t, doneItems, 1)
+			require.Equal(t, "rs_signed", doneItems[0].ID)
+			require.Equal(t, "first second", doneItems[0].Summary[0].Text)
+			require.Equal(t, "gAAAA_signed", lo.FromPtr(doneItems[0].EncryptedContent))
+		})
+	}
 }

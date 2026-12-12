@@ -303,6 +303,11 @@ func (p *pipeline) Process(ctx context.Context, request *httpclient.Request) (*R
 	// Make the original raw request available before request middlewares run.
 	llmRequest.RawRequest = request
 
+	// Keep the client's format for the stream stage, which compares it with the
+	// provider's format once the outbound transformer is selected: asking for
+	// that format here would reach an outbound wrapper with no transformer yet.
+	ctx = llm.WithInboundAPIFormat(ctx, llmRequest.APIFormat)
+
 	// Step 2: Apply before request middlewares
 	llmRequest, err = p.applyBeforeRequestMiddlewares(ctx, llmRequest)
 	if err != nil {
