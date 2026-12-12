@@ -972,21 +972,21 @@ export const createChannelInputSchema = z
     // 如果是 anthropic_gcp 类型，GCP 字段必填（精确到字段级报错）
     if (data.type === 'anthropic_gcp') {
       const gcp = data.credentials?.gcp;
-      if (!gcp?.region) {
+      if (!gcp?.region?.trim()) {
         ctx.addIssue({
           code: 'custom',
           message: 'GCP Region is required',
           path: ['credentials', 'gcp', 'region'],
         });
       }
-      if (!gcp?.projectID) {
+      if (!gcp?.projectID?.trim()) {
         ctx.addIssue({
           code: 'custom',
           message: 'GCP Project ID is required',
           path: ['credentials', 'gcp', 'projectID'],
         });
       }
-      if (!gcp?.jsonData) {
+      if (!gcp?.jsonData?.trim()) {
         ctx.addIssue({
           code: 'custom',
           message: 'GCP Service Account JSON is required',
@@ -1095,21 +1095,21 @@ export const updateChannelInputSchema = z
     // 如果是 anthropic_gcp 类型且提供了 credentials，GCP 字段必填（字段级报错）
     if (data.type === 'anthropic_gcp' && data.credentials) {
       const gcp = data.credentials.gcp;
-      if (!gcp?.region) {
+      if (!gcp?.region?.trim()) {
         ctx.addIssue({
           code: 'custom',
           message: 'GCP Region is required',
           path: ['credentials', 'gcp', 'region'],
         });
       }
-      if (!gcp?.projectID) {
+      if (!gcp?.projectID?.trim()) {
         ctx.addIssue({
           code: 'custom',
           message: 'GCP Project ID is required',
           path: ['credentials', 'gcp', 'projectID'],
         });
       }
-      if (!gcp?.jsonData) {
+      if (!gcp?.jsonData?.trim()) {
         ctx.addIssue({
           code: 'custom',
           message: 'GCP Service Account JSON is required',

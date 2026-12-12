@@ -829,6 +829,12 @@ export function ChannelsActionDialog({
     }
     return false;
   });
+  const [useAnthropicGcp, setUseAnthropicGcp] = useState(() => {
+    if (initialRow) {
+      return initialRow.type === 'anthropic_gcp';
+    }
+    return false;
+  });
   const [useKimiCoding, setUseKimiCoding] = useState(() => {
     if (initialRow) {
       return initialRow.type === 'moonshot_coding';
@@ -855,6 +861,7 @@ export function ChannelsActionDialog({
     setCodexResponsesWebSocket(getCodexResponsesWebSocketState(initialRow).enabled);
     setUseGeminiVertex(initialRow.type === 'gemini_vertex');
     setUseAnthropicAws(initialRow.type === 'anthropic_aws');
+    setUseAnthropicGcp(initialRow.type === 'anthropic_gcp');
     setUseKimiCoding(initialRow.type === 'moonshot_coding');
 
     // Detect authMode for codex and claudecode
@@ -1015,12 +1022,13 @@ export function ChannelsActionDialog({
 
     // If anthropic/messages is selected, check which variant is selected
     if (selectedApiFormat === 'anthropic/messages') {
-      if (useAnthropicAws) return 'anthropic_aws';
-      if (useKimiCoding) return 'moonshot_coding';
+      if (selectedProvider === 'anthropic' && useAnthropicAws) return 'anthropic_aws';
+      if (selectedProvider === 'anthropic' && useAnthropicGcp) return 'anthropic_gcp';
+      if (selectedProvider === 'moonshot' && useKimiCoding) return 'moonshot_coding';
     }
 
     return getChannelTypeForApiFormat(selectedProvider, selectedApiFormat) || 'openai';
-  }, [selectedProvider, selectedApiFormat, useGeminiVertex, useAnthropicAws, useKimiCoding]);
+  }, [selectedProvider, selectedApiFormat, useGeminiVertex, useAnthropicAws, useAnthropicGcp, useKimiCoding]);
 
   const formSchema = isEdit ? updateChannelInputSchema : createChannelInputSchema;
 
@@ -1150,6 +1158,7 @@ export function ChannelsActionDialog({
     preferResponsesWebSocket,
     useGeminiVertex,
     useAnthropicAws,
+    useAnthropicGcp,
     useKimiCoding,
   });
   const initialLocalSettings = useRef(localSettingsSnapshot);
@@ -1299,6 +1308,7 @@ export function ChannelsActionDialog({
       }
       if (provider !== 'anthropic') {
         setUseAnthropicAws(false);
+        setUseAnthropicGcp(false);
       }
       if (provider !== 'moonshot') {
         setUseKimiCoding(false);
@@ -1363,9 +1373,11 @@ export function ChannelsActionDialog({
           ? 'gemini_vertex'
           : provider === 'anthropic' && newFormat === 'anthropic/messages' && useAnthropicAws
             ? 'anthropic_aws'
-            : provider === 'moonshot' && newFormat === 'anthropic/messages' && useKimiCoding
-              ? 'moonshot_coding'
-              : getChannelTypeForApiFormat(provider, newFormat);
+            : provider === 'anthropic' && newFormat === 'anthropic/messages' && useAnthropicGcp
+              ? 'anthropic_gcp'
+              : provider === 'moonshot' && newFormat === 'anthropic/messages' && useKimiCoding
+                ? 'moonshot_coding'
+                : getChannelTypeForApiFormat(provider, newFormat);
       if (newChannelType) {
         form.setValue('type', newChannelType);
         if (!isEdit) {
@@ -1380,7 +1392,7 @@ export function ChannelsActionDialog({
         }
       }
     },
-    [form, useGeminiVertex, useAnthropicAws, useKimiCoding, isDuplicate, isEdit, selectedApiFormat, isOAuthChannel]
+    [form, useGeminiVertex, useAnthropicAws, useAnthropicGcp, useKimiCoding, isDuplicate, isEdit, selectedApiFormat, isOAuthChannel]
   );
 
   const handleApiFormatChange = useCallback(
@@ -1401,6 +1413,7 @@ export function ChannelsActionDialog({
       // Reset anthropic/kimi checkboxes if not anthropic/messages
       if (format !== 'anthropic/messages') {
         setUseAnthropicAws(false);
+        setUseAnthropicGcp(false);
         setUseKimiCoding(false);
       }
 
@@ -1410,9 +1423,11 @@ export function ChannelsActionDialog({
           ? 'gemini_vertex'
           : format === 'anthropic/messages' && useAnthropicAws
             ? 'anthropic_aws'
-            : format === 'anthropic/messages' && useKimiCoding
-              ? 'moonshot_coding'
-              : channelTypeFromFormat;
+            : format === 'anthropic/messages' && useAnthropicGcp
+              ? 'anthropic_gcp'
+              : format === 'anthropic/messages' && useKimiCoding
+                ? 'moonshot_coding'
+                : channelTypeFromFormat;
       if (newChannelType) {
         form.setValue('type', newChannelType);
 
@@ -1432,7 +1447,7 @@ export function ChannelsActionDialog({
         }
       }
     },
-    [selectedProvider, form, useGeminiVertex, useAnthropicAws, useKimiCoding, isDuplicate, isEdit, isOAuthChannel]
+    [selectedProvider, form, useGeminiVertex, useAnthropicAws, useAnthropicGcp, useKimiCoding, isDuplicate, isEdit, isOAuthChannel]
   );
 
   const handleGeminiVertexChange = useCallback(
@@ -1462,9 +1477,34 @@ export function ChannelsActionDialog({
     (checked: boolean) => {
       if (isOAuthChannel) return;
       setUseAnthropicAws(checked);
+      if (checked) setUseAnthropicGcp(false);
 
       if (selectedApiFormat === 'anthropic/messages') {
         const newChannelType = checked ? 'anthropic_aws' : 'anthropic';
+        form.setValue('type', newChannelType);
+
+        if (!isEdit) {
+          const baseURLFieldState = form.getFieldState('baseURL', form.formState);
+          if (!baseURLFieldState.isDirty && !isDuplicate) {
+            const baseURL = getDefaultBaseURL(newChannelType);
+            if (baseURL) {
+              form.resetField('baseURL', { defaultValue: baseURL });
+            }
+          }
+        }
+      }
+    },
+    [selectedApiFormat, form, isDuplicate, isEdit, isOAuthChannel]
+  );
+
+  const handleAnthropicGcpChange = useCallback(
+    (checked: boolean) => {
+      if (isOAuthChannel) return;
+      setUseAnthropicGcp(checked);
+      if (checked) setUseAnthropicAws(false);
+
+      if (selectedApiFormat === 'anthropic/messages') {
+        const newChannelType = checked ? 'anthropic_gcp' : 'anthropic';
         form.setValue('type', newChannelType);
 
         if (!isEdit) {
@@ -1753,7 +1793,8 @@ export function ChannelsActionDialog({
       // that channel type: a leftover singular apiKey would still be selected at
       // runtime and would not resolve to a project/region pair. Both Vertex lists are
       // submitted together so editing an API key never drops the service accounts.
-      // Ordinary channels keep their flat apiKeys and never carry the Vertex fields.
+      // Anthropic GCP only uses its own service account credentials. Other channels
+      // keep their flat API keys and never carry either provider's Vertex fields.
       const submittedCredentials = valuesForSubmit.credentials;
       const vertexApiKeys = submittedCredentials?.vertexApiKeys;
       const vertexServiceAccounts = submittedCredentials?.vertexServiceAccounts;
@@ -1763,6 +1804,7 @@ export function ChannelsActionDialog({
               ...submittedCredentials,
               apiKey: undefined,
               apiKeys: undefined,
+              gcp: undefined,
               vertexApiKeys: vertexApiKeys
                 ?.filter((credential) => credential.apiKey.trim().length > 0 || credential.projectID.trim().length > 0)
                 .map((credential) => ({
@@ -1772,7 +1814,9 @@ export function ChannelsActionDialog({
                 })),
               vertexServiceAccounts: toVertexServiceAccountInputs(vertexServiceAccounts),
             }
-          : { ...submittedCredentials, vertexApiKeys: undefined, vertexServiceAccounts: undefined };
+          : valuesForSubmit.type === 'anthropic_gcp'
+            ? { gcp: submittedCredentials?.gcp }
+            : { ...submittedCredentials, gcp: undefined, vertexApiKeys: undefined, vertexServiceAccounts: undefined };
 
       // A third-party Codex channel authenticates with a plain API key: reject an
       // empty or inherited OAuth-shaped credential instead of saving it.
@@ -1893,18 +1937,17 @@ export function ChannelsActionDialog({
           delete updateInput.credentials.managementApiKey;
         }
 
+        // Send the credentials object even when empty so changing types clears
+        // the saved GCP credentials that were omitted from the payload above.
+        const clearedStaleGcpCredentials = currentRow.type === 'anthropic_gcp' && finalChannelType !== 'anthropic_gcp';
+
         const apiKey = values.credentials?.apiKey || '';
         const hasApiKey = apiKey.trim().length > 0;
         const apiKeys = values.credentials?.apiKeys || [];
         const hasApiKeys = apiKeys.length > 0 && apiKeys.some((k) => k.trim() !== '');
         const hasManagementApiKey = (values.credentials?.managementApiKey || '').trim().length > 0;
-        const hasGcpCredentials =
-          values.credentials?.gcp?.region &&
-          values.credentials.gcp.region.trim() !== '' &&
-          values.credentials?.gcp?.projectID &&
-          values.credentials.gcp.projectID.trim() !== '' &&
-          values.credentials?.gcp?.jsonData &&
-          values.credentials.gcp.jsonData.trim() !== '';
+        const submittedGcp = updateInput.credentials?.gcp;
+        const hasGcpCredentials = submittedGcp?.region?.trim() && submittedGcp.projectID?.trim() && submittedGcp.jsonData?.trim();
         const hasVertexApiKeys =
           values.credentials?.vertexApiKeys && values.credentials.vertexApiKeys.some((binding) => binding.apiKey.trim() !== '');
         const hasVertexServiceAccounts =
@@ -1914,7 +1957,13 @@ export function ChannelsActionDialog({
         // A catalog preview can refresh the saved credentials while the form is open.
         if (
           keepSavedClaudeOAuth ||
-          (!hasApiKey && !hasApiKeys && !hasManagementApiKey && !hasGcpCredentials && !hasVertexApiKeys && !hasVertexServiceAccounts)
+          (!clearedStaleGcpCredentials &&
+            !hasApiKey &&
+            !hasApiKeys &&
+            !hasManagementApiKey &&
+            !hasGcpCredentials &&
+            !hasVertexApiKeys &&
+            !hasVertexServiceAccounts)
         ) {
           delete updateInput.credentials;
         }
@@ -2444,6 +2493,7 @@ export function ChannelsActionDialog({
       setResponsesTransport(getResponsesTransportFromChannel(initialRow));
       setUseGeminiVertex(initialRow.type === 'gemini_vertex');
       setUseAnthropicAws(initialRow.type === 'anthropic_aws');
+      setUseAnthropicGcp(initialRow.type === 'anthropic_gcp');
       setUseKimiCoding(initialRow.type === 'moonshot_coding');
     } else {
       setSelectedProvider('openai');
@@ -2451,6 +2501,7 @@ export function ChannelsActionDialog({
       setResponsesTransport('http');
       setUseGeminiVertex(false);
       setUseAnthropicAws(false);
+      setUseAnthropicGcp(false);
       setUseKimiCoding(false);
     }
   };
@@ -2593,6 +2644,16 @@ export function ChannelsActionDialog({
                                       disabled={!!isOAuthChannel}
                                     />
                                     <span>{t('channels.dialogs.fields.apiFormat.anthropicAWS.label')}</span>
+                                  </label>
+                                  <label
+                                    className={`flex items-center gap-2 text-sm ${isOAuthChannel ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}
+                                  >
+                                    <Checkbox
+                                      checked={useAnthropicGcp}
+                                      onCheckedChange={(checked) => handleAnthropicGcpChange(checked === true)}
+                                      disabled={!!isOAuthChannel}
+                                    />
+                                    <span>{t('channels.dialogs.fields.apiFormat.anthropicGCP.label')}</span>
                                   </label>
                                 </div>
                               )}
@@ -3033,6 +3094,86 @@ export function ChannelsActionDialog({
                           );
                         }}
                       />
+
+                      {selectedType === 'anthropic_gcp' && (
+                        <>
+                          <FormField
+                            control={form.control}
+                            name='credentials.gcp.region'
+                            render={({ field }) => (
+                              <FormItem className='grid grid-cols-1 items-start gap-x-6 gap-y-2 md:grid-cols-8'>
+                                <FormLabel className='pt-2 font-medium md:col-span-2 md:text-right'>
+                                  {t('channels.dialogs.fields.gcp.region.label')}
+                                </FormLabel>
+                                <div className='space-y-1 md:col-span-6'>
+                                  <FormControl>
+                                    <Input
+                                      placeholder={t('channels.dialogs.fields.gcp.region.placeholder')}
+                                      autoComplete='new-password'
+                                      data-form-type='other'
+                                      data-testid='channel-gcp-region-input'
+                                      {...field}
+                                    />
+                                  </FormControl>
+                                  <FormMessage />
+                                </div>
+                              </FormItem>
+                            )}
+                          />
+                          <FormField
+                            control={form.control}
+                            name='credentials.gcp.projectID'
+                            render={({ field }) => (
+                              <FormItem className='grid grid-cols-1 items-start gap-x-6 gap-y-2 md:grid-cols-8'>
+                                <FormLabel className='pt-2 font-medium md:col-span-2 md:text-right'>
+                                  {t('channels.dialogs.fields.gcp.projectID.label')}
+                                </FormLabel>
+                                <div className='space-y-1 md:col-span-6'>
+                                  <FormControl>
+                                    <Input
+                                      placeholder={t('channels.dialogs.fields.gcp.projectID.placeholder')}
+                                      autoComplete='new-password'
+                                      data-form-type='other'
+                                      data-testid='channel-gcp-project-input'
+                                      {...field}
+                                    />
+                                  </FormControl>
+                                  <FormMessage />
+                                </div>
+                              </FormItem>
+                            )}
+                          />
+                          <FormField
+                            control={form.control}
+                            name='credentials.gcp.jsonData'
+                            render={({ field }) => (
+                              <FormItem className='grid grid-cols-1 items-start gap-x-6 gap-y-2 md:grid-cols-8'>
+                                <FormLabel className='pt-2 font-medium md:col-span-2 md:text-right'>
+                                  {t('channels.dialogs.fields.gcp.jsonData.label')}
+                                </FormLabel>
+                                <div className='space-y-1 md:col-span-6'>
+                                  <FormControl>
+                                    <Textarea
+                                      placeholder={t('channels.dialogs.fields.gcp.jsonData.placeholder')}
+                                      className='min-h-[120px] resize-y font-mono text-sm'
+                                      autoComplete='new-password'
+                                      data-form-type='other'
+                                      spellCheck={false}
+                                      data-testid='channel-gcp-json-input'
+                                      {...field}
+                                      value={field.value ?? ''}
+                                    />
+                                  </FormControl>
+                                  <FormDescription className='text-xs'>
+                                    {t('channels.dialogs.fields.gcp.jsonData.description')}
+                                  </FormDescription>
+                                  <FormMessage />
+                                </div>
+                              </FormItem>
+                            )}
+                          />
+                        </>
+                      )}
 
                       {isGeminiVertex && (
                         <FormField
