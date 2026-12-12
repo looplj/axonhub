@@ -75,8 +75,7 @@ func (h *DoubaoHandlers) CreateTask(c *gin.Context) {
 
 	genericReq, err := httpclient.ReadHTTPRequest(c.Request)
 	if err != nil {
-		httpErr := h.CreateOrchestrator.Inbound.TransformError(ctx, err)
-		c.JSON(httpErr.StatusCode, json.RawMessage(httpErr.Body))
+		writeModelRequestReadError(c, h.CreateOrchestrator.Inbound, err)
 		return
 	}
 
