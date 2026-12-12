@@ -59,6 +59,7 @@ export const OPENAI_CHAT_COMPLETIONS: ApiFormat = 'openai/chat_completions';
 export const OPENAI_RESPONSES: ApiFormat = 'openai/responses';
 export const ANTHROPIC_MESSAGES: ApiFormat = 'anthropic/messages';
 export const GEMINI_CONTENTS: ApiFormat = 'gemini/contents';
+export const GEMINI_INTERACTIONS: ApiFormat = 'gemini/interactions';
 export const GEMINI_EMBEDDINGS: ApiFormat = 'gemini/embeddings';
 export const TYPESAFE_SYSTEMONE: ApiFormat = 'typesafe/systemone';
 

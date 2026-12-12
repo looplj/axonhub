@@ -160,6 +160,9 @@ func classifyAcceptedTerminalEvent(event *httpclient.StreamEvent) streamTerminal
 	eventType := event.Type
 	jsonEventType := gjson.GetBytes(event.Data, "type").String()
 	responseStatus := gjson.GetBytes(event.Data, "response.status").String()
+	if eventType == "interaction.completed" || gjson.GetBytes(event.Data, "event_type").String() == "interaction.completed" {
+		responseStatus = gjson.GetBytes(event.Data, "interaction.status").String()
+	}
 
 	// Standalone errors can arrive before response.created and have no response status.
 	if eventType == "error" || jsonEventType == "error" {

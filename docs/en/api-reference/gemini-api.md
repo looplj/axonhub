@@ -26,6 +26,31 @@ Add, edit, delete, test, disable, or re-enable each credential individually in c
 
 ## Supported Endpoints
 
+### Configuring an Interactions upstream
+
+Reuse a **Gemini** (`gemini`) or **Gemini Vertex AI** (`gemini_vertex`) channel. Add a custom endpoint with API format **Gemini (Interactions)** (`gemini/interactions`). Existing default endpoints remain unchanged. To route OpenAI or Anthropic clients through this endpoint, select `gemini/interactions` for the target models in the channel's model protocol settings.
+
+- For Gemini API, use `https://generativelanguage.googleapis.com` and a Gemini API key. Leave the path blank to use `/v1beta/interactions`.
+- For Vertex AI, use `https://aiplatform.googleapis.com/v1`, bind the project and `global` location to the channel credential, and leave the path blank. AxonHub constructs `/v1beta1/projects/{project}/locations/global/interactions` for the selected credential. Interactions supports `global`, `us`, and `eu`, subject to model availability.
+
+Send one of the following JSON bodies to `POST /v1beta/interactions` or `POST /gemini/v1beta/interactions` with your AxonHub API key.
+
+```json
+{"model":"gemini-3.8-flash","store":false,"input":"Describe the Moon in one sentence."}
+```
+
+```json
+{"model":"gemini-nano-banana-3","store":false,"input":"A blue circle on white","response_format":{"type":"image","image_size":"1K"}}
+```
+
+```json
+{"model":"gemini-omni-1.2-flash","store":true,"background":true,"input":"A ball rolling on a table","response_format":[{"type":"video","duration":"3s","resolution":"360p","delivery":"inline"}]}
+```
+
+Set `stream: true` for chat SSE. For multiple turns, resend the full history of `user_input`, `model_output`, `thought`, `function_call`, and `function_result` steps in `input` with signatures and call IDs intact. This implementation excludes `previous_interaction_id`, agents, built-in tools, explicit tool choice, and media streaming.
+
+Videos are asynchronous. Poll `GET /v1beta/interactions/{id}` using the returned `id` until `status` is `completed` or `failed`. Find the video in `steps[].content[]`. Use `DELETE /v1beta/interactions/{id}` to delete a task. Only video jobs support polling and deletion. Chat and image generation disable Google's conversation storage. Local request logging follows AxonHub's storage settings.
+
 **Endpoints:**
 - `POST /gemini/v1beta/models/{model}:generateContent` - Text and multi-modal content generation
 - `POST /v1beta/models/{model}:generateContent` - Text and multi-modal content generation (alternative)

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { RELAY_PROTOCOLS, getChannelRelayProtocols, isRelayProtocol } from './relay-protocols.ts';
 
-test('lists the four relay protocols', () => {
+test('lists the supported native relay protocols', () => {
   assert.deepEqual([...RELAY_PROTOCOLS], [
     'openai/chat_completions',
     'openai/responses',
@@ -15,6 +15,8 @@ test('recognizes only relay protocols', () => {
   assert.equal(isRelayProtocol('openai/chat_completions'), true);
   assert.equal(isRelayProtocol('anthropic/messages'), true);
   assert.equal(isRelayProtocol('gemini/contents'), true);
+  // Interactions converts through the unified model to enforce stateless chat.
+  assert.equal(isRelayProtocol('gemini/interactions'), false);
   assert.equal(isRelayProtocol('openai/embeddings'), false);
   assert.equal(isRelayProtocol('gemini/embeddings'), false);
 });
