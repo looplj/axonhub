@@ -17,14 +17,16 @@ import (
 type fakePreviousChannelProvider struct {
 	traceChannelIDs  map[int]int
 	threadChannelIDs map[int]int
+	traceModels      map[int]string
+	threadModels     map[int]string
 }
 
-func (p *fakePreviousChannelProvider) GetPreviousChannelID(_ context.Context, traceID int) (int, error) {
-	return p.traceChannelIDs[traceID], nil
+func (p *fakePreviousChannelProvider) GetPreviousRouting(_ context.Context, traceID int) (int, string, error) {
+	return p.traceChannelIDs[traceID], p.traceModels[traceID], nil
 }
 
-func (p *fakePreviousChannelProvider) GetPreviousChannelIDByThread(_ context.Context, threadID int) (int, error) {
-	return p.threadChannelIDs[threadID], nil
+func (p *fakePreviousChannelProvider) GetPreviousRoutingByThread(_ context.Context, threadID int) (int, string, error) {
+	return p.threadChannelIDs[threadID], p.threadModels[threadID], nil
 }
 
 func stickyTestCandidate(channelID, priority int) *ChannelModelsCandidate {
@@ -234,6 +236,82 @@ func TestLoadBalancedSelector_TraceStickySelection(t *testing.T) {
 		require.Len(t, result, 1)
 		require.Equal(t, 2, result[0].Channel.ID)
 		require.True(t, result[0].TraceSticky)
+	})
+}
+
+func TestLoadBalancedSelector_StickyPinsPreviousUpstreamModel(t *testing.T) {
+	trace := &ent.Trace{ID: 10, ThreadID: 20}
+	ctx := contexts.WithTrace(context.Background(), trace)
+
+	stickyCandidate := stickyTestCandidate(2, 1)
+	stickyCandidate.Models = []biz.ChannelModelEntry{
+		{RequestModel: "model-a", ActualModel: "model-a"},
+		{RequestModel: "model-b", ActualModel: "model-b"},
+		{RequestModel: "model-c", ActualModel: "model-c"},
+	}
+	stickyCandidate.modelAPIFormats = []string{"format-a", "format-b", "format-c"}
+	stickyCandidate.APIFormat = "format-a"
+
+	policy := &biz.RetryPolicy{
+		Enabled:           true,
+		MaxChannelRetries: 2,
+		TraceStickyMode:   biz.TraceStickyPreferPreviousChannel,
+	}
+
+	selectSticky := func(provider *fakePreviousChannelProvider) *ChannelModelsCandidate {
+		selector := WithTraceStickyLoadBalancedSelector(
+			&staticChannelSelector{candidates: []*ChannelModelsCandidate{
+				stickyTestCandidate(1, 0),
+				stickyCandidate,
+			}},
+			NewLoadBalancer(nil, nil),
+			policy,
+			provider,
+		)
+
+		result, err := selector.Select(ctx, &llm.Request{Model: "rotation-model"})
+		require.NoError(t, err)
+		require.Equal(t, 2, result[0].Channel.ID)
+		require.True(t, result[0].TraceSticky)
+		return result[0]
+	}
+
+	t.Run("non-first previous model leads the sticky ring", func(t *testing.T) {
+		// The first turn rotated to model-b (a nonzero offset); the sticky
+		// turn must keep model-b instead of reverting to base-order model-a.
+		pinned := selectSticky(&fakePreviousChannelProvider{
+			traceChannelIDs: map[int]int{trace.ID: 2},
+			traceModels:     map[int]string{trace.ID: "model-b"},
+		})
+		require.Equal(t, []string{"model-b", "model-c", "model-a"}, requestModelIDs(pinned))
+		require.Equal(t, []string{"format-b", "format-c", "format-a"}, pinned.modelAPIFormats)
+		require.Equal(t, "format-b", pinned.APIFormat)
+	})
+
+	t.Run("previous model missing from the ring keeps base order", func(t *testing.T) {
+		pinned := selectSticky(&fakePreviousChannelProvider{
+			traceChannelIDs: map[int]int{trace.ID: 2},
+			traceModels:     map[int]string{trace.ID: "model-z"},
+		})
+		require.Equal(t, []string{"model-a", "model-b", "model-c"}, requestModelIDs(pinned))
+		require.Equal(t, "format-a", pinned.APIFormat)
+	})
+
+	t.Run("thread source pins its previous model", func(t *testing.T) {
+		pinned := selectSticky(&fakePreviousChannelProvider{
+			threadChannelIDs: map[int]int{20: 2},
+			threadModels:     map[int]string{20: "model-c"},
+		})
+		require.Equal(t, []string{"model-c", "model-a", "model-b"}, requestModelIDs(pinned))
+		require.Equal(t, []string{"format-c", "format-a", "format-b"}, pinned.modelAPIFormats)
+	})
+
+	t.Run("pin does not mutate the shared candidate ring", func(t *testing.T) {
+		selectSticky(&fakePreviousChannelProvider{
+			traceChannelIDs: map[int]int{trace.ID: 2},
+			traceModels:     map[int]string{trace.ID: "model-b"},
+		})
+		require.Equal(t, []string{"model-a", "model-b", "model-c"}, requestModelIDs(stickyCandidate))
 	})
 }
 

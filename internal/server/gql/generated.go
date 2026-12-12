@@ -1126,6 +1126,7 @@ type ComplexityRoot struct {
 		Associations                        func(childComplexity int) int
 		DisableDeveloperSettingsInheritance func(childComplexity int) int
 		LoadBalancerStrategy                func(childComplexity int) int
+		ModelSelectionStrategy              func(childComplexity int) int
 		TraceStickyMode                     func(childComplexity int) int
 	}
 
@@ -6835,6 +6836,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.ModelSettings.LoadBalancerStrategy(childComplexity), true
+	case "ModelSettings.modelSelectionStrategy":
+		if e.complexity.ModelSettings.ModelSelectionStrategy == nil {
+			break
+		}
+
+		return e.complexity.ModelSettings.ModelSelectionStrategy(childComplexity), true
 	case "ModelSettings.traceStickyMode":
 		if e.complexity.ModelSettings.TraceStickyMode == nil {
 			break
@@ -35695,6 +35702,8 @@ func (ec *executionContext) fieldContext_Model_settings(_ context.Context, field
 				return ec.fieldContext_ModelSettings_loadBalancerStrategy(ctx, field)
 			case "traceStickyMode":
 				return ec.fieldContext_ModelSettings_traceStickyMode(ctx, field)
+			case "modelSelectionStrategy":
+				return ec.fieldContext_ModelSettings_modelSelectionStrategy(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type ModelSettings", field.Name)
 		},
@@ -38233,6 +38242,35 @@ func (ec *executionContext) _ModelSettings_traceStickyMode(ctx context.Context, 
 }
 
 func (ec *executionContext) fieldContext_ModelSettings_traceStickyMode(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ModelSettings",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ModelSettings_modelSelectionStrategy(ctx context.Context, field graphql.CollectedField, obj *objects.ModelSettings) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ModelSettings_modelSelectionStrategy,
+		func(ctx context.Context) (any, error) {
+			return obj.ModelSelectionStrategy, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ModelSettings_modelSelectionStrategy(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	fc = &graphql.FieldContext{
 		Object:     "ModelSettings",
 		Field:      field,
@@ -85473,7 +85511,7 @@ func (ec *executionContext) unmarshalInputModelSettingsInput(ctx context.Context
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"disableDeveloperSettingsInheritance", "associations", "loadBalancerStrategy", "traceStickyMode"}
+	fieldsInOrder := [...]string{"disableDeveloperSettingsInheritance", "associations", "loadBalancerStrategy", "traceStickyMode", "modelSelectionStrategy"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -85508,6 +85546,13 @@ func (ec *executionContext) unmarshalInputModelSettingsInput(ctx context.Context
 				return it, err
 			}
 			it.TraceStickyMode = data
+		case "modelSelectionStrategy":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("modelSelectionStrategy"))
+			data, err := ec.unmarshalOString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ModelSelectionStrategy = data
 		}
 	}
 
@@ -111689,6 +111734,11 @@ func (ec *executionContext) _ModelSettings(ctx context.Context, sel ast.Selectio
 			}
 		case "traceStickyMode":
 			out.Values[i] = ec._ModelSettings_traceStickyMode(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "modelSelectionStrategy":
+			out.Values[i] = ec._ModelSettings_modelSelectionStrategy(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}

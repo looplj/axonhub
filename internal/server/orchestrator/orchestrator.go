@@ -42,6 +42,7 @@ func NewChatCompletionOrchestrator(
 	responsesStore := newResponsesSessionStore(requestService.LoadCompletedResponsesSession)
 	responsesStore.known = requestService.HasCompletedResponsesOrigin
 	rateLimitTracker := channelLimiterManager.requestTracker
+	modelRotation := NewModelRotationTracker()
 
 	channelService.SetChannelLimiterForgetter(channelLimiterManager)
 
@@ -102,6 +103,7 @@ func NewChatCompletionOrchestrator(
 		circuitBreakerLoadBalancer: circuitBreakerLoadBalancer,
 		roundRobinLoadBalancer:     roundRobinLoadBalancer,
 		modelCircuitBreaker:        modelCircuitBreaker,
+		modelRotation:              modelRotation,
 		quotaProvider:              quotaProvider,
 		Plugins:                    plugins,
 		proxy:                      nil,
@@ -143,6 +145,8 @@ type ChatCompletionOrchestrator struct {
 	rateLimitTracker *ChannelRequestTracker
 	// The model circuit breaker for circuit-breaker load balancing.
 	modelCircuitBreaker *biz.ModelCircuitBreaker
+	// The sibling-model rotation cursor table injected into every request state.
+	modelRotation *ModelRotationTracker
 	// The provider quota status provider for quota-aware load balancing and selection.
 	quotaProvider ProviderQuotaStatusProvider
 
@@ -270,6 +274,7 @@ func (processor *ChatCompletionOrchestrator) Process(ctx context.Context, reques
 		Settings:              settings,
 		ModelMapper:           processor.ModelMapper,
 		Proxy:                 processor.proxy,
+		ModelRotation:         processor.modelRotation,
 		CurrentCandidateIndex: 0,
 		EventBus:              processor.EventBus,
 	}
