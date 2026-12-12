@@ -1,5 +1,5 @@
 module github.com/looplj/axonhub/cmd/pack-plugin
 
-go 1.27.4
+go 1.27.5
 
 require github.com/MoeForge/moejs v0.1.0-alpha.11

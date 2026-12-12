@@ -1,6 +1,6 @@
 module github.com/looplj/axonhub/openai_test
 
-go 1.27.4
+go 1.27.5
 
 require github.com/openai/openai-go/v3 v3.108.0
 
