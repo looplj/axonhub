@@ -527,9 +527,26 @@ func (p *PersistentInboundTransformer) TransformResponse(ctx context.Context, re
 }
 
 func (p *PersistentInboundTransformer) TransformStream(ctx context.Context, stream streams.Stream[*llm.Response]) (streams.Stream[*httpclient.StreamEvent], error) {
-	channelStream, err := p.wrapped.TransformStream(ctx, stream)
-	if err != nil {
-		return nil, err
+	var (
+		channelStream streams.Stream[*httpclient.StreamEvent]
+		err           error
+	)
+
+	if p.state != nil && p.state.DirectPassThroughStreamUsed && p.state.PassThroughRecorder != nil {
+		// The tap already read the raw provider events, so replay them instead of
+		// re-encoding the tapped responses.
+		channelStream = newDirectRawPassThroughStream(stream, p.state.PassThroughRecorder)
+		if responsesIdentityPreservationEnabled(p.state) {
+			channelStream = &responsesIdentityStream{
+				stream:      channelStream,
+				clientModel: responsesClientModel(p.state),
+			}
+		}
+	} else {
+		channelStream, err = p.wrapped.TransformStream(ctx, stream)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	persistentStream := NewInboundPersistentStream(
