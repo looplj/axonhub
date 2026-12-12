@@ -350,8 +350,7 @@ func applyBodySet(
 		}
 	}
 
-	// sjson reports no error for some path shapes it cannot handle, such as the
-	// `#(...)#` all-matches form, and returns a broken document instead.
+	// Guard against invalid output even when sjson reports a successful write.
 	if !gjson.ValidBytes(updated) {
 		return body, fmt.Errorf("set at path %q produced invalid JSON", op.Path)
 	}
