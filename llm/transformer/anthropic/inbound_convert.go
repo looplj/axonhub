@@ -643,7 +643,7 @@ func convertToAnthropicResponse(chatResp *llm.Response) *Message {
 									Source: &ImageSource{
 										Type:      "base64",
 										MediaType: parsed.MediaType,
-										Data:      parsed.Data,
+										Data:      parsed.Base64Data(),
 									},
 								})
 							} else {
