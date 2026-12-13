@@ -750,14 +750,14 @@ for model in models.data:
 
 ## API Key Usage
 
-Use `GET /v1/usage` to retrieve the all-time usage recorded for the authenticated API key. The endpoint uses only the key from the Bearer credential, so it cannot query another key's usage. It does not require a user session, an associated user account, or management scopes.
+Use `GET /v1/usage` to retrieve usage recorded for the authenticated API key. The endpoint uses only the key from the Bearer credential, so it cannot query another key's usage. It does not require a user session, an associated user account, or management scopes.
+
+Without query parameters, it returns all-time totals in the original three-field response:
 
 ```bash
 curl http://localhost:8090/v1/usage \
   -H "Authorization: Bearer $AXONHUB_API_KEY"
 ```
-
-A successful response contains the number of recorded usage entries, total tokens, and numeric total cost. Totals use the same usage records as API-key quota enforcement; requests without a usage record and legacy usage records without an API-key association are not included. Unpriced usage contributes zero to `total_cost`.
 
 ```json
 {
@@ -767,7 +767,64 @@ A successful response contains the number of recorded usage entries, total token
 }
 ```
 
-A key with no recorded usage receives zero for all three fields. Missing, invalid, disabled, and reserved no-auth credentials are rejected with `401 Unauthorized`.
+Totals use the same usage records as API-key quota enforcement; requests without a usage record and legacy usage records without an API-key association are not included. Unpriced usage contributes zero to the numeric `total_cost`. A key with no recorded usage receives zero for all three fields.
+
+### Time ranges and chart buckets
+
+Optional parameters support filtered totals and chart-ready time series:
+
+| Parameter | Format | Behavior |
+|---|---|---|
+| `start_time` | RFC3339 timestamp | Inclusive. When supplied without `end_time` and without `bucket`, the server captures the current time as the end. |
+| `end_time` | RFC3339 timestamp | Exclusive. When supplied alone, all records strictly before it are included. |
+| `bucket` | `hour` or `day` | Returns totals plus UTC-aligned, zero-filled buckets. Both `start_time` and `end_time` are required when present. |
+
+The selected interval is `[start_time, end_time)`. Totals without `bucket` retain the original three-field response. Bucketed responses add the normalized range, bucket width, and a `buckets` array. Buckets use UTC timestamps, empty buckets contain numeric zeros, and outer buckets are clipped to the exact requested interval.
+
+Bucketed ranges cannot exceed 366 days or 1,000 buckets. Malformed, blank, or duplicate recognized parameters, invalid ranges, unsupported buckets, and excessive ranges return `400 Bad Request`. Missing, invalid, disabled, and reserved no-auth credentials return `401 Unauthorized`.
+
+```bash
+curl --get http://localhost:8090/v1/usage \
+  -H "Authorization: Bearer $AXONHUB_API_KEY" \
+  --data-urlencode "start_time=2026-03-01T00:00:00Z" \
+  --data-urlencode "end_time=2026-03-03T00:00:00Z" \
+  --data-urlencode "bucket=day"
+```
+
+```json
+{
+  "request_count": 2,
+  "total_tokens": 300,
+  "total_cost": 2,
+  "start_time": "2026-03-01T00:00:00Z",
+  "end_time": "2026-03-03T00:00:00Z",
+  "bucket": "day",
+  "buckets": [
+    {
+      "start_time": "2026-03-01T00:00:00Z",
+      "end_time": "2026-03-02T00:00:00Z",
+      "request_count": 1,
+      "total_tokens": 100,
+      "total_cost": 0.75
+    },
+    {
+      "start_time": "2026-03-02T00:00:00Z",
+      "end_time": "2026-03-03T00:00:00Z",
+      "request_count": 1,
+      "total_tokens": 200,
+      "total_cost": 1.25
+    }
+  ]
+}
+```
+
+Use `--data-urlencode` for timestamps with positive offsets, because a literal `+` in a query string is decoded as a space.
+
+### Standalone usage chart
+
+Open `/api-key-usage` to use the chart without an account session. Enter an API key explicitly, then select 24 hourly UTC buckets, 7 or 30 daily UTC buckets (including the current partial bucket), or a custom local-time range. The page provides hourly/daily charts, summary cards, and bucket details.
+
+The page sends the key only in the `Authorization` header and keeps it in memory. It does not place the key in the URL or browser storage; reloading or clearing the key removes it. Chart bucket timestamps are displayed in UTC.
 
 ## Authentication
 

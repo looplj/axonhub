@@ -1,7 +1,9 @@
-// 职责: 验证 API key 无需关联用户即可仅查询自身的累计用量。
+// 职责: 验证 API key 无需关联用户即可仅查询自身的累计和分时用量。
 // 关联文件:
 //   internal/server/api/api_key.go
+//   internal/server/api/api_key_usage_query.go
 //   internal/server/middleware/auth.go
+//   internal/server/biz/api_key_usage.go
 //   internal/server/biz/quota.go
 // 注意事项:
 //   测试必须保留无 user_id 的 key 和伪装其他 key 参数的隔离场景。
@@ -42,6 +44,7 @@ type usageTestEnv struct {
 	otherKey   *ent.APIKey
 	emptyKey   *ent.APIKey
 	serviceKey *ent.APIKey
+	seriesKey  *ent.APIKey
 }
 
 type usageTestResponse struct {
@@ -81,14 +84,21 @@ func setupAPIKeyUsageTest(t *testing.T) usageTestEnv {
 	otherKey := createKey("other", apikey.TypeUser, apikey.StatusEnabled)
 	emptyKey := createKey("empty", apikey.TypePersonal, apikey.StatusEnabled)
 	serviceKey := createKey("service", apikey.TypeServiceAccount, apikey.StatusEnabled)
+	seriesKey := createKey("series", apikey.TypeUser, apikey.StatusEnabled)
+	foreignSeriesKey := createKey("foreign-series", apikey.TypeUser, apikey.StatusEnabled)
 	disabledKey := createKey("disabled", apikey.TypeUser, apikey.StatusDisabled)
 	noAuthKey := createKey("noauth", apikey.TypeNoauth, apikey.StatusEnabled)
 
-	for _, key := range []*ent.APIKey{ownKey, otherKey, emptyKey, serviceKey} {
+	for _, key := range []*ent.APIKey{ownKey, otherKey, emptyKey, serviceKey, seriesKey} {
 		require.Zero(t, key.UserID, "the usage endpoint must not require a user association")
 	}
 
-	addUsage := func(key *ent.APIKey, totalTokens int64, totalCost float64) {
+	addUsage := func(key *ent.APIKey, totalTokens int64, totalCost float64, timestamps ...time.Time) {
+		createdAt := time.Now().UTC()
+		if len(timestamps) > 0 {
+			createdAt = timestamps[0]
+		}
+
 		req := client.Request.Create().
 			SetProjectID(proj.ID).
 			SetAPIKeyID(key.ID).
@@ -96,6 +106,7 @@ func setupAPIKeyUsageTest(t *testing.T) usageTestEnv {
 			SetFormat("openai/chat_completions").
 			SetStatus(request.StatusCompleted).
 			SetRequestBody(objects.JSONRawMessage([]byte(`{}`))).
+			SetCreatedAt(createdAt).
 			SaveX(ctx)
 
 		client.UsageLog.Create().
@@ -108,12 +119,33 @@ func setupAPIKeyUsageTest(t *testing.T) usageTestEnv {
 			SetFormat("openai/chat_completions").
 			SetTotalTokens(totalTokens).
 			SetTotalCost(totalCost).
+			SetCreatedAt(createdAt).
 			SaveX(ctx)
 	}
 
 	addUsage(ownKey, 100, 0.75)
 	addUsage(ownKey, 200, 1.25)
 	addUsage(otherKey, 5_000_000_000, 9.5)
+
+	seriesBase := time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC)
+	for _, row := range []struct {
+		at     time.Time
+		tokens int64
+		cost   float64
+	}{
+		{at: seriesBase.Add(15 * time.Minute), tokens: 25, cost: 0.25},
+		{at: seriesBase.Add(30 * time.Minute), tokens: 100, cost: 1},
+		{at: seriesBase.Add(45 * time.Minute), tokens: 50, cost: 0.5},
+		{at: seriesBase.Add(90 * time.Minute), tokens: 200, cost: 1},
+		{at: seriesBase.Add(3 * time.Hour), tokens: 300, cost: 2},
+		{at: seriesBase.Add(190 * time.Minute), tokens: 900, cost: 9},
+		{at: seriesBase.Add(24 * time.Hour), tokens: 125, cost: 1.25},
+		{at: seriesBase.Add(28 * time.Hour), tokens: 400, cost: 4},
+		{at: seriesBase.Add(48 * time.Hour), tokens: 900, cost: 9},
+	} {
+		addUsage(seriesKey, row.tokens, row.cost, row.at)
+	}
+	addUsage(foreignSeriesKey, 50_000, 999, seriesBase.Add(30*time.Minute))
 
 	// Preserve the existing quota-ledger behavior: legacy usage rows without an
 	// API-key association are not inferred through their related request.
@@ -173,7 +205,7 @@ func setupAPIKeyUsageTest(t *testing.T) usageTestEnv {
 	)
 
 	env := usageTestEnv{
-		router: router, ownKey: ownKey, otherKey: otherKey, emptyKey: emptyKey, serviceKey: serviceKey,
+		router: router, ownKey: ownKey, otherKey: otherKey, emptyKey: emptyKey, serviceKey: serviceKey, seriesKey: seriesKey,
 	}
 
 	t.Run("missing bearer is rejected even when no-auth mode is enabled", func(t *testing.T) {
@@ -300,7 +332,7 @@ func TestCurrentAPIKeyUsageRejectsMismatchedIdentity(t *testing.T) {
 	t.Cleanup(func() { _ = client.Close() })
 
 	service := biz.NewQuotaService(client, biz.NewSystemService(biz.SystemServiceParams{Ent: client}))
-	keyID, otherKeyID, userID := 1, 2, 3
+	keyID, otherKeyID, userID, invalidKeyID := 1, 2, 3, 0
 	key := &ent.APIKey{ID: keyID}
 
 	tests := []struct {
@@ -328,6 +360,11 @@ func TestCurrentAPIKeyUsageRejectsMismatchedIdentity(t *testing.T) {
 			principal: &authz.Principal{Type: authz.PrincipalTypeAPIKey},
 			withKey:   true,
 		},
+		{
+			name:      "nonpositive key ID",
+			principal: &authz.Principal{Type: authz.PrincipalTypeAPIKey, APIKeyID: &invalidKeyID},
+			withKey:   true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -342,8 +379,20 @@ func TestCurrentAPIKeyUsageRejectsMismatchedIdentity(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			_, err := service.CurrentAPIKeyUsage(ctx)
-			require.ErrorIs(t, err, biz.ErrCurrentAPIKeyRequired)
+			_, allTimeErr := service.CurrentAPIKeyUsage(ctx)
+			start := time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC)
+			end := start.Add(time.Hour)
+			window := biz.QuotaWindow{Start: &start, End: &end}
+			_, rangeErr := service.CurrentAPIKeyUsageInWindow(ctx, window)
+			_, seriesErr := service.CurrentAPIKeyUsageSeries(ctx, window, biz.APIKeyUsageBucketHour)
+
+			for method, err := range map[string]error{
+				"all-time": allTimeErr,
+				"range":    rangeErr,
+				"series":   seriesErr,
+			} {
+				require.ErrorIs(t, err, biz.ErrCurrentAPIKeyRequired, method)
+			}
 		})
 	}
 }
