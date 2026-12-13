@@ -25,6 +25,11 @@ func (RequestExecution) Mixin() []ent.Mixin {
 	}
 }
 
+// Policy applies the parent request's access rules even when an execution is queried directly.
+func (RequestExecution) Policy() ent.Policy {
+	return Request{}.Policy()
+}
+
 func (RequestExecution) Indexes() []ent.Index {
 	return []ent.Index{
 		// Index for window function: find latest execution per request
