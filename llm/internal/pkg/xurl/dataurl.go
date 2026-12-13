@@ -48,7 +48,8 @@ func ParseDataURL(url string) *DataURL {
 	isBase64 := false
 
 	for _, part := range headerParts[1:] {
-		if strings.TrimSpace(part) == "base64" {
+		// The base64 token is ASCII case-insensitive (RFC 2397, WHATWG fetch).
+		if strings.EqualFold(strings.TrimSpace(part), "base64") {
 			isBase64 = true
 			break
 		}

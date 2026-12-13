@@ -1,0 +1,16 @@
+package openai
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// An image edit upload written as ";BASE64" is still base64 and must not be
+// rejected as a non-base64 data URL.
+func TestDecodeDataURLToBytes_UppercaseBase64Token(t *testing.T) {
+	data, err := decodeDataURLToBytes("data:image/png;BASE64,aGVsbG8=")
+	require.NoError(t, err)
+	assert.Equal(t, []byte("hello"), data)
+}
