@@ -247,3 +247,10 @@ func TestReadAllLimitedRejectsOversizedBody(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []byte("1234"), body)
 }
+
+func TestIsAllowedHostRejectsEmptyHost(t *testing.T) {
+	require.False(t, isAllowedHost("", ""))
+	require.False(t, isAllowedHost("   ", "   "))
+	require.False(t, isAllowedHost(".", "."))
+	require.True(t, isAllowedHost("example.com", "", "https://example.com:8443"))
+}
