@@ -81,6 +81,6 @@ func TestConvertToAnthropicResponse_NonBase64DataURL(t *testing.T) {
 
 	body, err := json.Marshal(resp)
 	require.NoError(t, err)
-	assert.Contains(t, string(body), "\"data\":\"" + svgBase64Data + "\"")
+	assert.Contains(t, string(body), "\"data\":\""+svgBase64Data+"\"")
 	assert.NotContains(t, string(body), "%3Csvg")
 }
