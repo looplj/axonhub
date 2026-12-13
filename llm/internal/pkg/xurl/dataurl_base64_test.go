@@ -58,7 +58,7 @@ func TestDataURLBase64Data(t *testing.T) {
 	}
 }
 
-func TestParseDataURL_Base64TokenIgnoresUnicodeLookalikes(t *testing.T) {
+func TestDataURLBase64Data_LookalikeTokenIsNotBase64(t *testing.T) {
 	parsed := ParseDataURL("data:image/png;baſe64,iVBORw0KGgo=")
 	require.NotNil(t, parsed)
 	assert.False(t, parsed.IsBase64)
