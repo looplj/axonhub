@@ -49,7 +49,7 @@ func ParseDataURL(url string) *DataURL {
 
 	for _, part := range headerParts[1:] {
 		// The base64 token is ASCII case-insensitive (RFC 2397, WHATWG fetch).
-		if strings.EqualFold(strings.TrimSpace(part), "base64") {
+		if isBase64Token(strings.TrimSpace(part)) {
 			isBase64 = true
 			break
 		}
@@ -106,4 +106,26 @@ func BuildDataURL(mediaType string, data string, isBase64 bool) string {
 	}
 
 	return "data:" + mediaType + "," + data
+}
+
+// isBase64Token reports whether s is "base64" under ASCII case folding only,
+// so Unicode lookalikes such as "baſe64" (U+017F) are not accepted.
+func isBase64Token(s string) bool {
+	const token = "base64"
+	if len(s) != len(token) {
+		return false
+	}
+
+	for i := range len(token) {
+		c := s[i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+
+		if c != token[i] {
+			return false
+		}
+	}
+
+	return true
 }

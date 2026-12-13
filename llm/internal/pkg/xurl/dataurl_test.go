@@ -440,3 +440,11 @@ func TestParseDataURL_Base64TokenIsCaseInsensitive(t *testing.T) {
 		}
 	}
 }
+
+func TestParseDataURL_Base64TokenIgnoresUnicodeLookalikes(t *testing.T) {
+	// U+017F (long s) folds to "s" under Unicode rules but is not ASCII.
+	parsed := ParseDataURL("data:image/png;baſe64,iVBORw0KGgo=")
+	if assert.NotNil(t, parsed) {
+		assert.False(t, parsed.IsBase64)
+	}
+}

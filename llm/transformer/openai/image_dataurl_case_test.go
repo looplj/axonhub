@@ -1,3 +1,8 @@
+// 职责: 验证图片编辑入站接受任意大小写的 data URL base64 标记。
+// 关联文件:
+//
+//	llm/transformer/openai/image_inbound.go
+//	llm/internal/pkg/xurl/dataurl.go
 package openai
 
 import (
