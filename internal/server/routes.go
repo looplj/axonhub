@@ -29,6 +29,7 @@ type Handlers struct {
 
 	Graphql            *gql.GraphqlHandler
 	OpenAPIGraphql     *openapi.GraphqlHandler
+	APIKey             *api.APIKeyHandlers
 	OpenAI             *api.OpenAIHandlers
 	Realtime           *api.RealtimeHandlers
 	Doubao             *api.DoubaoHandlers
@@ -225,6 +226,19 @@ func SetupRoutes(server *Server, handlers Handlers, client *ent.Client, services
 
 		openAPIGroup.POST("/webhook/echo", handlers.System.WebhookEcho)
 	}
+
+	// Self usage requires a real API key even when API authentication is disabled.
+	// This route is separate from the service-account-only management OpenAPI.
+	usageGroup := server.Group(
+		"/",
+		middleware.WithIPBlocklist(services.SystemService),
+		middleware.WithStrictAPIKeyConfig(services.AuthService, &middleware.APIKeyConfig{
+			Headers:       []string{"Authorization"},
+			RequireBearer: true,
+		}),
+		middleware.WithTimeout(server.Config.RequestTimeout),
+	)
+	usageGroup.GET("/v1/usage", handlers.APIKey.Usage)
 
 	registerCodexRoutes(server, handlers, services)
 

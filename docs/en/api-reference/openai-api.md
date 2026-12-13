@@ -748,6 +748,27 @@ for model in models.data:
 
 > **Note:** Extended fields are only populated if the model has ModelCard data configured in the database. Models without ModelCard data will return `null` for extended fields.
 
+## API Key Usage
+
+Use `GET /v1/usage` to retrieve the all-time usage recorded for the authenticated API key. The endpoint uses only the key from the Bearer credential, so it cannot query another key's usage. It does not require a user session, an associated user account, or management scopes.
+
+```bash
+curl http://localhost:8090/v1/usage \
+  -H "Authorization: Bearer $AXONHUB_API_KEY"
+```
+
+A successful response contains the number of recorded usage entries, total tokens, and numeric total cost. Totals use the same usage records as API-key quota enforcement; requests without a usage record and legacy usage records without an API-key association are not included. Unpriced usage contributes zero to `total_cost`.
+
+```json
+{
+  "request_count": 12,
+  "total_tokens": 34567,
+  "total_cost": 1.25
+}
+```
+
+A key with no recorded usage receives zero for all three fields. Missing, invalid, disabled, and reserved no-auth credentials are rejected with `401 Unauthorized`.
+
 ## Authentication
 
 The OpenAI API format uses Bearer token authentication:

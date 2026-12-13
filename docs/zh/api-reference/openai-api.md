@@ -725,6 +725,27 @@ for model in models.data:
 
 > **注意：** 扩展字段仅在模型配置了 ModelCard 数据时才会填充。没有 ModelCard 数据的模型将为扩展字段返回 `null`。
 
+## API Key 用量
+
+使用 `GET /v1/usage` 可查询当前认证 API Key 的历史累计用量。该接口只使用 Bearer 凭证中的 Key，不能查询其他 Key 的用量；无需用户会话、关联用户账户或管理权限。
+
+```bash
+curl http://localhost:8090/v1/usage \
+  -H "Authorization: Bearer $AXONHUB_API_KEY"
+```
+
+成功响应包含已记录的用量条目数、Token 总量和数值形式的总费用。统计使用与 API Key 限额相同的用量记录；没有用量记录的请求，以及未关联 API Key 的历史用量记录不计入统计。未定价的用量对 `total_cost` 的贡献为零。
+
+```json
+{
+  "request_count": 12,
+  "total_tokens": 34567,
+  "total_cost": 1.25
+}
+```
+
+没有用量的 Key，三个字段均返回零。未提供凭证、凭证无效、Key 已禁用或使用保留的 no-auth 凭证时，接口返回 `401 Unauthorized`。
+
 ## 认证
 
 OpenAI API 格式使用 Bearer 令牌认证：
