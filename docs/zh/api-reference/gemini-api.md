@@ -21,7 +21,7 @@
 {"model":"gemini-omni-1.2-flash","store":true,"background":true,"input":"一个球在桌面滚动","response_format":[{"type":"video","duration":"3s","resolution":"360p","delivery":"inline"}]}
 ```
 
-对话可设置 `stream: true` 获取 SSE。多轮对话需在 `input` 中重发完整的 `user_input`、`model_output`、`thought`、`function_call` 和 `function_result` 步骤，保留签名与调用 ID。暂不支持 `previous_interaction_id`、代理、内置工具、显式工具选择或流式媒体生成。
+对话可设置 `stream: true` 获取 SSE。多轮对话需在 `input` 中重发完整的 `user_input`、`model_output`、`thought`、`function_call` 和 `function_result` 步骤，保留签名与调用 ID。可使用 `generation_config.tool_choice` 指定函数调用策略或限制可用函数。暂不支持 `previous_interaction_id`、代理、内置工具、带蒙版的图片编辑或流式媒体生成。
 
 视频使用异步任务。用创建时返回的 `id` 调用 `GET /v1beta/interactions/{id}`，直到 `status` 为 `completed` 或 `failed`。视频位于 `steps[].content[]` 中。`DELETE /v1beta/interactions/{id}` 删除任务。查询和删除仅适用于视频，聊天和图片不会开启 Google 的会话存储。AxonHub 本地请求记录仍遵循本地存储设置。
 

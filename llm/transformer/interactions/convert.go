@@ -19,6 +19,7 @@ import (
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/transformer/gemini"
+	"github.com/looplj/axonhub/llm/transformer/shared"
 )
 
 func media(kind, u, mime string) content {
@@ -101,6 +102,20 @@ func messageContent(cs []content) (llm.MessageContent, error) {
 	}
 	return out, nil
 }
+
+func toolSignature(call llm.ToolCall) string {
+	signature, _ := call.TransformerMetadata[shared.TransformerMetadataKeyGoogleThoughtSignature].(string)
+	return signature
+}
+
+func functionCall(s step, index int) llm.ToolCall {
+	call := llm.ToolCall{ID: s.ID, Type: llm.ToolTypeFunction, Index: index, Function: llm.FunctionCall{Name: s.Name, Arguments: string(s.Arguments)}}
+	if s.Signature != "" {
+		call.TransformerMetadata = map[string]any{shared.TransformerMetadataKeyGoogleThoughtSignature: s.Signature}
+	}
+	return call
+}
+
 func toSteps(ms []llm.Message) ([]step, string, error) {
 	var out []step
 	var systems []string
@@ -143,15 +158,22 @@ func toSteps(ms []llm.Message) ([]step, string, error) {
 		default:
 			return nil, "", fmt.Errorf("unsupported message role %q", m.Role)
 		}
-		if m.ReasoningContent != nil || m.ReasoningSignature != nil {
+		// OpenAI also mirrors the first signed call onto the assistant message.
+		signature := lo.FromPtr(m.ReasoningSignature)
+		if signature != "" && slices.ContainsFunc(m.ToolCalls, func(tc llm.ToolCall) bool { return toolSignature(tc) == signature }) {
+			signature = ""
+		}
+		if m.ReasoningContent != nil || signature != "" {
 			s := step{Type: "thought"}
 			if m.ReasoningContent != nil {
 				s.Summary = []content{{Type: "text", Text: *m.ReasoningContent}}
 			}
-			if m.ReasoningSignature != nil {
-				s.Signature = *m.ReasoningSignature
-			}
+			s.Signature = signature
 			out = append(out, s)
+		}
+		// OpenAI serializes a tool-only assistant turn with empty content.
+		if len(m.ToolCalls) != 0 && len(cs) == 1 && cs[0].Type == "text" && cs[0].Text == "" {
+			cs = nil
 		}
 		if len(cs) > 0 {
 			k := "user_input"
@@ -166,9 +188,7 @@ func toSteps(ms []llm.Message) ([]step, string, error) {
 				return nil, "", fmt.Errorf("invalid function arguments")
 			}
 			s := step{Type: "function_call", ID: tc.ID, Name: tc.Function.Name, Arguments: json.RawMessage(tc.Function.Arguments)}
-			if v, ok := tc.TransformerMetadata["signature"].(string); ok {
-				s.Signature = v
-			}
+			s.Signature = toolSignature(tc)
 			out = append(out, s)
 		}
 	}
@@ -200,7 +220,7 @@ func fromSteps(ss []step) ([]llm.Message, error) {
 				m.ReasoningSignature = lo.ToPtr(s.Signature)
 			}
 		case "function_call":
-			m.ToolCalls = []llm.ToolCall{{ID: s.ID, Type: "function", Function: llm.FunctionCall{Name: s.Name, Arguments: string(s.Arguments)}, TransformerMetadata: map[string]any{"signature": s.Signature}}}
+			m.ToolCalls = []llm.ToolCall{functionCall(s, 0)}
 		case "function_result":
 			m.Role = "tool"
 			m.ToolCallID = lo.ToPtr(s.CallID)
@@ -255,8 +275,12 @@ func toWire(r *llm.Request) (wireRequest, error) {
 			w.Generation["stop_sequences"] = r.Stop.MultipleStop
 		}
 	}
-	if r.ToolChoice != nil {
-		return w, fmt.Errorf("explicit tool_choice is unsupported by interactions transformer")
+	choice, err := wireToolChoice(r)
+	if err != nil {
+		return w, err
+	}
+	if choice != nil {
+		w.Generation["tool_choice"] = choice
 	}
 	if r.ResponseFormat != nil && len(r.ResponseFormat.JSONSchema) > 0 && !json.Valid(r.ResponseFormat.JSONSchema) {
 		return w, fmt.Errorf("invalid response JSON schema")
@@ -294,7 +318,14 @@ func toWire(r *llm.Request) (wireRequest, error) {
 		w.Generation["thinking_level"] = r.ReasoningEffort
 	}
 	if r.ReasoningSummary != nil {
-		w.Generation["thinking_summaries"] = r.ReasoningSummary
+		switch *r.ReasoningSummary {
+		case "auto", "none":
+			w.Generation["thinking_summaries"] = *r.ReasoningSummary
+		case "concise", "detailed":
+			w.Generation["thinking_summaries"] = "auto"
+		default:
+			return w, fmt.Errorf("unsupported thinking_summaries value %q", *r.ReasoningSummary)
+		}
 	}
 	for _, t := range r.Tools {
 		if t.Type != "function" {
@@ -314,7 +345,7 @@ func toWire(r *llm.Request) (wireRequest, error) {
 		case "text":
 			w.Format = encoded(map[string]string{"type": "text"})
 		case "json_object":
-			w.Format = encoded(map[string]string{"type": "json"})
+			w.Format = encoded(map[string]string{"type": "text", "mime_type": "application/json"})
 		case "json_schema":
 			schema := r.ResponseFormat.JSONSchema
 			var wrapper struct {
@@ -323,7 +354,7 @@ func toWire(r *llm.Request) (wireRequest, error) {
 			if json.Unmarshal(schema, &wrapper) == nil && len(wrapper.Schema) != 0 {
 				schema = wrapper.Schema
 			}
-			w.Format = encoded(map[string]any{"type": "json", "schema": schema})
+			w.Format = encoded(map[string]any{"type": "text", "mime_type": "application/json", "schema": schema})
 		default:
 			return w, fmt.Errorf("unsupported response format %q", r.ResponseFormat.Type)
 		}
@@ -342,17 +373,36 @@ func toWire(r *llm.Request) (wireRequest, error) {
 	}
 	if r.Image != nil {
 		i := r.Image
-		cs := []content{{Type: "text", Text: i.Prompt}}
-		for _, im := range i.Images {
-			cs = append(cs, content{Type: "image", Data: base64.StdEncoding.EncodeToString(im), MIMEType: http.DetectContentType(im)})
+		if len(i.Mask) != 0 || i.MaskReference != nil {
+			return w, fmt.Errorf("Interactions does not support masked image edits")
 		}
-		for _, im := range i.ImageReferences {
-			if im.FileID != "" {
-				return w, fmt.Errorf("image file IDs unsupported")
+		// Native input carries the full sequence of user and model turns. Only
+		// synthesize a flat prompt for protocols without conversation history.
+		if r.APIFormat != llm.APIFormatGeminiInteractions || len(ss) == 0 {
+			cs := []content{{Type: "text", Text: i.Prompt}}
+			// The OpenAI reader retains the ordered references as well as a
+			// decoded copy of the inline uploads. Send each occurrence once.
+			inline := make(map[string]int)
+			for _, im := range i.ImageReferences {
+				if im.FileID != "" || im.ImageURL == "" {
+					return w, fmt.Errorf("Interactions requires an image URL or inline data")
+				}
+				part := media("image", im.ImageURL, "")
+				if part.Data != "" {
+					inline[part.Data]++
+				}
+				cs = append(cs, part)
 			}
-			cs = append(cs, media("image", im.ImageURL, ""))
+			for _, im := range i.Images {
+				data := base64.StdEncoding.EncodeToString(im)
+				if inline[data] > 0 {
+					inline[data]--
+					continue
+				}
+				cs = append(cs, content{Type: "image", Data: data, MIMEType: http.DetectContentType(im)})
+			}
+			w.Input = encoded(cs)
 		}
-		w.Input = encoded(cs)
 		format := map[string]any{"type": "image"}
 		size := i.Size
 		if strings.Contains(size, "x") {
@@ -532,7 +582,10 @@ func unified(i interaction, req *httpclient.Request) (*llm.Response, error) {
 			m.Content.MultipleContent = append(m.Content.MultipleContent, llm.MessageContentPart{Type: "text", Text: x.Content.Content})
 		}
 		m.Content.MultipleContent = append(m.Content.MultipleContent, x.Content.MultipleContent...)
-		m.ToolCalls = append(m.ToolCalls, x.ToolCalls...)
+		for _, call := range x.ToolCalls {
+			call.Index = len(m.ToolCalls)
+			m.ToolCalls = append(m.ToolCalls, call)
+		}
 		if x.ReasoningContent != nil {
 			if m.ReasoningContent == nil {
 				m.ReasoningContent = lo.ToPtr("")
@@ -571,6 +624,21 @@ func wireUsage(u *llm.Usage) *usage {
 		result.Output = max(0, result.Output-result.Thought)
 	}
 	return result
+}
+
+func finishStatus(reason string) string {
+	switch reason {
+	case "tool_calls":
+		return "requires_action"
+	case "length", "content_filter":
+		return "incomplete"
+	case "error", "failed":
+		return "failed"
+	case "cancelled", "canceled":
+		return "cancelled"
+	default:
+		return ""
+	}
 }
 
 func responseWire(r *llm.Response) (interaction, error) {
@@ -620,13 +688,8 @@ func responseWire(r *llm.Response) (interaction, error) {
 			}
 			i.Steps = append(i.Steps, ss...)
 		}
-		if c.FinishReason != nil {
-			switch *c.FinishReason {
-			case "tool_calls":
-				i.Status = "requires_action"
-			case "length", "content_filter":
-				i.Status = "incomplete"
-			}
+		if status := finishStatus(lo.FromPtr(c.FinishReason)); status != "" {
+			i.Status = status
 		}
 	}
 	return i, nil

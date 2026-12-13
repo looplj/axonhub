@@ -70,7 +70,7 @@ func (t *InboundTransformer) TransformRequest(ctx context.Context, h *httpclient
 		return nil, fmt.Errorf("model is required")
 	}
 	r := &llm.Request{Model: w.Model, Stream: w.Stream, APIFormat: llm.APIFormatGeminiInteractions, RequestType: llm.RequestTypeChat}
-	r.TransformerMetadata = map[string]any{formatKey: w.Format, generationKey: w.Generation}
+	r.TransformerMetadata = map[string]any{formatKey: w.Format}
 	if len(w.Input) == 0 || string(w.Input) == "null" {
 		return nil, fmt.Errorf("input is required")
 	}
@@ -132,17 +132,8 @@ func (t *InboundTransformer) TransformRequest(ctx context.Context, h *httpclient
 		}
 		r.Tools = append(r.Tools, llm.Tool{Type: "function", Function: llm.Function{Name: f.Name, Description: f.Description, Parameters: f.Parameters}})
 	}
-	if v, ok := w.Generation["temperature"].(float64); ok {
-		r.Temperature = &v
-	}
-	if v, ok := w.Generation["top_p"].(float64); ok {
-		r.TopP = &v
-	}
-	if v, ok := w.Generation["max_output_tokens"].(float64); ok {
-		r.MaxCompletionTokens = lo.ToPtr(int64(v))
-	}
-	if v, ok := w.Generation["thinking_level"].(string); ok {
-		r.ReasoningEffort = v
+	if err := applyGeneration(r, raw["generation_config"]); err != nil {
+		return nil, err
 	}
 	var formats []map[string]any
 	if len(w.Format) > 0 {
@@ -222,13 +213,15 @@ func (t *InboundTransformer) TransformRequest(ctx context.Context, h *httpclient
 					}
 				}
 			}
-		case "json":
+		case "text", "json":
+			if k == "text" && f["mime_type"] != "application/json" && f["schema"] == nil {
+				continue
+			}
 			r.ResponseFormat = &llm.ResponseFormat{Type: "json_object"}
 			if schema := f["schema"]; schema != nil {
 				r.ResponseFormat.Type = "json_schema"
 				r.ResponseFormat.JSONSchema = encoded(map[string]any{"name": "response", "schema": schema})
 			}
-		case "text":
 		default:
 			return nil, fmt.Errorf("unsupported response format %q", k)
 		}

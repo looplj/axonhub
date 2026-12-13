@@ -66,12 +66,14 @@ func (a *accumulator) apply(h *httpclient.StreamEvent) (*llm.Response, error) {
 		s := *ev.Step
 		a.steps[ev.Index] = &s
 		if s.Type == "function_call" {
-			s.Arguments = nil
+			if string(s.Arguments) == "null" {
+				s.Arguments = nil
+			}
 			if a.toolIndices == nil {
 				a.toolIndices = make(map[int]int)
 			}
 			a.toolIndices[ev.Index] = len(a.toolIndices)
-			return chunk(a.i, llm.Message{ToolCalls: []llm.ToolCall{{ID: s.ID, Type: "function", Index: a.toolIndices[ev.Index], Function: llm.FunctionCall{Name: s.Name}, TransformerMetadata: map[string]any{"signature": s.Signature}}}}), nil
+			return chunk(a.i, llm.Message{ToolCalls: []llm.ToolCall{functionCall(s, a.toolIndices[ev.Index])}}), nil
 		}
 	case "step.delta":
 		s := a.steps[ev.Index]
@@ -79,11 +81,12 @@ func (a *accumulator) apply(h *httpclient.StreamEvent) (*llm.Response, error) {
 			return nil, fmt.Errorf("delta for unknown step %d", ev.Index)
 		}
 		var d struct {
-			Type      string   `json:"type"`
-			Text      string   `json:"text"`
-			Arguments string   `json:"arguments"`
-			Signature string   `json:"signature"`
-			Content   *content `json:"content"`
+			Type             string   `json:"type"`
+			Text             string   `json:"text"`
+			Arguments        string   `json:"arguments"`
+			PartialArguments string   `json:"partial_arguments"`
+			Signature        string   `json:"signature"`
+			Content          *content `json:"content"`
 		}
 		if e := json.Unmarshal(ev.Delta, &d); e != nil {
 			return nil, e
@@ -93,6 +96,12 @@ func (a *accumulator) apply(h *httpclient.StreamEvent) (*llm.Response, error) {
 			s.Content = append(s.Content, content{Type: "text", Text: d.Text})
 			return chunk(a.i, llm.Message{Content: llm.MessageContent{Content: lo.ToPtr(d.Text)}}), nil
 		case "arguments_delta":
+			if s.Type != "function_call" {
+				return nil, fmt.Errorf("argument fragment for non-function step %d", ev.Index)
+			}
+			if d.Arguments == "" {
+				d.Arguments = d.PartialArguments
+			}
 			s.Arguments = append(s.Arguments, []byte(d.Arguments)...)
 			return chunk(a.i, llm.Message{ToolCalls: []llm.ToolCall{{Index: a.toolIndices[ev.Index], Function: llm.FunctionCall{Arguments: d.Arguments}}}}), nil
 		case "thought_summary":
@@ -102,6 +111,9 @@ func (a *accumulator) apply(h *httpclient.StreamEvent) (*llm.Response, error) {
 			}
 		case "thought_signature", "signature":
 			s.Signature += d.Signature
+			if s.Type == "function_call" {
+				return chunk(a.i, llm.Message{ToolCalls: []llm.ToolCall{functionCall(step{Signature: d.Signature}, a.toolIndices[ev.Index])}}), nil
+			}
 			return chunk(a.i, llm.Message{ReasoningSignature: lo.ToPtr(d.Signature)}), nil
 		case "image", "video", "audio":
 			var c content
@@ -234,7 +246,7 @@ type inboundStream struct {
 	textStep    *int
 	thoughtStep *int
 	toolCall    bool
-	incomplete  bool
+	status      string
 }
 
 func sse(e event) *httpclient.StreamEvent {
@@ -256,6 +268,10 @@ func (s *inboundStream) Next() bool {
 		r := s.source.Current()
 		if r == nil {
 			continue
+		}
+		if r.Error != nil {
+			s.err = r.Error
+			return false
 		}
 		if r.Object == "[DONE]" {
 			if !s.terminal {
@@ -306,8 +322,10 @@ func (s *inboundStream) Next() bool {
 					}
 					idx, ok := s.toolSteps[tc.Index]
 					if !ok {
-						idx = s.start(step{Type: "function_call", ID: tc.ID, Name: tc.Function.Name})
+						idx = s.start(step{Type: "function_call", ID: tc.ID, Name: tc.Function.Name, Signature: toolSignature(tc)})
 						s.toolSteps[tc.Index] = idx
+					} else if signature := toolSignature(tc); signature != "" {
+						s.delta(idx, map[string]string{"type": "thought_signature", "signature": signature})
 					}
 					s.toolCall = true
 					if tc.Function.Arguments != "" {
@@ -327,7 +345,7 @@ func (s *inboundStream) Next() bool {
 				}
 			}
 			if c.FinishReason != nil {
-				s.incomplete = *c.FinishReason == "length" || *c.FinishReason == "content_filter"
+				s.status = finishStatus(*c.FinishReason)
 				// Usage may arrive in a following chunk; emit the terminal event at DONE or EOF.
 				s.finished = true
 			}
@@ -353,8 +371,8 @@ func (s *inboundStream) finish() {
 	if s.toolCall {
 		status = "requires_action"
 	}
-	if s.incomplete {
-		status = "incomplete"
+	if s.status != "" {
+		status = s.status
 	}
 	s.queue = append(s.queue, sse(event{Type: "interaction.completed", Interaction: &interaction{ID: s.id, Model: s.model, Object: "interaction", Status: status, Usage: s.usage}}))
 }

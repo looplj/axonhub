@@ -47,7 +47,7 @@ Send one of the following JSON bodies to `POST /v1beta/interactions` or `POST /g
 {"model":"gemini-omni-1.2-flash","store":true,"background":true,"input":"A ball rolling on a table","response_format":[{"type":"video","duration":"3s","resolution":"360p","delivery":"inline"}]}
 ```
 
-Set `stream: true` for chat SSE. For multiple turns, resend the full history of `user_input`, `model_output`, `thought`, `function_call`, and `function_result` steps in `input` with signatures and call IDs intact. This implementation excludes `previous_interaction_id`, agents, built-in tools, explicit tool choice, and media streaming.
+Set `stream: true` for chat SSE. For multiple turns, resend the full history of `user_input`, `model_output`, `thought`, `function_call`, and `function_result` steps in `input` with signatures and call IDs intact. Use `generation_config.tool_choice` to specify a calling mode or restrict the available functions. This implementation excludes `previous_interaction_id`, agents, built-in tools, masked image edits, and media streaming.
 
 Videos are asynchronous. Poll `GET /v1beta/interactions/{id}` using the returned `id` until `status` is `completed` or `failed`. Find the video in `steps[].content[]`. Use `DELETE /v1beta/interactions/{id}` to delete a task. Only video jobs support polling and deletion. Chat and image generation disable Google's conversation storage. Local request logging follows AxonHub's storage settings.
 

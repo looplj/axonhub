@@ -154,6 +154,7 @@ func (t *OutboundTransformer) TransformError(ctx context.Context, e *httpclient.
 	}
 	var r llm.ResponseError
 	r.StatusCode = e.StatusCode
+	r.Cause = e
 	_ = json.Unmarshal(e.Body, &r)
 	return &r
 }

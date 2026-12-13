@@ -493,8 +493,13 @@ func (p *pipeline) processRequest(ctx context.Context, request *llm.Request) (*R
 			// Interactions video creates have no idempotency key. Never replay a
 			// lost or undecodable response, including on a different channel.
 			if request.RequestType == llm.RequestTypeVideo && (request.APIFormat == llm.APIFormatGeminiInteractions || httpReq.APIFormat == llm.APIFormatGeminiInteractions.String()) {
-				var rejected *httpclient.Error
-				if !errors.As(err, &rejected) || rejected.StatusCode < 400 || rejected.StatusCode >= 500 {
+				var status int
+				if raw, ok := errors.AsType[*httpclient.Error](err); ok {
+					status = raw.StatusCode
+				} else if converted, ok := errors.AsType[*llm.ResponseError](err); ok {
+					status = converted.StatusCode
+				}
+				if status < 400 || status >= 500 {
 					return nil, fmt.Errorf("%w: %w", errVideoSubmissionUncertain, err)
 				}
 			}
