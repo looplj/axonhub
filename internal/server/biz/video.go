@@ -254,16 +254,23 @@ func interactionTaskCredential(refs []string, execution *ent.RequestExecution) (
 	} else if len(refs) != 1 {
 		return "", fmt.Errorf("%w: cannot identify original interaction credential", ErrInternal)
 	}
-	if index < 0 || index >= len(refs) || execution.ChannelAPIKeySuffix == nil || *execution.ChannelAPIKeySuffix == "" ||
-		!strings.HasSuffix(refs[index], *execution.ChannelAPIKeySuffix) {
+	if execution.ChannelAPIKeySuffix == nil || *execution.ChannelAPIKeySuffix == "" {
 		return "", fmt.Errorf("%w: original interaction credential no longer available", ErrInternal)
 	}
+	var selected string
 	for i, ref := range refs {
-		if i != index && strings.HasSuffix(ref, *execution.ChannelAPIKeySuffix) {
+		if !strings.HasSuffix(ref, *execution.ChannelAPIKeySuffix) {
+			continue
+		}
+		if i != index {
 			return "", fmt.Errorf("%w: ambiguous interaction credential suffix", ErrInternal)
 		}
+		selected = ref
 	}
-	return refs[index], nil
+	if selected == "" {
+		return "", fmt.Errorf("%w: original interaction credential no longer available", ErrInternal)
+	}
+	return selected, nil
 }
 
 func mapVideoStatusToRequestStatus(status string) request.Status {

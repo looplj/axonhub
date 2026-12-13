@@ -17,6 +17,9 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
+
 	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
@@ -26,8 +29,6 @@ import (
 	"github.com/looplj/axonhub/internal/server/orchestrator"
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
-	"github.com/stretchr/testify/require"
-	"github.com/tidwall/gjson"
 )
 
 func interactionsIntegrationRouter(t *testing.T, upstream string, nativeUpstream bool) *gin.Engine {
@@ -85,7 +86,7 @@ func TestInteractionsIntegrationOpenAIToInteractions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := make(chan []byte, 4)
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				require.Equal(t, "synthetic-key", r.Header.Get("x-goog-api-key"))
+				require.Equal(t, "synthetic-key", r.Header.Get("X-Goog-Api-Key"))
 				require.Contains(t, r.URL.Path, "/interactions")
 				body, err := io.ReadAll(r.Body)
 				require.NoError(t, err)
@@ -169,7 +170,7 @@ func TestInteractionsIntegrationSSE(t *testing.T) {
 					require.Equal(t, "Bearer synthetic-key", r.Header.Get("Authorization"))
 					_, _ = io.WriteString(w, "data: {\"id\":\"stream-1\",\"object\":\"chat.completion.chunk\",\"model\":\"synthetic-model\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"stream answer\"}}]}\n\ndata: {\"id\":\"stream-1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
 				} else {
-					require.Equal(t, "synthetic-key", r.Header.Get("x-goog-api-key"))
+					require.Equal(t, "synthetic-key", r.Header.Get("X-Goog-Api-Key"))
 					_, _ = io.WriteString(w, "event: interaction.created\ndata: {\"event_type\":\"interaction.created\",\"interaction\":{\"id\":\"stream-1\",\"model\":\"synthetic-model\"}}\n\nevent: step.start\ndata: {\"event_type\":\"step.start\",\"index\":0,\"step\":{\"type\":\"model_output\",\"content\":[]}}\n\nevent: step.delta\ndata: {\"event_type\":\"step.delta\",\"index\":0,\"delta\":{\"type\":\"text\",\"text\":\"stream answer\"}}\n\nevent: interaction.completed\ndata: {\"event_type\":\"interaction.completed\",\"interaction\":{\"id\":\"stream-1\",\"status\":\"completed\"}}\n\n")
 					_, _ = io.WriteString(w, "data: [DONE]\n\n")
 				}
@@ -192,7 +193,7 @@ func TestInteractionsIntegrationSSE(t *testing.T) {
 
 func TestInteractionsIntegrationNativeVideoPolling(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, "synthetic-key", r.Header.Get("x-goog-api-key"))
+		require.Equal(t, "synthetic-key", r.Header.Get("X-Goog-Api-Key"))
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodGet {
 			require.Equal(t, "/v1beta/interactions/provider-video", r.URL.Path)
@@ -221,7 +222,7 @@ func TestInteractionsIntegrationNativeVideoPolling(t *testing.T) {
 func TestInteractionsIntegrationNativeImage(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "/v1beta/interactions", r.URL.Path)
-		require.Equal(t, "synthetic-key", r.Header.Get("x-goog-api-key"))
+		require.Equal(t, "synthetic-key", r.Header.Get("X-Goog-Api-Key"))
 		body, err := io.ReadAll(r.Body)
 		require.NoError(t, err)
 		require.Equal(t, "image", gjson.GetBytes(body, "response_format.type").String())

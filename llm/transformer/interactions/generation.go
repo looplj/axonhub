@@ -82,12 +82,35 @@ func applyGeneration(r *llm.Request, raw json.RawMessage) error {
 			mode = "auto"
 		}
 		choice.NamedToolChoice = &llm.NamedToolChoice{Type: "allowed_tools"}
+		allowed := make(map[string]bool, len(cfg.Allowed.Tools))
 		for _, name := range cfg.Allowed.Tools {
 			if strings.TrimSpace(name) == "" {
 				return fmt.Errorf("empty allowed tool name")
 			}
+			if _, exists := allowed[name]; exists {
+				return fmt.Errorf("duplicate allowed tool %q", name)
+			}
+			allowed[name] = false
 			choice.Tools = append(choice.Tools, llm.ToolOption{Type: llm.ToolTypeFunction, Name: name})
 		}
+		// Anthropic only receives the choice mode, and Gemini Contents only
+		// honors allowedFunctionNames in ANY mode. Limit the declarations too
+		// so converting a restricted request never enables additional calls.
+		r.Tools = lo.Filter(r.Tools, func(tool llm.Tool, _ int) bool {
+			if _, ok := allowed[tool.Function.Name]; !ok {
+				return false
+			}
+			allowed[tool.Function.Name] = true
+			return true
+		})
+		for _, name := range cfg.Allowed.Tools {
+			if !allowed[name] {
+				return fmt.Errorf("allowed tool %q has no matching function declaration", name)
+			}
+		}
+	}
+	if len(r.Tools) == 0 && mode != "none" && mode != "auto" {
+		return fmt.Errorf("tool_choice %q requires a function declaration", mode)
 	}
 	switch mode {
 	case "any":

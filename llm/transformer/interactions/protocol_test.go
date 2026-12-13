@@ -24,6 +24,8 @@ import (
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/streams"
 	"github.com/looplj/axonhub/llm/transformer"
+	"github.com/looplj/axonhub/llm/transformer/anthropic"
+	"github.com/looplj/axonhub/llm/transformer/gemini"
 	"github.com/looplj/axonhub/llm/transformer/interactions"
 	"github.com/looplj/axonhub/llm/transformer/openai"
 	"github.com/looplj/axonhub/llm/transformer/openai/responses"
@@ -66,6 +68,49 @@ func TestGenerationConfigAcrossProtocols(t *testing.T) {
 	require.JSONEq(t, `{"allowed_tools":{"mode":"any","tools":["weather"]}}`, gjson.GetBytes(native.Body, "generation_config.tool_choice").Raw)
 	for _, config := range []string{`{"tool_choice":"invalid"}`, `{"tool_choice":{"allowed_tools":{"tools":[]}}}`, `{"max_output_tokens":1.5}`, `{"seed":"invalid"}`, `{"unknown":true}`} {
 		_, err := in.TransformRequest(ctx, &httpclient.Request{Body: []byte(`{"model":"m","input":"test","generation_config":` + config + `}`)})
+		require.ErrorIs(t, err, transformer.ErrInvalidRequest)
+	}
+}
+
+func TestInteractionsAllowedFunctionsAcrossProtocols(t *testing.T) {
+	ctx := t.Context()
+	in := interactions.NewInboundTransformer()
+	claude, err := anthropic.NewOutboundTransformer("https://example.invalid", "test")
+	require.NoError(t, err)
+	contents, err := gemini.NewOutboundTransformerWithConfig(gemini.Config{BaseURL: "https://example.invalid", APIKeyProvider: auth.NewStaticKeyProvider("test")})
+	require.NoError(t, err)
+	chat, err := openai.NewOutboundTransformerWithConfig(&openai.Config{PlatformType: openai.PlatformOpenAI, BaseURL: "https://example.invalid/v1", APIKeyProvider: auth.NewStaticKeyProvider("test")})
+	require.NoError(t, err)
+	resp, err := responses.NewOutboundTransformer("https://example.invalid/v1", "test")
+	require.NoError(t, err)
+	native, err := interactions.NewOutboundTransformerWithConfig(interactions.Config{})
+	require.NoError(t, err)
+	request := func(mode, allowed string) (*llm.Request, error) {
+		return in.TransformRequest(ctx, &httpclient.Request{Body: []byte(`{
+			"model":"m","input":"weather",
+			"tools":[{"type":"function","name":"excluded"},{"type":"function","name":"forecast"},{"type":"function","name":"weather"}],
+			"generation_config":{"tool_choice":{"allowed_tools":{"mode":"` + mode + `","tools":` + allowed + `}}}
+		}`)})
+	}
+	for _, mode := range []string{"auto", "any", "validated"} {
+		for _, out := range []transformer.Outbound{claude, contents, chat, resp, native} {
+			t.Run(mode+"/"+out.APIFormat().String(), func(t *testing.T) {
+				req, err := request(mode, `["weather","forecast"]`)
+				require.NoError(t, err)
+				wire, err := out.TransformRequest(ctx, req)
+				require.NoError(t, err)
+				tools := gjson.GetBytes(wire.Body, "tools").Raw
+				require.NotContains(t, tools, `"excluded"`)
+				require.Contains(t, tools, `"weather"`)
+				require.Contains(t, tools, `"forecast"`)
+				if out == native {
+					require.JSONEq(t, `{"mode":"`+mode+`","tools":["weather","forecast"]}`, gjson.GetBytes(wire.Body, "generation_config.tool_choice.allowed_tools").Raw)
+				}
+			})
+		}
+	}
+	for _, names := range []string{`["unknown"]`, `["weather","unknown"]`, `["weather","weather"]`} {
+		_, err = request("any", names)
 		require.ErrorIs(t, err, transformer.ErrInvalidRequest)
 	}
 }
