@@ -1,3 +1,7 @@
+// 职责: 验证 DataURL.Base64Data 对 base64 与百分号编码负载的输出。
+// 关联文件:
+//
+//	llm/internal/pkg/xurl/dataurl.go
 package xurl
 
 import (
@@ -16,6 +20,16 @@ func TestDataURLBase64Data(t *testing.T) {
 		{
 			name:     "base64 payload is returned unchanged",
 			url:      "data:image/png;base64,iVBORw0KGgo=",
+			expected: "iVBORw0KGgo=",
+		},
+		{
+			name:     "uppercase base64 token is not encoded twice",
+			url:      "data:image/png;BASE64,iVBORw0KGgo=",
+			expected: "iVBORw0KGgo=",
+		},
+		{
+			name:     "mixed-case base64 token is not encoded twice",
+			url:      "data:image/png;Base64,iVBORw0KGgo=",
 			expected: "iVBORw0KGgo=",
 		},
 		{
@@ -42,4 +56,10 @@ func TestDataURLBase64Data(t *testing.T) {
 			assert.Equal(t, tt.expected, parsed.Base64Data())
 		})
 	}
+}
+
+func TestParseDataURL_Base64TokenIgnoresUnicodeLookalikes(t *testing.T) {
+	parsed := ParseDataURL("data:image/png;baſe64,iVBORw0KGgo=")
+	require.NotNil(t, parsed)
+	assert.False(t, parsed.IsBase64)
 }

@@ -1,3 +1,8 @@
+// 职责: 验证非 base64 data URL 转为 Gemini inline data 时会重新编码为 base64。
+// 关联文件:
+//
+//	llm/transformer/gemini/convert.go
+//	llm/internal/pkg/xurl/dataurl.go
 package gemini
 
 import (
