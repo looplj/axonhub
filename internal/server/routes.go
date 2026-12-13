@@ -313,6 +313,9 @@ func SetupRoutes(server *Server, handlers Handlers, client *ent.Client, services
 
 	{
 		registerGeminiRoutes := func(group *gin.RouterGroup) {
+			group.POST("/interactions", handlers.Gemini.Interactions)
+			group.GET("/interactions/:id", handlers.Gemini.GetInteraction)
+			group.DELETE("/interactions/:id", handlers.Gemini.DeleteInteraction)
 			group.POST("/models/*action", handlers.Gemini.GenerateContent)
 			group.GET("/models", handlers.Gemini.ListModels)
 		}

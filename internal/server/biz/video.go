@@ -21,6 +21,25 @@ type VideoService struct {
 	RequestService *RequestService
 }
 
+// Interactions shares one inbound format across chat, images and video. Persist
+// the task kind independently of request body retention. The wire ID stays the
+// provider ID across creation, polling and deletion.
+const interactionVideoPrefix = "video:"
+
+func VideoTaskExternalID(format, providerID string) string {
+	if format == llm.APIFormatGeminiInteractions.String() {
+		return interactionVideoPrefix + providerID
+	}
+	return providerID
+}
+
+func videoProviderID(task *ent.Request) string {
+	if task.Format == llm.APIFormatGeminiInteractions.String() {
+		return strings.TrimPrefix(task.ExternalID, interactionVideoPrefix)
+	}
+	return task.ExternalID
+}
+
 func NewVideoService(channelService *ChannelService, requestService *RequestService) *VideoService {
 	return &VideoService{
 		ChannelService: channelService,
@@ -34,7 +53,7 @@ func (s *VideoService) GetTask(ctx context.Context, requestID int) (*llm.Respons
 		return nil, err
 	}
 
-	httpReq, err := outbound.BuildGetVideoTaskRequest(ctx, task.ExternalID)
+	httpReq, err := outbound.BuildGetVideoTaskRequest(ctx, videoProviderID(task))
 	if err != nil {
 		return nil, err
 	}
@@ -60,8 +79,7 @@ func (s *VideoService) GetTask(ctx context.Context, requestID int) (*llm.Respons
 	return video, nil
 }
 
-// GetTaskByExternalID looks up a video task by the provider's task ID (external_id).
-func (s *VideoService) GetTaskByExternalID(ctx context.Context, externalID string) (*llm.Response, error) {
+func findVideoTask(ctx context.Context, externalID string) (*ent.Request, error) {
 	client := ent.FromContext(ctx)
 	if client == nil {
 		return nil, fmt.Errorf("%w: ent client not found in context", ErrInternal)
@@ -71,9 +89,17 @@ func (s *VideoService) GetTaskByExternalID(ctx context.Context, externalID strin
 		return nil, err
 	}
 
-	task, err := client.Request.Query().
-		Where(request.ExternalID(externalID), request.ProjectID(projectID)).
+	return client.Request.Query().
+		Where(request.ProjectID(projectID), request.Or(
+			request.And(request.FormatNEQ(llm.APIFormatGeminiInteractions.String()), request.ExternalID(externalID)),
+			request.And(request.FormatEQ(llm.APIFormatGeminiInteractions.String()), request.ExternalID(interactionVideoPrefix+externalID)),
+		)).
 		Only(ctx)
+}
+
+// GetTaskByExternalID looks up a video task by the provider's task ID.
+func (s *VideoService) GetTaskByExternalID(ctx context.Context, externalID string) (*llm.Response, error) {
+	task, err := findVideoTask(ctx, externalID)
 	if err != nil {
 		return nil, err
 	}
@@ -83,18 +109,7 @@ func (s *VideoService) GetTaskByExternalID(ctx context.Context, externalID strin
 
 // DeleteTaskByExternalID deletes a video task by the provider's task ID (external_id).
 func (s *VideoService) DeleteTaskByExternalID(ctx context.Context, externalID string) error {
-	client := ent.FromContext(ctx)
-	if client == nil {
-		return fmt.Errorf("%w: ent client not found in context", ErrInternal)
-	}
-	projectID, err := videoTaskProjectID(ctx)
-	if err != nil {
-		return err
-	}
-
-	task, err := client.Request.Query().
-		Where(request.ExternalID(externalID), request.ProjectID(projectID)).
-		Only(ctx)
+	task, err := findVideoTask(ctx, externalID)
 	if err != nil {
 		return err
 	}
@@ -121,7 +136,7 @@ func (s *VideoService) DeleteTask(ctx context.Context, requestID int) error {
 		return err
 	}
 
-	httpReq, err := outbound.BuildDeleteVideoTaskRequest(ctx, task.ExternalID)
+	httpReq, err := outbound.BuildDeleteVideoTaskRequest(ctx, videoProviderID(task))
 	if err != nil {
 		if errors.Is(err, zenmuxtransformer.ErrVideoTaskDeleteUnsupported) {
 			if err := s.RequestService.UpdateRequestStatus(ctx, requestID, request.StatusCanceled); err != nil {
@@ -154,6 +169,10 @@ func (s *VideoService) loadTask(ctx context.Context, requestID int) (*ent.Reques
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if _, ok := llm.CapableAPIFormats(llm.RequestTypeVideo)[task.Format]; !ok ||
+		(task.Format == llm.APIFormatGeminiInteractions.String() && !strings.HasPrefix(task.ExternalID, interactionVideoPrefix)) {
+		return nil, nil, nil, &ent.NotFoundError{}
+	}
 
 	if strings.TrimSpace(task.ExternalID) == "" {
 		return nil, nil, nil, fmt.Errorf("%w: missing external_id for task", ErrInternal)
@@ -183,6 +202,22 @@ func (s *VideoService) loadTask(ctx context.Context, requestID int) (*ent.Reques
 		}
 
 		videoKey = execution.Format
+		if videoKey == llm.APIFormatGeminiInteractions.String() {
+			if execution.ChannelID != task.ChannelID || execution.ExternalID != videoProviderID(task) {
+				return nil, nil, nil, fmt.Errorf("%w: interaction task execution does not match its owner", ErrInternal)
+			}
+			refs := ch.Credentials.GetAllCredentialRefs()
+			ref, err := interactionTaskCredential(refs, execution)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			if len(refs) > 1 {
+				ch, err = s.ChannelService.buildChannelWithOutbounds(ch.Channel, ref)
+				if err != nil {
+					return nil, nil, nil, err
+				}
+			}
+		}
 		break
 	}
 
@@ -210,6 +245,32 @@ func (s *VideoService) loadTask(ctx context.Context, requestID int) (*ent.Reques
 	}
 
 	return task, ch, outbound, nil
+}
+
+func interactionTaskCredential(refs []string, execution *ent.RequestExecution) (string, error) {
+	index := 0
+	if execution.ChannelAPIKeyIndex != nil {
+		index = *execution.ChannelAPIKeyIndex - 1
+	} else if len(refs) != 1 {
+		return "", fmt.Errorf("%w: cannot identify original interaction credential", ErrInternal)
+	}
+	if execution.ChannelAPIKeySuffix == nil || *execution.ChannelAPIKeySuffix == "" {
+		return "", fmt.Errorf("%w: original interaction credential no longer available", ErrInternal)
+	}
+	var selected string
+	for i, ref := range refs {
+		if !strings.HasSuffix(ref, *execution.ChannelAPIKeySuffix) {
+			continue
+		}
+		if i != index {
+			return "", fmt.Errorf("%w: ambiguous interaction credential suffix", ErrInternal)
+		}
+		selected = ref
+	}
+	if selected == "" {
+		return "", fmt.Errorf("%w: original interaction credential no longer available", ErrInternal)
+	}
+	return selected, nil
 }
 
 func mapVideoStatusToRequestStatus(status string) request.Status {

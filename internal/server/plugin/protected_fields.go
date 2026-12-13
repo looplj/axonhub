@@ -52,7 +52,8 @@ var attemptProtocolControls = map[llm.APIFormat]protocolControls{
 	// audio_outbound.go: absent stream_format selects binary audio, not SSE.
 	llm.APIFormatOpenAISpeech: {exact: []string{"model"}, defaults: map[string]json.RawMessage{"stream_format": json.RawMessage(`"audio"`)}},
 	// gemini/outbound.go encodes model and generateContent/streamGenerateContent in URL.
-	llm.APIFormatGeminiContents: {endpointModel: true, endpointStream: true},
+	llm.APIFormatGeminiContents:     {endpointModel: true, endpointStream: true},
+	llm.APIFormatGeminiInteractions: {exact: []string{"model", "store", "background", "previous_interaction_id", "agent"}, defaults: map[string]json.RawMessage{"stream": json.RawMessage("false")}},
 	// gemini/embedding.go repeats models/<id> inside batch request items.
 	llm.APIFormatGeminiEmbedding:       {endpointModel: true, embeddingModels: true},
 	llm.APIFormatOpenAIResponseCompact: modelControls,

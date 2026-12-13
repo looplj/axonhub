@@ -33,6 +33,7 @@ import (
 	"github.com/looplj/axonhub/llm/transformer/fireworks"
 	"github.com/looplj/axonhub/llm/transformer/gemini"
 	geminioai "github.com/looplj/axonhub/llm/transformer/gemini/openai"
+	"github.com/looplj/axonhub/llm/transformer/interactions"
 	"github.com/looplj/axonhub/llm/transformer/jina"
 	"github.com/looplj/axonhub/llm/transformer/longcat"
 	"github.com/looplj/axonhub/llm/transformer/minimax"
@@ -456,7 +457,7 @@ func (svc *ChannelService) buildNonDefaultEndpointOutbound(
 	ep objects.ChannelEndpoint,
 ) (transformer.Outbound, error) {
 	if c.Type == channel.TypeGeminiVertex && len(c.Credentials.VertexServiceAccounts) > 0 &&
-		ep.APIFormat != llm.APIFormatGeminiContents.String() && ep.APIFormat != llm.APIFormatGeminiEmbedding.String() {
+		ep.APIFormat != llm.APIFormatGeminiContents.String() && ep.APIFormat != llm.APIFormatGeminiEmbedding.String() && ep.APIFormat != llm.APIFormatGeminiInteractions.String() {
 		return nil, errors.New("Vertex service accounts require Gemini endpoints")
 	}
 	// Codex and image endpoints authenticate with the channel's own token
@@ -702,6 +703,15 @@ func (svc *ChannelService) buildNonDefaultEndpointOutbound(
 				BaseURL:        baseURL,
 				APIKeyProvider: provider,
 				EndpointPath:   ep.Path,
+			})
+		})
+	case llm.APIFormatGeminiInteractions.String():
+		if c.Type == channel.TypeGeminiVertex {
+			return newVertexInteractionsOutbound(ch, baseURL, ep.Path)
+		}
+		return withAPIKey(func(provider auth.APIKeyProvider) (transformer.Outbound, error) {
+			return interactions.NewOutboundTransformerWithConfig(interactions.Config{
+				BaseURL: baseURL, APIKeyProvider: provider, EndpointPath: ep.Path,
 			})
 		})
 	case llm.APIFormatGeminiContents.String():
@@ -1948,7 +1958,10 @@ func vertexServiceBaseURL(baseURL string) string {
 		trimmed = trimmed[:idx]
 	}
 
-	return strings.TrimSuffix(trimmed, "/v1")
+	for _, version := range []string{"/v1beta1", "/v1beta", "/v1"} {
+		trimmed = strings.TrimSuffix(trimmed, version)
+	}
+	return trimmed
 }
 
 func isOAuthJSON(s string) bool {

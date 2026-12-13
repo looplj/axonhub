@@ -15,6 +15,9 @@ import (
 	"github.com/looplj/axonhub/llm/transformer/shared"
 )
 
+// An ambiguous response after dispatch may already have created a paid task.
+var errVideoSubmissionUncertain = errors.New("video task submission outcome unknown")
+
 // Retryable interface for transformers that support channel switching.
 type Retryable interface {
 	// HasMoreChannels returns true if there are more channels to switch to.
@@ -329,7 +332,7 @@ func (p *pipeline) Process(ctx context.Context, request *httpclient.Request) (*R
 		if shared.IsResponsesRecoveryError(lastErr) {
 			return nil, shared.ResponsesRecoveryError()
 		}
-		if errors.Is(lastErr, transformer.ErrUnsupportedConversion) {
+		if errors.Is(lastErr, transformer.ErrUnsupportedConversion) || errors.Is(lastErr, errVideoSubmissionUncertain) {
 			return nil, lastErr
 		}
 		if errors.Is(lastErr, ErrPreCommitBufferExceeded) || errors.Is(lastErr, httpclient.ErrStreamEventTooLarge) {
@@ -487,6 +490,19 @@ func (p *pipeline) processRequest(ctx context.Context, request *llm.Request) (*R
 		response, err := p.notStream(timeoutCtx, executor, httpReq)
 		cancel()
 		if err != nil {
+			// Interactions video creates have no idempotency key. Never replay a
+			// lost or undecodable response, including on a different channel.
+			if request.RequestType == llm.RequestTypeVideo && (request.APIFormat == llm.APIFormatGeminiInteractions || httpReq.APIFormat == llm.APIFormatGeminiInteractions.String()) {
+				var status int
+				if raw, ok := errors.AsType[*httpclient.Error](err); ok {
+					status = raw.StatusCode
+				} else if converted, ok := errors.AsType[*llm.ResponseError](err); ok {
+					status = converted.StatusCode
+				}
+				if status < 400 || status >= 500 {
+					return nil, fmt.Errorf("%w: %w", errVideoSubmissionUncertain, err)
+				}
+			}
 			if isNonStreamTimeout(timeoutCtx, nonStreamTimeout) {
 				return nil, ErrNonStreamResponseTimeout
 			}
