@@ -1,5 +1,5 @@
 // 移植自 magpie @magpie-community/page-day-card 的小票文案和排版数据。
-// 数字来自 AxonHub 已经聚合好的用量分析：API Key 当作 Agent，模型挂在 Key 下面。
+// 数字来自 AxonHub 已经聚合好的用量分析：按 API Key、渠道或模型展示。
 // 不在页面里把 usage log 加总。经典脚本，挂到 globalThis.DayView，测试可以直接加载。
 (() => {
   const TEXT = {
@@ -12,8 +12,12 @@
       totalTokens: "TOTAL TOKENS", input: "INPUT", output: "OUTPUT", hit: "CACHE HIT RATE",
       footer: [["Routed through ", "AxonHub", ""], ["Each API key, then the models it called"]],
       noCalls: "No calls on this day.", noCallsWeek: "No calls this week.", noCallsMonth: "No calls this month.", more: (n) => `+${n} MORE`, unpriced: (n) => (n === 1 ? "1 request without a price" : `${n} requests without a price`),
-      noAgent: "NO API KEY",
+      grouping: "Group by", providerModel: "PROVIDER / MODEL", model: "MODEL",
+      noAgent: "NO API KEY", noProvider: "UNKNOWN PROVIDER", noModel: "UNKNOWN MODEL",
+      providerNote: "Models by provider channel", modelNote: "Model totals across keys and channels",
       today: "Today", prev: "Previous day", next: "Next day", prevWeek: "Previous week", nextWeek: "Next week", prevMonth: "Previous month", nextMonth: "Next month", copy: "Copy image", copied: "Copied", save: "Save PNG", saved: "Saved",
+      copyRich: "Copied as rich text. If the image doesn’t paste, right-click the card and choose Copy Image.",
+      copyHint: "Can’t copy automatically. Right-click the card and choose Copy Image, or save the PNG.",
       period: "Period", periodDay: "Daily", periodWeek: "Weekly", periodMonth: "Monthly",
       failed: "Couldn't read usage", shareFailed: "Couldn't share the picture", bridge: "AxonHub bridge did not load.",
       loading: "Reading usage…",
@@ -29,8 +33,12 @@
       totalTokens: "TOKEN 总量", input: "输入", output: "输出", hit: "缓存命中率",
       footer: [["经 ", "AxonHub", " 路由"], ["每把 API Key，以及它调用的模型"]],
       noCalls: "这一天没有调用。", noCallsWeek: "这一周没有调用。", noCallsMonth: "这一个月没有调用。", more: (n) => `还有 ${n} 个`, unpriced: (n) => `${n} 次请求没有价格`,
-      noAgent: "未关联 API KEY",
+      grouping: "分组方式", providerModel: "供应商 / 模型", model: "模型",
+      noAgent: "未关联 API KEY", noProvider: "未关联供应商", noModel: "未知模型",
+      providerNote: "按供应商渠道列出各模型费用", modelNote: "同一模型跨 API Key 和渠道汇总",
       today: "今天", prev: "前一天", next: "后一天", prevWeek: "上一周", nextWeek: "下一周", prevMonth: "上个月", nextMonth: "下个月", copy: "复制图片", copied: "已复制", save: "保存 PNG", saved: "已保存",
+      copyRich: "已按富文本复制。若无法粘贴图片，请右键点击小票，选择“复制图片”。",
+      copyHint: "无法自动复制。请右键点击小票，选择“复制图片”，或保存 PNG。",
       period: "周期", periodDay: "每日", periodWeek: "每周", periodMonth: "每月",
       failed: "读取用量失败", shareFailed: "分享图片失败", bridge: "AxonHub bridge 没有加载。",
       loading: "正在读取用量…",
@@ -46,8 +54,12 @@
       totalTokens: "TOKEN 總量", input: "輸入", output: "輸出", hit: "快取命中率",
       footer: [["經 ", "AxonHub", " 路由"], ["每把 API Key，以及它呼叫的模型"]],
       noCalls: "這一天沒有呼叫。", noCallsWeek: "這一週沒有呼叫。", noCallsMonth: "這一個月沒有呼叫。", more: (n) => `還有 ${n} 個`, unpriced: (n) => `${n} 次請求沒有價格`,
-      noAgent: "未關聯 API KEY",
+      grouping: "分組方式", providerModel: "供應商 / 模型", model: "模型",
+      noAgent: "未關聯 API KEY", noProvider: "未關聯供應商", noModel: "未知模型",
+      providerNote: "按供應商渠道列出各模型費用", modelNote: "同一模型跨 API Key 和渠道彙總",
       today: "今天", prev: "前一天", next: "後一天", prevWeek: "上一週", nextWeek: "下一週", prevMonth: "上個月", nextMonth: "下個月", copy: "複製圖片", copied: "已複製", save: "儲存 PNG", saved: "已儲存",
+      copyRich: "已複製為富文字。若無法貼上圖片，請在小票上按右鍵，選擇「複製圖片」。",
+      copyHint: "無法自動複製。請在小票上按右鍵，選擇「複製圖片」，或儲存 PNG。",
       period: "週期", periodDay: "每日", periodWeek: "每週", periodMonth: "每月",
       failed: "讀取用量失敗", shareFailed: "分享圖片失敗", bridge: "AxonHub bridge 沒有載入。",
       loading: "正在讀取用量…",
@@ -63,8 +75,12 @@
       totalTokens: "合計トークン", input: "入力", output: "出力", hit: "キャッシュヒット率",
       footer: [["", "AxonHub", " 経由"], ["各 API キーと、そのモデル"]],
       noCalls: "この日の呼び出しはありません。", noCallsWeek: "この週の呼び出しはありません。", noCallsMonth: "この月の呼び出しはありません。", more: (n) => `ほか ${n} 件`, unpriced: (n) => `価格のないリクエスト ${n} 件`,
-      noAgent: "API キーなし",
+      grouping: "グループ化", providerModel: "プロバイダー / モデル", model: "モデル",
+      noAgent: "API キーなし", noProvider: "プロバイダー不明", noModel: "モデル不明",
+      providerNote: "プロバイダーのチャネル別のモデル料金", modelNote: "全 API キーとチャネルのモデル別合計",
       today: "今日", prev: "前の日", next: "次の日", prevWeek: "前の週", nextWeek: "次の週", prevMonth: "前の月", nextMonth: "次の月", copy: "画像をコピー", copied: "コピーしました", save: "PNG を保存", saved: "保存しました",
+      copyRich: "リッチテキストとしてコピーしました。貼り付けられない場合は明細を右クリックして画像をコピーしてください。",
+      copyHint: "自動コピーできません。明細を右クリックして画像をコピーするか、PNG を保存してください。",
       period: "期間", periodDay: "毎日", periodWeek: "毎週", periodMonth: "毎月",
       failed: "使用量を読み込めませんでした", shareFailed: "画像を共有できませんでした", bridge: "AxonHub bridge が読み込まれていません。",
       loading: "使用量を読み込んでいます…",
@@ -80,8 +96,12 @@
       totalTokens: "TOKENS GESAMT", input: "EINGABE", output: "AUSGABE", hit: "CACHE-TREFFERQUOTE",
       footer: [["Geroutet über ", "AxonHub", ""], ["Jeder API-Schlüssel, dann seine Modelle"]],
       noCalls: "An diesem Tag keine Aufrufe.", noCallsWeek: "Diese Woche keine Aufrufe.", noCallsMonth: "Diesen Monat keine Aufrufe.", more: (n) => `+${n} WEITERE`, unpriced: (n) => (n === 1 ? "1 Anfrage ohne Preis" : `${n} Anfragen ohne Preis`),
-      noAgent: "OHNE API-SCHLÜSSEL",
+      grouping: "Gruppieren nach", providerModel: "ANBIETER / MODELL", model: "MODELL",
+      noAgent: "OHNE API-SCHLÜSSEL", noProvider: "UNBEKANNTER ANBIETER", noModel: "UNBEKANNTES MODELL",
+      providerNote: "Modelle je Anbieterkanal", modelNote: "Modellkosten über alle Schlüssel und Kanäle",
       today: "Heute", prev: "Vorheriger Tag", next: "Nächster Tag", prevWeek: "Vorherige Woche", nextWeek: "Nächste Woche", prevMonth: "Vorheriger Monat", nextMonth: "Nächster Monat", copy: "Bild kopieren", copied: "Kopiert", save: "PNG sichern", saved: "Gesichert",
+      copyRich: "Als Rich Text kopiert. Falls das Einfügen nicht klappt, Rechtsklick auf den Beleg und „Bild kopieren“ wählen.",
+      copyHint: "Automatisches Kopieren nicht möglich. Per Rechtsklick auf den Beleg „Bild kopieren“ wählen oder als PNG speichern.",
       period: "Zeitraum", periodDay: "Täglich", periodWeek: "Wöchentlich", periodMonth: "Monatlich",
       failed: "Nutzung nicht lesbar", shareFailed: "Bild nicht teilbar", bridge: "AxonHub-Bridge wurde nicht geladen.",
       loading: "Nutzung wird gelesen…",
@@ -359,6 +379,9 @@
     const vsLabel = period === "week" ? t.vsAverageWeek : period === "month" ? t.vsAverageMonth : t.vsAverage;
     const emptyText = period === "week" ? t.noCallsWeek : period === "month" ? t.noCallsMonth : t.noCalls;
     const title = period === "week" ? t.titleWeek : period === "month" ? t.titleMonth : t.title;
+    const channel = day.grouping === "channel";
+    const model = day.grouping === "model";
+    const missing = channel ? t.noProvider : model ? t.noModel : t.noAgent;
     const maxAgents = limits.agents ?? 8;
     const maxModels = limits.models ?? 5;
     const cur = day.currency;
@@ -369,7 +392,7 @@
       const models = (Array.isArray(a.models) ? a.models : []).slice().sort(byCost);
       const hidden = Math.max(0, models.length - maxModels) + (Number(a.moreModels) || 0);
       return {
-        name: upper(a.id ? a.name || a.id : t.noAgent),
+        name: upper(a.id ? a.name || a.id : missing),
         icon: a.icon || "",
         value: money(a.cost, cur),
         models: models.slice(0, maxModels).map((m) => ({ name: upper(m.model || "?"), icon: m.icon || "", value: money(m.cost, cur) })),
@@ -394,7 +417,7 @@
       total: money(day.cost, cur),
       totalNote: t.totalNote,
       stats,
-      agentHead: [t.agentModel, t.cost],
+      agentHead: [channel ? t.providerModel : model ? t.model : t.agentModel, t.cost],
       agents: shown,
       moreAgents: hiddenAgents ? t.more(hiddenAgents) : "",
       tokens: [
@@ -405,19 +428,22 @@
       ],
       note: Number(day.unpriced) > 0 ? t.unpriced(Number(day.unpriced)) : "",
       empty: calls === 0 ? emptyText : "",
-      footer: t.footer,
+      footer: channel || model ? [t.footer[0], [channel ? t.providerNote : t.modelNote]] : t.footer,
     };
   }
 
   const fileName = (date, period = "day") => `axonhub ${periodKey(date, period)}`;
 
   // analyticsDimensionStats returns a raw integer id. The filter wants a GUID.
-  function apiKeyGUID(id) {
+  function modelFilter(grouping, id) {
     const raw = String(id ?? "").trim();
-    if (!raw) return "";
-    if (raw.startsWith("gid://")) return raw;
-    if (!/^\d+$/.test(raw)) return "";
-    return `gid://axonhub/APIKey/${raw}`;
+    if (grouping === "model" || !raw) return null;
+    const channel = grouping === "channel";
+    const prefix = `gid://axonhub/${channel ? "Channel" : "APIKey"}/`;
+    const number = raw.startsWith(prefix) ? raw.slice(prefix.length) : raw;
+    if (!/^\d+$/.test(number)) return null;
+    const guid = prefix + number;
+    return channel ? { channelIDs: [guid] } : { apiKeyIDs: [guid] };
   }
 
   function zonedParts(date, timeZone) {
@@ -539,7 +565,7 @@
     };
   }
 
-  // One day, in the shape card() already draws. keys and models are server aggregates.
+  // 模型视图直接使用所选周期的汇总，不从截断的分组列表反算。
   // period 只影响小票上的文案和 streak/average 的折算，服务端聚合仍是一整段起止时间。
   function assemble(input) {
     const overview = asUsage(input.overview);
@@ -555,6 +581,7 @@
       date: input.date,
       today: input.today,
       period: input.period || "day",
+      grouping: input.grouping || "apiKey",
       calls: overview.calls,
       errors: Number(input.errors) || 0,
       input: overview.input,
@@ -564,7 +591,7 @@
       cacheUnknown: 0,
       cost: overview.cost,
       unpriced: Number(input.unpriced) || 0,
-      agents: ranked.shown.map((item) => toAgent(item.raw, modelsByKey[item.raw.id] || [])),
+      agents: ranked.shown.map((item) => toAgent(item.raw, input.grouping === "model" ? [] : modelsByKey[item.raw.id])),
       moreAgents: ranked.hidden,
       days,
       currency: input.currency || "USD",
@@ -577,11 +604,11 @@
     }
   }`;
 
-  const DAY_QUERY = `query DayCard($filter: AnalyticsFilter!, $failed: RequestWhereInput!, $unpriced: UsageLogWhereInput!) {
+  const DAY_QUERY = `query DayCard($filter: AnalyticsFilter!, $dimension: String!, $failed: RequestWhereInput!, $unpriced: UsageLogWhereInput!) {
     analyticsOverview(filter: $filter) {
       totalTokens totalInputTokens totalCachedInputTokens totalUncachedInputTokens totalOutputTokens totalRequests totalCost
     }
-    analyticsDimensionStats(filter: $filter, dimension: "apiKey") {
+    analyticsDimensionStats(filter: $filter, dimension: $dimension) {
       id name requestCount inputTokens cachedInputTokens outputTokens totalTokens cost
     }
     failed: requests(first: 1, where: $failed) { totalCount }
@@ -607,7 +634,7 @@
   globalThis.DayView = {
     TEXT, langOf, text, count, money, tokensOf, hitRate, percent, shift, dateLabel, receiptDate, issued, streak, average, versus, card, fileName,
     periodStart, periodEnd, shiftPeriod, isoWeek, periodKey, periodLabel, monthLabel, rangeLabel, periodReceipt, periodBuckets, periodMenu,
-    apiKeyGUID, calendarDate, startOfDay, endOfDay, asUsage, rankedKeys, assemble, modelsQuery,
+    modelFilter, calendarDate, startOfDay, endOfDay, asUsage, rankedKeys, assemble, modelsQuery,
     HISTORY_QUERY, DAY_QUERY, SETTINGS_QUERY, KV_READ, KV_WRITE,
   };
 })();
