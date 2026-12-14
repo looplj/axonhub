@@ -2,6 +2,7 @@ package biz
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -9,11 +10,15 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/looplj/axonhub/internal/authz"
+	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/usagelog"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/pkg/xtime"
 )
+
+// ErrCurrentAPIKeyRequired reports a missing or mismatched API-key identity.
+var ErrCurrentAPIKeyRequired = errors.New("current API key authentication required")
 
 type QuotaWindow struct {
 	Start        *time.Time
@@ -45,6 +50,30 @@ type QuotaService struct {
 
 func NewQuotaService(entClient *ent.Client, systemService *SystemService) *QuotaService {
 	return &QuotaService{ent: entClient, system: systemService}
+}
+
+// CurrentAPIKeyUsage returns all-time usage for the authenticated API key. It
+// accepts no target identifier and fails closed if the principal and key entity
+// do not identify the same key.
+func (s *QuotaService) CurrentAPIKeyUsage(ctx context.Context) (QuotaUsage, error) {
+	principal, ok := authz.GetPrincipal(ctx)
+	apiKey, keyOK := contexts.GetAPIKey(ctx)
+	if !ok || !principal.IsAPIKey() || principal.APIKeyID == nil || *principal.APIKeyID <= 0 ||
+		!keyOK || apiKey == nil || apiKey.ID != *principal.APIKeyID {
+		return QuotaUsage{}, ErrCurrentAPIKeyRequired
+	}
+
+	// Capture the authenticated ID before GetQuota detaches host reads from the
+	// caller's identity and request-scoped values.
+	apiKeyID := apiKey.ID
+	result, err := s.GetQuota(ctx, apiKeyID, &objects.APIKeyQuota{
+		Period: objects.APIKeyQuotaPeriod{Type: objects.APIKeyQuotaPeriodTypeAllTime},
+	})
+	if err != nil {
+		return QuotaUsage{}, err
+	}
+
+	return result.Usage, nil
 }
 
 func (s *QuotaService) CheckAPIKeyQuota(ctx context.Context, apiKeyID int, quota *objects.APIKeyQuota) (QuotaCheckResult, error) {
