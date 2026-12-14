@@ -70,7 +70,7 @@
     "date-fns": "^4.4.0",
     "driver.js": "^1.14.0",
     "embla-carousel-react": "^8.6.0",
-    "framer-motion": "^14.14.0",
+    "framer-motion": "^15.0.2",
     "i18next": "^27.2.11",
     "i18next-browser-languagedetector": "^8.3.1",
     "js-cookie": "^3.0.8",
