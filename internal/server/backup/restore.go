@@ -24,6 +24,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/usagelog"
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/objects"
+	"github.com/looplj/axonhub/internal/pkg/xtime"
 	"github.com/looplj/axonhub/internal/server/biz"
 )
 
@@ -554,7 +555,9 @@ func (svc *BackupService) restoreChannelModelPrices(
 		return nil
 	}
 
-	now := time.Now()
+	// Use UTCNow so SQLite stores canonical UTC updated_at without a monotonic
+	// clock suffix (which would otherwise break WHERE updated_at = ? optimistic locking).
+	now := xtime.UTCNow()
 	channelCache := map[string]*ent.Channel{}
 	updatedChannels := map[int]struct{}{}
 
