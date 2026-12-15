@@ -308,6 +308,11 @@ func (ts *InboundPersistentStream) Close() error {
 	ts.closed = true
 	ts.closeMu.Unlock()
 	defer close(ts.closeDone)
+	if ts.lifecycle != nil {
+		// Return channel admission only after downstream delivery, stream cleanup,
+		// and final request persistence have completed.
+		defer ts.lifecycle.ReleaseAdmission()
+	}
 
 	// The lifecycle finalizes the upstream attempt before the chain is closed:
 	// closing the chain may cancel the attempt's transport before its tail is read.

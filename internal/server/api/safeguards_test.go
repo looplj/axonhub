@@ -154,7 +154,7 @@ func TestSafeguardsTerminalTailRejectsIncompleteStream(t *testing.T) {
 			{Data: []byte(`{"type":"message_delta","delta":{"stop_reason":"tool_use"}}`)},
 		}
 		source := streams.SliceStream(append(events, tail...))
-		reviewed := wrapSafeguardsStream(t.Context(), source, evaluator, nil)
+		reviewed := wrapSafeguardsStream(t.Context(), source, evaluator, nil, nil)
 		for reviewed.Next() {
 			require.NotContains(t, string(reviewed.Current().Data), "not_flagged")
 		}
