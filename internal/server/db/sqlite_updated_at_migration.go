@@ -11,7 +11,24 @@ import (
 
 // sqliteOptimisticLockTables lists tables whose rows are guarded by
 // WHERE updated_at = ? compare-and-set predicates.
-var sqliteOptimisticLockTables = []string{"channels", "systems"}
+var sqliteOptimisticLockTables = []sqliteLockTable{
+	{
+		name:      "channels",
+		selectSQL: "SELECT id, CAST(updated_at AS TEXT), updated_at FROM channels WHERE updated_at IS NOT NULL",
+		updateSQL: "UPDATE channels SET updated_at = ? WHERE id = ? AND CAST(updated_at AS TEXT) = ? AND updated_at != ?",
+	},
+	{
+		name:      "systems",
+		selectSQL: "SELECT id, CAST(updated_at AS TEXT), updated_at FROM systems WHERE updated_at IS NOT NULL",
+		updateSQL: "UPDATE systems SET updated_at = ? WHERE id = ? AND CAST(updated_at AS TEXT) = ? AND updated_at != ?",
+	},
+}
+
+type sqliteLockTable struct {
+	name      string
+	selectSQL string
+	updateSQL string
+}
 
 type pendingSQLiteUpdatedAt struct {
 	id        int64
@@ -56,9 +73,10 @@ func normalizeSQLiteUpdatedAt(ctx context.Context, dbDialect string, db *sql.DB)
 func normalizeSQLiteTableUpdatedAt(
 	ctx context.Context,
 	db *sql.DB,
-	table string,
+	target sqliteLockTable,
 	useDefaultUTCString bool,
 ) error {
+	table := target.name
 	exists, err := tableExists(ctx, db, "sqlite", table)
 	if err != nil {
 		return fmt.Errorf("check %s table before SQLite updated_at normalization: %w", table, err)
@@ -67,7 +85,7 @@ func normalizeSQLiteTableUpdatedAt(
 		return nil
 	}
 
-	rows, err := db.QueryContext(ctx, "SELECT id, CAST(updated_at AS TEXT), updated_at FROM "+table+" WHERE updated_at IS NOT NULL")
+	rows, err := db.QueryContext(ctx, target.selectSQL)
 	if err != nil {
 		return fmt.Errorf("query %s updated_at for SQLite normalization: %w", table, err)
 	}
@@ -124,10 +142,9 @@ func normalizeSQLiteTableUpdatedAt(
 	// the exact format it will later bind in WHERE updated_at = ? predicates.
 	// Guard with CAST(updated_at AS TEXT) = ? and updated_at != ? so concurrent
 	// writes are never clobbered and already-matching custom formats do 0 writes.
-	stmt := "UPDATE " + table + " SET updated_at = ? WHERE id = ? AND CAST(updated_at AS TEXT) = ? AND updated_at != ?"
 	var rewritten int64
 	for _, row := range pending {
-		res, err := tx.ExecContext(ctx, stmt, row.canonical, row.id, row.raw, row.canonical)
+		res, err := tx.ExecContext(ctx, target.updateSQL, row.canonical, row.id, row.raw, row.canonical)
 		if err != nil {
 			return fmt.Errorf("normalize %s.%d updated_at: %w", table, row.id, err)
 		}
