@@ -55,19 +55,26 @@ func TestChannelLimiterMiddleware_AcquireAndReleaseOnResponse(t *testing.T) {
 	out := newTestOutbound(ch)
 	m := withChannelLimiter(out, mgr, nil).(*channelLimiterMiddleware)
 	lim := mgr.GetOrCreate(ch)
+	owner, ctx := newStreamLifecycle(t.Context())
+	defer owner.Close()
 
-	_, err := m.OnOutboundRawRequest(t.Context(), &httpclient.Request{})
+	_, err := m.OnOutboundRawRequest(ctx, &httpclient.Request{})
 	require.NoError(t, err)
 	require.NotNil(t, m.current.Load())
 
 	inFlight, _ := lim.Stats()
 	assert.Equal(t, 1, inFlight)
 
-	_, err = m.OnOutboundLlmResponse(t.Context(), &llm.Response{})
+	_, err = m.OnOutboundLlmResponse(ctx, &llm.Response{})
 	require.NoError(t, err)
 
 	inFlight, _ = lim.Stats()
-	assert.Equal(t, 0, inFlight, "Release on response must drop in-flight")
+	assert.Equal(t, 1, inFlight, "response completion must keep the slot until the request ends")
+
+	owner.ReleaseAdmission()
+
+	inFlight, _ = lim.Stats()
+	assert.Equal(t, 0, inFlight, "request end must release the slot")
 }
 
 func TestChannelLimiterMiddleware_NoLimitChannelBypasses(t *testing.T) {
@@ -136,8 +143,10 @@ func TestChannelLimiterMiddleware_OnceProtection(t *testing.T) {
 	out := newTestOutbound(ch)
 	m := withChannelLimiter(out, mgr, nil).(*channelLimiterMiddleware)
 	lim := mgr.GetOrCreate(ch)
+	owner, ctx := newStreamLifecycle(t.Context())
+	defer owner.Close()
 
-	_, err := m.OnOutboundRawRequest(t.Context(), &httpclient.Request{})
+	_, err := m.OnOutboundRawRequest(ctx, &httpclient.Request{})
 	require.NoError(t, err)
 
 	inFlight, _ := lim.Stats()
@@ -146,14 +155,15 @@ func TestChannelLimiterMiddleware_OnceProtection(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {
-			_, _ = m.OnOutboundLlmResponse(t.Context(), &llm.Response{})
-			m.OnOutboundRawError(t.Context(), errors.New("boom"))
+			_, _ = m.OnOutboundLlmResponse(ctx, &llm.Response{})
+			m.OnOutboundRawError(ctx, errors.New("boom"))
 
-			s, _ := m.OnOutboundLlmStream(t.Context(), &emptyResponseStream{})
+			s, _ := m.OnOutboundLlmStream(ctx, &emptyResponseStream{})
 			_ = s.Close()
 		})
 	}
 	wg.Wait()
+	owner.ReleaseAdmission()
 
 	inFlight, _ = lim.Stats()
 	assert.Equal(t, 0, inFlight, "release must run exactly once across all paths")
@@ -167,16 +177,23 @@ func TestChannelLimiterMiddleware_StreamCloseReleases(t *testing.T) {
 	out := newTestOutbound(ch)
 	m := withChannelLimiter(out, mgr, nil).(*channelLimiterMiddleware)
 	lim := mgr.GetOrCreate(ch)
+	owner, ctx := newStreamLifecycle(t.Context())
+	defer owner.Close()
 
-	_, err := m.OnOutboundRawRequest(t.Context(), &httpclient.Request{})
+	_, err := m.OnOutboundRawRequest(ctx, &httpclient.Request{})
 	require.NoError(t, err)
 
-	wrappedStream, err := m.OnOutboundLlmStream(t.Context(), &emptyResponseStream{})
+	wrappedStream, err := m.OnOutboundLlmStream(ctx, &emptyResponseStream{})
 	require.NoError(t, err)
 	require.NoError(t, wrappedStream.Close())
 
 	inFlight, _ := lim.Stats()
-	assert.Equal(t, 0, inFlight, "stream Close must release the slot")
+	assert.Equal(t, 1, inFlight, "stream Close must keep the slot until request end")
+
+	owner.ReleaseAdmission()
+
+	inFlight, _ = lim.Stats()
+	assert.Equal(t, 0, inFlight, "request end must release the slot")
 }
 
 // Pipeline.Process re-enters OnOutboundRawRequest on same-channel retry and
@@ -190,35 +207,43 @@ func TestChannelLimiterMiddleware_RetryReacquireDoesNotLeak(t *testing.T) {
 	out := newTestOutbound(ch)
 	m := withChannelLimiter(out, mgr, nil).(*channelLimiterMiddleware)
 	lim := mgr.GetOrCreate(ch)
+	owner, ctx := newStreamLifecycle(t.Context())
+	defer owner.Close()
 
-	_, err := m.OnOutboundRawRequest(t.Context(), &httpclient.Request{})
+	_, err := m.OnOutboundRawRequest(ctx, &httpclient.Request{})
 	require.NoError(t, err)
-	m.OnOutboundRawError(t.Context(), errors.New("upstream 429"))
+	m.OnOutboundRawError(ctx, errors.New("upstream 429"))
 
 	inFlight, _ := lim.Stats()
 	require.Equal(t, 0, inFlight, "attempt 1 must release after error")
 
-	_, err = m.OnOutboundRawRequest(t.Context(), &httpclient.Request{})
+	_, err = m.OnOutboundRawRequest(ctx, &httpclient.Request{})
 	require.NoError(t, err)
 
 	inFlight, _ = lim.Stats()
 	require.Equal(t, 1, inFlight, "attempt 2 must hold a slot")
 
-	_, err = m.OnOutboundLlmResponse(t.Context(), &llm.Response{})
+	_, err = m.OnOutboundLlmResponse(ctx, &llm.Response{})
 	require.NoError(t, err)
 
 	inFlight, _ = lim.Stats()
-	require.Equal(t, 0, inFlight, "attempt 2 success must release; pre-fix this leaked")
+	require.Equal(t, 1, inFlight, "attempt 2 success must keep the slot until request end")
+	owner.ReleaseAdmission()
+	inFlight, _ = lim.Stats()
+	require.Equal(t, 0, inFlight, "request end must release attempt 2")
 
-	_, err = m.OnOutboundRawRequest(t.Context(), &httpclient.Request{})
+	_, err = m.OnOutboundRawRequest(ctx, &httpclient.Request{})
 	require.NoError(t, err)
 
-	wrapped, err := m.OnOutboundLlmStream(t.Context(), &emptyResponseStream{})
+	wrapped, err := m.OnOutboundLlmStream(ctx, &emptyResponseStream{})
 	require.NoError(t, err)
 	require.NoError(t, wrapped.Close())
 
 	inFlight, _ = lim.Stats()
-	assert.Equal(t, 0, inFlight, "stream Close on retry must release; pre-fix this leaked")
+	require.Equal(t, 1, inFlight, "stream Close on retry must keep the slot until request end")
+	owner.ReleaseAdmission()
+	inFlight, _ = lim.Stats()
+	assert.Equal(t, 0, inFlight, "request end on retry must release attempt 3")
 }
 
 // emptyResponseStream is a minimal Stream[*llm.Response] used only as a passthrough.
@@ -286,15 +311,17 @@ func TestChannelLimiterMiddleware_StreamCloseDoesNotAdmitWaiterBeforeUpstreamClo
 	out := newTestOutbound(ch)
 	m := withChannelLimiter(out, mgr, nil).(*channelLimiterMiddleware)
 	lim := mgr.GetOrCreate(ch)
+	owner, ctx := newStreamLifecycle(t.Context())
+	defer owner.Close()
 
 	// Request A takes the only slot and establishes its (recorded) stream via the
 	// real middleware path, so the channelLimiterStream under test is the production one.
-	_, err := m.OnOutboundRawRequest(t.Context(), &httpclient.Request{})
+	_, err := m.OnOutboundRawRequest(ctx, &httpclient.Request{})
 	require.NoError(t, err)
 
 	recorder := &hardModeStreamRecorder{lim: lim}
 
-	wrapped, err := m.OnOutboundLlmStream(t.Context(), recorder)
+	wrapped, err := m.OnOutboundLlmStream(ctx, recorder)
 	require.NoError(t, err)
 
 	inFlight, _ := lim.Stats()
@@ -322,17 +349,21 @@ func TestChannelLimiterMiddleware_StreamCloseDoesNotAdmitWaiterBeforeUpstreamClo
 			"the slot was handed to B (which then dials a new upstream connection) BEFORE A's "+
 			"connection was torn down — the release-before-close over-admission window")
 
-	// Sanity/cleanup: B is admitted once A's slot is released, then drains cleanly.
+	_, waiting := lim.Stats()
+	assert.Equal(t, 1, waiting, "queue handoff must wait for request finalization")
+
+	// Sanity/cleanup: B is admitted once A's request ends and its slot is released.
+	owner.ReleaseAdmission()
 	select {
 	case err := <-bAcquired:
 		require.NoError(t, err, "waiter B must be admitted after A's slot is released")
 	case <-time.After(time.Second):
-		t.Fatal("waiter B was never admitted after A closed")
+		t.Fatal("waiter B was never admitted after A released its slot")
 	}
 
 	lim.Release() // release B's transferred slot
 
-	inFlight, waiting := lim.Stats()
+	inFlight, finalWaiting := lim.Stats()
 	assert.Equal(t, 0, inFlight, "no slot leak after handoff")
-	assert.Equal(t, 0, waiting, "no waiter leak after handoff")
+	assert.Equal(t, 0, finalWaiting, "no waiter leak after handoff")
 }
