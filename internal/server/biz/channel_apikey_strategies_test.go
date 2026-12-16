@@ -26,7 +26,7 @@ func newKeyChannel(id int, keys []string, disabled ...string) *Channel {
 		disabledSet[key] = struct{}{}
 	}
 
-	creds := objects.ChannelCredentials{APIKeys: keys}
+	creds := objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys(keys...)}
 
 	return &Channel{
 		Channel: &ent.Channel{

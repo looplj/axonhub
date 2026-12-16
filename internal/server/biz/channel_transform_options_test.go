@@ -123,7 +123,7 @@ func TestChannelService_MistralDefaultMaxImages(t *testing.T) {
 			Type:             chType,
 			Name:             "create-" + string(chType),
 			BaseURL:          lo.ToPtr("https://api.mistral.ai/v1"),
-			Credentials:      objects.ChannelCredentials{APIKeys: []string{"test-key"}},
+			Credentials:      objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("test-key")},
 			SupportedModels:  []string{"mistral-small-latest"},
 			DefaultTestModel: "mistral-small-latest",
 			Settings: &objects.ChannelSettings{

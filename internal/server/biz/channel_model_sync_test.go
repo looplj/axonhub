@@ -619,7 +619,7 @@ func TestChannelService_ClineModelSyncPreservesModelsOnDiscoveryFallback(t *test
 		SetType(channel.TypeCline).
 		SetName("Cline degraded sync").
 		SetBaseURL("https://api.cline.bot/api/v1").
-		SetCredentials(objects.ChannelCredentials{APIKeys: []string{"test-key"}}).
+		SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("test-key")}).
 		SetSupportedModels(existingModels).
 		SetDefaultTestModel("cline-pass/deepseek-v4-flash").
 		Save(ctx)

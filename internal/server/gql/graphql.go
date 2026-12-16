@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 
 	"entgo.io/contrib/entgql"
 	"entgo.io/ent/privacy"
@@ -138,6 +139,7 @@ func NewGraphqlHandlers(deps Dependencies) *GraphqlHandler {
 	gqlSrv.Use(&loggingTracer{})
 	gqlSrv.AroundOperations(apiKeyReadOnly)
 	gqlSrv.AroundResponses(endpointProtocolErrorStatus)
+	gqlSrv.AroundResponses(withRequestChannelLookups)
 	gqlSrv.Use(graphqlTransactions(deps.Ent))
 	gqlSrv.SetErrorPresenter(presentGraphqlError)
 
@@ -290,12 +292,14 @@ func newPluginGraphqlHandler(schema graphql.ExecutableSchema, client *ent.Client
 func configurePluginGraphQL(srv interface {
 	Use(graphql.HandlerExtension)
 	AroundOperations(graphql.OperationMiddleware)
+	AroundResponses(graphql.ResponseMiddleware)
 	SetErrorPresenter(graphql.ErrorPresenterFunc)
 }, client *ent.Client,
 ) {
 	srv.Use(extension.FixedComplexityLimit(pluginGraphqlComplexityLimit))
 	srv.Use(&loggingTracer{})
 	srv.AroundOperations(rejectPluginGraphqlOperation)
+	srv.AroundResponses(withRequestChannelLookups)
 	srv.Use(graphqlTransactions(client))
 	srv.SetErrorPresenter(presentGraphqlError)
 }
@@ -345,7 +349,87 @@ func getNilableChannel(ctx context.Context, client *ent.Client, channelID int) (
 		return nil, nil
 	}
 
-	ch, err := client.Channel.Query().Where(channel.ID(channelID)).First(ctx)
+	query := client.Channel.Query().Where(channel.ID(channelID))
+	if channelReadDenied(ctx, query) {
+		return nil, nil
+	}
+	return firstNilableChannel(ctx, query)
+}
+
+func canReadRequestExecutionChannel(ctx context.Context, client *ent.Client, execution *ent.RequestExecution) (bool, error) {
+	if graphql.HasOperationContext(ctx) {
+		ch, err := execution.Edges.ChannelOrErr()
+		if !ent.IsNotLoaded(err) {
+			return ch != nil, ent.MaskNotFound(err)
+		}
+	}
+
+	if execution.ChannelID == 0 {
+		return false, nil
+	}
+	query := client.Channel.Query().Where(channel.IDEQ(execution.ChannelID))
+	query.Select(channel.FieldID)
+	if channelReadDenied(ctx, query) {
+		return false, nil
+	}
+	return lookupRequestChannelOnce(ctx, execution.ChannelID, func() (bool, error) {
+		ch, err := firstNilableChannel(ctx, query)
+		return ch != nil, err
+	})
+}
+
+type requestChannelLookupsKey struct{}
+
+type channelLookupCall struct {
+	done    chan struct{}
+	canRead bool
+	err     error
+}
+
+type requestChannelLookups struct {
+	mu          sync.Mutex
+	byChannelID map[int]*channelLookupCall
+}
+
+func withRequestChannelLookups(ctx context.Context, next graphql.ResponseHandler) *graphql.Response {
+	if graphql.HasOperationContext(ctx) {
+		op := graphql.GetOperationContext(ctx).Operation
+		if op != nil && op.Operation == ast.Query {
+			ctx = context.WithValue(ctx, requestChannelLookupsKey{}, &requestChannelLookups{
+				byChannelID: make(map[int]*channelLookupCall),
+			})
+		}
+	}
+	return next(ctx)
+}
+
+func lookupRequestChannelOnce(ctx context.Context, channelID int, load func() (bool, error)) (bool, error) {
+	cache, _ := ctx.Value(requestChannelLookupsKey{}).(*requestChannelLookups)
+	if cache == nil {
+		return load()
+	}
+
+	cache.mu.Lock()
+	if call, ok := cache.byChannelID[channelID]; ok {
+		cache.mu.Unlock()
+		<-call.done
+		return call.canRead, call.err
+	}
+	call := &channelLookupCall{done: make(chan struct{})}
+	cache.byChannelID[channelID] = call
+	cache.mu.Unlock()
+
+	defer close(call.done)
+	call.canRead, call.err = load()
+	return call.canRead, call.err
+}
+
+func channelReadDenied(ctx context.Context, query *ent.ChannelQuery) bool {
+	return channel.Policy != nil && errors.Is(channel.Policy.EvalQuery(ctx, query.Clone()), privacy.Deny)
+}
+
+func firstNilableChannel(ctx context.Context, query *ent.ChannelQuery) (*ent.Channel, error) {
+	ch, err := query.First(ctx)
 	if err != nil {
 		if ent.IsNotFound(err) {
 			return nil, nil

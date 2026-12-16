@@ -144,7 +144,7 @@ func TestHasCredentialsForProvider_SyntheticAPIKeys(t *testing.T) {
 		Type:    channel.TypeOpenai,
 		BaseURL: "https://api.synthetic.new",
 		Credentials: objects.ChannelCredentials{
-			APIKeys: []string{"sk-test"},
+			APIKeys: objects.NewChannelAPIKeys("sk-test"),
 		},
 	}
 	require.True(t, hasCredentialsForProvider(ch))
@@ -285,7 +285,7 @@ func TestHasCredentialsForProvider_ClineAPIKey(t *testing.T) {
 func TestHasCredentialsForProvider_ClineAPIKeys(t *testing.T) {
 	ch := &ent.Channel{
 		Type:        channel.TypeCline,
-		Credentials: objects.ChannelCredentials{APIKeys: []string{"cline-key"}},
+		Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("cline-key")},
 	}
 	require.True(t, hasCredentialsForProvider(ch))
 }

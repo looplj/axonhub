@@ -25,7 +25,10 @@ import (
 func TestNextChannelFailoverEvent_NilBusAndNoSubscriber(t *testing.T) {
 	t.Run("nil bus", func(t *testing.T) {
 		processor := newFailoverTransformer(nil)
-		require.NoError(t, processor.NextChannel(context.Background()))
+		ctx := contexts.WithChannelAPIKey(contexts.EnsureContainer(t.Context()), "sk-first-1111")
+		require.NoError(t, processor.NextChannel(ctx))
+		_, hasKey := contexts.GetChannelAPIKey(ctx)
+		require.False(t, hasKey)
 		require.Equal(t, 1, processor.state.CurrentCandidateIndex)
 		require.Equal(t, "beta", processor.GetCurrentChannel().Name)
 	})
@@ -50,7 +53,7 @@ func TestNextChannelFailoverEvent_SubscriberGetsLeftChannel(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, bus.Close(context.Background())) })
 	received := subscribeOrchestratorEvent(t, bus, events.TypeRequestFailover)
 	processor := newFailoverTransformer(bus)
-	processor.state.ChannelModelsCandidates[0].Channel.Credentials.APIKeys = []string{secret}
+	processor.state.ChannelModelsCandidates[0].Channel.Credentials.APIKeys = objects.NewChannelAPIKeys(secret)
 
 	require.NoError(t, processor.NextChannel(context.Background()))
 
@@ -118,7 +121,7 @@ func TestRequestAttemptFailedEvent_PublishesMaskedCredential(t *testing.T) {
 			Type:        channel.TypeOpenai,
 			BaseURL:     "https://up.example",
 			Status:      channel.StatusEnabled,
-			Credentials: objects.ChannelCredentials{APIKeys: []string{secret}},
+			Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys(secret)},
 		}},
 		Models: []biz.ChannelModelEntry{{ActualModel: "gpt-5"}},
 	}

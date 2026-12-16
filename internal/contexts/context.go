@@ -143,6 +143,14 @@ func WithChannelAPIKey(ctx context.Context, apiKey string) context.Context {
 	return withContainer(ctx, container)
 }
 
+// ClearChannelAPIKey removes the previous attempt's channel API key.
+func ClearChannelAPIKey(ctx context.Context) {
+	container := getContainer(ctx)
+	container.mu.Lock()
+	container.ChannelAPIKey = nil
+	container.mu.Unlock()
+}
+
 // GetChannelAPIKey retrieves the channel API key from the context.
 func GetChannelAPIKey(ctx context.Context) (string, bool) {
 	container := getContainer(ctx)

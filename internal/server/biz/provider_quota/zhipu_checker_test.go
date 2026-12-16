@@ -226,7 +226,7 @@ func TestZhipu_CheckQuota_APIKeysFallback(t *testing.T) {
 		Type: channel.TypeZhipu,
 		Credentials: objects.ChannelCredentials{
 			APIKey:  "",
-			APIKeys: []string{"fallback-key"},
+			APIKeys: objects.NewChannelAPIKeys("fallback-key"),
 		},
 	})
 	require.NoError(t, err)
@@ -261,7 +261,7 @@ func TestZhipu_CheckQuota_APIKeysFallbackSkipsBlankEntries(t *testing.T) {
 		Type: channel.TypeZhipu,
 		Credentials: objects.ChannelCredentials{
 			APIKey:  "",
-			APIKeys: []string{"", "  ", "fallback-key"},
+			APIKeys: objects.NewChannelAPIKeys("", "  ", "fallback-key"),
 		},
 	})
 	require.NoError(t, err)
@@ -578,7 +578,7 @@ func TestZhipu_CheckQuota_MultipleKeysReportEveryAccount(t *testing.T) {
 
 	quota, err := checker.CheckQuota(context.Background(), &ent.Channel{
 		Type:        channel.TypeZhipu,
-		Credentials: objects.ChannelCredentials{APIKeys: []string{"aaaa-account-0001", "bbbb-account-0002"}},
+		Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("aaaa-account-0001", "bbbb-account-0002")},
 	})
 	require.NoError(t, err)
 
@@ -621,7 +621,7 @@ func TestZhipu_CheckQuota_MultipleKeysAllExhausted(t *testing.T) {
 
 	quota, err := checker.CheckQuota(context.Background(), &ent.Channel{
 		Type:        channel.TypeZhipu,
-		Credentials: objects.ChannelCredentials{APIKeys: []string{"aaaa-account-0001", "bbbb-account-0002"}},
+		Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("aaaa-account-0001", "bbbb-account-0002")},
 	})
 	require.NoError(t, err)
 	require.Equal(t, "exhausted", quota.Status)
@@ -641,7 +641,7 @@ func TestZhipu_CheckQuota_DisabledAccountKeepsRowsWithoutCapacity(t *testing.T) 
 
 	quota, err := checker.CheckQuota(context.Background(), &ent.Channel{
 		Type:        channel.TypeZhipu,
-		Credentials: objects.ChannelCredentials{APIKeys: []string{"aaaa-account-0001", "bbbb-account-0002"}},
+		Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("aaaa-account-0001", "bbbb-account-0002")},
 		DisabledAPIKeys: []objects.DisabledAPIKey{{
 			Key:        "aaaa-account-0001",
 			DisabledAt: time.Now(),
@@ -676,7 +676,7 @@ func TestZhipu_CheckQuota_EnabledFailureIsUnknownNotError(t *testing.T) {
 
 	quota, err := checker.CheckQuota(context.Background(), &ent.Channel{
 		Type:        channel.TypeZhipu,
-		Credentials: objects.ChannelCredentials{APIKeys: []string{"aaaa-account-0001", "bbbb-account-0002"}},
+		Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("aaaa-account-0001", "bbbb-account-0002")},
 		DisabledAPIKeys: []objects.DisabledAPIKey{{
 			Key:        "bbbb-account-0002",
 			DisabledAt: time.Now(),
@@ -731,7 +731,7 @@ func TestZhipu_CheckQuota_OneAccountFailureKeepsTheRest(t *testing.T) {
 
 	quota, err := checker.CheckQuota(context.Background(), &ent.Channel{
 		Type:        channel.TypeZhipu,
-		Credentials: objects.ChannelCredentials{APIKeys: []string{"aaaa-account-0001", "bbbb-account-0002"}},
+		Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("aaaa-account-0001", "bbbb-account-0002")},
 	})
 	require.NoError(t, err)
 

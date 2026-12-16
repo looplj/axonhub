@@ -743,7 +743,10 @@ func (svc *BackupService) restoreChannels(ctx context.Context, db *ent.Client, c
 		}
 
 		credentials := chData.Credentials
-		if credentials.APIKey == "" && len(credentials.APIKeys) == 0 && credentials.OAuth == nil &&
+		if err := biz.NormalizeChannelAPIKeys(kind, &credentials); err != nil {
+			return fmt.Errorf("invalid restored channel credentials for %s: %w", chData.Name, err)
+		}
+		if strings.TrimSpace(credentials.APIKey) == "" && len(credentials.APIKeys) == 0 && credentials.OAuth == nil &&
 			len(credentials.VertexAPIKeys) == 0 && len(credentials.VertexServiceAccounts) == 0 {
 			continue
 		}
@@ -776,6 +779,10 @@ func (svc *BackupService) restoreChannels(ctx context.Context, db *ent.Client, c
 					SetDefaultTestModel(chData.DefaultTestModel).
 					SetSettings(settings).
 					SetOrderingWeight(chData.OrderingWeight)
+
+				if disabledKeys, changed := biz.CanonicalizeDisabledAPIKeys(existing.DisabledAPIKeys, credentials.GetAllCredentialRefs()); changed {
+					update.SetDisabledAPIKeys(disabledKeys)
+				}
 
 				if migrated {
 					update.SetEndpoints(endpoints)

@@ -91,7 +91,7 @@ test('an ordinary channel saves despite a leftover empty Vertex row', () => {
     type: 'openai',
     baseURL: 'https://api.openai.com/v1',
     credentials: {
-      apiKeys: ['sk-test'],
+      apiKeys: [{ key: 'sk-test' }],
       vertexApiKeys: [{ projectID: '', apiKey: '', region: 'global' }],
     },
   });
@@ -133,7 +133,7 @@ test('an update rejects an emptied Vertex binding list', () => {
 test('an update accepts a credential-only payload without Vertex rows', () => {
   const result = updateChannelInputSchema.safeParse({
     id: 'gid://axonhub/Channel/1',
-    credentials: { apiKeys: ['sk-test'] },
+    credentials: { apiKeys: [{ key: 'sk-test' }] },
   });
 
   assert.equal(result.success, true, JSON.stringify(result.error?.issues));

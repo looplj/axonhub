@@ -1249,7 +1249,10 @@ const CHANNEL_QUERY_FULL_NODE_SELECTION = `
           credentials {
             isOAuth
             apiKey
-            apiKeys
+            apiKeys {
+              key
+              name
+            }
             vertexApiKeys {
               projectID
               apiKey
@@ -1663,12 +1666,15 @@ export function useQueryChannels(
   return result;
 }
 
-export function useChannelDetails(channelID?: string, options?: { enabled?: boolean }) {
+export function useChannelDetails(channelID?: string, options?: { enabled?: boolean; dialogSession?: number }) {
+  const dialogSession = options?.dialogSession;
   return useQuery({
-    queryKey: ['channel', channelID],
+    queryKey:
+      dialogSession !== undefined ? ['channel', 'dialogSnapshot', channelID, dialogSession] : ['channel', channelID],
     queryFn: () => fetchLatestChannel(channelID as string),
     enabled: Boolean(channelID) && (options?.enabled ?? true),
-    staleTime: 0,
+    staleTime: dialogSession !== undefined ? Infinity : 0,
+    gcTime: dialogSession !== undefined ? 0 : undefined,
   });
 }
 
@@ -1809,7 +1815,7 @@ async function updateChannelSettingsRequest(id: string, patch: Partial<ChannelSe
   return channelSchema.parse(data.updateChannelSettings);
 }
 
-async function fetchLatestChannel(channelID: string): Promise<Channel> {
+export async function fetchLatestChannel(channelID: string): Promise<Channel> {
   const data = await graphqlRequest<{ queryChannels: ChannelConnection }>(QUERY_CHANNELS_QUERY, {
     input: {
       first: 1,
@@ -2891,6 +2897,7 @@ export function useDeleteDisabledChannelAPIKeys() {
       }
     },
     onSuccess: (data, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['channel', variables.channelID] });
       queryClient.invalidateQueries({ queryKey: ['channelDisabledAPIKeys', variables.channelID] });
       queryClient.invalidateQueries({ queryKey: ['channels'] });
       // Key eligibility feeds the quota popover, so its cache is stale too.

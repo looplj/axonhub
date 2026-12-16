@@ -15,7 +15,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { JsonViewer } from '@/components/json-tree-view';
 import { useGeneralSettings } from '@/features/system/data/system';
-import { getTokenFromStorage } from '@/stores/authStore';
 import { ensureFreshAccessToken } from '@/lib/auth-session';
 import { useUsageLogs } from '../data/usage-logs';
 import { type Request, useRequest, useRequestExecutions } from '../data';
@@ -49,7 +48,6 @@ export function RequestDetailContent({ requestId, projectId, previewRequest, isP
 
   const [showResponseChunks, setShowResponseChunks] = useState(false);
   const [showExecutionChunks, setShowExecutionChunks] = useState(false);
-  const [selectedResponseChunks, setSelectedResponseChunks] = useState<any[]>([]);
   const [selectedExecutionChunks, setSelectedExecutionChunks] = useState<any[]>([]);
   const [showCurlPreview, setShowCurlPreview] = useState(false);
   const [curlCommand, setCurlCommand] = useState('');
@@ -293,7 +291,6 @@ export function RequestDetailContent({ requestId, projectId, previewRequest, isP
 
   const showResponseChunksModal = useCallback(() => {
     if (request?.responseChunks) {
-      setSelectedResponseChunks(request.responseChunks);
       setShowResponseChunks(true);
     }
   }, [request]);
@@ -886,15 +883,21 @@ export function RequestDetailContent({ requestId, projectId, previewRequest, isP
                               <p className='text-muted-foreground font-mono text-sm'>
                                 {execution.channel?.name || t('requests.columns.unknown')}
                               </p>
-                              {(execution.channelAPIKeySuffix || execution.channelAPIKeyIndex != null) && (
+                              {(execution.channelAPIKeyName?.trim() || execution.channelAPIKeySuffix || execution.channelAPIKeyIndex != null) && (
                                 <div className='flex items-center gap-1.5 text-xs text-muted-foreground pt-0.5'>
                                   <Key className='h-3.5 w-3.5 shrink-0' />
                                   <span>{t('requests.columns.upstreamApiKey')}</span>
-                                  {execution.channelAPIKeyIndex != null && (
-                                    <span className='font-mono'>key{execution.channelAPIKeyIndex}</span>
-                                  )}
-                                  {execution.channelAPIKeySuffix && (
-                                    <span className='font-mono'>••••{execution.channelAPIKeySuffix}</span>
+                                  {execution.channelAPIKeyName?.trim() ? (
+                                    <span>{execution.channelAPIKeyName.trim()}</span>
+                                  ) : (
+                                    <>
+                                      {execution.channelAPIKeyIndex != null && (
+                                        <span className='font-mono'>key{execution.channelAPIKeyIndex}</span>
+                                      )}
+                                      {execution.channelAPIKeySuffix && (
+                                        <span className='font-mono'>••••{execution.channelAPIKeySuffix}</span>
+                                      )}
+                                    </>
                                   )}
                                 </div>
                               )}

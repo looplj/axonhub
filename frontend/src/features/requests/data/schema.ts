@@ -29,6 +29,7 @@ export const requestExecutionSchema = z.object({
   // Null for single-key/OAuth channels and for executions recorded before the
   // field existed.
   channelAPIKeyIndex: z.number().nullable().optional(),
+  channelAPIKeyName: z.string().nullable().optional(),
   modelID: z.string(),
   upstreamModelID: z.string().nullable().optional(),
   requestHeaders: z.any().nullable().optional(),

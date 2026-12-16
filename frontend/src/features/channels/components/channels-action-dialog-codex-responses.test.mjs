@@ -50,7 +50,7 @@ test('edit and duplicate show the canonical HTTPS Base URL for official and auth
 test('edit and duplicate show a legacy third-party Codex WebSocket Base URL as HTTP(S)', async () => {
   const { getInitialBaseURL } = await loadDialogHelpers();
   assert.equal(
-    getInitialBaseURL({ type: 'codex', baseURL: 'wss://proxy.test:8443/codex#', credentials: { apiKeys: ['sk-synthetic'] } }),
+    getInitialBaseURL({ type: 'codex', baseURL: 'wss://proxy.test:8443/codex#', credentials: { apiKeys: [{ key: 'sk-synthetic' }] } }),
     'https://proxy.test:8443/codex#'
   );
   assert.equal(getInitialBaseURL({ type: 'codex', baseURL: 'http://127.0.0.1:8080/v1', credentials: null }), 'http://127.0.0.1:8080/v1');
