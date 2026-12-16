@@ -552,3 +552,52 @@ func TestTransformRequestMapsReasoningEffortNoneToThink(t *testing.T) {
 		})
 	}
 }
+
+func TestToolResultName(t *testing.T) {
+	call := func(id, name string) llm.ToolCall {
+		return llm.ToolCall{ID: id, Type: "function", Function: llm.FunctionCall{Name: name}}
+	}
+	previous := []llm.Message{
+		{Role: "assistant", ToolCalls: []llm.ToolCall{call("call-1", "get_current_weather")}},
+		{Role: "tool", ToolCallID: lo.ToPtr("call-1")},
+		{Role: "assistant", ToolCalls: []llm.ToolCall{call("call-1", "get_current_time")}},
+	}
+
+	tests := []struct {
+		name string
+		msg  llm.Message
+		want string
+	}{
+		{
+			name: "explicit name without a matching call",
+			msg:  llm.Message{Role: "tool", ToolCallID: lo.ToPtr("call-9"), ToolCallName: lo.ToPtr("lookup")},
+			want: "lookup",
+		},
+		{
+			name: "explicit name wins over the call found by ID",
+			msg:  llm.Message{Role: "tool", ToolCallID: lo.ToPtr("call-1"), ToolCallName: lo.ToPtr("lookup")},
+			want: "lookup",
+		},
+		{
+			name: "reused ID resolves to the most recent call",
+			msg:  llm.Message{Role: "tool", ToolCallID: lo.ToPtr("call-1")},
+			want: "get_current_time",
+		},
+		{
+			name: "unknown ID",
+			msg:  llm.Message{Role: "tool", ToolCallID: lo.ToPtr("call-9")},
+			want: "",
+		},
+		{
+			name: "no ID and no name",
+			msg:  llm.Message{Role: "tool"},
+			want: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, toolResultName(previous, tt.msg))
+		})
+	}
+}
