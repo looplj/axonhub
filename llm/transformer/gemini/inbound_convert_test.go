@@ -211,6 +211,7 @@ func TestConvertGeminiToLLMRequest_Basic(t *testing.T) {
 				t.Helper()
 				// thinkingBudget 0 turns thinking off; "low" would still enable it upstream.
 				require.Equal(t, llm.ReasoningEffortNone, result.ReasoningEffort)
+				require.NotNil(t, result.ReasoningBudget)
 				require.Equal(t, int64(0), lo.FromPtr(result.ReasoningBudget))
 			},
 		},
