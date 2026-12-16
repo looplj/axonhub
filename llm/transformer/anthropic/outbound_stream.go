@@ -228,6 +228,19 @@ func (s *outboundStream) transformStreamChunk(event *httpclient.StreamEvent) (*l
 				},
 			}
 			resp.Choices = []llm.Choice{choice}
+		case cb.Type == "redacted_thinking" && cb.Data != "":
+			// redacted_thinking arrives complete in content_block_start with no
+			// deltas; the non-streaming path keeps it in RedactedReasoningContent
+			// and it must be replayed verbatim on the next turn.
+			resp.Choices = []llm.Choice{
+				{
+					Index: 0,
+					Delta: &llm.Message{
+						Role:                     "assistant",
+						RedactedReasoningContent: lo.ToPtr(cb.Data),
+					},
+				},
+			}
 		default:
 			//nolint:nilnil // Ignore other content block starts (text, thinking, etc.).
 			return nil, nil
