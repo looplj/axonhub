@@ -252,6 +252,50 @@ func fromSteps(ss []step) ([]llm.Message, error) {
 	}
 	return out, nil
 }
+
+// A stateless input spells one model turn as separate thought, model_output and
+// function_call steps. OpenAI-compatible upstreams require an assistant message
+// carrying tool_calls to be followed directly by every matching tool result, so
+// adjacent model steps are folded back into a single assistant message.
+func mergeModelTurns(ms []llm.Message) []llm.Message {
+	out := make([]llm.Message, 0, len(ms))
+	for _, m := range ms {
+		if n := len(out); n > 0 && m.Role == "assistant" && out[n-1].Role == "assistant" {
+			out[n-1] = mergeAssistant(out[n-1], m)
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func mergeAssistant(a, b llm.Message) llm.Message {
+	var parts []llm.MessageContentPart
+	for _, c := range []llm.MessageContent{a.Content, b.Content} {
+		if c.Content != nil {
+			parts = append(parts, llm.MessageContentPart{Type: "text", Text: c.Content})
+		}
+		parts = append(parts, c.MultipleContent...)
+	}
+	switch {
+	case len(parts) == 1 && parts[0].Type == "text":
+		a.Content = llm.MessageContent{Content: parts[0].Text}
+	case len(parts) > 0:
+		a.Content = llm.MessageContent{MultipleContent: parts}
+	}
+	if b.ReasoningContent != nil {
+		a.ReasoningContent = lo.ToPtr(lo.FromPtr(a.ReasoningContent) + *b.ReasoningContent)
+	}
+	if b.ReasoningSignature != nil {
+		a.ReasoningSignature = b.ReasoningSignature
+	}
+	for _, call := range b.ToolCalls {
+		call.Index = len(a.ToolCalls)
+		a.ToolCalls = append(a.ToolCalls, call)
+	}
+	return a
+}
+
 func toWire(r *llm.Request) (wireRequest, error) {
 	w := wireRequest{Model: r.Model, Stream: r.Stream, Generation: map[string]any{}}
 	if strings.TrimSpace(r.Model) == "" {
