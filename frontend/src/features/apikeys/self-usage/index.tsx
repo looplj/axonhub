@@ -70,7 +70,7 @@ export default function APIKeyUsagePage() {
   function resolveRange(): APIKeyUsageRange | null {
     let nextRange: APIKeyUsageRange;
     if (preset !== 'custom') {
-      nextRange = usageRangeForPreset(preset, new Date());
+      nextRange = { ...usageRangeForPreset(preset, new Date()), bucket: range.bucket };
     } else {
       try {
         nextRange = {
@@ -153,10 +153,13 @@ export default function APIKeyUsagePage() {
   }
 
   function applyBucket(bucket: UsageBucket) {
-    const nextRange = { ...range, bucket };
-    setRange(nextRange);
     setError(null);
-    if (unlocked) void loadUsage(credentialRef.current, nextRange);
+    const nextRange = resolveRange();
+    if (!nextRange) return;
+
+    const bucketRange = { ...nextRange, bucket };
+    updateRangeControls(bucketRange);
+    if (unlocked) void loadUsage(credentialRef.current, bucketRange);
   }
 
   function applyFilters() {

@@ -74,14 +74,30 @@ test('API-key-only visitor can chart usage without URL, storage, or admin-sessio
   const storedSecrets = await page.evaluate(() => Object.entries(localStorage).concat(Object.entries(sessionStorage)).map((entry) => entry.join('=')).join('\n'));
   expect(storedSecrets).not.toContain(secret);
 
+  await page.getByTestId('api-key-usage-bucket').click();
+  await page.getByRole('option', { name: 'Hourly', exact: true }).click();
+  await expect.poll(() => usageCalls.length).toBe(2);
+  expect(usageCalls[1].url.searchParams.get('bucket')).toBe('hour');
+
+  await page.getByTestId('api-key-usage-apply').click();
+  await expect.poll(() => usageCalls.length).toBe(3);
+  expect(usageCalls[2].url.searchParams.get('bucket')).toBe('hour');
+  await page.getByTestId('api-key-usage-refresh').click();
+  await expect.poll(() => usageCalls.length).toBe(4);
+  expect(usageCalls[3].url.searchParams.get('bucket')).toBe('hour');
+
   await page.getByTestId('api-key-usage-start').fill('2026-12-01T00:00');
   await page.getByTestId('api-key-usage-end').fill('2026-12-02T00:00');
-  await page.getByTestId('api-key-usage-apply').click();
-  await expect.poll(() => usageCalls.length).toBe(2);
+  await page.getByTestId('api-key-usage-bucket').click();
+  await page.getByRole('option', { name: 'Daily', exact: true }).click();
+  await expect.poll(() => usageCalls.length).toBe(5);
   await expect(page.getByTestId('api-key-usage-results')).toBeVisible();
-  expect(usageCalls[1].url.searchParams.get('start_time')).toBeTruthy();
-  expect(usageCalls[1].url.searchParams.get('end_time')).toBeTruthy();
-  expect(usageCalls[1].url.toString()).not.toContain(secret);
+  expect(usageCalls[4].url.searchParams.get('bucket')).toBe('day');
+  const customStart = await page.evaluate(() => new Date('2026-12-01T00:00').toISOString());
+  const customEnd = await page.evaluate(() => new Date('2026-12-02T00:00').toISOString());
+  expect(usageCalls[4].url.searchParams.get('start_time')).toBe(customStart);
+  expect(usageCalls[4].url.searchParams.get('end_time')).toBe(customEnd);
+  expect(usageCalls[4].url.toString()).not.toContain(secret);
 
   await page.getByTestId('api-key-usage-clear').click();
   await expect(page.getByTestId('api-key-usage-results')).toHaveCount(0);
@@ -93,14 +109,11 @@ test('API-key-only visitor can chart usage without URL, storage, or admin-sessio
 });
 
 test('invalid self-service key does not clear an existing user JWT or redirect', async ({ page }) => {
+  const adminCalls: string[] = [];
   await mockPublicSystem(page);
   await page.route('**/admin/graphql', async (route) => {
-    const { operationName } = route.request().postDataJSON();
-    if (operationName === 'BrandSettings') {
-      await route.fulfill({ json: { data: { brandSettings: { brandName: 'AxonHub', brandLogo: '', title: 'AxonHub' } } } });
-      return;
-    }
-    await route.fulfill({ json: { data: {} } });
+    adminCalls.push(route.request().url());
+    await route.fulfill({ status: 401, json: { errors: [{ message: 'expired account session' }] } });
   });
   await page.route('**/v1/usage?*', (route) => route.fulfill({ status: 401, json: { error: { message: 'Invalid API key' } } }));
   await page.addInitScript(() => localStorage.setItem('axonhub_access_token', 'existing-user-jwt'));
@@ -113,6 +126,7 @@ test('invalid self-service key does not clear an existing user JWT or redirect',
   await expect(page).toHaveURL(/\/api-key-usage$/);
   expect(await page.evaluate(() => localStorage.getItem('axonhub_access_token'))).toBe('existing-user-jwt');
   expect(await page.evaluate(() => sessionStorage.getItem('axonhub_access_token'))).toBeNull();
+  expect(adminCalls).toEqual([]);
 });
 
 for (const staleStatus of [200, 401]) {
