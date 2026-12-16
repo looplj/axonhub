@@ -171,6 +171,71 @@ func TestTransformRequestWithMessageToolCalls(t *testing.T) {
 	require.Equal(t, "celsius", got.Messages[0].ToolCalls[0].Function.Arguments["format"])
 }
 
+func TestTransformRequestSetsToolNameOnToolResults(t *testing.T) {
+	transformer, err := NewOutboundTransformerWithConfig(&Config{
+		BaseURL: "http://localhost:11434",
+	})
+	require.NoError(t, err)
+
+	req, err := transformer.TransformRequest(context.Background(), &llm.Request{
+		Model: "gemma4",
+		Messages: []llm.Message{
+			{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("Weather and time in Paris?")}},
+			{
+				Role:    "assistant",
+				Content: llm.MessageContent{Content: lo.ToPtr("")},
+				ToolCalls: []llm.ToolCall{
+					{
+						ID:       "call-1",
+						Type:     "function",
+						Function: llm.FunctionCall{Name: "get_current_weather", Arguments: `{"location":"Paris"}`},
+						Index:    0,
+					},
+					{
+						ID:       "call-2",
+						Type:     "function",
+						Function: llm.FunctionCall{Name: "get_current_time", Arguments: `{"timezone":"Europe/Paris"}`},
+						Index:    1,
+					},
+				},
+			},
+			{
+				Role:       "tool",
+				Content:    llm.MessageContent{Content: lo.ToPtr("22°C")},
+				ToolCallID: lo.ToPtr("call-1"),
+			},
+			{
+				Role:         "tool",
+				Content:      llm.MessageContent{Content: lo.ToPtr("14:05")},
+				ToolCallID:   lo.ToPtr("call-2"),
+				ToolCallName: lo.ToPtr("get_current_time"),
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	var got struct {
+		Messages []struct {
+			ToolName   string `json:"tool_name"`
+			ToolCallID string `json:"tool_call_id"`
+			ToolCalls  []struct {
+				ID string `json:"id"`
+			} `json:"tool_calls"`
+		} `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal(req.Body, &got))
+	require.Len(t, got.Messages, 4)
+	require.Empty(t, got.Messages[0].ToolName)
+	require.Empty(t, got.Messages[1].ToolName)
+	require.Len(t, got.Messages[1].ToolCalls, 2)
+	require.Equal(t, "call-1", got.Messages[1].ToolCalls[0].ID)
+	require.Equal(t, "call-2", got.Messages[1].ToolCalls[1].ID)
+	require.Equal(t, "get_current_weather", got.Messages[2].ToolName)
+	require.Equal(t, "call-1", got.Messages[2].ToolCallID)
+	require.Equal(t, "get_current_time", got.Messages[3].ToolName)
+	require.Equal(t, "call-2", got.Messages[3].ToolCallID)
+}
+
 func TestTransformRequestWithMessageToolCallsEmptyArguments(t *testing.T) {
 	transformer, err := NewOutboundTransformerWithConfig(&Config{
 		BaseURL: "http://localhost:11434",
