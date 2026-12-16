@@ -113,6 +113,7 @@ func (t *InboundTransformer) TransformRequest(ctx context.Context, h *httpclient
 	if e != nil {
 		return nil, e
 	}
+	ms = mergeModelTurns(ms)
 	if w.System != "" {
 		r.Messages = append(r.Messages, llm.Message{Role: "system", Content: llm.MessageContent{Content: lo.ToPtr(w.System)}})
 	}

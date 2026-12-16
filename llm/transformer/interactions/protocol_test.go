@@ -157,6 +157,51 @@ func TestSignedFunctionCallJSONAndSSE(t *testing.T) {
 	require.JSONEq(t, call, gjson.GetBytes(body, "steps.0").Raw)
 }
 
+// Parallel function calls arrive as sibling function_call steps after a thought and
+// some text. OpenAI-compatible upstreams reject the replay when the tool_calls are
+// spread over several assistant messages, so every call must share one message.
+func TestParallelFunctionCallsShareOneAssistantMessage(t *testing.T) {
+	ctx := t.Context()
+	req, err := interactions.NewInboundTransformer().TransformRequest(ctx, &httpclient.Request{Body: []byte(`{
+		"model":"m",
+		"input":[
+			{"type":"user_input","content":[{"type":"text","text":"weather in NY and LA"}]},
+			{"type":"thought","signature":"opaque","summary":[{"type":"text","text":"two lookups"}]},
+			{"type":"model_output","content":[{"type":"text","text":"checking both"}]},
+			{"type":"function_call","id":"call1","name":"weather","arguments":{"city":"NY"}},
+			{"type":"function_call","id":"call2","name":"weather","arguments":{"city":"LA"}},
+			{"type":"function_result","call_id":"call1","name":"weather","result":"sunny"},
+			{"type":"function_result","call_id":"call2","name":"weather","result":"rain"}
+		],
+		"tools":[{"type":"function","name":"weather","parameters":{"type":"object"}}]}`)})
+	require.NoError(t, err)
+	chat, err := openai.NewOutboundTransformerWithConfig(&openai.Config{PlatformType: openai.PlatformOpenAI, BaseURL: "https://example.invalid/v1", APIKeyProvider: auth.NewStaticKeyProvider("test")})
+	require.NoError(t, err)
+	raw, err := chat.TransformRequest(ctx, req)
+	require.NoError(t, err)
+	messages := gjson.GetBytes(raw.Body, "messages").Array()
+	require.Len(t, messages, 4)
+	require.Equal(t, "assistant", messages[1].Get("role").String())
+	require.Equal(t, "checking both", messages[1].Get("content").String())
+	require.Equal(t, "two lookups", messages[1].Get("reasoning_content").String())
+	require.Equal(t, []string{"call1", "call2"}, []string{messages[1].Get("tool_calls.0.id").String(), messages[1].Get("tool_calls.1.id").String()})
+	require.Equal(t, []int64{0, 1}, []int64{messages[1].Get("tool_calls.0.index").Int(), messages[1].Get("tool_calls.1.index").Int()})
+	require.Equal(t, "tool", messages[2].Get("role").String())
+	require.Equal(t, "tool", messages[3].Get("role").String())
+
+	// The stateless history still replays as the original steps.
+	out, err := interactions.NewOutboundTransformerWithConfig(interactions.Config{})
+	require.NoError(t, err)
+	wire, err := out.TransformRequest(ctx, req)
+	require.NoError(t, err)
+	steps := gjson.GetBytes(wire.Body, "input").Array()
+	var types []string
+	for _, step := range steps {
+		types = append(types, step.Get("type").String())
+	}
+	require.Equal(t, []string{"user_input", "thought", "model_output", "function_call", "function_call", "function_result", "function_result"}, types)
+}
+
 func TestImageEditInputsAndMasks(t *testing.T) {
 	ctx := t.Context()
 	out, err := interactions.NewOutboundTransformerWithConfig(interactions.Config{})
