@@ -139,8 +139,16 @@ func walk(node gjson.Result, field string, visit func(gjson.Result, bool)) {
 		case "image_url", "video_url", "audio_url", "image", "images", "mask", "file_data", "input_reference", "file", "input_audio", "audio", "source", "inlineData", "inline_data":
 			walk(v, k.Str, visit)
 		case "url":
-			if v.Type == gjson.String && (field == "image_url" || field == "video_url" || field == "audio_url" || field == "source") {
+			if v.Type != gjson.String {
+				break
+			}
+			switch field {
+			case "image_url", "video_url", "audio_url", "source":
 				visit(v, false)
+			case "parts":
+				if node.Get("type").Str == "file" && strings.HasPrefix(strings.ToLower(node.Get("mediaType").Str), "image/") {
+					visit(v, false)
+				}
 			}
 		case "data":
 			if v.Type != gjson.String {

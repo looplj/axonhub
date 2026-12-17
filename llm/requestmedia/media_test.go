@@ -15,6 +15,7 @@ import (
 
 func TestDiscard(t *testing.T) {
 	for _, tc := range []struct{ name, body, want string }{
+		{"AI SDK image", `{"messages":[{"parts":[{"url":"data:image/png;base64,QQ==","type":"file","mediaType":"Image/PNG"}]}]}`, `{"messages":[{"parts":[{"url":"@ image/png","type":"file","mediaType":"Image/PNG"}]}]}`},
 		{"chat", `  {"messages":[{"content":[{"text":"keep"},{"video_url":{"url":"data:video/mp4;base64,QUJD"}},{"image_url":{"url":"data:image/png;base64,QUJD","detail":"high"}},{"input_audio":{"data":"QUJD","format":"wav"}}]}]}`, `  {"messages":[{"content":[{"text":"keep"},{"video_url":{"url":"@ video/mp4"}},{"image_url":{"url":"@ image/png","detail":"high"}},{"input_audio":{"data":"@","format":"wav"}}]}]}`},
 		{"responses", `{"input":[{"content":[{"type":"input_image","image_url":"data:image\/jpeg;base64,QQ=="},{"type":"input_file","file_data":"data:audio/flac;base64,QQ=="}]}]}`, `{"input":[{"content":[{"type":"input_image","image_url":"@ image/jpeg"},{"type":"input_file","file_data":"@ audio/flac"}]}]}`},
 		{"anthropic tool result", `{"messages":[{"content":[{"type":"tool_result","content":[{"type":"image","source":{"data":"QQ==","type":"base64","media_type":"image/gif"}}]}]}]}`, `{"messages":[{"content":[{"type":"tool_result","content":[{"type":"image","source":{"data":"@","type":"base64","media_type":"image/gif"}}]}]}]}`},
@@ -40,6 +41,7 @@ func TestDiscard(t *testing.T) {
 
 func TestPreserveNonMedia(t *testing.T) {
 	for _, body := range []string{
+		`{"messages":[{"parts":[{"type":"file","mediaType":"image/png","url":"https://example.org/a.png"},{"type":"file","mediaType":"application/pdf","url":"data:image/png;base64,QQ=="},{"type":"source-url","mediaType":"image/png","url":"data:image/png;base64,QQ=="}]}]}`,
 		`{"input":"` + Marker + `","data":"YWJj","metadata":{"image_url":"data:image/png;base64,QQ=="}}`,
 		`{"messages":[{"content":[{"text":"data:image/png;base64,QQ=="},{"image_url":{"url":"https://example.org"}},{"video_url":{"url":"http://example.org"}},{"type":"tool_use","input":{"input_audio":{"data":"QQ=="}}}],"tool_calls":[{"function":{"arguments":{"image_url":"data:image/jpeg;base64,YQ=="}}}]}]}`,
 		`{"contents":[{"parts":[{"inlineData":{"mimeType":"application/pdf","data":"QQ=="}},{"functionCall":{"args":{"input_audio":{"data":"QQ=="}}}},{"fileData":{"fileUri":"gs://test","mimeType":"image/png"}}]}]}`,

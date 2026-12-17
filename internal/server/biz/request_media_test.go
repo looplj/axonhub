@@ -67,6 +67,20 @@ func TestRequestMediaStorage(t *testing.T) {
 			for _, enabled := range []bool{false, true, false} {
 				policy.DiscardBase64Media = enabled
 				require.NoError(t, system.SetStoragePolicy(ctx, &policy))
+
+				imageURL := "data:image/png;base64," + payload
+				imageBody := `{"messages":[{"role":"user","parts":[{"type":"text","text":"` + text + `"},{"type":"file","mediaType":"image/png","url":"` + imageURL + `"}]}]}`
+				imageRaw := []byte(imageBody)
+				imageReq, err := svc.CreateRequest(ctx, &llm.Request{Model: "test"}, &httpclient.Request{JSONBody: imageRaw}, llm.APIFormatAiSDKDataStream)
+				require.NoError(t, err)
+				storedImage, err := svc.LoadRequestBody(ctx, client.Request.GetX(ctx, imageReq.ID))
+				require.NoError(t, err)
+				require.Equal(t, imageBody, string(imageRaw))
+				if enabled {
+					imageBody = strings.Replace(imageBody, imageURL, requestmedia.Marker+" image/png", 1)
+				}
+				require.Equal(t, imageBody, string(storedImage))
+
 				req, err := svc.CreateRequest(ctx, &llm.Request{Model: "test", Stream: new(enabled)}, &httpclient.Request{JSONBody: raw}, llm.APIFormatOpenAIChatCompletion)
 				require.NoError(t, err)
 				want, wantExec := body, upstream
