@@ -471,31 +471,59 @@ func spliceTargets(body []byte, targets []pathTarget, value any) ([]byte, bool, 
 // splitPathSegments splits a gjson path at its unescaped dots, keeping dots, quotes and
 // parentheses inside a `#(query)` segment intact.
 func splitPathSegments(path string) []string {
+	return splitPathSegmentsWithOptions(path, false)
+}
+
+// splitDeletePathSegments also protects legacy GJSON `#[query]` segments so
+// delete normalization cannot rewrite wildcards or dots within the query.
+func splitDeletePathSegments(path string) []string {
+	return splitPathSegmentsWithOptions(path, true)
+}
+
+func splitPathSegmentsWithOptions(path string, legacyQueries bool) []string {
 	var (
-		segments []string
-		start    int
-		depth    int
-		quoted   bool
+		segments     []string
+		start        int
+		depth        int
+		bracketDepth int
+		quoted       bool
 	)
 
 	for i := 0; i < len(path); i++ {
 		switch c := path[i]; {
 		case c == '\\':
 			i++
-		case c == '"' && depth > 0:
+		case c == '"' && (depth > 0 || bracketDepth > 0):
 			quoted = !quoted
 		case quoted:
+		case c == '[' && legacyQueries && (bracketDepth > 0 || startsLegacyPathQuery(path, i)):
+			bracketDepth++
+		case c == ']' && bracketDepth > 0:
+			bracketDepth--
 		case c == '(':
 			depth++
 		case c == ')' && depth > 0:
 			depth--
-		case c == '.' && depth == 0:
+		case c == '.' && depth == 0 && bracketDepth == 0:
 			segments = append(segments, path[start:i])
 			start = i + 1
 		}
 	}
 
 	return append(segments, path[start:])
+}
+
+func startsLegacyPathQuery(path string, bracket int) bool {
+	if bracket == 0 || path[bracket-1] != '#' {
+		return false
+	}
+
+	backslashes := 0
+	for i := bracket - 2; i >= 0 && path[i] == '\\'; i-- {
+		backslashes++
+	}
+
+	return backslashes%2 == 0
 }
 
 func applyBodySetIfAbsent(
@@ -524,7 +552,49 @@ func applyBodySetIfAbsent(
 	return applyBodySet(ctx, body, op, renderCtx)
 }
 
+// normalizeDeleteArrayWildcards translates standalone dot-star path components
+// to the bracket wildcard syntax used by body deletion. Escaped stars and stars
+// inside queries remain literal.
+func normalizeDeleteArrayWildcards(path string) string {
+	segments := splitDeletePathSegments(path)
+	changed := false
+	for _, segment := range segments {
+		if segment == "*" {
+			changed = true
+			break
+		}
+	}
+	if !changed {
+		return path
+	}
+
+	var normalized strings.Builder
+	normalized.Grow(len(path) + 2)
+	for index, segment := range segments {
+		if segment == "*" {
+			if index == 1 && segments[0] == "" {
+				// Preserve a leading empty object key: .*.field is equivalent
+				// to .[*].field, not to the root-array path [*].field.
+				normalized.WriteByte('.')
+			}
+			normalized.WriteString("[*]")
+			continue
+		}
+		if index > 0 {
+			normalized.WriteByte('.')
+		}
+		normalized.WriteString(segment)
+	}
+
+	return normalized.String()
+}
+
 func applyBodyDelete(body []byte, op objects.OverrideOperation) ([]byte, error) {
+	op.Path = normalizeDeleteArrayWildcards(op.Path)
+	return applyBodyDeleteNormalized(body, op)
+}
+
+func applyBodyDeleteNormalized(body []byte, op objects.OverrideOperation) ([]byte, error) {
 	for i := 0; i < len(op.Path); i++ {
 		if op.Path[i] == '\\' {
 			i++
@@ -568,7 +638,7 @@ func applyBodyDelete(body []byte, op objects.OverrideOperation) ([]byte, error) 
 				raw = append(raw, '[')
 				raw = append(raw, item.Raw...)
 				raw = append(raw, ']')
-				updated, err := applyBodyDelete(raw, relative)
+				updated, err := applyBodyDeleteNormalized(raw, relative)
 				if err != nil {
 					return body, err
 				}
