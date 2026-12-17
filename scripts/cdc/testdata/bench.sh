@@ -27,7 +27,7 @@ case ${1:-} in
     source_dir=$(cd -- "$3" && pwd)
     binary=$(realpath -m -- "$4")
     scratch=$(mktemp -d "${TMPDIR:-/tmp}/axonhub-cdc-overlay.XXXXXX")
-    trap 'trash -- "$scratch"' EXIT
+    trap 'rm -rf -- "$scratch"' EXIT
     biz="$source_dir/internal/server/biz"
     overlay="$scratch/overlay.json"
     add_overlay() {
