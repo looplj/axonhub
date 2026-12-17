@@ -11,6 +11,54 @@ import (
 	"github.com/looplj/axonhub/internal/ent/providerquotastatus"
 )
 
+func TestCodexQuotaChecker_CreditsAreDisplayOnly(t *testing.T) {
+	t.Parallel()
+
+	const plan = `"rate_limit":{"allowed":false,"limit_reached":true,"primary_window":{"used_percent":100,"reset_at":4102444800}}`
+	checker := &CodexQuotaChecker{}
+	withoutCredits, err := checker.parseResponse([]byte(`{` + plan + `}`))
+	require.NoError(t, err)
+	require.NotContains(t, withoutCredits.RawData, "credits")
+	require.Equal(t, "exhausted", withoutCredits.Status)
+	require.False(t, withoutCredits.Ready)
+
+	for _, tc := range []struct {
+		name    string
+		credits string
+		want    map[string]any
+	}{
+		{"null", `null`, nil},
+		{"invalid shape", `[]`, nil},
+		{"missing balance", `{"has_credits":true}`, map[string]any{"has_credits": true}},
+		{"null balance", `{"has_credits":false,"balance":null}`, map[string]any{"has_credits": false}},
+		{"unlimited", `{"unlimited":true,"balance":null}`, map[string]any{"unlimited": true}},
+		{"zero", `{"has_credits":false,"unlimited":false,"balance":0}`, map[string]any{"has_credits": false, "unlimited": false, "balance": "0"}},
+		{"tiny decimal", `{"balance":0.0000000000000000123456789}`, map[string]any{"balance": "0.0000000000000000123456789"}},
+		{"tiny exponent", `{"balance":1e-325}`, map[string]any{"balance": "1e-325"}},
+		{"quoted exponent", `{"balance":"9.999999999999999999e-5"}`, map[string]any{"balance": "9.999999999999999999e-5"}},
+		{"signed zero", `{"balance":"-0.0000"}`, map[string]any{"balance": "-0.0000"}},
+		{"invalid fields", `{"has_credits":null,"unlimited":"true","balance":"unknown"}`, map[string]any{}},
+		{"invalid balance", `{"has_credits":true,"balance":{"account_id":"private"}}`, map[string]any{"has_credits": true}},
+		{
+			"only credit fields",
+			`{"has_credits":true,"unlimited":false,"balance":"12.3456","account_id":"private","history":[1]}`,
+			map[string]any{"has_credits": true, "unlimited": false, "balance": "12.3456"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			quota, err := checker.parseResponse([]byte(`{` + plan + `,"credits":` + tc.credits + `}`))
+			require.NoError(t, err)
+			if tc.want == nil {
+				require.NotContains(t, quota.RawData, "credits")
+			} else {
+				require.Equal(t, tc.want, quota.RawData["credits"])
+			}
+			delete(quota.RawData, "credits")
+			require.Equal(t, withoutCredits, quota)
+		})
+	}
+}
+
 func TestCodexQuotaChecker_ReportedExhaustionKeepsWeeklyUsage(t *testing.T) {
 	t.Parallel()
 

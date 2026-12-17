@@ -115,7 +115,14 @@ type ProviderClaudeQuotaData = ProviderQuotaDataCommon & {
   representative_claim?: string;
 };
 
+export type ProviderCodexCredits = {
+  has_credits?: boolean | null;
+  unlimited?: boolean | null;
+  balance?: string | number | null;
+};
+
 type ProviderCodexQuotaData = ProviderQuotaDataCommon & {
+  credits?: ProviderCodexCredits | null;
   rate_limit?: {
     primary_window?: {
       used_percent?: number;
@@ -734,6 +741,24 @@ export function parseAPIKeyQuotas(quotaData: unknown): ProviderAPIKeyQuota[] {
 export function formatQuotaBalance(value?: number | null): string | undefined {
   if (value == null || !Number.isFinite(value)) return undefined;
   return value.toFixed(2);
+}
+
+export function formatCodexCreditBalance(value?: string | number | null): string | undefined {
+  if (typeof value !== 'string' && typeof value !== 'number') return undefined;
+  const text = String(value).trim();
+  const decimal = /^([+-]?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(text);
+  if (!decimal) return undefined;
+
+  const [, sign, integer, fraction = '', exponent = '0'] = decimal;
+  const firstNonZero = (integer + fraction).search(/[1-9]/);
+  if (firstNonZero === -1) return '0';
+
+  // Compare the leading digit's power of ten before a float can underflow or round up to 1e-4.
+  const leadingPower = integer.length - 1 - firstNonZero + Number(exponent);
+  if (sign !== '-' && leadingPower < -4) return '<0.0001';
+
+  if (!Number.isFinite(Number(text))) return undefined;
+  return new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 4 }).format(text as `${number}`);
 }
 
 const CLAUDE_WINDOW_KEYS = {
