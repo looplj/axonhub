@@ -557,14 +557,7 @@ func applyBodySetIfAbsent(
 // inside queries remain literal.
 func normalizeDeleteArrayWildcards(path string) string {
 	segments := splitDeletePathSegments(path)
-	changed := false
-	for _, segment := range segments {
-		if segment == "*" {
-			changed = true
-			break
-		}
-	}
-	if !changed {
+	if !slices.Contains(segments, "*") {
 		return path
 	}
 
