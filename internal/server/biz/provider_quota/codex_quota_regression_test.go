@@ -46,6 +46,8 @@ func TestCodexQuotaChecker_CreditsAreDisplayOnly(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			quota, err := checker.parseResponse([]byte(`{` + plan + `,"credits":` + tc.credits + `}`))
 			require.NoError(t, err)
 			if tc.want == nil {
