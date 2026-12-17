@@ -23,6 +23,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/channel"
 	"github.com/looplj/axonhub/internal/ent/enttest"
 	"github.com/looplj/axonhub/internal/ent/request"
+	"github.com/looplj/axonhub/internal/ent/requestbodychunk"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
@@ -30,6 +31,7 @@ import (
 
 func TestRequestServiceChunkedBodies(t *testing.T) {
 	svc, client, ctx := setupTestRequestService(t)
+	svc.SystemService.requestBodyZstd = true
 	project, err := client.Project.Create().SetName("chunked-bodies").Save(ctx)
 	require.NoError(t, err)
 	ctx = contexts.WithProjectID(ctx, project.ID)
@@ -53,6 +55,8 @@ func TestRequestServiceChunkedBodies(t *testing.T) {
 	chunkCount, err := client.RequestBodyChunk.Query().Count(ctx)
 	require.NoError(t, err)
 	require.Positive(t, chunkCount)
+	require.True(t, client.RequestBodyChunk.Query().Where(requestbodychunk.EncodingEQ(1)).ExistX(ctx))
+	svc.SystemService.requestBodyZstd = false
 
 	execution, err := svc.CreateRequestExecution(ctx, &Channel{Channel: channelRow}, "test", req,
 		httpclient.Request{Body: body}, llm.APIFormatOpenAIResponse, false)
@@ -64,6 +68,18 @@ func TestRequestServiceChunkedBodies(t *testing.T) {
 	after, err := client.RequestBodyChunk.Query().Count(ctx)
 	require.NoError(t, err)
 	require.Equal(t, chunkCount, after, "an identical execution reuses all stored content")
+
+	svc.SystemService.requestBodyZstd = true
+	compressed := client.RequestBodyChunk.Query().Where(requestbodychunk.EncodingEQ(1)).CountX(ctx)
+	changed := []byte(`{"input":"` + strings.Repeat("execution only ", 6000) + `"}`)
+	second, err := svc.CreateRequestExecution(ctx, &Channel{Channel: channelRow}, "test", req,
+		httpclient.Request{Body: changed}, llm.APIFormatOpenAIResponse, false)
+	require.NoError(t, err)
+	require.Greater(t, client.RequestBodyChunk.Query().Where(requestbodychunk.EncodingEQ(1)).CountX(ctx), compressed)
+	stored, err = svc.LoadRequestExecutionRequestBody(ctx, second)
+	require.NoError(t, err)
+	require.Equal(t, changed, []byte(stored))
+	chunkCount = client.RequestBodyChunk.Query().CountX(ctx)
 
 	fresh, err := client.Request.Get(ctx, req.ID)
 	require.NoError(t, err)

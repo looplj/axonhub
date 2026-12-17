@@ -21,6 +21,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/channel"
 	"github.com/looplj/axonhub/internal/ent/request"
+	"github.com/looplj/axonhub/internal/ent/requestbodychunk"
 	"github.com/looplj/axonhub/internal/server/biz"
 )
 
@@ -32,8 +33,9 @@ func chunkedBackupRequest(t *testing.T) (*ent.Client, *BackupService, context.Co
 	ch := createBackupTestChannel(t, client, ctx, "Chunked Channel", channel.TypeOpenai)
 	user := client.User.Query().OnlyX(ctx)
 	key := createBackupTestAPIKey(t, client, ctx, user, project, "chunked key", "sk-chunked-backup-test")
-	body := []byte(fmt.Sprintf(`{"input":%q,"counter":9007199254740993,"unknown":{"preserve":true}}`, strings.Repeat("conversation history ", 6000)))
-	plan := biz.PrepareChunkedRequestBody(body)
+	body := []byte(" \n" + fmt.Sprintf(`{ "input":%q, "counter":1, "counter":9007199254740993, "unknown":"<>&\u4e00" }`, strings.Repeat("conversation history ", 6000)) + "\t\r\n")
+	service.systemService = biz.NewSystemService(biz.SystemServiceParams{Ent: client, RequestBodyZstd: true})
+	plan := service.systemService.PrepareChunkedRequestBody(body)
 	require.NotNil(t, plan)
 	tx, err := client.Tx(ctx)
 	require.NoError(t, err)
@@ -60,9 +62,7 @@ func TestBackupChunkedRequestBodiesRoundTrip(t *testing.T) {
 	require.NoError(t, json.Unmarshal(data, &backup))
 	require.Equal(t, BackupVersion, backup.Version)
 	require.Len(t, backup.UsageRequests, 1)
-	var compact bytes.Buffer
-	require.NoError(t, json.Compact(&compact, body))
-	require.Equal(t, compact.String(), string(backup.UsageRequests[0].RequestBody))
+	require.Equal(t, bytes.TrimSpace(body), []byte(backup.UsageRequests[0].RequestBody))
 	chunkCount := client.RequestBodyChunk.Query().CountX(ctx)
 	referenceCount := client.RequestBodyChunkRef.Query().CountX(ctx)
 	require.Positive(t, chunkCount)
@@ -76,12 +76,16 @@ func TestBackupChunkedRequestBodiesRoundTrip(t *testing.T) {
 	_, err = client.UsageLog.Delete().Exec(ctx)
 	require.NoError(t, err)
 	require.NoError(t, client.Request.DeleteOneID(req.ID).Exec(ctx))
+	_, err = biz.DeleteUnreferencedRequestBodyChunks(ctx, client, 100)
+	require.NoError(t, err)
+	require.Zero(t, client.RequestBodyChunk.Query().CountX(ctx))
 	require.NoError(t, service.Restore(ctx, bytes.NewReader(data), options))
 	restored := client.Request.Query().OnlyX(ctx)
 	require.True(t, restored.RequestBodyChunked)
+	require.True(t, client.RequestBodyChunk.Query().Where(requestbodychunk.EncodingEQ(1)).ExistX(ctx))
 	loaded, err := biz.LoadChunkedRequestBody(ctx, client, restored.ProjectID, restored.ID, 0, restored.RequestBody)
 	require.NoError(t, err)
-	require.Equal(t, compact.Bytes(), []byte(loaded))
+	require.Equal(t, body, []byte(loaded))
 	require.Equal(t, chunkCount, client.RequestBodyChunk.Query().CountX(ctx))
 	restoredReferences := client.RequestBodyChunkRef.Query().CountX(ctx)
 	require.NoError(t, service.Restore(ctx, bytes.NewReader(data), options))

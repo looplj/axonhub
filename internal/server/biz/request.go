@@ -435,9 +435,9 @@ func (s *RequestService) CreateRequest(
 	useExternalStorage := storeRequestBody && s.shouldUseExternalStorage(ctx, dataStorage)
 	var chunked *ChunkedRequestBody
 	if projectID > 0 && storeRequestBody && !useExternalStorage && json.Valid(requestBodyBytes) {
-		// CDC chunks are archived raw, so they keep the legacy NUL-only cleanup;
+		// Lossless CDC archives keep the legacy NUL-only cleanup;
 		// replacing surrogates here would drift from the hot session on restore.
-		chunked = PrepareChunkedRequestBody(stripJSONNul(requestBodyBytes))
+		chunked = s.SystemService.PrepareChunkedRequestBody(stripJSONNul(requestBodyBytes))
 	}
 	var req *ent.Request
 	var traceID int
@@ -627,7 +627,7 @@ func (s *RequestService) CreateRequestExecution(
 	var chunked *ChunkedRequestBody
 	if request.ProjectID > 0 && storeRequestBody && !useExternalStorage && json.Valid(requestBodyBytes) {
 		// Same reason as CreateRequest: the archive keeps legacy NUL-only cleanup.
-		chunked = PrepareChunkedRequestBody(stripJSONNul(requestBodyBytes))
+		chunked = s.SystemService.PrepareChunkedRequestBody(stripJSONNul(requestBodyBytes))
 	}
 	var execution *ent.RequestExecution
 	create := func(ctx context.Context) error {

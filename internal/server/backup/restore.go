@@ -1092,7 +1092,16 @@ func (svc *BackupService) restoreUsageRequests(
 		}
 
 		requestBody := reqData.RequestBody
-		bodyPlan := biz.PrepareChunkedRequestBody(requestBody)
+		if padding := reqData.BodyPadding; padding != nil {
+			if strings.Trim(padding[0], " \r\n\t") != "" || strings.Trim(padding[1], " \r\n\t") != "" || len(requestBody) == 0 {
+				return nil, fmt.Errorf("invalid request body padding for request %d", oldID)
+			}
+			body := make([]byte, 0, len(padding[0])+len(requestBody)+len(padding[1]))
+			body = append(body, padding[0]...)
+			body = append(body, requestBody...)
+			requestBody = append(body, padding[1]...)
+		}
+		bodyPlan := svc.systemService.PrepareChunkedRequestBody(requestBody)
 		if bodyPlan != nil {
 			requestBody = bodyPlan.Manifest
 		}

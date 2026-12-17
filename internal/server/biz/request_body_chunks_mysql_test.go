@@ -70,6 +70,7 @@ func TestChunkedRequestBodyMySQLConcurrentSnapshot(t *testing.T) {
 	project := client.Project.Create().SetName("mysql-chunks").SaveX(ctx)
 	body := chunkTestBody()
 	plan := PrepareChunkedRequestBody(body)
+	plan.compress = true
 	writer, err := client.Tx(ctx)
 	require.NoError(t, err)
 	defer writer.Rollback()

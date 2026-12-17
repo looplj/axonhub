@@ -672,6 +672,7 @@ type SystemServiceParams struct {
 	fx.In
 
 	SafeguardsConfig safeguards.Config `optional:"true"`
+	RequestBodyZstd  bool              `name:"request_body_zstd" optional:"true"`
 	CacheConfig      xcache.Config
 	Ent              *ent.Client
 }
@@ -682,6 +683,7 @@ func NewSystemService(params SystemServiceParams) *SystemService {
 			db: params.Ent,
 		},
 		safeguardsDefaults: params.SafeguardsConfig,
+		requestBodyZstd:    params.RequestBodyZstd,
 		CacheConfig:        params.CacheConfig,
 		Cache:              xcache.NewFromConfig[ent.System](params.CacheConfig),
 	}
@@ -691,6 +693,7 @@ type SystemService struct {
 	*AbstractService
 
 	safeguardsDefaults safeguards.Config
+	requestBodyZstd    bool
 
 	CacheConfig xcache.Config
 	Cache       xcache.Cache[ent.System]

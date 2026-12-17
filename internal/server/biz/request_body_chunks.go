@@ -4,6 +4,7 @@
 //	internal/ent/schema/request_body_chunk.go
 //	internal/ent/schema/request_body_chunk_ref.go
 //	internal/server/biz/request.go
+//	internal/server/biz/request_body_chunk_codec.go
 //	internal/server/gc/gc.go
 //
 // 注意事项: 调用方必须先在同一事务中新建所属项目的所有者；只在同一项目内复用内容。
@@ -52,6 +53,16 @@ type requestBodyManifest struct {
 type ChunkedRequestBody struct {
 	Manifest objects.JSONRawMessage
 	chunks   [][]byte
+	compress bool
+}
+
+// PrepareChunkedRequestBody applies the instance's write policy, never a read policy.
+func (s *SystemService) PrepareChunkedRequestBody(body []byte) *ChunkedRequestBody {
+	plan := PrepareChunkedRequestBody(body)
+	if plan != nil {
+		plan.compress = s.requestBodyZstd
+	}
+	return plan
 }
 
 // PrepareChunkedRequestBody leaves small values inline and splits large bodies
@@ -145,6 +156,40 @@ func requestBodyHash(body []byte) string {
 	return hex.EncodeToString(hash[:])
 }
 
+// findReusableChunks returns true only when every ID is locked against GC.
+// PostgreSQL can skip sending the payload and rewriting rows on a full hit.
+// A partial hit must release its locks before upserting: a missing lower hash
+// could otherwise invert the body's lock order with a concurrent writer.
+func findReusableChunks(ctx context.Context, client *ent.Client, projectID int, keys []string, ids map[string]int) (bool, error) {
+	pg := client.Driver().Dialect() == dialect.Postgres
+	query := client.RequestBodyChunk.Query().Where(requestbodychunk.ProjectIDEQ(projectID), requestbodychunk.HashIn(keys...)).
+		Select(requestbodychunk.FieldID, requestbodychunk.FieldHash)
+	if pg {
+		if err := client.Driver().Exec(ctx, "SAVEPOINT chunk_lookup", []any{}, nil); err != nil {
+			return false, err
+		}
+		query.Modify(func(s *sql.Selector) { s.OrderExpr(sql.Expr(`"hash" COLLATE "C"`)).ForUpdate() })
+	}
+	rows, err := query.All(ctx)
+	if err != nil {
+		return false, err
+	}
+	if pg {
+		if len(rows) != 0 && len(rows) != len(keys) {
+			if err := client.Driver().Exec(ctx, "ROLLBACK TO SAVEPOINT chunk_lookup", []any{}, nil); err != nil {
+				return false, err
+			}
+		}
+		if err := client.Driver().Exec(ctx, "RELEASE SAVEPOINT chunk_lookup", []any{}, nil); err != nil {
+			return false, err
+		}
+	}
+	for _, row := range rows {
+		ids[row.Hash] = row.ID
+	}
+	return pg && len(rows) == len(keys), nil
+}
+
 func validRequestBodyOwner(projectID, requestID, executionID int) bool {
 	return projectID > 0 && (requestID > 0 && executionID == 0 || executionID > 0 && requestID == 0)
 }
@@ -175,9 +220,25 @@ func (p *ChunkedRequestBody) Save(ctx context.Context, client *ent.Client, proje
 		chunkIDs := make(map[string]int, len(byHash))
 		for batch := 0; batch < len(uniqueHashes); batch += requestBodyChunkBatchSize {
 			keys := uniqueHashes[batch:min(batch+requestBodyChunkBatchSize, len(uniqueHashes))]
+			if p.compress {
+				locked, err := findReusableChunks(hostCtx, client, projectID, keys, chunkIDs)
+				if err != nil {
+					return struct{}{}, fmt.Errorf("find reusable request body chunks: %w", err)
+				}
+				if locked {
+					continue
+				}
+			}
 			creates := make([]*ent.RequestBodyChunkCreate, len(keys))
 			for i, hash := range keys {
-				creates[i] = client.RequestBodyChunk.Create().SetProjectID(projectID).SetHash(hash).SetData(byHash[hash])
+				data, encoding := byHash[hash], requestBodyChunkEncodingRaw
+				if p.compress && chunkIDs[hash] == 0 {
+					data, encoding = encodeRequestBodyChunk(data)
+				}
+				// A snapshot hit is only a hint. If GC has since removed it, the
+				// upsert recreates the row from the original bytes.
+				delete(chunkIDs, hash)
+				creates[i] = client.RequestBodyChunk.Create().SetProjectID(projectID).SetHash(hash).SetData(data).SetEncoding(encoding)
 			}
 			// Touch only the hash on conflicts. This holds the row lock against GC
 			// until references commit without rewriting the existing large data.
@@ -264,18 +325,39 @@ func LoadChunkedRequestBody(ctx context.Context, client *ent.Client, projectID, 
 		if len(refs) != metadata.Chunks {
 			return nil, errors.New("request body chunk count mismatch")
 		}
-		var body []byte
+		// Never allocate from a manifest length. Count verified bytes first,
+		// decoding and hashing each distinct chunk at most once per load.
+		decoded := make(map[int][]byte)
+		size := 0
 		for i, ref := range refs {
 			chunk := ref.Edges.Chunk
-			if ref.Position != i || chunk == nil || len(chunk.Data) == 0 || len(chunk.Data) > requestBodyChunkMax || requestBodyHash(chunk.Data) != chunk.Hash {
-				return nil, errors.New("request body chunk is missing or corrupt")
+			if ref.Position != i || chunk == nil {
+				return nil, fmt.Errorf("request body chunk is missing or corrupt at position %d", i)
 			}
-			body = append(body, chunk.Data...)
-			if len(body) > metadata.Size {
+			raw, ok := decoded[chunk.ID]
+			if !ok {
+				raw, err = decodeRequestBodyChunk(chunk.Data, chunk.Encoding)
+				if err != nil {
+					return nil, fmt.Errorf("request body chunk %d at position %d: %w", chunk.ID, i, err)
+				}
+				if requestBodyHash(raw) != chunk.Hash {
+					return nil, fmt.Errorf("request body chunk is missing or corrupt at position %d", i)
+				}
+				decoded[chunk.ID] = raw
+			}
+			if len(raw) > metadata.Size-size {
 				return nil, errors.New("request body exceeds manifest size")
 			}
+			size += len(raw)
 		}
-		if len(body) != metadata.Size || requestBodyHash(body) != metadata.SHA256 {
+		if size != metadata.Size {
+			return nil, errors.New("request body size mismatch")
+		}
+		body := make([]byte, 0, size)
+		for _, ref := range refs {
+			body = append(body, decoded[ref.ChunkID]...)
+		}
+		if requestBodyHash(body) != metadata.SHA256 {
 			return nil, errors.New("request body checksum mismatch")
 		}
 		return objects.JSONRawMessage(body), nil

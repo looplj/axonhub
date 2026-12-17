@@ -23,6 +23,8 @@ const (
 	FieldData = "data"
 	// FieldCreatedAt holds the string denoting the created_at field in the database.
 	FieldCreatedAt = "created_at"
+	// FieldEncoding holds the string denoting the encoding field in the database.
+	FieldEncoding = "encoding"
 	// EdgeReferences holds the string denoting the references edge name in mutations.
 	EdgeReferences = "references"
 	// Table holds the table name of the requestbodychunk in the database.
@@ -43,6 +45,7 @@ var Columns = []string{
 	FieldHash,
 	FieldData,
 	FieldCreatedAt,
+	FieldEncoding,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -67,6 +70,8 @@ var (
 	HashValidator func(string) error
 	// DefaultCreatedAt holds the default value on creation for the "created_at" field.
 	DefaultCreatedAt func() time.Time
+	// DefaultEncoding holds the default value on creation for the "encoding" field.
+	DefaultEncoding int16
 )
 
 // OrderOption defines the ordering options for the RequestBodyChunk queries.
@@ -90,6 +95,11 @@ func ByHash(opts ...sql.OrderTermOption) OrderOption {
 // ByCreatedAt orders the results by the created_at field.
 func ByCreatedAt(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldCreatedAt, opts...).ToFunc()
+}
+
+// ByEncoding orders the results by the encoding field.
+func ByEncoding(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldEncoding, opts...).ToFunc()
 }
 
 // ByReferencesCount orders the results by references count.

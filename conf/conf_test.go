@@ -128,6 +128,16 @@ func TestSSEKeepAliveDefaultsToDisabled(t *testing.T) {
 	}
 }
 
+func TestRequestBodyZstdWritePolicy(t *testing.T) {
+	for _, enabled := range []string{"false", "true"} {
+		t.Setenv("AXONHUB_REQUEST_BODY_ZSTD", enabled)
+		cfg, _, err := loadConfig(writeTestConfig(t, ""))
+		if err != nil || cfg.RequestBodyZstd != (enabled == "true") {
+			t.Fatalf("request_body_zstd=%s: got %v, err=%v", enabled, cfg.RequestBodyZstd, err)
+		}
+	}
+}
+
 func TestMetricsExporterConfigFromEnvironment(t *testing.T) {
 	t.Setenv("AXONHUB_METRICS_ENABLED", "true")
 	t.Setenv("AXONHUB_METRICS_EXPORTER_TYPE", "otlphttp")
