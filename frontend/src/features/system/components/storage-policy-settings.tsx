@@ -142,6 +142,7 @@ export function StoragePolicySettings() {
     storeChunks: storagePolicy?.storeChunks ?? false,
     livePreview: storagePolicy?.livePreview ?? false,
     storeRequestBody: storagePolicy?.storeRequestBody ?? true,
+    discardBase64Media: storagePolicy?.discardBase64Media ?? false,
     storeResponseBody: storagePolicy?.storeResponseBody ?? true,
     cleanupOptions: ensureCleanupOptions(storagePolicy?.cleanupOptions ?? []),
   });
@@ -165,6 +166,7 @@ export function StoragePolicySettings() {
         storeChunks: storagePolicy.storeChunks,
         livePreview: storagePolicy.livePreview,
         storeRequestBody: storagePolicy.storeRequestBody,
+        discardBase64Media: storagePolicy.discardBase64Media,
         storeResponseBody: storagePolicy.storeResponseBody,
         cleanupOptions: ensureCleanupOptions(storagePolicy.cleanupOptions),
       });
@@ -326,6 +328,7 @@ export function StoragePolicySettings() {
         storeChunks: storagePolicyState.storeChunks,
         livePreview: storagePolicyState.livePreview,
         storeRequestBody: storagePolicyState.storeRequestBody,
+        discardBase64Media: storagePolicyState.discardBase64Media,
         storeResponseBody: storagePolicyState.storeResponseBody,
         cleanupOptions: storagePolicyState.cleanupOptions.map((option) => ({
           resourceType: option.resourceType,
@@ -352,6 +355,7 @@ export function StoragePolicySettings() {
     (storagePolicy.storeChunks !== storagePolicyState.storeChunks ||
       storagePolicy.livePreview !== storagePolicyState.livePreview ||
       storagePolicy.storeRequestBody !== storagePolicyState.storeRequestBody ||
+      storagePolicy.discardBase64Media !== storagePolicyState.discardBase64Media ||
       storagePolicy.storeResponseBody !== storagePolicyState.storeResponseBody ||
       JSON.stringify(ensureCleanupOptions(storagePolicy.cleanupOptions)) !==
         JSON.stringify(storagePolicyState.cleanupOptions));
@@ -582,6 +586,22 @@ export function StoragePolicySettings() {
                 })
               }
               disabled={isLoading}
+            />
+          </div>
+
+          <div className='flex items-center justify-between gap-4'>
+            <div className='space-y-0.5'>
+              <Label htmlFor='storage-policy-discard-base64-media'>{t('system.storage.policy.discardBase64Media.label')}</Label>
+              <div id='storage-policy-discard-base64-media-description' className='text-muted-foreground text-sm'>
+                {t('system.storage.policy.discardBase64Media.description')}
+              </div>
+            </div>
+            <Switch
+              id='storage-policy-discard-base64-media'
+              aria-describedby='storage-policy-discard-base64-media-description'
+              checked={storagePolicyState.discardBase64Media}
+              onCheckedChange={(checked) => setStoragePolicyState((state) => ({ ...state, discardBase64Media: checked }))}
+              disabled={isLoading || !storagePolicyState.storeRequestBody}
             />
           </div>
 

@@ -78,6 +78,8 @@
   "system.storage.policy.livePreview.description": "Show streaming output in real time on the request detail page while the request is still running. Memory only — nothing is saved, and it disappears when the request finishes or the server restarts.",
   "system.storage.policy.storeRequestBody.label": "Store Request Body",
   "system.storage.policy.storeRequestBody.description": "Save the full text of requests sent to the model (i.e. your prompts). Required for auditing and troubleshooting; turn off if logs must not contain user prompts.",
+  "system.storage.policy.discardBase64Media.label": "Discard Base64 Media",
+  "system.storage.policy.discardBase64Media.description": "Remove embedded Base64 images, audio, and video from newly saved request bodies. Upstream requests, responses, and existing records are unchanged. Discarded media cannot be recovered. After a restart or cache eviction, some Responses conversations require resubmitting the full input.",
   "system.storage.policy.storeResponseBody.label": "Store Response Body",
   "system.storage.policy.storeResponseBody.description": "Save the final response returned by the model. Recommended: without it you cannot review what the model actually replied.",
   "system.storage.policy.cleanupOptions": "Cleanup Options",

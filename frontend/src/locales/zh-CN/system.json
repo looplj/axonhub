@@ -78,6 +78,8 @@
   "system.storage.policy.livePreview.description": "请求进行中时，在请求详情页实时观看打字机式的流式输出。仅存于内存，不做任何持久化，请求结束或服务重启后即消失。",
   "system.storage.policy.storeRequestBody.label": "存储请求体",
   "system.storage.policy.storeRequestBody.description": "保存发送给模型的完整请求文本（即你的提示词）。排查问题和审计时必需；若日志中不允许出现用户提示词，请关闭。",
+  "system.storage.policy.discardBase64Media.label": "丢弃 Base64 媒体",
+  "system.storage.policy.discardBase64Media.description": "新保存的请求体不再保留内嵌的 Base64 图片、音频和视频。不影响上游请求、响应或已有记录。媒体丢弃后无法找回，服务重启或缓存失效后，部分 Responses 对话需要重新提交完整输入。",
   "system.storage.policy.storeResponseBody.label": "存储响应体",
   "system.storage.policy.storeResponseBody.description": "保存模型返回的最终响应全文。建议开启：关闭后将无法查看模型实际回复了什么。",
   "system.storage.policy.cleanupOptions": "清理选项",

@@ -2,11 +2,16 @@ package gql
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/99designs/gqlgen/graphql/handler"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 
@@ -35,6 +40,42 @@ func setupTestSystemMutationResolver(t *testing.T) (*mutationResolver, context.C
 
 	resolver := &mutationResolver{&Resolver{systemService: systemService}}
 	return resolver, ctx, client
+}
+
+func TestStoragePolicyDiscardBase64MediaGraphQL(t *testing.T) {
+	resolver, ctx, client := setupTestSystemMutationResolver(t)
+	defer client.Close()
+
+	_, err := client.System.Create().SetKey(biz.SystemKeyStoragePolicy).
+		SetValue(`{"store_request_body":true}`).Save(ctx)
+	require.NoError(t, err)
+
+	server := handler.NewDefaultServer(NewExecutableSchema(Config{Resolvers: resolver.Resolver}))
+	query := `query { storagePolicy { storeRequestBody discardBase64Media } }`
+	for _, step := range []struct {
+		name     string
+		query    string
+		expected string
+	}{
+		{"legacy value defaults to false", query, `{"data":{"storagePolicy":{"storeRequestBody":true,"discardBase64Media":false}}}`},
+		{"enable", `mutation { updateStoragePolicy(input:{storeRequestBody:true,discardBase64Media:true}) }`, `{"data":{"updateStoragePolicy":true}}`},
+		{"enabled value round trips", query, `{"data":{"storagePolicy":{"storeRequestBody":true,"discardBase64Media":true}}}`},
+		{"legacy client disables body storage", `mutation { updateStoragePolicy(input:{storeRequestBody:false}) }`, `{"data":{"updateStoragePolicy":true}}`},
+		{"preference survives disabled body storage", query, `{"data":{"storagePolicy":{"storeRequestBody":false,"discardBase64Media":true}}}`},
+		{"explicit false clears preference", `mutation { updateStoragePolicy(input:{storeRequestBody:true,discardBase64Media:false}) }`, `{"data":{"updateStoragePolicy":true}}`},
+		{"cleared value round trips", query, `{"data":{"storagePolicy":{"storeRequestBody":true,"discardBase64Media":false}}}`},
+	} {
+		t.Run(step.name, func(t *testing.T) {
+			payload, err := json.Marshal(map[string]string{"query": step.query})
+			require.NoError(t, err)
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/graphql", strings.NewReader(string(payload)))
+			req.Header.Set("Content-Type", "application/json")
+			response := httptest.NewRecorder()
+			server.ServeHTTP(response, req)
+			require.Equal(t, http.StatusOK, response.Code)
+			require.JSONEq(t, step.expected, response.Body.String())
+		})
+	}
 }
 
 func TestMutationResolver_TriggerGcCleanupUsesFreshTransactions(t *testing.T) {

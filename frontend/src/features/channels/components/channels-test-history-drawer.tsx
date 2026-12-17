@@ -43,7 +43,7 @@ export function ChannelsTestHistoryDrawer({ open, onOpenChange, channel }: Props
   const [activeTab, setActiveTab] = useState('request');
   const [globalExpanded, setGlobalExpanded] = useState(false);
   const [showCurlPreview, setShowCurlPreview] = useState(false);
-  const [curlCommand, setCurlCommand] = useState('');
+  const [curlCommand, setCurlCommand] = useState<string | null>(null);
 
   const { data, isLoading } = useRequests(
     {

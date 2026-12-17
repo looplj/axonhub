@@ -138,6 +138,7 @@
   "requests.dialogs.jsonViewer.copied": "Copied",
   "requests.dialogs.jsonViewer.download": "Download",
   "requests.dialogs.curlPreview.title": "cURL Command",
+  "requests.dialogs.curlPreview.discardedMedia": "This request cannot be replayed as originally sent because its Base64 media was discarded when it was saved.",
   "requests.dialogs.curlPreview.copyNonStream": "Copy (Non-streaming)",
   "requests.dialogs.requestDetail.fields.apiKeyName": "API Key Name",
   "requests.dialogs.requestDetail.fields.startTime": "Start Time",
