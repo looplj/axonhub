@@ -28,6 +28,8 @@ func TestRequestBodyChunkBase64(t *testing.T) {
 }
 
 func TestRequestBodyChunkCodec(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name     string
 		raw      []byte
@@ -57,6 +59,8 @@ func TestRequestBodyChunkCodec(t *testing.T) {
 }
 
 func TestDecodeRequestBodyChunkRejectsInvalidData(t *testing.T) {
+	t.Parallel()
+
 	frame, _ := encodeRequestBodyChunk(bytes.Repeat([]byte("checksum"), 1024))
 	badCRC := bytes.Clone(frame)
 	badCRC[len(badCRC)-1] ^= 1
@@ -72,12 +76,16 @@ func TestDecodeRequestBodyChunkRejectsInvalidData(t *testing.T) {
 	// multi-segment frames, or the content size for single-segment frames.
 	emptyFrame := []byte{0x28, 0xb5, 0x2f, 0xfd, 0x20, 0x00, 0x01, 0x00, 0x00}
 	largeWindow := []byte{0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x38, 0x09, 0x00, 0x00, 'x'}
-	largeContentSize := []byte{0x28, 0xb5, 0x2f, 0xfd, 0x60, 0x01, 0xff,
-		0x02, 0x00, 0x08, 'x', 0x0b, 0x00, 0x00, 'x'}
+	largeContentSize := []byte{
+		0x28, 0xb5, 0x2f, 0xfd, 0x60, 0x01, 0xff,
+		0x02, 0x00, 0x08, 'x', 0x0b, 0x00, 0x00, 'x',
+	}
 	// An undeclared content size and an allowed 64 KiB window. One RLE block
 	// expands to 64 KiB and a second block takes it over the output limit.
-	largeOutput := []byte{0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x30,
-		0x02, 0x00, 0x08, 'x', 0x0b, 0x00, 0x00, 'x'}
+	largeOutput := []byte{
+		0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x30,
+		0x02, 0x00, 0x08, 'x', 0x0b, 0x00, 0x00, 'x',
+	}
 	maxOutput := []byte{0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x30, 0x03, 0x00, 0x08, 'x'}
 	decoded, err := decodeRequestBodyChunk(maxOutput, requestBodyChunkEncodingZstd)
 	if err != nil || !bytes.Equal(decoded, bytes.Repeat([]byte{'x'}, requestBodyChunkMax)) {
