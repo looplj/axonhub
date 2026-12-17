@@ -274,6 +274,9 @@ models:
   StoragePolicy:
     model:
       - github.com/looplj/axonhub/internal/server/biz.StoragePolicy
+    fields:
+      requestBodyZstd:
+        resolver: true
   CleanupOption:
     model:
       - github.com/looplj/axonhub/internal/server/biz.CleanupOption

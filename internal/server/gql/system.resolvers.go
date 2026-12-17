@@ -84,6 +84,10 @@ func (r *mutationResolver) UpdateBrandSettings(ctx context.Context, input Update
 
 // UpdateStoragePolicy is the resolver for the updateStoragePolicy field.
 func (r *mutationResolver) UpdateStoragePolicy(ctx context.Context, input biz.StoragePolicy) (bool, error) {
+	if err := authz.RequireScope(ctx, scopes.ScopeWriteSettings); err != nil {
+		return false, err
+	}
+
 	err := r.systemService.SetStoragePolicy(ctx, &input)
 	if err != nil {
 		return false, fmt.Errorf("failed to update storage policy: %w", err)
@@ -847,9 +851,18 @@ func (r *queryResolver) ClaudeCodeSafeguardsSettings(ctx context.Context) (*biz.
 	return r.systemService.ClaudeCodeSafeguardsSettings(ctx)
 }
 
+// RequestBodyZstd is the resolver for the requestBodyZstd field.
+func (r *storagePolicyResolver) RequestBodyZstd(ctx context.Context, obj *biz.StoragePolicy) (bool, error) {
+	return r.systemService.RequestBodyZstdEnabled(obj), nil
+}
+
 // ProviderQuotaCollectionSettings returns ProviderQuotaCollectionSettingsResolver implementation.
 func (r *Resolver) ProviderQuotaCollectionSettings() ProviderQuotaCollectionSettingsResolver {
 	return &providerQuotaCollectionSettingsResolver{r}
 }
 
+// StoragePolicy returns StoragePolicyResolver implementation.
+func (r *Resolver) StoragePolicy() StoragePolicyResolver { return &storagePolicyResolver{r} }
+
 type providerQuotaCollectionSettingsResolver struct{ *Resolver }
+type storagePolicyResolver struct{ *Resolver }

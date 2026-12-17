@@ -90,6 +90,7 @@ type ResolverRoot interface {
 	RequestExecution() RequestExecutionResolver
 	Role() RoleResolver
 	Segment() SegmentResolver
+	StoragePolicy() StoragePolicyResolver
 	Thread() ThreadResolver
 	Trace() TraceResolver
 	UsageLog() UsageLogResolver
@@ -2112,6 +2113,7 @@ type ComplexityRoot struct {
 	StoragePolicy struct {
 		CleanupOptions    func(childComplexity int) int
 		LivePreview       func(childComplexity int) int
+		RequestBodyZstd   func(childComplexity int) int
 		StoreChunks       func(childComplexity int) int
 		StoreRequestBody  func(childComplexity int) int
 		StoreResponseBody func(childComplexity int) int
@@ -2912,6 +2914,9 @@ type RoleResolver interface {
 type SegmentResolver interface {
 	ID(ctx context.Context, obj *biz.Segment) (*objects.GUID, error)
 	ParentID(ctx context.Context, obj *biz.Segment) (*objects.GUID, error)
+}
+type StoragePolicyResolver interface {
+	RequestBodyZstd(ctx context.Context, obj *biz.StoragePolicy) (bool, error)
 }
 type ThreadResolver interface {
 	ID(ctx context.Context, obj *ent.Thread) (*objects.GUID, error)
@@ -12118,6 +12123,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.StoragePolicy.LivePreview(childComplexity), true
+	case "StoragePolicy.requestBodyZstd":
+		if e.complexity.StoragePolicy.RequestBodyZstd == nil {
+			break
+		}
+
+		return e.complexity.StoragePolicy.RequestBodyZstd(childComplexity), true
 	case "StoragePolicy.storeChunks":
 		if e.complexity.StoragePolicy.StoreChunks == nil {
 			break
@@ -57237,6 +57248,8 @@ func (ec *executionContext) fieldContext_Query_storagePolicy(_ context.Context, 
 				return ec.fieldContext_StoragePolicy_livePreview(ctx, field)
 			case "storeRequestBody":
 				return ec.fieldContext_StoragePolicy_storeRequestBody(ctx, field)
+			case "requestBodyZstd":
+				return ec.fieldContext_StoragePolicy_requestBodyZstd(ctx, field)
 			case "storeResponseBody":
 				return ec.fieldContext_StoragePolicy_storeResponseBody(ctx, field)
 			case "cleanupOptions":
@@ -65127,6 +65140,35 @@ func (ec *executionContext) fieldContext_StoragePolicy_storeRequestBody(_ contex
 		Field:      field,
 		IsMethod:   false,
 		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _StoragePolicy_requestBodyZstd(ctx context.Context, field graphql.CollectedField, obj *biz.StoragePolicy) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_StoragePolicy_requestBodyZstd,
+		func(ctx context.Context) (any, error) {
+			return ec.resolvers.StoragePolicy().RequestBodyZstd(ctx, obj)
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_StoragePolicy_requestBodyZstd(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "StoragePolicy",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Boolean does not have child fields")
 		},
@@ -98567,7 +98609,7 @@ func (ec *executionContext) unmarshalInputUpdateStoragePolicyInput(ctx context.C
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"storeChunks", "livePreview", "storeRequestBody", "storeResponseBody", "cleanupOptions"}
+	fieldsInOrder := [...]string{"storeChunks", "livePreview", "storeRequestBody", "requestBodyZstd", "storeResponseBody", "cleanupOptions"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -98595,6 +98637,13 @@ func (ec *executionContext) unmarshalInputUpdateStoragePolicyInput(ctx context.C
 				return it, err
 			}
 			it.StoreRequestBody = data
+		case "requestBodyZstd":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("requestBodyZstd"))
+			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.RequestBodyZstd = data
 		case "storeResponseBody":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("storeResponseBody"))
 			data, err := ec.unmarshalOBoolean2bool(ctx, v)
@@ -121740,27 +121789,63 @@ func (ec *executionContext) _StoragePolicy(ctx context.Context, sel ast.Selectio
 		case "storeChunks":
 			out.Values[i] = ec._StoragePolicy_storeChunks(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "livePreview":
 			out.Values[i] = ec._StoragePolicy_livePreview(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "storeRequestBody":
 			out.Values[i] = ec._StoragePolicy_storeRequestBody(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
+		case "requestBodyZstd":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._StoragePolicy_requestBodyZstd(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "storeResponseBody":
 			out.Values[i] = ec._StoragePolicy_storeResponseBody(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "cleanupOptions":
 			out.Values[i] = ec._StoragePolicy_cleanupOptions(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))

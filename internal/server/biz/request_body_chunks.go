@@ -56,11 +56,11 @@ type ChunkedRequestBody struct {
 	compress bool
 }
 
-// PrepareChunkedRequestBody applies the instance's write policy, never a read policy.
-func (s *SystemService) PrepareChunkedRequestBody(body []byte) *ChunkedRequestBody {
+// PrepareChunkedRequestBody applies the already-loaded storage policy to new chunks.
+func (s *SystemService) PrepareChunkedRequestBody(body []byte, policy *StoragePolicy) *ChunkedRequestBody {
 	plan := PrepareChunkedRequestBody(body)
 	if plan != nil {
-		plan.compress = s.requestBodyZstd
+		plan.compress = s.RequestBodyZstdEnabled(policy)
 	}
 	return plan
 }

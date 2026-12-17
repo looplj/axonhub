@@ -74,8 +74,9 @@ func (svc *BackupService) Restore(ctx context.Context, data io.Reader, opts Rest
 	}()
 
 	txClient := tx.Client()
+	txCtx := ent.NewContext(ent.NewTxContext(ctx, tx), txClient)
 
-	if err := svc.restore(ctx, txClient, backupData, opts); err != nil {
+	if err := svc.restore(txCtx, txClient, backupData, opts); err != nil {
 		return err
 	}
 
@@ -1045,6 +1046,8 @@ func (svc *BackupService) restoreUsageRequests(
 		return nil, err
 	}
 
+	policy := svc.systemService.StoragePolicyOrDefault(ctx)
+
 	for _, reqData := range requestsData {
 		if reqData == nil {
 			continue
@@ -1101,7 +1104,7 @@ func (svc *BackupService) restoreUsageRequests(
 			body = append(body, requestBody...)
 			requestBody = append(body, padding[1]...)
 		}
-		bodyPlan := svc.systemService.PrepareChunkedRequestBody(requestBody)
+		bodyPlan := svc.systemService.PrepareChunkedRequestBody(requestBody, policy)
 		if bodyPlan != nil {
 			requestBody = bodyPlan.Manifest
 		}

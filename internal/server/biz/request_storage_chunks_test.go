@@ -11,7 +11,9 @@ package biz
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -24,6 +26,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/enttest"
 	"github.com/looplj/axonhub/internal/ent/request"
 	"github.com/looplj/axonhub/internal/ent/requestbodychunk"
+	"github.com/looplj/axonhub/internal/ent/requestbodychunkref"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
@@ -31,7 +34,11 @@ import (
 
 func TestRequestServiceChunkedBodies(t *testing.T) {
 	svc, client, ctx := setupTestRequestService(t)
-	svc.SystemService.requestBodyZstd = true
+	defer client.Close()
+	policy := defaultStoragePolicy
+	enabled, disabled := true, false
+	policy.RequestBodyZstd = &enabled
+	require.NoError(t, svc.SystemService.SetStoragePolicy(ctx, &policy))
 	project, err := client.Project.Create().SetName("chunked-bodies").Save(ctx)
 	require.NoError(t, err)
 	ctx = contexts.WithProjectID(ctx, project.ID)
@@ -56,7 +63,9 @@ func TestRequestServiceChunkedBodies(t *testing.T) {
 	require.NoError(t, err)
 	require.Positive(t, chunkCount)
 	require.True(t, client.RequestBodyChunk.Query().Where(requestbodychunk.EncodingEQ(1)).ExistX(ctx))
-	svc.SystemService.requestBodyZstd = false
+	compressed := client.RequestBodyChunk.Query().Where(requestbodychunk.EncodingEQ(1)).CountX(ctx)
+	policy.RequestBodyZstd = &disabled
+	require.NoError(t, svc.SystemService.SetStoragePolicy(ctx, &policy))
 
 	execution, err := svc.CreateRequestExecution(ctx, &Channel{Channel: channelRow}, "test", req,
 		httpclient.Request{Body: body}, llm.APIFormatOpenAIResponse, false)
@@ -69,9 +78,39 @@ func TestRequestServiceChunkedBodies(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, chunkCount, after, "an identical execution reuses all stored content")
 
-	svc.SystemService.requestBodyZstd = true
-	compressed := client.RequestBodyChunk.Query().Where(requestbodychunk.EncodingEQ(1)).CountX(ctx)
+	mixed := append([]byte(`{"new":"`+strings.Repeat("unique envelope ", 4000)+`",`), body[1:]...)
+	mixedRequest, err := svc.CreateRequest(ctx, &llm.Request{Model: "test"}, &httpclient.Request{JSONBody: mixed}, llm.APIFormatOpenAIResponse)
+	require.NoError(t, err)
+	require.True(t, mixedRequest.RequestBodyChunked)
+	stored, err = svc.LoadRequestBody(ctx, mixedRequest)
+	require.NoError(t, err)
+	require.Equal(t, mixed, []byte(stored))
+	require.Equal(t, compressed, client.RequestBodyChunk.Query().Where(requestbodychunk.EncodingEQ(1)).CountX(ctx))
+	require.Greater(t, client.RequestBodyChunk.Query().CountX(ctx), chunkCount)
+	refs := client.RequestBodyChunkRef.Query().Where(requestbodychunkref.RequestIDEQ(mixedRequest.ID)).WithChunk().AllX(ctx)
+	encodings := map[int16]bool{}
+	for _, ref := range refs {
+		chunk := ref.Edges.Chunk
+		encodings[chunk.Encoding] = true
+		raw, err := decodeRequestBodyChunk(chunk.Data, chunk.Encoding)
+		require.NoError(t, err)
+		require.Equal(t, fmt.Sprintf("%x", sha256.Sum256(raw)), chunk.Hash)
+		if chunk.Encoding == requestBodyChunkEncodingZstd {
+			require.Less(t, len(chunk.Data), len(raw))
+		}
+	}
+	require.Equal(t, map[int16]bool{requestBodyChunkEncodingRaw: true, requestBodyChunkEncodingZstd: true}, encodings)
+
 	changed := []byte(`{"input":"` + strings.Repeat("execution only ", 6000) + `"}`)
+	rawExecution, err := svc.CreateRequestExecution(ctx, &Channel{Channel: channelRow}, "test", req,
+		httpclient.Request{JSONBody: changed}, llm.APIFormatOpenAIResponse, false)
+	require.NoError(t, err)
+	require.True(t, rawExecution.RequestBodyChunked)
+	require.Equal(t, compressed, client.RequestBodyChunk.Query().Where(requestbodychunk.EncodingEQ(1)).CountX(ctx))
+
+	policy.RequestBodyZstd = &enabled
+	require.NoError(t, svc.SystemService.SetStoragePolicy(ctx, &policy))
+	changed = []byte(`{"input":"` + strings.Repeat("new compressed execution ", 6000) + `"}`)
 	second, err := svc.CreateRequestExecution(ctx, &Channel{Channel: channelRow}, "test", req,
 		httpclient.Request{Body: changed}, llm.APIFormatOpenAIResponse, false)
 	require.NoError(t, err)
@@ -80,6 +119,17 @@ func TestRequestServiceChunkedBodies(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, changed, []byte(stored))
 	chunkCount = client.RequestBodyChunk.Query().CountX(ctx)
+	inline := []byte(`{"input":"small"}`)
+	inlineRequest, err := svc.CreateRequest(ctx, &llm.Request{Model: "test"}, &httpclient.Request{JSONBody: inline}, llm.APIFormatOpenAIResponse)
+	require.NoError(t, err)
+	require.False(t, inlineRequest.RequestBodyChunked)
+	require.Equal(t, inline, []byte(inlineRequest.RequestBody))
+	inlineExecution, err := svc.CreateRequestExecution(ctx, &Channel{Channel: channelRow}, "test", inlineRequest,
+		httpclient.Request{JSONBody: inline}, llm.APIFormatOpenAIResponse, false)
+	require.NoError(t, err)
+	require.False(t, inlineExecution.RequestBodyChunked)
+	require.Equal(t, inline, []byte(inlineExecution.RequestBody))
+	require.Equal(t, chunkCount, client.RequestBodyChunk.Query().CountX(ctx))
 
 	fresh, err := client.Request.Get(ctx, req.ID)
 	require.NoError(t, err)
@@ -98,8 +148,8 @@ func TestRequestServiceChunkedBodies(t *testing.T) {
 	require.Equal(t, body, sessionBody)
 	require.Equal(t, response, sessionResponse)
 
-	policy := defaultStoragePolicy
 	policy.StoreRequestBody = false
+	policy.RequestBodyZstd = nil
 	require.NoError(t, svc.SystemService.SetStoragePolicy(ctx, &policy))
 	withoutBody, err := svc.CreateRequest(ctx, &llm.Request{Model: "test"}, &httpclient.Request{JSONBody: body}, llm.APIFormatOpenAIResponse)
 	require.NoError(t, err)

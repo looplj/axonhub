@@ -35,7 +35,7 @@ func chunkedBackupRequest(t *testing.T) (*ent.Client, *BackupService, context.Co
 	key := createBackupTestAPIKey(t, client, ctx, user, project, "chunked key", "sk-chunked-backup-test")
 	body := []byte(" \n" + fmt.Sprintf(`{ "input":%q, "counter":1, "counter":9007199254740993, "unknown":"<>&\u4e00" }`, strings.Repeat("conversation history ", 6000)) + "\t\r\n")
 	service.systemService = biz.NewSystemService(biz.SystemServiceParams{Ent: client, RequestBodyZstd: true})
-	plan := service.systemService.PrepareChunkedRequestBody(body)
+	plan := service.systemService.PrepareChunkedRequestBody(body, service.systemService.StoragePolicyOrDefault(ctx))
 	require.NotNil(t, plan)
 	tx, err := client.Tx(ctx)
 	require.NoError(t, err)

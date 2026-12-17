@@ -129,12 +129,23 @@ func TestSSEKeepAliveDefaultsToDisabled(t *testing.T) {
 }
 
 func TestRequestBodyZstdWritePolicy(t *testing.T) {
-	for _, enabled := range []string{"false", "true"} {
-		t.Setenv("AXONHUB_REQUEST_BODY_ZSTD", enabled)
-		cfg, _, err := loadConfig(writeTestConfig(t, ""))
-		if err != nil || cfg.RequestBodyZstd != (enabled == "true") {
-			t.Fatalf("request_body_zstd=%s: got %v, err=%v", enabled, cfg.RequestBodyZstd, err)
-		}
+	for _, tc := range []struct {
+		name, yaml, env string
+		want            bool
+	}{
+		{name: "default off"},
+		{name: "YAML enables", yaml: "request_body_zstd: true\n", want: true},
+		{name: "YAML disables", yaml: "request_body_zstd: false\n"},
+		{name: "environment disables YAML", yaml: "request_body_zstd: true\n", env: "false"},
+		{name: "environment enables", env: "true", want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AXONHUB_REQUEST_BODY_ZSTD", tc.env)
+			cfg, _, err := loadConfig(writeTestConfig(t, tc.yaml))
+			if err != nil || cfg.RequestBodyZstd != tc.want {
+				t.Fatalf("request_body_zstd = %v, want %v (err=%v)", cfg.RequestBodyZstd, tc.want, err)
+			}
+		})
 	}
 }
 
