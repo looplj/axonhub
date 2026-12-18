@@ -138,6 +138,7 @@
   "requests.dialogs.jsonViewer.copied": "已复制",
   "requests.dialogs.jsonViewer.download": "开始下载",
   "requests.dialogs.curlPreview.title": "cURL 命令",
+  "requests.dialogs.curlPreview.discardedMedia": "保存请求时已丢弃其中的 Base64 媒体，无法按原样重放此请求。",
   "requests.dialogs.curlPreview.copyNonStream": "复制（非流式）",
   "requests.dialogs.requestDetail.fields.apiKeyName": "API密钥名称",
   "requests.dialogs.requestDetail.fields.startTime": "开始时间",

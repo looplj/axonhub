@@ -152,7 +152,7 @@ export function RequestBodyDrawer({
 
   // ── copy / curl ───────────────────────────────────────────────────────────
   const [showCurlPreview, setShowCurlPreview] = useState(false);
-  const [curlCommand, setCurlCommand] = useState('');
+  const [curlCommand, setCurlCommand] = useState<string | null>(null);
 
   const copyBody = useCallback(
     async (data: any) => {

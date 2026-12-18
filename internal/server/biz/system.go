@@ -238,12 +238,23 @@ type autoBackupSettingsJSON struct {
 
 // StoragePolicy represents the storage policy configuration.
 type StoragePolicy struct {
-	StoreChunks       bool            `json:"store_chunks"`
-	LivePreview       bool            `json:"live_preview"`
-	StoreRequestBody  bool            `json:"store_request_body"`
-	RequestBodyZstd   *bool           `json:"request_body_zstd,omitempty"`
-	StoreResponseBody bool            `json:"store_response_body"`
-	CleanupOptions    []CleanupOption `json:"cleanup_options"`
+	StoreChunks        bool            `json:"store_chunks"`
+	LivePreview        bool            `json:"live_preview"`
+	StoreRequestBody   bool            `json:"store_request_body"`
+	DiscardBase64Media bool            `json:"discard_base64_media"`
+	RequestBodyZstd    *bool           `json:"request_body_zstd,omitempty"`
+	StoreResponseBody  bool            `json:"store_response_body"`
+	CleanupOptions     []CleanupOption `json:"cleanup_options"`
+}
+
+type UpdateStoragePolicyInput struct {
+	StoreChunks        bool
+	LivePreview        bool
+	StoreRequestBody   bool
+	DiscardBase64Media *bool
+	RequestBodyZstd    *bool
+	StoreResponseBody  bool
+	CleanupOptions     []CleanupOption
 }
 
 // CleanupOption represents cleanup configuration for a specific resource type.

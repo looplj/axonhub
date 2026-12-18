@@ -188,6 +188,7 @@
   "common.clearFilters": "清除筛选",
   "common.all": "全部",
   "common.loading": "加载中...",
+  "common.media.base64Discarded": "Base64 媒体已丢弃",
   "common.view": "列设置",
   "common.toggleColumns": "切换列",
   "common.reorderColumns": "重排列",

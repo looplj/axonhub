@@ -1,6 +1,7 @@
 import { CHANNEL_CONFIGS } from '@/features/channels/data/config_channels';
 import { ApiFormat } from '@/features/channels/data/schema';
 import { appPath } from '@/lib/app-path';
+import { hasDiscardedMedia } from '@/lib/discarded-media';
 import { getApiPath } from './curl-paths';
 import { escapeShellValue } from './curl-shell';
 
@@ -50,10 +51,12 @@ function resolveExecutionURL(options: CurlGeneratorOptions, apiFormat?: ApiForma
   return `${typeof window !== 'undefined' ? window.location.origin : ''}${appPath(apiPath)}`;
 }
 
-export function generateCurlCommand(options: CurlGeneratorOptions): string {
+export function generateCurlCommand(options: CurlGeneratorOptions): string | null {
   const { headers, body, baseUrl, requestURL, apiFormat, channelType } = options;
 
   const parsedBody = typeof body === 'string' ? safeJsonParse(body) : body;
+  if (hasDiscardedMedia(parsedBody ?? body)) return null;
+
   const resolvedApiFormat = inferApiFormat(apiFormat || getApiFormatFromChannelType(channelType), parsedBody);
   const url = resolveExecutionURL({ baseUrl, requestURL }, resolvedApiFormat, parsedBody, channelType);
 
@@ -250,7 +253,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
-export function generateRequestCurl(headers: Record<string, unknown> | undefined, body: unknown, apiFormat?: ApiFormat): string {
+export function generateRequestCurl(headers: Record<string, unknown> | undefined, body: unknown, apiFormat?: ApiFormat): string | null {
   return generateCurlCommand({
     headers,
     body,
@@ -264,7 +267,7 @@ export function generateExecutionCurl(
   channel?: { baseURL?: string; type?: ChannelType },
   apiFormat?: ApiFormat,
   requestURL?: string
-): string {
+): string | null {
   return generateCurlCommand({
     headers,
     body,

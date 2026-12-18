@@ -282,7 +282,7 @@ models:
       - github.com/looplj/axonhub/internal/server/biz.CleanupOption
   UpdateStoragePolicyInput:
     model:
-      - github.com/looplj/axonhub/internal/server/biz.StoragePolicy
+      - github.com/looplj/axonhub/internal/server/biz.UpdateStoragePolicyInput
   CleanupOptionInput:
     model:
       - github.com/looplj/axonhub/internal/server/biz.CleanupOption

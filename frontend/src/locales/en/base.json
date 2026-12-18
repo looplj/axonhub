@@ -107,6 +107,7 @@
   "common.noResults": "No results.",
   "common.all": "All",
   "common.loading": "Loading...",
+  "common.media.base64Discarded": "Base64 media discarded",
   "common.loadError": "Load failed:",
   "common.error": "Error",
   "common.back": "Back",

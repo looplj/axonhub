@@ -13,6 +13,7 @@ import (
 
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/llm/httpclient"
+	"github.com/looplj/axonhub/llm/requestmedia"
 	"github.com/looplj/axonhub/llm/streams"
 	"github.com/looplj/axonhub/llm/transformer/openai/responses"
 	"github.com/looplj/axonhub/llm/transformer/shared"
@@ -76,7 +77,10 @@ func (s *responsesSessionStore) prepare(ctx context.Context, body []byte) ([]byt
 		return encodePreparedResponsesBody(body, current, inputChanged), responseSessionID(sessionID)
 	}
 
-	record := s.lookupOrLoad(ctx, previousID)
+	record, err := s.lookupOrLoad(ctx, previousID)
+	if err != nil {
+		return nil, responseSessionID(sessionID)
+	}
 	if record == nil || !record.complete {
 		return encodePreparedResponsesBody(body, current, inputChanged), responseSessionID(sessionID)
 	}
@@ -110,25 +114,28 @@ func (s *responsesSessionStore) prepare(ctx context.Context, body []byte) ([]byt
 	return encoded, sessionID
 }
 
-func (s *responsesSessionStore) lookupOrLoad(ctx context.Context, responseID string) *responsesSessionRecord {
+func (s *responsesSessionStore) lookupOrLoad(ctx context.Context, responseID string) (*responsesSessionRecord, error) {
 	if scope, ok := shared.GetSessionScope(ctx); !ok || strings.TrimSpace(scope) == "" {
-		return nil
+		return nil, nil
 	}
 	if record := s.lookup(ctx, responseID); record != nil || s.load == nil {
-		return record
+		return record, nil
 	}
 
 	requestBody, responseBody, found, err := s.load(ctx, responseID)
 	if err != nil {
 		log.Warn(ctx, "Failed to restore persisted Responses session", log.Cause(err))
-		return nil
+		return nil, nil
 	}
 	if !found {
-		return nil
+		return nil, nil
+	}
+	if requestmedia.HasDiscarded(requestBody) {
+		return nil, shared.ResponsesRecoveryError()
 	}
 
 	s.record(ctx, requestBody, responseBody)
-	return s.lookup(ctx, responseID)
+	return s.lookup(ctx, responseID), nil
 }
 
 func encodePreparedResponsesBody(original []byte, payload map[string]json.RawMessage, changed bool) []byte {

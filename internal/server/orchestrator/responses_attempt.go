@@ -69,13 +69,8 @@ func prepareResponsesAttemptBodyWithRequest(ctx context.Context, p *PersistentOu
 		if _, ok := shared.GetSessionScope(ctx); !ok {
 			return nil, shared.ResponsesRecoveryError()
 		}
-		if lane := shared.GetResponsesLane(ctx); lane != nil {
-			record := lane.Record()
-			if record.ID == c.previous {
-				c.owner = &record
-			}
-		} else if c.store != nil {
-			c.owner = loadResponsesContinuationOwner(ctx, c)
+		if err := c.loadOwner(ctx); err != nil {
+			return nil, err
 		}
 		if c.owner != nil && c.owner.Snapshot != nil {
 			size := rawResponseSessionValuesSize(c.owner.Snapshot.Input) + rawResponseSessionValuesSize(c.owner.Snapshot.Output) + len(payload["input"])
@@ -132,26 +127,29 @@ func prepareResponsesAttemptBodyWithRequest(ctx context.Context, p *PersistentOu
 	return body, nil
 }
 
-func loadResponsesContinuationOwner(ctx context.Context, c *responsesContinuation) *shared.ResponsesRecord {
+func (c *responsesContinuation) loadOwner(ctx context.Context) error {
+	if c.owner != nil {
+		return nil
+	}
 	if lane := shared.GetResponsesLane(ctx); lane != nil {
 		record := lane.Record()
 		if record.ID == c.previous {
-			return &record
+			c.owner = &record
 		}
 		return nil
 	}
 	if c.store == nil {
 		return nil
 	}
-	record := c.store.lookupOrLoad(ctx, c.previous)
-	if record == nil {
-		return nil
+	record, err := c.store.lookupOrLoad(ctx, c.previous)
+	if err != nil || record == nil {
+		return err
 	}
-	owner := &shared.ResponsesRecord{ID: c.previous, Origin: record.origin}
+	c.owner = &shared.ResponsesRecord{ID: c.previous, Origin: record.origin}
 	if record.complete {
-		owner.Snapshot = &shared.ResponsesSnapshot{Input: record.input, Output: record.output}
+		c.owner.Snapshot = &shared.ResponsesSnapshot{Input: record.input, Output: record.output}
 	}
-	return owner
+	return nil
 }
 
 func selectResponsesContinuationCandidate(ctx context.Context, p *PersistentOutboundTransformer, request *llm.Request) error {
@@ -159,8 +157,8 @@ func selectResponsesContinuationCandidate(ctx context.Context, p *PersistentOutb
 	if c == nil || c.previous == "" {
 		return nil
 	}
-	if c.owner == nil {
-		c.owner = loadResponsesContinuationOwner(ctx, c)
+	if err := c.loadOwner(ctx); err != nil {
+		return err
 	}
 	if c.owner == nil || c.owner.Snapshot != nil {
 		return nil
