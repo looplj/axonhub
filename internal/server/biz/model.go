@@ -87,6 +87,9 @@ func validateModelSettings(settings *objects.ModelSettings) error {
 	if !objects.IsValidTraceStickyMode(settings.TraceStickyMode) {
 		return fmt.Errorf("invalid trace sticky mode %q", settings.TraceStickyMode)
 	}
+	if !objects.IsValidModelSelectionStrategy(settings.ModelSelectionStrategy) {
+		return fmt.Errorf("invalid model selection strategy %q", settings.ModelSelectionStrategy)
+	}
 
 	if len(settings.Associations) == 0 {
 		return nil

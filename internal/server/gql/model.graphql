@@ -41,6 +41,8 @@ type ModelSettings {
   associations: [ModelAssociation!]!
   loadBalancerStrategy: String!
   traceStickyMode: String!
+  # first (default) | round_robin: starting model when one channel candidate carries several sibling models
+  modelSelectionStrategy: String!
 }
 
 type ModelAssociation {
@@ -139,6 +141,7 @@ input ModelSettingsInput {
   associations: [ModelAssociationInput!]!
   loadBalancerStrategy: String
   traceStickyMode: String
+  modelSelectionStrategy: String
 }
 
 input ModelAssociationInput {

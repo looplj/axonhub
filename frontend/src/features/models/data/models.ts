@@ -59,6 +59,7 @@ const MODELS_QUERY = `
             disableDeveloperSettingsInheritance
             loadBalancerStrategy
             traceStickyMode
+            modelSelectionStrategy
             associations {
               type
               priority

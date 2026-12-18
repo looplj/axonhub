@@ -2,6 +2,7 @@ package biz
 
 import (
 	"fmt"
+	"sort"
 
 	"github.com/samber/lo"
 
@@ -177,6 +178,32 @@ func matchChannelModel(assoc *objects.ModelAssociation, channels []*Channel, tra
 	}
 }
 
+// matchingModelEntries returns the entries whose request-model ID matches the
+// pattern, in ascending request-model ID order, deduplicated through tracker.
+// Sorting is what makes the resulting order deterministic: iterating
+// GetModelEntries() directly returns entries in Go map order, which changes on
+// every pass and therefore made candidate model order (and which sibling model
+// leads a request) drift between association-cache windows.
+func matchingModelEntries(entries map[string]ChannelModelEntry, pattern string, channelID int, tracker *DuplicateKeyTracker) []ChannelModelEntry {
+	ids := make([]string, 0, len(entries))
+	for modelID := range entries {
+		if xregexp.MatchString(pattern, modelID) {
+			ids = append(ids, modelID)
+		}
+	}
+
+	sort.Strings(ids)
+
+	models := make([]ChannelModelEntry, 0, len(ids))
+	for _, modelID := range ids {
+		if tracker.Add(channelID, modelID) {
+			models = append(models, entries[modelID])
+		}
+	}
+
+	return models
+}
+
 // matchChannelRegex handles channel_regex type association.
 func matchChannelRegex(assoc *objects.ModelAssociation, channels []*Channel, tracker *DuplicateKeyTracker) []*ModelChannelConnection {
 	if assoc.ChannelRegex == nil {
@@ -192,16 +219,7 @@ func matchChannelRegex(assoc *objects.ModelAssociation, channels []*Channel, tra
 
 	entries := ch.GetModelEntries()
 
-	var models []ChannelModelEntry
-
-	for modelID, entry := range entries {
-		if xregexp.MatchString(assoc.ChannelRegex.Pattern, modelID) {
-			// Check deduplication
-			if tracker.Add(ch.ID, modelID) {
-				models = append(models, entry)
-			}
-		}
-	}
+	models := matchingModelEntries(entries, assoc.ChannelRegex.Pattern, ch.ID, tracker)
 
 	if len(models) == 0 {
 		return nil
@@ -232,16 +250,7 @@ func matchRegex(assoc *objects.ModelAssociation, channels []*Channel, tracker *D
 
 		entries := ch.GetModelEntries()
 
-		var models []ChannelModelEntry
-
-		for modelID, entry := range entries {
-			if xregexp.MatchString(assoc.Regex.Pattern, modelID) {
-				// Check deduplication
-				if tracker.Add(ch.ID, modelID) {
-					models = append(models, entry)
-				}
-			}
-		}
+		models := matchingModelEntries(entries, assoc.Regex.Pattern, ch.ID, tracker)
 
 		if len(models) == 0 {
 			continue
@@ -410,16 +419,7 @@ func matchChannelTagsRegex(assoc *objects.ModelAssociation, channels []*Channel,
 
 		entries := ch.GetModelEntries()
 
-		var models []ChannelModelEntry
-
-		for modelID, entry := range entries {
-			if xregexp.MatchString(assoc.ChannelTagsRegex.Pattern, modelID) {
-				// Check deduplication
-				if tracker.Add(ch.ID, modelID) {
-					models = append(models, entry)
-				}
-			}
-		}
+		models := matchingModelEntries(entries, assoc.ChannelTagsRegex.Pattern, ch.ID, tracker)
 
 		if len(models) == 0 {
 			continue

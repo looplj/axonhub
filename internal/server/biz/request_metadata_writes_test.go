@@ -46,7 +46,7 @@ func TestRequestWritersPreservePayloadColumns(t *testing.T) {
 	chunks := []*httpclient.StreamEvent{{Type: "message", Data: []byte(`{"delta":"hi"}`)}}
 
 	// The channel is assigned in memory at selection and persisted by the terminal update.
-	svc.AssignRequestChannel(ctx, req, 7)
+	svc.AssignRequestChannel(ctx, req, 7, "")
 	require.Zero(t, client.Request.GetX(ctx, req.ID).ChannelID)
 
 	response := map[string]any{"id": "resp-1"}

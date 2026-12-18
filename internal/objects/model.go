@@ -56,6 +56,11 @@ type ModelSettings struct {
 	Associations                        []*ModelAssociation `json:"associations"`
 	LoadBalancerStrategy                string              `json:"loadBalancerStrategy"`
 	TraceStickyMode                     string              `json:"traceStickyMode"`
+	// ModelSelectionStrategy picks the starting model when one channel
+	// candidate carries several sibling models: first (default) keeps using
+	// the first entry, round_robin advances a per-channel cursor on every
+	// actual attempt. No system or API-key layer overrides this field.
+	ModelSelectionStrategy string `json:"modelSelectionStrategy"`
 }
 
 const (

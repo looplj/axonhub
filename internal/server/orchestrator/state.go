@@ -36,6 +36,9 @@ type PersistenceState struct {
 	RawRequest            *httpclient.Request
 	LlmRequest            *llm.Request
 	ResponsesContinuation *responsesContinuation
+	// ModelRotation is the process-wide sibling-model rotation cursor table.
+	// Nil disables rotation (tests and legacy callers can leave it unset).
+	ModelRotation *ModelRotationTracker
 
 	// OriginalRequestStream stores the client's original stream intent before any
 	// candidate-specific forcing to provider-side streaming happens.
