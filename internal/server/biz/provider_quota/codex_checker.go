@@ -24,6 +24,7 @@ type CodexUsageResponse struct {
 	PlanType            string             `json:"plan_type,omitempty"`
 	RateLimit           *CodeRateLimitInfo `json:"rate_limit,omitempty"`
 	CodeReviewRateLimit *CodeRateLimitInfo `json:"code_review_rate_limit,omitempty"`
+	Credits             json.RawMessage    `json:"credits,omitempty"`
 }
 
 type CodeRateLimitInfo struct {
@@ -280,6 +281,11 @@ func (c *CodexQuotaChecker) parseResponse(body []byte) (QuotaData, error) {
 		rawData["code_review_rate_limit"] = convertRateLimitToMap(response.CodeReviewRateLimit)
 	}
 
+	// Extra credits are display-only. They are neither routing limits nor quota resets.
+	if credits := parseCodexCredits(response.Credits); credits != nil {
+		rawData["credits"] = credits
+	}
+
 	now := time.Now()
 	limits := make([]QuotaLimitStatus, 0, 2)
 	if response.RateLimit != nil {
@@ -311,6 +317,30 @@ func (c *CodexQuotaChecker) parseResponse(body []byte) (QuotaData, error) {
 		Ready:        IsReadyStatus(normalizedStatus),
 		Limits:       limits,
 	}), nil
+}
+
+// Decode optional fields independently so malformed credit data cannot fail a quota check.
+func parseCodexCredits(raw json.RawMessage) map[string]any {
+	var fields map[string]json.RawMessage
+	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return nil
+	}
+
+	credits := make(map[string]any)
+	for _, key := range []string{"has_credits", "unlimited"} {
+		var flag *bool
+		if json.Unmarshal(fields[key], &flag) == nil && flag != nil {
+			credits[key] = *flag
+		}
+	}
+
+	// Both quoted and numeric decimals must survive the JSON round trip without rounding.
+	var balance json.Number
+	if json.Unmarshal(fields["balance"], &balance) == nil && balance != "" {
+		credits["balance"] = balance.String()
+	}
+
+	return credits
 }
 
 func codexRateLimitExhausted(rateLimit *CodeRateLimitInfo) bool {
