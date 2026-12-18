@@ -63,6 +63,11 @@ func NewChatCompletionOrchestrator(
 		rateLimitStrategy,
 	)
 
+	// Quota pressure never reads channel metrics, so this load balancer skips
+	// the per-candidate metrics fetch.
+	quotaPressureLoadBalancer := NewLoadBalancer(nil, channelService,
+		NewQuotaPressureStrategy(quotaProvider), rateLimitStrategy)
+
 	// Failover and circuit-breaker strategies never read channel metrics, so
 	// these load balancers skip the per-candidate metrics fetch.
 	failoverLoadBalancer := NewLoadBalancer(nil, channelService,
@@ -98,6 +103,7 @@ func NewChatCompletionOrchestrator(
 		channelLimiterMetrics:      channelLimiterMetrics,
 		rateLimitTracker:           rateLimitTracker,
 		adaptiveLoadBalancer:       adaptiveLoadBalancer,
+		quotaPressureLoadBalancer:  quotaPressureLoadBalancer,
 		failoverLoadBalancer:       failoverLoadBalancer,
 		circuitBreakerLoadBalancer: circuitBreakerLoadBalancer,
 		roundRobinLoadBalancer:     roundRobinLoadBalancer,
@@ -133,6 +139,7 @@ type ChatCompletionOrchestrator struct {
 	failoverLoadBalancer       *LoadBalancer
 	circuitBreakerLoadBalancer *LoadBalancer
 	roundRobinLoadBalancer     *LoadBalancer
+	quotaPressureLoadBalancer  *LoadBalancer
 	// channelLimiterManager owns per-channel concurrency admission control and
 	// supplies in-flight / queue stats to the rate-limit-aware load-balancer strategy.
 	channelLimiterManager *ChannelLimiterManager
@@ -282,6 +289,7 @@ func (processor *ChatCompletionOrchestrator) Process(ctx context.Context, reques
 			biz.LoadBalancerStrategyFailover:       processor.failoverLoadBalancer,
 			biz.LoadBalancerStrategyCircuitBreaker: processor.circuitBreakerLoadBalancer,
 			biz.LoadBalancerStrategyRoundRobin:     processor.roundRobinLoadBalancer,
+			biz.LoadBalancerStrategyQuotaPressure:  processor.quotaPressureLoadBalancer,
 		},
 		RoutingPolicy:         deriveRoutingPolicy(retryPolicy, apiKey, nil),
 		Settings:              settings,

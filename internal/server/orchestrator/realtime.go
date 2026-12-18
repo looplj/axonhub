@@ -1439,7 +1439,7 @@ func NewRealtimeService(params RealtimeServiceParams) *RealtimeService {
 	var modelCircuitBreaker *biz.ModelCircuitBreaker
 	if params.System != nil {
 		modelCircuitBreaker = biz.NewModelCircuitBreaker()
-		loadBalancers = newRealtimeLoadBalancers(params.Channels, params.ChannelLimiterManager, modelCircuitBreaker)
+		loadBalancers = newRealtimeLoadBalancers(params.Channels, params.ChannelLimiterManager, modelCircuitBreaker, params.QuotaStatusProvider)
 	}
 	return &RealtimeService{
 		Transport:           params.Transport,
@@ -1456,7 +1456,7 @@ func NewRealtimeService(params RealtimeServiceParams) *RealtimeService {
 	}
 }
 
-func newRealtimeLoadBalancers(channels *biz.ChannelService, limiterManager *ChannelLimiterManager, modelCircuitBreaker *biz.ModelCircuitBreaker) map[string]*LoadBalancer {
+func newRealtimeLoadBalancers(channels *biz.ChannelService, limiterManager *ChannelLimiterManager, modelCircuitBreaker *biz.ModelCircuitBreaker, quotaProvider ProviderQuotaStatusProvider) map[string]*LoadBalancer {
 	selectionTracker := NewChannelRequestTracker()
 	rateLimitStrategy := NewRateLimitAwareStrategy(selectionTracker, limiterManager)
 
@@ -1467,6 +1467,8 @@ func newRealtimeLoadBalancers(channels *biz.ChannelService, limiterManager *Chan
 			NewLatencyAwareStrategy(),
 			rateLimitStrategy,
 		),
+		biz.LoadBalancerStrategyQuotaPressure: NewLoadBalancer(nil, channels,
+			NewQuotaPressureStrategy(quotaProvider), rateLimitStrategy),
 		biz.LoadBalancerStrategyFailover: NewLoadBalancer(nil, channels,
 			NewWeightStrategy(),
 			NewRandomStrategy(),

@@ -119,6 +119,20 @@ func requestStreamFromContext(ctx context.Context) bool {
 	return stream
 }
 
+// requestImageContextKey carries the request modality so quota-aware
+// strategies can pick the image or text limit set without a request
+// parameter.
+type requestImageContextKey struct{}
+
+func contextWithRequestImage(ctx context.Context, isImage bool) context.Context {
+	return context.WithValue(ctx, requestImageContextKey{}, isImage)
+}
+
+func requestImageFromContext(ctx context.Context) bool {
+	isImage, _ := ctx.Value(requestImageContextKey{}).(bool)
+	return isImage
+}
+
 // LoadBalancer applies multiple strategies to sort channels by priority.
 type LoadBalancer struct {
 	strategies             []LoadBalanceStrategy

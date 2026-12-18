@@ -645,3 +645,81 @@ func quotaRoutingIDs(candidates []*ChannelModelsCandidate) []int {
 	}
 	return ids
 }
+
+func pressureQuotaStatus(usage float64, now time.Time) *biz.QuotaChannelStatus {
+	start := now.Add(-30 * time.Minute)
+	reset := now.Add(30 * time.Minute)
+	return &biz.QuotaChannelStatus{
+		Status: providerquotastatus.StatusAvailable,
+		Ready:  true,
+		Limits: []provider_quota.QuotaLimitStatus{{
+			Type:        provider_quota.QuotaLimitTypeToken,
+			Status:      "available",
+			UsageRatio:  usage,
+			Window:      provider_quota.QuotaWindow5h,
+			PeriodStart: &start,
+			NextResetAt: &reset,
+		}},
+	}
+}
+
+func TestQuotaRoutingGate_OrderLastResort_orders_by_pressure_within_priority(t *testing.T) {
+	now := time.Now()
+	provider := &mockQuotaStatusProvider{statuses: map[int]*biz.QuotaChannelStatus{
+		1: pressureQuotaStatus(0.8, now), // past the pressure line
+		2: pressureQuotaStatus(0.2, now), // calm
+	}}
+	gate := NewQuotaRoutingGate(provider, biz.QuotaRoutingSettings{DefaultMode: objects.QuotaRoutingModeBackpressure})
+
+	pressured := quotaRoutingCandidate(1, "")
+	calm := quotaRoutingCandidate(2, "")
+	candidates := []*ChannelModelsCandidate{pressured, calm}
+
+	gate.OrderLastResort(context.Background(), candidates, &llm.Request{})
+
+	require.Equal(t, 2, candidates[0].Channel.ID, "the calmer channel sorts first")
+	require.Equal(t, 1, candidates[1].Channel.ID)
+}
+
+func TestQuotaRoutingGate_OrderLastResort_priority_beats_pressure(t *testing.T) {
+	now := time.Now()
+	provider := &mockQuotaStatusProvider{statuses: map[int]*biz.QuotaChannelStatus{
+		1: pressureQuotaStatus(0.2, now), // calm but lower priority
+		2: pressureQuotaStatus(0.8, now),
+	}}
+	gate := NewQuotaRoutingGate(provider, biz.QuotaRoutingSettings{DefaultMode: objects.QuotaRoutingModeBackpressure})
+
+	calm := quotaRoutingCandidate(1, "")
+	calm.Priority = 1
+	pressured := quotaRoutingCandidate(2, "")
+	candidates := []*ChannelModelsCandidate{calm, pressured}
+
+	gate.OrderLastResort(context.Background(), candidates, &llm.Request{})
+
+	require.Equal(t, 2, candidates[0].Channel.ID, "the higher priority channel sorts first")
+	require.Equal(t, 1, candidates[1].Channel.ID)
+}
+
+func TestQuotaRoutingGate_OrderLastResort_unknown_pressure_is_neutral(t *testing.T) {
+	now := time.Now()
+	provider := &mockQuotaStatusProvider{statuses: map[int]*biz.QuotaChannelStatus{
+		1: pressureQuotaStatus(0.2, now), // calm, negative pressure
+		2: nil,                           // no quota data at all
+		3: pressureQuotaStatus(0.8, now), // pressured, positive pressure
+	}}
+	gate := NewQuotaRoutingGate(provider, biz.QuotaRoutingSettings{DefaultMode: objects.QuotaRoutingModeBackpressure})
+
+	calm := quotaRoutingCandidate(1, "")
+	unknown := quotaRoutingCandidate(2, "")
+	pressured := quotaRoutingCandidate(3, "")
+	candidates := []*ChannelModelsCandidate{pressured, unknown, calm}
+
+	gate.OrderLastResort(context.Background(), candidates, &llm.Request{})
+
+	// Neutral (0) ranks between calm (negative) and pressured (positive)
+	// pressure, so an unknown channel keeps its place after calm ones but
+	// ahead of pressured ones.
+	require.Equal(t, 1, candidates[0].Channel.ID)
+	require.Equal(t, 2, candidates[1].Channel.ID)
+	require.Equal(t, 3, candidates[2].Channel.ID)
+}
