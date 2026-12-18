@@ -97,6 +97,7 @@ func TestPluginGraphql(t *testing.T) {
 
 	for _, mutation := range []string{
 		`mutation { applyCatalogImport(scope:{channels:true,providers:[],ignorePrefix:false},revision:"",selections:[]){status} }`,
+		`mutation { updateCodexResetAutomationSettings(input:{headroomMinutes:30}) }`,
 	} {
 		code, payload, raw = fx.postPlugin(fx.ownerToken, pluginPagesID, mutation)
 		require.Equal(t, http.StatusOK, code, raw)
@@ -777,6 +778,7 @@ var pluginMutationFieldSnapshot = []string{
 	"updateChannelStatus",
 	"updateClaudeCodeSafeguardsSettings",
 	"updateCodexCompatibilitySettings",
+	"updateCodexResetAutomationSettings",
 	"updateDataStorage",
 	"updateDefaultDataStorage",
 	"updateMe",

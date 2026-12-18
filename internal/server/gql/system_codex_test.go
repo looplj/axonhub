@@ -1,10 +1,13 @@
 package gql
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/99designs/gqlgen/graphql/handler"
 	"github.com/stretchr/testify/require"
 
 	"github.com/looplj/axonhub/internal/authz"
@@ -15,6 +18,39 @@ import (
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/server/biz"
 )
+
+func TestCodexResetAutomationGraphQLScopes(t *testing.T) {
+	db := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+	t.Cleanup(func() { _ = db.Close() })
+	system := biz.NewSystemService(biz.SystemServiceParams{Ent: db})
+	service := biz.NewProviderQuotaService(biz.ProviderQuotaServiceParams{Ent: db, SystemService: system})
+	resolver := &Resolver{client: db, systemService: system, providerQuotaService: service}
+	graphql := handler.NewDefaultServer(NewExecutableSchema(Config{Resolvers: resolver}))
+	graphql.Use(graphqlTransactions(db))
+	call := func(query string, scopes ...string) string {
+		t.Helper()
+		payload, err := json.Marshal(map[string]string{"query": query})
+		require.NoError(t, err)
+		request := httptest.NewRequest(http.MethodPost, "/admin/graphql", strings.NewReader(string(payload)))
+		request.Header.Set("Content-Type", "application/json")
+		ctx := authz.NewUserContext(ent.NewContext(request.Context(), db), 123)
+		ctx = contexts.WithUser(ctx, &ent.User{ID: 123, Scopes: scopes})
+		response := httptest.NewRecorder()
+		graphql.ServeHTTP(response, request.WithContext(ctx))
+		require.Equal(t, http.StatusOK, response.Code)
+		return response.Body.String()
+	}
+	const read = `{codexResetAutomationSettings{headroomMinutes accounts{key}}}`
+	const update = `mutation {updateCodexResetAutomationSettings(input:{headroomMinutes:30})}`
+
+	require.Contains(t, call(read, "read_settings"), `"errors"`)
+	require.JSONEq(t, `{"data":{"codexResetAutomationSettings":{"headroomMinutes":15,"accounts":[]}}}`,
+		call(read, "read_settings", "read_channels"))
+	require.Contains(t, call(update, "write_settings", "read_channels"), `"errors"`)
+	require.JSONEq(t, `{"data":{"updateCodexResetAutomationSettings":true}}`, call(update, "write_settings", "write_channels"))
+	require.JSONEq(t, `{"data":{"codexResetAutomationSettings":{"headroomMinutes":30,"accounts":[]}}}`,
+		call(read, "read_settings", "read_channels"))
+}
 
 func TestCodexCompatibilitySettingsAuthorization(t *testing.T) {
 	db := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
