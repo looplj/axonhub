@@ -1489,6 +1489,50 @@ func TestSystemService_SetSystemValue_ClearsMissingMarker(t *testing.T) {
 	require.True(t, policy.StoreChunks)
 }
 
+func TestSystemService_StoragePolicyZstdPersistence(t *testing.T) {
+	dsn := "file:" + filepath.Join(t.TempDir(), "system.db") + "?_fk=0"
+	client := enttest.NewEntClient(t, "sqlite3", dsn)
+	ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+	cache := xcache.Config{Mode: xcache.ModeMemory}
+	service := NewSystemService(SystemServiceParams{Ent: client, CacheConfig: cache, RequestBodyZstd: true})
+	assertEffective := func(service *SystemService, ctx context.Context, want bool) {
+		t.Helper()
+		policy, err := service.StoragePolicy(ctx)
+		require.NoError(t, err)
+		require.Equal(t, want, service.RequestBodyZstdEnabled(policy))
+	}
+	assertEffective(service, ctx, true)
+	require.NoError(t, service.SetStoragePolicy(ctx, &defaultStoragePolicy))
+	assertEffective(service, ctx, true)
+	row, err := service.querySystemRow(ctx, SystemKeyStoragePolicy)
+	require.NoError(t, err)
+	require.NotContains(t, row.Value, `"request_body_zstd"`)
+
+	disabled := defaultStoragePolicy
+	disabled.RequestBodyZstd = new(bool)
+	for _, commit := range []bool{false, true} {
+		tx, err := client.Tx(ctx)
+		require.NoError(t, err)
+		txCtx := authz.WithTestBypass(ent.NewTxContext(ent.NewContext(context.Background(), tx.Client()), tx))
+		require.NoError(t, service.SetStoragePolicy(txCtx, &disabled))
+		require.NoError(t, service.SetStoragePolicy(txCtx, &defaultStoragePolicy))
+		assertEffective(service, txCtx, false)
+		if commit {
+			require.NoError(t, tx.Commit())
+		} else {
+			require.NoError(t, tx.Rollback())
+		}
+		assertEffective(service, ctx, !commit)
+	}
+	require.NoError(t, client.Close())
+
+	reopened := enttest.NewEntClient(t, "sqlite3", dsn)
+	defer reopened.Close()
+	ctx = authz.WithTestBypass(ent.NewContext(context.Background(), reopened))
+	restarted := NewSystemService(SystemServiceParams{Ent: reopened, CacheConfig: cache, RequestBodyZstd: true})
+	assertEffective(restarted, ctx, false)
+}
+
 // A request that reads a key after a transactional write but before the commit does not see the
 // row and records a miss; once the transaction commits the saved value must be served.
 func TestSystemService_SetSystemValue_ReadBeforeCommitDoesNotHideValue(t *testing.T) {

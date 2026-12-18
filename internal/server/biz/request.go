@@ -390,13 +390,9 @@ func (s *RequestService) CreateRequest(
 	// e.g: test channel.
 	projectID, _ := contexts.GetProjectID(ctx)
 
-	// Decide whether to store the original request body
-	storeRequestBody := true
-	if policy, err := s.SystemService.StoragePolicy(ctx); err == nil {
-		storeRequestBody = policy.StoreRequestBody
-	} else {
-		log.Warn(ctx, "Failed to get storage policy, defaulting to store request body", log.Cause(err))
-	}
+	// Decide whether to store the original request body.
+	policy := s.SystemService.StoragePolicyOrDefault(ctx)
+	storeRequestBody := policy.StoreRequestBody
 
 	var (
 		requestBodyBytes    objects.JSONRawMessage = []byte("{}")
@@ -435,9 +431,9 @@ func (s *RequestService) CreateRequest(
 	useExternalStorage := storeRequestBody && s.shouldUseExternalStorage(ctx, dataStorage)
 	var chunked *ChunkedRequestBody
 	if projectID > 0 && storeRequestBody && !useExternalStorage && json.Valid(requestBodyBytes) {
-		// CDC chunks are archived raw, so they keep the legacy NUL-only cleanup;
+		// Lossless CDC archives keep the legacy NUL-only cleanup;
 		// replacing surrogates here would drift from the hot session on restore.
-		chunked = PrepareChunkedRequestBody(stripJSONNul(requestBodyBytes))
+		chunked = s.SystemService.PrepareChunkedRequestBody(stripJSONNul(requestBodyBytes), policy)
 	}
 	var req *ent.Request
 	var traceID int
@@ -569,13 +565,9 @@ func (s *RequestService) CreateRequestExecution(
 	format llm.APIFormat,
 	passThroughApplied bool,
 ) (*ent.RequestExecution, error) {
-	// Decide whether to store the channel request body
-	storeRequestBody := true
-	if policy, err := s.SystemService.StoragePolicy(ctx); err == nil {
-		storeRequestBody = policy.StoreRequestBody
-	} else {
-		log.Warn(ctx, "Failed to get storage policy, defaulting to store request body", log.Cause(err))
-	}
+	// Decide whether to store the channel request body.
+	policy := s.SystemService.StoragePolicyOrDefault(ctx)
+	storeRequestBody := policy.StoreRequestBody
 
 	var (
 		requestBodyBytes    objects.JSONRawMessage = []byte("{}")
@@ -627,7 +619,7 @@ func (s *RequestService) CreateRequestExecution(
 	var chunked *ChunkedRequestBody
 	if request.ProjectID > 0 && storeRequestBody && !useExternalStorage && json.Valid(requestBodyBytes) {
 		// Same reason as CreateRequest: the archive keeps legacy NUL-only cleanup.
-		chunked = PrepareChunkedRequestBody(stripJSONNul(requestBodyBytes))
+		chunked = s.SystemService.PrepareChunkedRequestBody(stripJSONNul(requestBodyBytes), policy)
 	}
 	var execution *ent.RequestExecution
 	create := func(ctx context.Context) error {

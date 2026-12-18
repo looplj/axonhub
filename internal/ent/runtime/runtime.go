@@ -1076,6 +1076,10 @@ func init() {
 	requestbodychunkDescCreatedAt := requestbodychunkFields[3].Descriptor()
 	// requestbodychunk.DefaultCreatedAt holds the default value on creation for the created_at field.
 	requestbodychunk.DefaultCreatedAt = requestbodychunkDescCreatedAt.Default.(func() time.Time)
+	// requestbodychunkDescEncoding is the schema descriptor for encoding field.
+	requestbodychunkDescEncoding := requestbodychunkFields[4].Descriptor()
+	// requestbodychunk.DefaultEncoding holds the default value on creation for the encoding field.
+	requestbodychunk.DefaultEncoding = requestbodychunkDescEncoding.Default.(int16)
 	requestbodychunkref.Policy = privacy.NewPolicies(schema.RequestBodyChunkRef{})
 	requestbodychunkref.Hooks[0] = func(next ent.Mutator) ent.Mutator {
 		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
