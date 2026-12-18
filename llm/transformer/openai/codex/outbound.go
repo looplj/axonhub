@@ -330,7 +330,12 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 	} else if sessionID := ExtractSessionIDFromTurnMetadata(rawTurnMetadata); sessionID != "" {
 		hreq.Headers.Set(SessionHeaderHyphen, sessionID)
 	} else if hreq.Headers.Get(SessionHeaderHyphen) == "" {
-		if sessionID, ok := shared.GetSessionID(ctx); ok {
+		// A prompt_cache_key-derived identity is only present when the client
+		// sent no session of its own, and stays stable across turns where the
+		// per-request context session does not.
+		if sessionID, ok := shared.GetPromptCacheSessionID(ctx); ok {
+			hreq.Headers.Set(SessionHeaderHyphen, sessionID)
+		} else if sessionID, ok := shared.GetSessionID(ctx); ok {
 			hreq.Headers.Set(SessionHeaderHyphen, sessionID)
 		} else {
 			hreq.Headers.Set(SessionHeaderHyphen, uuid.NewString())
