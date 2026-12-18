@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef } from 'react';
 import { Loader2, Save, Play } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -19,6 +19,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+import { usePermissions } from '@/hooks/usePermissions';
 import { useSystemContext } from '../context/system-context';
 import {
   useStoragePolicy,
@@ -27,6 +28,7 @@ import {
   previewGcCleanup,
   CleanupOption,
   GcCleanupPreviewItem,
+  type StoragePolicy,
 } from '../data/system';
 
 const BODY_CLEANUP_TYPES = new Set(['request_bodies', 'response_bodies', 'response_chunks']);
@@ -133,19 +135,12 @@ function cleanupOption(options: CleanupOption[], resourceType: string): CleanupO
 export function StoragePolicySettings() {
   const { t, i18n } = useTranslation();
   const { isLoading, setIsLoading } = useSystemContext();
-
-  const { data: storagePolicy, isLoading: isLoadingStoragePolicy } = useStoragePolicy();
+  const { hasSystemScope } = usePermissions();
+  const canWrite = hasSystemScope('write_settings');
+  const policyQuery = useStoragePolicy();
   const updateStoragePolicy = useUpdateStoragePolicy();
   const triggerGcCleanup = useTriggerGcCleanup();
-
-  const [storagePolicyState, setStoragePolicyState] = useState({
-    storeChunks: storagePolicy?.storeChunks ?? false,
-    livePreview: storagePolicy?.livePreview ?? false,
-    storeRequestBody: storagePolicy?.storeRequestBody ?? true,
-    discardBase64Media: storagePolicy?.discardBase64Media ?? false,
-    storeResponseBody: storagePolicy?.storeResponseBody ?? true,
-    cleanupOptions: ensureCleanupOptions(storagePolicy?.cleanupOptions ?? []),
-  });
+  const [draft, setDraft] = useState<Partial<StoragePolicy>>({});
 
   const [manualRequestsDays, setManualRequestsDays] = useState(30);
   const [manualUsageLogsDays, setManualUsageLogsDays] = useState(7);
@@ -159,19 +154,6 @@ export function StoragePolicySettings() {
   const previewAbortRef = useRef<AbortController | null>(null);
 
   const dialogOpenRef = useRef(false);
-
-  useEffect(() => {
-    if (storagePolicy) {
-      setStoragePolicyState({
-        storeChunks: storagePolicy.storeChunks,
-        livePreview: storagePolicy.livePreview,
-        storeRequestBody: storagePolicy.storeRequestBody,
-        discardBase64Media: storagePolicy.discardBase64Media,
-        storeResponseBody: storagePolicy.storeResponseBody,
-        cleanupOptions: ensureCleanupOptions(storagePolicy.cleanupOptions),
-      });
-    }
-  }, [storagePolicy]);
 
   const fetchPreview = React.useCallback(async (
     reqDays: number,
@@ -230,6 +212,33 @@ export function StoragePolicySettings() {
       }
     }
   }, []);
+
+  if (policyQuery.isPending || (policyQuery.isError && policyQuery.isFetching)) {
+    return (
+      <div className='flex h-32 items-center justify-center'>
+        <Loader2 className='h-6 w-6 animate-spin' />
+        <span className='text-muted-foreground ml-2'>{t('common.loading')}</span>
+      </div>
+    );
+  }
+
+  const storagePolicy = policyQuery.data;
+  if (policyQuery.isError || !storagePolicy) {
+    return (
+      <div className='flex items-center gap-3'>
+        <p role='alert'>{t('common.errors.loadFailed')}</p>
+        <Button variant='outline' size='sm' onClick={() => void policyQuery.refetch()}>
+          {t('common.buttons.retry')}
+        </Button>
+      </div>
+    );
+  }
+
+  const savedCleanupOptions = ensureCleanupOptions(storagePolicy.cleanupOptions);
+  const storagePolicyState = { ...storagePolicy, cleanupOptions: savedCleanupOptions, ...draft };
+  const storagePolicyDisabled = !canWrite || isLoading || updateStoragePolicy.isPending;
+  const requestBodyZstd = draft.requestBodyZstd ?? storagePolicy.requestBodyZstd;
+  const requestBodyZstdChanged = storagePolicyState.storeRequestBody && requestBodyZstd !== storagePolicy.requestBodyZstd;
 
   const schedulePreview = (
     reqDays: number,
@@ -329,6 +338,7 @@ export function StoragePolicySettings() {
         livePreview: storagePolicyState.livePreview,
         storeRequestBody: storagePolicyState.storeRequestBody,
         discardBase64Media: storagePolicyState.discardBase64Media,
+        ...(requestBodyZstdChanged ? { requestBodyZstd } : {}),
         storeResponseBody: storagePolicyState.storeResponseBody,
         cleanupOptions: storagePolicyState.cleanupOptions.map((option) => ({
           resourceType: option.resourceType,
@@ -336,38 +346,31 @@ export function StoragePolicySettings() {
           cleanupDays: option.cleanupDays,
         })),
       });
+      setDraft({});
+    } catch {
+      // Keep the unsaved edits available for retry. The mutation reports the error.
     } finally {
       setIsLoading(false);
     }
   };
 
   const handleCleanupOptionChange = (resourceType: string, field: keyof CleanupOption, value: CleanupOption[keyof CleanupOption]) => {
-    setStoragePolicyState({
-      ...storagePolicyState,
-      cleanupOptions: upsertCleanupOption(storagePolicyState.cleanupOptions, resourceType, {
+    setDraft((current) => ({
+      ...current,
+      cleanupOptions: upsertCleanupOption(current.cleanupOptions ?? savedCleanupOptions, resourceType, {
         [field]: value,
       }),
-    });
+    }));
   };
 
   const hasChanges =
-    storagePolicy &&
-    (storagePolicy.storeChunks !== storagePolicyState.storeChunks ||
-      storagePolicy.livePreview !== storagePolicyState.livePreview ||
-      storagePolicy.storeRequestBody !== storagePolicyState.storeRequestBody ||
-      storagePolicy.discardBase64Media !== storagePolicyState.discardBase64Media ||
-      storagePolicy.storeResponseBody !== storagePolicyState.storeResponseBody ||
-      JSON.stringify(ensureCleanupOptions(storagePolicy.cleanupOptions)) !==
-        JSON.stringify(storagePolicyState.cleanupOptions));
-
-  if (isLoadingStoragePolicy) {
-    return (
-      <div className='flex h-32 items-center justify-center'>
-        <Loader2 className='h-6 w-6 animate-spin' />
-        <span className='text-muted-foreground ml-2'>{t('common.loading')}</span>
-      </div>
-    );
-  }
+    requestBodyZstdChanged ||
+    storagePolicy.storeChunks !== storagePolicyState.storeChunks ||
+    storagePolicy.livePreview !== storagePolicyState.livePreview ||
+    storagePolicy.storeRequestBody !== storagePolicyState.storeRequestBody ||
+    storagePolicy.discardBase64Media !== storagePolicyState.discardBase64Media ||
+    storagePolicy.storeResponseBody !== storagePolicyState.storeResponseBody ||
+    (draft.cleanupOptions !== undefined && JSON.stringify(savedCleanupOptions) !== JSON.stringify(draft.cleanupOptions));
 
   const resourceTypeLabel = (rt: string) => {
     const key = `system.storage.policy.resourceTypes.${rt}`;
@@ -543,13 +546,8 @@ export function StoragePolicySettings() {
             <Switch
               id='storage-policy-store-chunks'
               checked={storagePolicyState.storeChunks}
-              onCheckedChange={(checked) =>
-                setStoragePolicyState({
-                  ...storagePolicyState,
-                  storeChunks: checked,
-                })
-              }
-              disabled={isLoading}
+              onCheckedChange={(checked) => setDraft((current) => ({ ...current, storeChunks: checked }))}
+              disabled={storagePolicyDisabled}
             />
           </div>
 
@@ -561,13 +559,8 @@ export function StoragePolicySettings() {
             <Switch
               id='storage-policy-live-preview'
               checked={storagePolicyState.livePreview}
-              onCheckedChange={(checked) =>
-                setStoragePolicyState({
-                  ...storagePolicyState,
-                  livePreview: checked,
-                })
-              }
-              disabled={isLoading}
+              onCheckedChange={(checked) => setDraft((current) => ({ ...current, livePreview: checked }))}
+              disabled={storagePolicyDisabled}
             />
           </div>
 
@@ -579,13 +572,29 @@ export function StoragePolicySettings() {
             <Switch
               id='storage-policy-store-request-body'
               checked={storagePolicyState.storeRequestBody}
+              onCheckedChange={(checked) => setDraft((current) => ({ ...current, storeRequestBody: checked }))}
+              disabled={storagePolicyDisabled}
+            />
+          </div>
+
+          <div className='flex items-start justify-between gap-4'>
+            <div className='space-y-1'>
+              <Label htmlFor='storage-policy-request-body-zstd'>{t('system.storage.policy.requestBodyZstd.label')}</Label>
+              <div id='storage-policy-request-body-zstd-description' className='text-muted-foreground space-y-1 text-sm'>
+                <p>{t('system.storage.policy.requestBodyZstd.description')}</p>
+                <p>{t('system.storage.policy.requestBodyZstd.upgradeWarning')}</p>
+              </div>
+              {requestBodyZstdChanged && <p className='text-muted-foreground text-sm'>{t('common.unsavedChanges')}</p>}
+            </div>
+            <Switch
+              id='storage-policy-request-body-zstd'
+              data-testid='storage-policy-request-body-zstd'
+              aria-describedby='storage-policy-request-body-zstd-description'
+              checked={requestBodyZstdChanged ? requestBodyZstd : storagePolicy.requestBodyZstd}
               onCheckedChange={(checked) =>
-                setStoragePolicyState({
-                  ...storagePolicyState,
-                  storeRequestBody: checked,
-                })
+                setDraft((current) => ({ ...current, requestBodyZstd: checked === storagePolicy.requestBodyZstd ? undefined : checked }))
               }
-              disabled={isLoading}
+              disabled={storagePolicyDisabled || !storagePolicyState.storeRequestBody}
             />
           </div>
 
@@ -600,8 +609,8 @@ export function StoragePolicySettings() {
               id='storage-policy-discard-base64-media'
               aria-describedby='storage-policy-discard-base64-media-description'
               checked={storagePolicyState.discardBase64Media}
-              onCheckedChange={(checked) => setStoragePolicyState((state) => ({ ...state, discardBase64Media: checked }))}
-              disabled={isLoading || !storagePolicyState.storeRequestBody}
+              onCheckedChange={(checked) => setDraft((current) => ({ ...current, discardBase64Media: checked }))}
+              disabled={storagePolicyDisabled || !storagePolicyState.storeRequestBody}
             />
           </div>
 
@@ -613,13 +622,8 @@ export function StoragePolicySettings() {
             <Switch
               id='storage-policy-store-response-body'
               checked={storagePolicyState.storeResponseBody}
-              onCheckedChange={(checked) =>
-                setStoragePolicyState({
-                  ...storagePolicyState,
-                  storeResponseBody: checked,
-                })
-              }
-              disabled={isLoading}
+              onCheckedChange={(checked) => setDraft((current) => ({ ...current, storeResponseBody: checked }))}
+              disabled={storagePolicyDisabled}
             />
           </div>
 
@@ -646,7 +650,7 @@ export function StoragePolicySettings() {
                   <Switch
                     checked={option.enabled}
                     onCheckedChange={(checked) => handleCleanupOptionChange(option.resourceType, 'enabled', checked)}
-                    disabled={isLoading}
+                    disabled={storagePolicyDisabled}
                   />
                 </div>
                 {option.enabled && (
@@ -660,7 +664,7 @@ export function StoragePolicySettings() {
                       value={option.cleanupDays}
                       onChange={(e) => handleCleanupOptionChange(option.resourceType, 'cleanupDays', parseInt(e.target.value) || 1)}
                       className='w-24'
-                      disabled={isLoading}
+                      disabled={storagePolicyDisabled}
                     />
                     <span>{t('system.storage.policy.days')}</span>
                   </div>
@@ -669,8 +673,9 @@ export function StoragePolicySettings() {
             ))}
           </div>
 
-          <div className='flex justify-end'>
-            <Button onClick={handleSave} disabled={isLoading || updateStoragePolicy.isPending || !hasChanges} size='sm'>
+          <div className='flex items-center justify-end gap-3'>
+            {updateStoragePolicy.isError && <p role='alert'>{t('common.errors.systemUpdateFailed')}</p>}
+            <Button data-testid='storage-policy-save' onClick={handleSave} disabled={storagePolicyDisabled || !hasChanges} size='sm'>
               {isLoading || updateStoragePolicy.isPending ? (
                 <>
                   <Loader2 className='mr-2 h-4 w-4 animate-spin' />

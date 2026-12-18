@@ -242,6 +242,7 @@ type StoragePolicy struct {
 	LivePreview        bool            `json:"live_preview"`
 	StoreRequestBody   bool            `json:"store_request_body"`
 	DiscardBase64Media bool            `json:"discard_base64_media"`
+	RequestBodyZstd    *bool           `json:"request_body_zstd,omitempty"`
 	StoreResponseBody  bool            `json:"store_response_body"`
 	CleanupOptions     []CleanupOption `json:"cleanup_options"`
 }
@@ -251,6 +252,7 @@ type UpdateStoragePolicyInput struct {
 	LivePreview        bool
 	StoreRequestBody   bool
 	DiscardBase64Media *bool
+	RequestBodyZstd    *bool
 	StoreResponseBody  bool
 	CleanupOptions     []CleanupOption
 }
@@ -682,6 +684,7 @@ type SystemServiceParams struct {
 	fx.In
 
 	SafeguardsConfig safeguards.Config `optional:"true"`
+	RequestBodyZstd  bool              `name:"request_body_zstd" optional:"true"`
 	CacheConfig      xcache.Config
 	Ent              *ent.Client
 }
@@ -692,6 +695,7 @@ func NewSystemService(params SystemServiceParams) *SystemService {
 			db: params.Ent,
 		},
 		safeguardsDefaults: params.SafeguardsConfig,
+		requestBodyZstd:    params.RequestBodyZstd,
 		CacheConfig:        params.CacheConfig,
 		Cache:              xcache.NewFromConfig[ent.System](params.CacheConfig),
 	}
@@ -701,6 +705,7 @@ type SystemService struct {
 	*AbstractService
 
 	safeguardsDefaults safeguards.Config
+	requestBodyZstd    bool
 
 	CacheConfig xcache.Config
 	Cache       xcache.Cache[ent.System]
@@ -1139,6 +1144,15 @@ func (s *SystemService) StoragePolicyOrDefault(ctx context.Context) *StoragePoli
 	return policy
 }
 
+// RequestBodyZstdEnabled resolves the override in the policy already loaded by the caller.
+func (s *SystemService) RequestBodyZstdEnabled(policy *StoragePolicy) bool {
+	if policy != nil && policy.RequestBodyZstd != nil {
+		return *policy.RequestBodyZstd
+	}
+
+	return s.requestBodyZstd
+}
+
 // SetStoragePolicy sets the storage policy configuration.
 func (s *SystemService) SetStoragePolicy(ctx context.Context, policy *StoragePolicy) error {
 	for _, opt := range policy.CleanupOptions {
@@ -1147,7 +1161,22 @@ func (s *SystemService) SetStoragePolicy(ctx context.Context, policy *StoragePol
 		}
 	}
 
-	jsonBytes, err := json.Marshal(policy)
+	updated := *policy
+	if updated.RequestBodyZstd == nil {
+		row, err := s.querySystemRow(ctx, SystemKeyStoragePolicy)
+		if err != nil && !ent.IsNotFound(err) {
+			return fmt.Errorf("failed to load existing storage policy: %w", err)
+		}
+		if err == nil {
+			var previous StoragePolicy
+			if err := json.Unmarshal([]byte(row.Value), &previous); err != nil {
+				return fmt.Errorf("failed to unmarshal existing storage policy: %w", err)
+			}
+			updated.RequestBodyZstd = previous.RequestBodyZstd
+		}
+	}
+
+	jsonBytes, err := json.Marshal(&updated)
 	if err != nil {
 		return fmt.Errorf("failed to marshal storage policy: %w", err)
 	}

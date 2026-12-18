@@ -1,15 +1,17 @@
 package db
 
 import (
+	"strconv"
 	"strings"
 
 	aschema "ariga.io/atlas/sql/schema"
+	"entgo.io/ent/dialect"
 	eschema "entgo.io/ent/dialect/sql/schema"
 )
 
-// filterEquivalentDefaultChanges returns a diff hook that filters out ChangeDefault
-// changes where the current and desired defaults only differ by formatting
-// (outer parentheses, or MySQL's now() spelling of CURRENT_TIMESTAMP).
+// filterEquivalentDefaultChanges drops default changes that only differ by
+// formatting (outer parentheses or MySQL's now() spelling of CURRENT_TIMESTAMP)
+// and lets SQLite add columns with integer defaults without rebuilding the table.
 //
 // Without this, ent wraps Expr defaults (e.g. entsql.DefaultExpr("CURRENT_TIMESTAMP"))
 // in parentheses when building the desired schema, while SQLite/MySQL report the
@@ -19,21 +21,21 @@ import (
 // AUTOINCREMENT sequence to MAX(id) and causes request ids to be reused. MySQL
 // merely runs a redundant ALTER each startup. PostgreSQL is unaffected: its
 // driver compares defaults semantically. Real default changes still pass through.
-func filterEquivalentDefaultChanges() eschema.MigrateOption {
+func filterEquivalentDefaultChanges(dbDialect string) eschema.MigrateOption {
 	return eschema.WithDiffHook(func(next eschema.Differ) eschema.Differ {
 		return eschema.DiffFunc(func(current, desired *aschema.Schema) ([]aschema.Change, error) {
 			changes, err := next.Diff(current, desired)
 			if err != nil {
 				return nil, err
 			}
-			return filterEquivalentDefaultChangesFrom(changes), nil
+			return filterEquivalentDefaultChangesFrom(changes, dbDialect == dialect.SQLite), nil
 		})
 	})
 }
 
 // filterEquivalentDefaultChangesFrom prunes equivalent default-only changes
 // from the computed diff and drops tables whose changes become empty.
-func filterEquivalentDefaultChangesFrom(changes []aschema.Change) []aschema.Change {
+func filterEquivalentDefaultChangesFrom(changes []aschema.Change, sqlite bool) []aschema.Change {
 	filtered := make([]aschema.Change, 0, len(changes))
 	for _, c := range changes {
 		mt, ok := c.(*aschema.ModifyTable)
@@ -43,11 +45,17 @@ func filterEquivalentDefaultChangesFrom(changes []aschema.Change) []aschema.Chan
 		}
 		kept := make([]aschema.Change, 0, len(mt.Changes))
 		for _, ic := range mt.Changes {
-			mc, ok := ic.(*aschema.ModifyColumn)
-			if !ok || !isEquivalentDefaultChange(mc) {
-				kept = append(kept, ic)
-				continue
+			switch change := ic.(type) {
+			case *aschema.ModifyColumn:
+				if isEquivalentDefaultChange(change) {
+					continue
+				}
+			case *aschema.AddColumn:
+				if sqlite {
+					useSQLiteIntegerDefaultLiteral(change.C)
+				}
 			}
+			kept = append(kept, ic)
 		}
 		if len(kept) == 0 {
 			// The whole table-level change was a no-op after filtering.
@@ -57,6 +65,18 @@ func filterEquivalentDefaultChangesFrom(changes []aschema.Change) []aschema.Chan
 		filtered = append(filtered, mt)
 	}
 	return filtered
+}
+
+// Ent represents integer defaults as raw expressions. Atlas only allows
+// ALTER TABLE ADD COLUMN for literals, so preserve the value as a literal.
+func useSQLiteIntegerDefaultLiteral(c *aschema.Column) {
+	expr, ok := c.Default.(*aschema.RawExpr)
+	if !ok {
+		return
+	}
+	if _, err := strconv.ParseInt(expr.X, 10, 64); err == nil {
+		c.SetDefault(&aschema.Literal{V: expr.X})
+	}
 }
 
 // isEquivalentDefaultChange reports whether the only change on mc is the

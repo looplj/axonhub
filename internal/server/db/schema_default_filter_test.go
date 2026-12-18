@@ -1,9 +1,18 @@
 package db
 
 import (
+	"database/sql"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	aschema "ariga.io/atlas/sql/schema"
+	"entgo.io/ent/dialect"
+	entsql "entgo.io/ent/dialect/sql"
+	"entgo.io/ent/dialect/sql/schema"
+	"github.com/stretchr/testify/require"
+
+	"github.com/looplj/axonhub/internal/ent/migrate"
 )
 
 func TestNormaliizeDefault(t *testing.T) {
@@ -121,7 +130,7 @@ func TestFilterEquivalentDefaultChangesFrom(t *testing.T) {
 		),
 	}
 
-	out := filterEquivalentDefaultChangesFrom(changes)
+	out := filterEquivalentDefaultChangesFrom(changes, false)
 	if len(out) != 2 {
 		t.Fatalf("got %d changes, want 2 (AddTable + real_change)", len(out))
 	}
@@ -138,5 +147,64 @@ func TestFilterEquivalentDefaultChangesFrom(t *testing.T) {
 	}
 	if len(mt.Changes) != 1 {
 		t.Errorf("real_change should keep exactly 1 inner change, got %d", len(mt.Changes))
+	}
+}
+
+func TestSQLiteRequestBodyChunkEncodingMigration(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		upgrade bool
+	}{
+		{name: "fresh"},
+		{name: "upgrade", upgrade: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "chunks.db"))
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, db.Close()) })
+			client := migrate.NewSchema(entsql.OpenDB(dialect.SQLite, db))
+			migrateTable := func(table *schema.Table) {
+				t.Helper()
+				require.NoError(t, migrate.Create(ctx, client, []*schema.Table{table},
+					migrate.WithForeignKeys(false), migrate.WithDropIndex(true), migrate.WithDropColumn(true),
+					filterEquivalentDefaultChanges(dialect.SQLite)))
+			}
+
+			chunkTable := migrate.RequestBodyChunksTable
+			legacyBytes := []byte{0, 0x7b, 0xff, 0x7d}
+			if tc.upgrade {
+				legacyTable := *chunkTable
+				legacyTable.Columns = slices.DeleteFunc(slices.Clone(chunkTable.Columns), func(c *schema.Column) bool {
+					return c.Name == "encoding"
+				})
+				migrateTable(&legacyTable)
+				_, err := db.ExecContext(ctx, "INSERT INTO request_body_chunks (id, project_id, hash, data) VALUES (1, 7, 'legacy', ?), (20, 7, 'deleted', ?)", legacyBytes, legacyBytes)
+				require.NoError(t, err)
+				_, err = db.ExecContext(ctx, "DELETE FROM request_body_chunks WHERE id = 20")
+				require.NoError(t, err)
+			}
+
+			migrateTable(chunkTable)
+			var encoding int16
+			if tc.upgrade {
+				var data []byte
+				err := db.QueryRowContext(ctx, "SELECT encoding, data FROM request_body_chunks WHERE id = 1 AND project_id = 7 AND hash = 'legacy'").Scan(&encoding, &data)
+				require.NoError(t, err)
+				require.Zero(t, encoding)
+				require.Equal(t, legacyBytes, data)
+			}
+
+			result, err := db.ExecContext(ctx, "INSERT INTO request_body_chunks (project_id, hash, data) VALUES (7, 'new', ?)", []byte("{}"))
+			require.NoError(t, err)
+			if tc.upgrade {
+				id, err := result.LastInsertId()
+				require.NoError(t, err)
+				// Rebuilding the table resets the sequence to MAX(id), reusing IDs.
+				require.EqualValues(t, 21, id)
+			}
+			require.NoError(t, db.QueryRowContext(ctx, "SELECT encoding FROM request_body_chunks WHERE hash = 'new'").Scan(&encoding))
+			require.Zero(t, encoding)
+		})
 	}
 }

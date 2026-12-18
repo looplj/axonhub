@@ -1,6 +1,7 @@
 package gql
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -76,6 +77,50 @@ func TestStoragePolicyDiscardBase64MediaGraphQL(t *testing.T) {
 			require.JSONEq(t, step.expected, response.Body.String())
 		})
 	}
+}
+
+func TestStoragePolicyZstdGraphQL(t *testing.T) {
+	db := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+	defer db.Close()
+	system := biz.NewSystemService(biz.SystemServiceParams{Ent: db, RequestBodyZstd: true, CacheConfig: xcache.Config{Mode: xcache.ModeMemory}})
+	server := handler.NewDefaultServer(NewExecutableSchema(Config{Resolvers: &Resolver{client: db, systemService: system}}))
+	execute := func(query string, scopes ...string) map[string]any {
+		t.Helper()
+		payload, err := json.Marshal(map[string]string{"query": query})
+		require.NoError(t, err)
+		req := httptest.NewRequest(http.MethodPost, "/admin/graphql", bytes.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		ctx := authz.NewUserContext(ent.NewContext(req.Context(), db), 123)
+		ctx = contexts.WithUser(ctx, &ent.User{ID: 123, Scopes: scopes})
+		recorder := httptest.NewRecorder()
+		server.ServeHTTP(recorder, req.WithContext(ctx))
+		var result map[string]any
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &result), recorder.Body.String())
+		return result
+	}
+	read := `{ storagePolicy { requestBodyZstd } }`
+	assertRead := func(want bool) {
+		t.Helper()
+		result := execute(read, "read_settings")
+		require.NotContains(t, result, "errors")
+		require.Equal(t, map[string]any{"storagePolicy": map[string]any{"requestBodyZstd": want}}, result["data"])
+	}
+	mutation := func(input string) string {
+		return `mutation { updateStoragePolicy(input:` + input + `) }`
+	}
+	assertRead(true)
+	require.Contains(t, execute(read, "write_settings"), "errors")
+	writeFalse := mutation(`{requestBodyZstd:false}`)
+	require.Contains(t, execute(writeFalse, "read_settings"), "errors")
+	assertRead(true)
+	for _, input := range []string{`{requestBodyZstd:false}`, `{storeRequestBody:true}`, `{requestBodyZstd:null}`} {
+		result := execute(mutation(input), "write_settings")
+		require.NotContains(t, result, "errors")
+		require.Equal(t, map[string]any{"updateStoragePolicy": true}, result["data"])
+		assertRead(false)
+	}
+	require.NotContains(t, execute(mutation(`{requestBodyZstd:true}`), "write_settings"), "errors")
+	assertRead(true)
 }
 
 func TestMutationResolver_TriggerGcCleanupUsesFreshTransactions(t *testing.T) {
