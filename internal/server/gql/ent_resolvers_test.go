@@ -31,6 +31,36 @@ func TestPromptResolverProjectID(t *testing.T) {
 	require.Equal(t, 42, projectID.ID)
 }
 
+func TestChannelResolver_CodexRestartShowsBalanceWithoutCreditGrant(t *testing.T) {
+	client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+	defer client.Close()
+	ctx := authz.WithTestBypass(ent.NewContext(t.Context(), client))
+	ch := client.Channel.Create().SetName("Codex").SetType(channel.TypeCodex).
+		SetCredentials(objects.ChannelCredentials{APIKey: "test-key"}).
+		SetSupportedModels([]string{"test"}).SetDefaultTestModel("test").SaveX(ctx)
+	credits := map[string]any{"has_credits": true, "balance": "12.3456"}
+	client.ProviderQuotaStatus.Create().SetChannelID(ch.ID).
+		SetProviderType(providerquotastatus.ProviderTypeCodex).
+		SetStatus(providerquotastatus.StatusExhausted).SetReady(false).
+		SetNextCheckAt(time.Now().Add(time.Minute)).
+		SetQuotaData(map[string]any{
+			"credits":                    credits,
+			"_codex_credits_valid_until": time.Now().Add(time.Hour).Format(time.RFC3339),
+			"_codex_credits_account":     "old-fingerprint",
+		}).SaveX(ctx)
+	system := biz.NewSystemService(biz.SystemServiceParams{Ent: client, CacheConfig: xcache.Config{Mode: xcache.ModeMemory}})
+	quotas := biz.NewProviderQuotaService(biz.ProviderQuotaServiceParams{Ent: client, SystemService: system})
+	resolver := &channelResolver{&Resolver{systemService: system, providerQuotaService: quotas}}
+	loaded := client.Channel.Query().WithProviderQuotaStatus().OnlyX(ctx)
+	view, err := resolver.ProviderQuotaStatus(ctx, loaded)
+	require.NoError(t, err)
+	require.NotNil(t, view)
+	require.Equal(t, providerquotastatus.StatusExhausted, view.Status)
+	require.False(t, view.Ready)
+	require.Equal(t, map[string]any{"credits": credits}, view.QuotaData)
+	require.Contains(t, loaded.Edges.ProviderQuotaStatus.QuotaData, "_codex_credits_valid_until")
+}
+
 func TestChannelResolver_ProviderQuotaStatus_HidesDisabledCollectionProvider(t *testing.T) {
 	client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=1")
 	defer client.Close()

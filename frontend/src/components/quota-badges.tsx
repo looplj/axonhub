@@ -30,7 +30,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ClaudeResetCredits } from '@/components/claude-reset-credits';
 import type { ChannelQuotaRoutingMode } from '@/features/channels/data/schema';
-import { getChannelQuotaRoutingIndicator } from '@/features/channels/utils/quota-routing-status';
+import { getChannelQuotaRoutingIndicator, quotaRoutingLabels } from '@/features/channels/utils/quota-routing-status';
 import {
   isMistralChannelType,
   mistralAccountBudgetPool,
@@ -1235,16 +1235,14 @@ function QuotaRow({
 
   const status = quota.status;
   const clinePassUnavailable = channel.type === 'cline' && isClineUnavailablePassQuotaData(channel.quotaStatus.quotaData);
-  const statusLabel = clinePassUnavailable ? t('quota.status.cline_pass_unavailable') : t(STATUS_LABELS[status]);
+  const planExhausted = channel.type === 'codex' && status === 'exhausted';
+  const statusLabel = clinePassUnavailable
+    ? t('quota.status.cline_pass_unavailable')
+    : t(planExhausted ? 'quota.codex.planExhausted' : STATUS_LABELS[status]);
 
-  // Mode-aware effect badge, shown only under quota pressure: IGNORE_QUOTA
-  // channels are exempt from gating (blue), BACKPRESSURE channels are being
-  // throttled (amber), REMOVE_ON_EXHAUSTED channels are removed once exhausted
-  // (red). Without a resolvable mode the badge is omitted.
-  let modeBadge: { key: string; color: string } | null = null;
-  const routingIndicator = getChannelQuotaRoutingIndicator(channel, undefined, effectiveMode, quota.limits, status);
-  if (routingIndicator === 'exhausted') modeBadge = { key: 'quota.status.remove_on_exhausted', color: 'red' };
-  else if (routingIndicator === 'backpressure') modeBadge = { key: 'quota.status.backpressure', color: 'amber' };
+  // A Codex plan can be exhausted while credit-backed routing remains possible.
+  const routingIndicator = getChannelQuotaRoutingIndicator(channel, undefined, effectiveMode);
+  const modeBadge = routingIndicator && quotaRoutingLabels[routingIndicator];
 
   // A pool with no current observation renders the trigger's unknown
   // treatment: the warning icon without a battery level that implies charge.
@@ -1397,7 +1395,7 @@ function QuotaRow({
             {channel.name}
           </span>
         </div>
-        <div className='ml-2 flex shrink-0 items-center gap-1.5'>
+        <div className={planExhausted ? 'ml-2 flex max-w-[70%] flex-wrap justify-end gap-1.5' : 'ml-2 flex shrink-0 items-center gap-1.5'}>
           <Badge
             variant={status === 'exhausted' ? 'destructive' : 'outline'}
             className={status === 'available' ? BADGE_COLOR_CLASSES.green : status === 'warning' ? BADGE_COLOR_CLASSES.amber : ''}
@@ -1405,7 +1403,7 @@ function QuotaRow({
             {statusLabel}
           </Badge>
           {modeBadge && (
-            <Badge variant='outline' className={BADGE_COLOR_CLASSES[modeBadge.color]}>
+            <Badge variant='outline' className={`${BADGE_COLOR_CLASSES[modeBadge.color]} max-w-full text-center whitespace-normal`}>
               {t(modeBadge.key)}
             </Badge>
           )}

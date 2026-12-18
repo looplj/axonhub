@@ -14,6 +14,7 @@ import LongText from '@/components/long-text';
 import { useTestChannel, useUpdateChannel } from '../data/channels';
 import { Channel } from '../data/schema';
 import { ErrorDisplay } from '../utils/error-formatter';
+import { CodexCreditTestWarning } from './codex-credit-test-warning';
 
 type TestStatus = 'not_started' | 'testing' | 'success' | 'failed';
 
@@ -178,6 +179,7 @@ export function ChannelsTestDialog({ open, onOpenChange, channel }: Props) {
             {t('channels.dialogs.test.description', { name: channel.name })}
           </DialogDescription>
         </DialogHeader>
+        <CodexCreditTestWarning channels={[channel]} />
 
         <div className='min-h-0 flex-1 space-y-4'>
           {/* Search */}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/channel"
@@ -281,7 +282,8 @@ func (c *CodexQuotaChecker) parseResponse(body []byte) (QuotaData, error) {
 		rawData["code_review_rate_limit"] = convertRateLimitToMap(response.CodeReviewRateLimit)
 	}
 
-	// Extra credits are display-only. They are neither routing limits nor quota resets.
+	// Credits may admit a request after exhaustion, but never change the
+	// subscription's own limits, readiness or quota reset entitlements.
 	if credits := parseCodexCredits(response.Credits); credits != nil {
 		rawData["credits"] = credits
 	}
@@ -321,26 +323,53 @@ func (c *CodexQuotaChecker) parseResponse(body []byte) (QuotaData, error) {
 
 // Decode optional fields independently so malformed credit data cannot fail a quota check.
 func parseCodexCredits(raw json.RawMessage) map[string]any {
-	var fields map[string]json.RawMessage
-	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil || fields == nil {
+	if len(raw) == 0 || raw[0] != '{' {
 		return nil
 	}
+	var fields struct {
+		HasCredits *bool           `json:"has_credits"`
+		Unlimited  *bool           `json:"unlimited"`
+		Balance    json.RawMessage `json:"balance"`
+	}
+	// Decode only these three fields. A malformed flag must not silently
+	// turn into an absent one and let the other flag authorize spending.
+	err := json.Unmarshal(raw, &fields)
 
 	credits := make(map[string]any)
-	for _, key := range []string{"has_credits", "unlimited"} {
-		var flag *bool
-		if json.Unmarshal(fields[key], &flag) == nil && flag != nil {
-			credits[key] = *flag
-		}
-	}
-
-	// Both quoted and numeric decimals must survive the JSON round trip without rounding.
+	// Quoted and numeric decimals must survive the JSON round trip without rounding.
 	var balance json.Number
-	if json.Unmarshal(fields["balance"], &balance) == nil && balance != "" {
+	invalidBalance := len(fields.Balance) != 0 && json.Unmarshal(fields.Balance, &balance) != nil
+	if !invalidBalance && balance != "" {
 		credits["balance"] = balance.String()
+	}
+	if err == nil && fields.HasCredits != nil {
+		credits["has_credits"] = *fields.HasCredits
+	}
+	if err == nil && !invalidBalance && fields.Unlimited != nil {
+		credits["unlimited"] = *fields.Unlimited
 	}
 
 	return credits
+}
+
+// CodexCreditsUsable checks the unrounded credit fields kept by parseCodexCredits.
+// Unknown or conflicting signals must never authorize spending.
+func CodexCreditsUsable(data map[string]any) bool {
+	credits, _ := data["credits"].(map[string]any)
+	has, hasKnown := credits["has_credits"].(bool)
+	if hasKnown && !has {
+		return false
+	}
+	unlimited, _ := credits["unlimited"].(bool)
+	if credits["balance"] == nil {
+		return unlimited
+	}
+
+	// Do not convert to float64: a positive balance such as 1e-325 would
+	// underflow to zero even though the provider still reports credits.
+	balance, _ := credits["balance"].(string)
+	value, err := decimal.NewFromString(balance)
+	return err == nil && value.IsPositive() && (has || unlimited)
 }
 
 func codexRateLimitExhausted(rateLimit *CodeRateLimitInfo) bool {

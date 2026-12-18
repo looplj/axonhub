@@ -33,6 +33,7 @@ type ChannelModelsCandidate struct {
 	// from this slice whenever the current model changes.
 	modelAPIFormats    []string
 	TraceSticky        bool // selected from the last successful trace or thread channel
+	UsesCodexCredits   bool // no subscription window applies to this request
 	ModelRoutingPolicy *ModelRoutingPolicy
 	// DefaultMaxTokens is the AxonHub model card output limit, used as the
 	// Anthropic max_tokens fallback when the client omitted an output cap.
@@ -795,9 +796,18 @@ func (s *LoadBalancedSelector) selectCandidates(ctx context.Context, req *llm.Re
 
 	var quotaFallback []*ChannelModelsCandidate
 	if s.quotaGate != nil {
-		var lastResort []*ChannelModelsCandidate
-		candidates, lastResort = s.quotaGate.Filter(ctx, candidates, req, stickyID)
-		quotaFallback = quotaFallbackCandidates(lastResort, quotaFallbackLimit(retryPolicy))
+		selection := s.quotaGate.Filter(ctx, candidates, req, stickyID, s.previousChannelProvider)
+		candidates = selection.preferred
+		if selection.continuationID != 0 {
+			stickyID, stickyOK = selection.continuationID, true
+		}
+		limit := quotaFallbackLimit(retryPolicy)
+		quotaFallback = quotaFallbackCandidates(selection.lastResort, limit)
+		if left := limit - len(quotaFallback); left > 0 && len(selection.creditFallback) > 0 {
+			// Never track a fallback that may not be attempted.
+			credits := s.sortCandidates(ctx, loadBalancer, selection.creditFallback, req, left, requiredCount, false)
+			quotaFallback = append(quotaFallback, credits...)
+		}
 	}
 
 	// Prefer the parent only after quota admission, before load balancing trims

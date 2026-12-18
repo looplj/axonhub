@@ -50,6 +50,7 @@ type UpdateChannelSettingsInput struct {
 	APIKeyRoundRobinSwitchAfter *int                                  `json:"apiKeyRoundRobinSwitchAfter"`
 	ProviderQuota               *objects.ChannelProviderQuotaSettings `json:"providerQuota"`
 	QuotaRoutingMode            *objects.QuotaRoutingMode             `json:"quotaRoutingMode"`
+	CodexCreditPolicy           *objects.CodexCreditPolicy            `json:"codexCreditPolicy"`
 }
 
 // Apply returns the settings that result from applying the patch to base.
@@ -112,6 +113,10 @@ func (i *UpdateChannelSettingsInput) Apply(base *objects.ChannelSettings) object
 	}
 	if i.RateLimit != nil {
 		merged.RateLimit = i.RateLimit
+		// An empty object clears all limits. A missing field keeps them.
+		if *i.RateLimit == (objects.ChannelRateLimit{}) {
+			merged.RateLimit = nil
+		}
 	}
 	if i.RetryableStatusCodes != nil {
 		merged.RetryableStatusCodes = i.RetryableStatusCodes
@@ -133,6 +138,9 @@ func (i *UpdateChannelSettingsInput) Apply(base *objects.ChannelSettings) object
 	}
 	if i.QuotaRoutingMode != nil {
 		merged.QuotaRoutingMode = *i.QuotaRoutingMode
+	}
+	if i.CodexCreditPolicy != nil {
+		merged.CodexCreditPolicy = *i.CodexCreditPolicy
 	}
 
 	return merged

@@ -8,6 +8,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog';
 import { useUpdateChannelStatus, useTestChannel } from '../data/channels';
 import { Channel } from '../data/schema';
 import { ErrorDisplay } from '../utils/error-formatter';
+import { CodexCreditTestWarning } from './codex-credit-test-warning';
 
 interface Props {
   open: boolean;
@@ -87,6 +88,7 @@ export function ChannelsStatusDialog({ open, onOpenChange, currentRow }: Props) 
         {/* Test section */}
         {currentRow.defaultTestModel && (
           <div className='space-y-2'>
+            <CodexCreditTestWarning channels={[currentRow]} />
             <div className='flex items-center justify-between'>
               <span className='text-sm font-medium'>{t('channels.dialogs.status.enable.testRecommended')}</span>
               <Button variant='outline' size='sm' onClick={handleTestChannel} disabled={testChannel.isPending} className='h-8'>

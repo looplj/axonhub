@@ -11,7 +11,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/providerquotastatus"
 )
 
-func TestCodexQuotaChecker_CreditsAreDisplayOnly(t *testing.T) {
+func TestCodexQuotaChecker_CreditsLeaveSubscriptionUnchanged(t *testing.T) {
 	t.Parallel()
 
 	const plan = `"rate_limit":{"allowed":false,"limit_reached":true,"primary_window":{"used_percent":100,"reset_at":4102444800}}`
@@ -57,6 +57,43 @@ func TestCodexQuotaChecker_CreditsAreDisplayOnly(t *testing.T) {
 			}
 			delete(quota.RawData, "credits")
 			require.Equal(t, withoutCredits, quota)
+		})
+	}
+}
+
+func TestCodexCreditsUsable(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		credits string
+		usable  bool
+	}{
+		{"absent", `null`, false},
+		{"invalid", `[]`, false},
+		{"unknown balance", `{"has_credits":true}`, false},
+		{"null balance", `{"has_credits":true,"balance":null}`, false},
+		{"invalid balance", `{"has_credits":true,"balance":"NaN"}`, false},
+		{"unknown flag", `{"balance":"1.5"}`, false},
+		{"contradictory flag", `{"has_credits":false,"balance":"1.5"}`, false},
+		{"zero", `{"has_credits":true,"balance":"0"}`, false},
+		{"signed zero", `{"has_credits":true,"balance":-0.0000e5}`, false},
+		{"negative", `{"has_credits":true,"balance":"-0.0001"}`, false},
+		{"positive", `{"has_credits":true,"unlimited":false,"balance":"12.3456"}`, true},
+		{"tiny numeric", `{"has_credits":true,"balance":1e-325}`, true},
+		{"tiny quoted", `{"has_credits":true,"balance":"1.000000001e-325"}`, true},
+		{"unlimited", `{"unlimited":true}`, true},
+		{"unlimited null balance", `{"unlimited":true,"has_credits":true,"balance":null}`, true},
+		{"contradictory unlimited", `{"unlimited":true,"has_credits":false}`, false},
+		{"unlimited malformed balance", `{"unlimited":true,"balance":"broken"}`, false},
+		{"unlimited malformed flag", `{"unlimited":true,"has_credits":"false"}`, false},
+		{"finite malformed flag", `{"unlimited":"true","has_credits":true,"balance":"1"}`, false},
+		{"unlimited zero", `{"unlimited":true,"balance":"0"}`, false},
+		{"unlimited negative", `{"unlimited":true,"balance":"-1"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			quota, err := (&CodexQuotaChecker{}).parseResponse([]byte(`{"credits":` + tc.credits + `}`))
+			require.NoError(t, err)
+			require.Equal(t, tc.usable, CodexCreditsUsable(quota.RawData))
 		})
 	}
 }

@@ -126,6 +126,7 @@ const CREATE_CHANNEL_MUTATION = `
         lowercaseModelId
         syncModelPrices
         quotaRoutingMode
+        codexCreditPolicy
         proxy {
           type
           url
@@ -241,6 +242,7 @@ const DUPLICATE_CHANNEL_MUTATION = `
         lowercaseModelId
         syncModelPrices
         quotaRoutingMode
+        codexCreditPolicy
         proxy {
           type
           url
@@ -356,6 +358,7 @@ const BULK_CREATE_CHANNELS_MUTATION = `
         lowercaseModelId
         syncModelPrices
         quotaRoutingMode
+        codexCreditPolicy
         proxy {
           type
           url
@@ -470,6 +473,7 @@ const CHANNEL_FIELDS_FRAGMENT = `
         lowercaseModelId
         syncModelPrices
         quotaRoutingMode
+        codexCreditPolicy
         proxy {
           type
           url
@@ -731,6 +735,7 @@ const BULK_IMPORT_CHANNELS_MUTATION = `
           lowercaseModelId
           syncModelPrices
           quotaRoutingMode
+          codexCreditPolicy
           transformOptions {
             forceArrayInstructions
             forceArrayInputs
@@ -987,6 +992,7 @@ const BULK_UPDATE_CHANNEL_ORDERING_MUTATION = `
           lowercaseModelId
           syncModelPrices
           quotaRoutingMode
+          codexCreditPolicy
           transformOptions {
             forceArrayInstructions
             forceArrayInputs
@@ -1043,6 +1049,7 @@ const ALL_CHANNEL_SUMMARYS_QUERY = `
       tags
       settings {
         quotaRoutingMode
+        codexCreditPolicy
         realtime {
           enabled
           protocol
@@ -1286,6 +1293,7 @@ const CHANNEL_QUERY_FULL_NODE_SELECTION = `
             lowercaseModelId
             syncModelPrices
             quotaRoutingMode
+            codexCreditPolicy
             bodyOverrideOperations {
               op
               path
@@ -1432,6 +1440,7 @@ const CHANNEL_QUERY_ROUTING_STATUS_SELECTION = `
            settings {
         realtime { enabled protocol baseURL path handshakeTimeoutMs clientEventsPerSecond }
              quotaRoutingMode
+             codexCreditPolicy
              syncModelPrices
            }
            providerQuotaStatus {
@@ -1454,6 +1463,7 @@ const CHANNEL_QUERY_PROXY_SELECTION = `
           settings {
         realtime { enabled protocol baseURL path handshakeTimeoutMs clientEventsPerSecond }
             quotaRoutingMode
+            codexCreditPolicy
             syncModelPrices
             proxy {
               type
@@ -1849,7 +1859,7 @@ export function useUpdateChannel() {
   const { handleError } = useErrorHandler();
 
   return useMutation({
-    mutationFn: async ({ id, input }: { id: string; input: UpdateChannelInput }) => {
+    mutationFn: async ({ id, input }: { id: string; input: Omit<UpdateChannelInput, 'settings'> }) => {
       return updateChannelRequest(id, input);
     },
     onSuccess: (data) => {

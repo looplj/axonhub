@@ -392,6 +392,8 @@ func (processor *ChatCompletionOrchestrator) Process(ctx context.Context, reques
 		// rejected queue attempt does not consume RPM for a request that never
 		// reached upstream.
 		withChannelLimiter(outbound, processor.channelLimiterManager, processor.channelLimiterMetrics),
+		// Check after queueing and before consuming an RPM slot.
+		withCodexCreditAdmission(outbound, processor.quotaProvider),
 		// Strict single-instance RPM admission for every outbound attempt.
 		withRateLimitAdmission(outbound, processor.rateLimitTracker),
 		// Rate limit tracking middleware for TPM and provider cooldown signals.

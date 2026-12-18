@@ -89,6 +89,7 @@ test('official and auth.json Codex channels still submit and fetch their OAuth c
   // auth.json mode keeps sending the converted OAuth JSON and the preset URL.
   const { isOfficialCodexChannel } = await loadDialogHelpers();
   assert.equal(isOfficialCodexChannel({ credentials: { apiKey: AUTH_JSON } }), true, 'auth.json must stay recognized as an official credential');
+  assert.equal(isOfficialCodexChannel({ credentials: { isOAuth: true } }), true, 'official channels remain identifiable with a masked key');
   const submit = between('const onSubmit = async', 'const addModel = () =>');
   assert.match(submit, /const baseURL = getDefaultBaseURL\(currentType\);/);
 });

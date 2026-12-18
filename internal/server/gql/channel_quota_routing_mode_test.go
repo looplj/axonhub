@@ -13,6 +13,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/channel"
 	"github.com/looplj/axonhub/internal/ent/enttest"
 	"github.com/looplj/axonhub/internal/objects"
+	"github.com/looplj/axonhub/internal/pkg/xerrors"
 	"github.com/looplj/axonhub/internal/server/biz"
 )
 
@@ -90,4 +91,51 @@ func TestChannelQuotaRoutingModeGraphQLRejectsBogusValue(t *testing.T) {
 	err = mode.UnmarshalGQL("BOGUS")
 	require.Error(t, err)
 	require.ErrorContains(t, err, "invalid QuotaRoutingMode")
+}
+
+func TestCodexCreditPolicyGraphQL(t *testing.T) {
+	ec := &executionContext{}
+	base := &objects.ChannelSettings{
+		QuotaRoutingMode:  objects.QuotaRoutingModeBackpressure,
+		CodexCreditPolicy: objects.CodexCreditAlways,
+	}
+	unchanged, err := ec.unmarshalInputUpdateChannelSettingsInput(t.Context(), map[string]any{"hideMappedModels": true})
+	require.NoError(t, err)
+	require.Equal(t, objects.CodexCreditAlways, unchanged.Apply(base).CodexCreditPolicy)
+
+	for value, policy := range map[string]objects.CodexCreditPolicy{
+		"DISABLED":          objects.CodexCreditDisabled,
+		"FALLBACK_ONLY":     objects.CodexCreditFallbackOnly,
+		"CONTINUATION_ONLY": objects.CodexCreditContinuationOnly,
+		"ALWAYS":            objects.CodexCreditAlways,
+	} {
+		t.Run(value, func(t *testing.T) {
+			values := map[string]any{"codexCreditPolicy": value}
+			settings, err := ec.unmarshalInputChannelSettingsInput(t.Context(), values)
+			require.NoError(t, err)
+			require.Equal(t, policy, settings.CodexCreditPolicy)
+			patch, err := ec.unmarshalInputUpdateChannelSettingsInput(t.Context(), values)
+			require.NoError(t, err)
+			applied := patch.Apply(base)
+			require.Equal(t, policy, applied.CodexCreditPolicy)
+			require.Equal(t, base.QuotaRoutingMode, applied.QuotaRoutingMode)
+			raw, err := json.Marshal(applied)
+			require.NoError(t, err)
+			var restored objects.ChannelSettings
+			require.NoError(t, json.Unmarshal(raw, &restored))
+			var out bytes.Buffer
+			restored.CodexCreditPolicy.MarshalGQL(&out)
+			require.Equal(t, `"`+value+`"`, out.String())
+		})
+	}
+
+	for _, value := range []string{"", "always", "BOGUS"} {
+		_, err := ec.unmarshalInputChannelSettingsInput(t.Context(), map[string]any{"codexCreditPolicy": value})
+		coded, ok := xerrors.IsCodedError(err)
+		require.True(t, ok)
+		require.Equal(t, xerrors.ErrCodeValidationFailed, coded.Code)
+	}
+	var out bytes.Buffer
+	objects.CodexCreditPolicy("invalid").MarshalGQL(&out)
+	require.Equal(t, `"DISABLED"`, out.String())
 }

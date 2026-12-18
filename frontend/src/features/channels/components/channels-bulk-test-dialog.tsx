@@ -11,6 +11,7 @@ import { useChannels } from '../context/channels-context';
 import { useBulkRecoverChannels, useTestChannel } from '../data/channels';
 import { Channel } from '../data/schema';
 import { ErrorDisplay } from '../utils/error-formatter';
+import { CodexCreditTestWarning } from './codex-credit-test-warning';
 
 type BulkTestStatus = 'idle' | 'testing' | 'success' | 'failed' | 'skipped';
 
@@ -264,6 +265,7 @@ export function ChannelsBulkTestDialog() {
           <DialogTitle>{t('channels.dialogs.bulkTest.title')}</DialogTitle>
           <DialogDescription>{t('channels.dialogs.bulkTest.description', { count: selectedChannels.length })}</DialogDescription>
         </DialogHeader>
+        <CodexCreditTestWarning channels={selectedChannels} />
 
         <div className='flex min-h-0 flex-1 flex-col'>
           <div className='grid shrink-0 gap-3 border-b pb-4 md:grid-cols-4'>

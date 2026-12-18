@@ -108,7 +108,7 @@ func TestQuotaRoutingGate_excludes_non_pinned_stickyOnly_while_open_exists(t *te
 	}
 
 	// When
-	got, _ := gate.Filter(context.Background(), candidates, &llm.Request{}, 0)
+	got := gate.Filter(context.Background(), candidates, &llm.Request{}, 0, nil).preferred
 
 	// Then
 	require.Equal(t, []int{1}, quotaRoutingIDs(got))
@@ -157,7 +157,7 @@ func TestQuotaRoutingGate_phaseTwo_returns_single_stickyOnly_candidate(t *testin
 	gate := NewQuotaRoutingGate(&mockQuotaStatusProvider{statuses: map[int]*biz.QuotaChannelStatus{1: quotaStickyOnlyStatus()}}, biz.QuotaRoutingSettings{DefaultMode: objects.QuotaRoutingModeBackpressure})
 
 	// When
-	got, _ := gate.Filter(context.Background(), []*ChannelModelsCandidate{quotaRoutingCandidate(1, "")}, &llm.Request{}, 0)
+	got := gate.Filter(context.Background(), []*ChannelModelsCandidate{quotaRoutingCandidate(1, "")}, &llm.Request{}, 0, nil).preferred
 
 	// Then
 	require.Equal(t, []int{1}, quotaRoutingIDs(got))
@@ -172,7 +172,7 @@ func TestQuotaRoutingGate_does_not_apply_phaseTwo_when_open_exists(t *testing.T)
 	}}, biz.QuotaRoutingSettings{DefaultMode: objects.QuotaRoutingModeBackpressure})
 
 	// When
-	got, _ := gate.Filter(context.Background(), []*ChannelModelsCandidate{quotaRoutingCandidate(1, ""), quotaRoutingCandidate(2, "")}, &llm.Request{}, 0)
+	got := gate.Filter(context.Background(), []*ChannelModelsCandidate{quotaRoutingCandidate(1, ""), quotaRoutingCandidate(2, "")}, &llm.Request{}, 0, nil).preferred
 
 	// Then
 	require.Equal(t, []int{1}, quotaRoutingIDs(got))
@@ -201,7 +201,7 @@ func TestQuotaRoutingGate_ignoreQuota_keeps_exhausted_channel(t *testing.T) {
 	gate := NewQuotaRoutingGate(&mockQuotaStatusProvider{statuses: map[int]*biz.QuotaChannelStatus{1: quotaExhaustedStatus()}}, biz.QuotaRoutingSettings{DefaultMode: objects.QuotaRoutingModeRemoveOnExhausted})
 
 	// When
-	got, _ := gate.Filter(context.Background(), []*ChannelModelsCandidate{quotaRoutingCandidate(1, objects.QuotaRoutingModeIgnoreQuota)}, &llm.Request{}, 0)
+	got := gate.Filter(context.Background(), []*ChannelModelsCandidate{quotaRoutingCandidate(1, objects.QuotaRoutingModeIgnoreQuota)}, &llm.Request{}, 0, nil).preferred
 
 	// Then
 	require.Equal(t, []int{1}, quotaRoutingIDs(got))
@@ -217,11 +217,11 @@ func TestQuotaRoutingGate_unknown_channel_mode_fails_closed(t *testing.T) {
 	candidate := quotaRoutingCandidate(1, objects.QuotaRoutingMode("unknown"))
 
 	// When
-	decision := gate.evaluate(context.Background(), candidate, provider_quota.QuotaLimitTypeToken, 0)
+	decision := gate.evaluate(context.Background(), candidate, provider_quota.QuotaLimitTypeToken, 0, nil)
 
 	// Then
 	require.Equal(t, objects.QuotaRoutingModeRemoveOnExhausted, decision.mode)
-	require.False(t, decision.keepPhaseOne)
+	require.Equal(t, quotaExcluded, decision.tier)
 }
 
 func TestQuotaRoutingGate_channel_override_beats_global_and_inherit_uses_global(t *testing.T) {
@@ -236,7 +236,7 @@ func TestQuotaRoutingGate_channel_override_beats_global_and_inherit_uses_global(
 	}
 
 	// When
-	got, _ := gate.Filter(context.Background(), candidates, &llm.Request{}, 0)
+	got := gate.Filter(context.Background(), candidates, &llm.Request{}, 0, nil).preferred
 
 	// Then
 	require.Equal(t, []int{1}, quotaRoutingIDs(got))
@@ -258,11 +258,11 @@ func TestQuotaRoutingGate_uses_request_modality_and_keeps_unknown_neutral(t *tes
 	candidates := []*ChannelModelsCandidate{quotaRoutingCandidate(1, ""), quotaRoutingCandidate(2, "")}
 
 	// When
-	got, _ := gate.Filter(context.Background(), candidates, &llm.Request{}, 0)
+	got := gate.Filter(context.Background(), candidates, &llm.Request{}, 0, nil).preferred
 
 	// Then
 	require.Equal(t, []int{1, 2}, quotaRoutingIDs(got))
-	got, _ = gate.Filter(context.Background(), candidates, &llm.Request{Image: &llm.ImageRequest{}}, 0)
+	got = gate.Filter(context.Background(), candidates, &llm.Request{Image: &llm.ImageRequest{}}, 0, nil).preferred
 	require.Equal(t, []int{2}, quotaRoutingIDs(got))
 }
 
@@ -393,7 +393,7 @@ func TestQuotaRoutingGate_filters_exhausted_fallback_models_and_retains_healthy_
 	}
 
 	// When
-	got, _ := gate.Filter(context.Background(), []*ChannelModelsCandidate{candidate}, &llm.Request{}, 0)
+	got := gate.Filter(context.Background(), []*ChannelModelsCandidate{candidate}, &llm.Request{}, 0, nil).preferred
 
 	// Then: the candidate is kept, the exhausted model is pruned, and the healthy fallback is retained.
 	require.Len(t, got, 1)
@@ -447,7 +447,7 @@ func TestQuotaRoutingGate_backpressure_does_not_admit_pressured_first_model_in_p
 
 	// When Phase 1 has Candidate 2 available, Candidate 1 must not bypass backpressure in Phase 1
 	// because its attempted first model is pressured (RoutingStickyOnly).
-	got, _ := gate.Filter(context.Background(), []*ChannelModelsCandidate{candidate1, candidate2}, &llm.Request{}, 0)
+	got := gate.Filter(context.Background(), []*ChannelModelsCandidate{candidate1, candidate2}, &llm.Request{}, 0, nil).preferred
 	require.Equal(t, []int{2}, quotaRoutingIDs(got))
 }
 
@@ -459,10 +459,11 @@ func TestQuotaRoutingGate_reserves_pressured_candidate_as_last_resort(t *testing
 	}}, biz.QuotaRoutingSettings{DefaultMode: objects.QuotaRoutingModeBackpressure})
 
 	// When
-	preferred, lastResort := gate.Filter(context.Background(), []*ChannelModelsCandidate{
+	selection := gate.Filter(context.Background(), []*ChannelModelsCandidate{
 		quotaRoutingCandidate(1, ""),
 		quotaRoutingCandidate(2, ""),
-	}, &llm.Request{}, 0)
+	}, &llm.Request{}, 0, nil)
+	preferred, lastResort := selection.preferred, selection.lastResort
 
 	// Then the pressured channel leaves the preferred list but stays reserved.
 	require.Equal(t, []int{1}, quotaRoutingIDs(preferred))
@@ -478,10 +479,11 @@ func TestQuotaRoutingGate_does_not_reserve_exhausted_candidate(t *testing.T) {
 	}}, biz.QuotaRoutingSettings{DefaultMode: objects.QuotaRoutingModeBackpressure})
 
 	// When
-	preferred, lastResort := gate.Filter(context.Background(), []*ChannelModelsCandidate{
+	selection := gate.Filter(context.Background(), []*ChannelModelsCandidate{
 		quotaRoutingCandidate(1, ""),
 		quotaRoutingCandidate(2, ""),
-	}, &llm.Request{}, 0)
+	}, &llm.Request{}, 0, nil)
+	preferred, lastResort := selection.preferred, selection.lastResort
 
 	// Then an exhausted channel is never reserved: retrying it cannot succeed.
 	require.Equal(t, []int{1}, quotaRoutingIDs(preferred))
@@ -497,10 +499,11 @@ func TestQuotaRoutingGate_keeps_pressured_candidate_in_removeOnExhausted_mode(t 
 	}}, biz.QuotaRoutingSettings{DefaultMode: objects.QuotaRoutingModeRemoveOnExhausted})
 
 	// When
-	preferred, lastResort := gate.Filter(context.Background(), []*ChannelModelsCandidate{
+	selection := gate.Filter(context.Background(), []*ChannelModelsCandidate{
 		quotaRoutingCandidate(1, ""),
 		quotaRoutingCandidate(2, ""),
-	}, &llm.Request{}, 0)
+	}, &llm.Request{}, 0, nil)
+	preferred, lastResort := selection.preferred, selection.lastResort
 
 	// Then the mode keeps pressured channels in the preferred list.
 	require.Equal(t, []int{1, 2}, quotaRoutingIDs(preferred))
@@ -515,9 +518,10 @@ func TestQuotaRoutingGate_reserves_nothing_when_phase_two_admits_pressured_candi
 	}}, biz.QuotaRoutingSettings{DefaultMode: objects.QuotaRoutingModeBackpressure})
 
 	// When
-	preferred, lastResort := gate.Filter(context.Background(), []*ChannelModelsCandidate{
+	selection := gate.Filter(context.Background(), []*ChannelModelsCandidate{
 		quotaRoutingCandidate(1, ""),
-	}, &llm.Request{}, 0)
+	}, &llm.Request{}, 0, nil)
+	preferred, lastResort := selection.preferred, selection.lastResort
 
 	// Then the candidate is preferred, not reserved.
 	require.Equal(t, []int{1}, quotaRoutingIDs(preferred))

@@ -13,9 +13,8 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Form, FormField, FormItem, FormLabel, FormMessage, FormControl } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
-import { useUpdateChannel } from '../data/channels';
+import { useUpdateChannelSettings } from '../data/channels';
 import { Channel, ReasoningEffortMapping, TransformOptions } from '../data/schema';
-import { mergeChannelSettingsForUpdate } from '../utils/merge';
 
 interface Props {
   open: boolean;
@@ -101,7 +100,7 @@ const EFFORT_SUGGESTIONS = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 export function ChannelsTransformOptionsDialog({ open, onOpenChange, currentRow }: Props) {
   const { t } = useTranslation();
-  const updateChannel = useUpdateChannel();
+  const updateChannelSettings = useUpdateChannelSettings();
 
   const formSchema = useMemo(() => createTransformOptionsFormSchema(t), [t]);
 
@@ -185,15 +184,10 @@ export function ChannelsTransformOptionsDialog({ open, onOpenChange, currentRow 
       const batchParsed = parseOptionalPositiveInt(values.imagePruneBatchSize);
       transformOptions.maxImages = maxParsed.value ?? null;
       transformOptions.imagePruneBatchSize = maxParsed.value != null ? (batchParsed.value ?? null) : null;
-      const nextSettings = mergeChannelSettingsForUpdate(currentRow.settings, {
-        transformOptions,
-      });
 
-      await updateChannel.mutateAsync({
+      await updateChannelSettings.mutateAsync({
         id: currentRow.id,
-        input: {
-          settings: nextSettings,
-        },
+        patch: { transformOptions },
       });
       toast.success(t('channels.messages.updateSuccess'));
       onOpenChange(false);
@@ -462,8 +456,8 @@ export function ChannelsTransformOptionsDialog({ open, onOpenChange, currentRow 
           <Button type='button' variant='outline' onClick={() => onOpenChange(false)}>
             {t('common.buttons.cancel')}
           </Button>
-          <Button type='button' onClick={form.handleSubmit(onSubmit)} disabled={updateChannel.isPending}>
-            {updateChannel.isPending ? t('common.buttons.saving') : t('common.buttons.save')}
+          <Button type='button' onClick={form.handleSubmit(onSubmit)} disabled={updateChannelSettings.isPending}>
+            {updateChannelSettings.isPending ? t('common.buttons.saving') : t('common.buttons.save')}
           </Button>
         </DialogFooter>
       </DialogContent>
