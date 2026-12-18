@@ -2135,12 +2135,14 @@ func (s *RequestService) cachePreviousChannelForRequest(ctx context.Context, req
 	}
 }
 
+const previousChannelTTL = 30 * time.Minute
+
 func (s *RequestService) setPreviousTraceChannelID(ctx context.Context, traceID, channelID int) {
-	s.setPreviousChannelCache(ctx, buildPreviousTraceChannelCacheKey(traceID), channelID, 30*time.Minute)
+	s.setPreviousChannelCache(ctx, buildPreviousTraceChannelCacheKey(traceID), channelID, previousChannelTTL)
 }
 
 func (s *RequestService) setPreviousThreadChannelID(ctx context.Context, threadID, channelID int) {
-	s.setPreviousChannelCache(ctx, buildPreviousThreadChannelCacheKey(threadID), channelID, 30*time.Minute)
+	s.setPreviousChannelCache(ctx, buildPreviousThreadChannelCacheKey(threadID), channelID, previousChannelTTL)
 }
 
 func (s *RequestService) setPreviousChannelCache(ctx context.Context, cacheKey string, channelID int, expiration time.Duration) {

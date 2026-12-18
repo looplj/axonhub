@@ -50,8 +50,8 @@ func TestProviderQuotaService_UpdateQuotaCache(t *testing.T) {
 		quotaCache: sync.Map{},
 	}
 
-	svc.updateQuotaCache(1, "", providerquotastatus.StatusAvailable, true, "ignore-carry", nil)
-	svc.updateQuotaCache(2, "", providerquotastatus.StatusExhausted, false, "ignore-carry", nil)
+	svc.updateQuotaCache(1, nil, QuotaChannelStatus{Status: providerquotastatus.StatusAvailable, Ready: true})
+	svc.updateQuotaCache(2, nil, QuotaChannelStatus{Status: providerquotastatus.StatusExhausted, Ready: false})
 
 	status1 := svc.GetQuotaStatus(t.Context(), 1)
 	assert.NotNil(t, status1)
@@ -69,8 +69,8 @@ func TestProviderQuotaService_UpdateQuotaCache_Overwrite(t *testing.T) {
 		quotaCache: sync.Map{},
 	}
 
-	svc.updateQuotaCache(1, "", providerquotastatus.StatusAvailable, true, "ignore-carry", nil)
-	svc.updateQuotaCache(1, "", providerquotastatus.StatusExhausted, false, "ignore-carry", nil)
+	svc.updateQuotaCache(1, nil, QuotaChannelStatus{Status: providerquotastatus.StatusAvailable, Ready: true})
+	svc.updateQuotaCache(1, nil, QuotaChannelStatus{Status: providerquotastatus.StatusExhausted, Ready: false})
 
 	status := svc.GetQuotaStatus(t.Context(), 1)
 	assert.NotNil(t, status)
@@ -90,7 +90,7 @@ func TestProviderQuotaService_ConcurrentAccess(t *testing.T) {
 	for i := range goroutines {
 		go func(id int) {
 			defer wg.Done()
-			svc.updateQuotaCache(id, "", providerquotastatus.StatusAvailable, true, "ignore-carry", nil)
+			svc.updateQuotaCache(id, nil, QuotaChannelStatus{Status: providerquotastatus.StatusAvailable, Ready: true})
 		}(i)
 	}
 
@@ -117,7 +117,7 @@ func TestProviderQuotaService_ConcurrentReadWrite(t *testing.T) {
 		quotaCache: sync.Map{},
 	}
 
-	svc.updateQuotaCache(1, "", providerquotastatus.StatusAvailable, true, "ignore-carry", nil)
+	svc.updateQuotaCache(1, nil, QuotaChannelStatus{Status: providerquotastatus.StatusAvailable, Ready: true})
 
 	var wg sync.WaitGroup
 	const iterations = 100
@@ -126,7 +126,7 @@ func TestProviderQuotaService_ConcurrentReadWrite(t *testing.T) {
 	for range iterations {
 		go func() {
 			defer wg.Done()
-			svc.updateQuotaCache(1, "", providerquotastatus.StatusExhausted, false, "ignore-carry", nil)
+			svc.updateQuotaCache(1, nil, QuotaChannelStatus{Status: providerquotastatus.StatusExhausted, Ready: false})
 		}()
 	}
 
@@ -156,7 +156,7 @@ func TestProviderQuotaService_UpdateQuotaCache_WithLimits(t *testing.T) {
 		{Type: provider_quota.QuotaLimitTypeImage, Status: "exhausted", UsageRatio: 1.0, Ready: false},
 	}
 
-	svc.updateQuotaCache(1, "", providerquotastatus.StatusWarning, true, "ignore-carry", limits)
+	svc.updateQuotaCache(1, nil, QuotaChannelStatus{Status: providerquotastatus.StatusWarning, Ready: true, Limits: limits})
 
 	status := svc.GetQuotaStatus(t.Context(), 1)
 	assert.NotNil(t, status)

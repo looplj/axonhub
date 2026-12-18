@@ -1310,6 +1310,9 @@ func (svc *ChannelService) UpdateChannel(ctx context.Context, id int, input *ent
 			}
 			if input.Credentials != nil {
 				mut.SetCredentials(credentials)
+				if effectiveType == channel.TypeCodex && codexQuotaAccount(existing.Credentials) != codexQuotaAccount(credentials) {
+					providerIdentityChanged = true
+				}
 				if len(existing.Credentials.VertexServiceAccounts) > 0 || len(credentials.VertexServiceAccounts) > 0 {
 					refs := credentials.GetAllCredentialRefs()
 					disabledKeys := lo.Filter(existing.DisabledAPIKeys, func(disabled objects.DisabledAPIKey, _ int) bool {
@@ -1351,7 +1354,7 @@ func (svc *ChannelService) UpdateChannel(ctx context.Context, id int, input *ent
 			return fmt.Errorf("failed to update channel: %w", err)
 		}
 		if guardProviderIdentity {
-			providerIdentityChanged = channel.Type != existingIdentity.Type ||
+			providerIdentityChanged = providerIdentityChanged || channel.Type != existingIdentity.Type ||
 				channel.BaseURL != existingIdentity.BaseURL
 		}
 

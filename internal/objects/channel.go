@@ -303,7 +303,8 @@ type ChannelSettings struct {
 	// operators holding channel write permission.
 	ProviderQuota *ChannelProviderQuotaSettings `json:"providerQuota,omitempty"`
 
-	QuotaRoutingMode QuotaRoutingMode `json:"quotaRoutingMode,omitempty"`
+	QuotaRoutingMode  QuotaRoutingMode  `json:"quotaRoutingMode,omitempty"`
+	CodexCreditPolicy CodexCreditPolicy `json:"codexCreditPolicy,omitempty"`
 }
 
 // API key selection strategies for channels with multiple enabled keys.

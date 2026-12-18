@@ -18,10 +18,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { TagsAutocompleteInput } from '@/components/ui/tags-autocomplete-input';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { useUpdateChannel } from '../data/channels';
+import { useUpdateChannelSettings } from '../data/channels';
 import { Channel, ModelMapping } from '../data/schema';
 import { useChannelModelPreview } from '../data/use-channel-model-preview';
-import { mergeChannelSettingsForUpdate } from '../utils/merge';
 import { ChannelModelPreview } from './channel-model-preview';
 
 interface Props {
@@ -96,7 +95,7 @@ const extractAllPrefixes = (models: string[]): string[] => {
 
 export function ChannelsModelMappingDialog({ open, onOpenChange, currentRow }: Props) {
   const { t } = useTranslation();
-  const updateChannel = useUpdateChannel();
+  const updateChannelSettings = useUpdateChannelSettings();
   const queryClient = useQueryClient();
 
   const [modelMappings, setModelMappings] = useState<ModelMapping[]>(currentRow.settings?.modelMappings || []);
@@ -307,13 +306,10 @@ export function ChannelsModelMappingDialog({ open, onOpenChange, currentRow }: P
         hideMappedModels: values.hideMappedModels,
         lowercaseModelId: values.lowercaseModelId,
       };
-      const nextSettings = mergeChannelSettingsForUpdate(currentRow.settings, modelNameSettings);
 
-      await updateChannel.mutateAsync({
+      await updateChannelSettings.mutateAsync({
         id: currentRow.id,
-        input: {
-          settings: nextSettings,
-        },
+        patch: modelNameSettings,
       });
       // The detail refetch started by the mutation may still be running when the
       // model list reopens. Publish the saved fields now; the mutation response
@@ -704,8 +700,8 @@ export function ChannelsModelMappingDialog({ open, onOpenChange, currentRow }: P
                 <Button type='button' variant='outline' onClick={() => onOpenChange(false)}>
                   {t('common.buttons.cancel')}
                 </Button>
-                <Button type='submit' disabled={updateChannel.isPending || editingIndex !== null}>
-                  {updateChannel.isPending ? t('common.buttons.saving') : t('common.buttons.save')}
+                <Button type='submit' disabled={updateChannelSettings.isPending || editingIndex !== null}>
+                  {updateChannelSettings.isPending ? t('common.buttons.saving') : t('common.buttons.save')}
                 </Button>
               </DialogFooter>
             </form>

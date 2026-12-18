@@ -33,6 +33,7 @@ import { SelectDropdown } from '@/components/select-dropdown';
 import {
   usePassThroughSettings,
   useProxyPresets,
+  useProviderQuotaCollectionSettings,
   useQuotaRoutingSettings,
   useRetryPolicy,
   useSaveProxyPreset,
@@ -96,6 +97,8 @@ import {
   ApiFormat,
   ChannelSettings,
   ChannelQuotaRoutingMode,
+  CodexCreditPolicy,
+  codexCreditPolicySchema,
   RetryableErrorPattern,
   ModelPrice,
   createChannelInputSchema,
@@ -159,11 +162,63 @@ export function recallQuotaRoutingMode(settings: ChannelSettings | null | undefi
   return settings?.quotaRoutingMode ?? 'INHERIT';
 }
 
-// Single dialog-state -> GraphQL-input mapping: every wire value passes
-// through unchanged. Explicit INHERIT is required to override the merge
-// whitelist's stored-value fallback; the backend maps INHERIT to empty storage.
-export function quotaRoutingModeSettingsPatch(mode: ChannelQuotaRoutingMode): Partial<ChannelSettings> {
-  return mode === 'INHERIT' ? { quotaRoutingMode: 'INHERIT' } : { quotaRoutingMode: mode };
+// Omission preserves the latest server mode. Explicit INHERIT clears the override.
+export function quotaRoutingModeSettingsPatch(choice: ChannelQuotaRoutingMode | undefined): Partial<ChannelSettings> {
+  return choice === undefined ? {} : { quotaRoutingMode: choice };
+}
+
+function codexCreditPolicyPatch(choice: CodexCreditPolicy | undefined, isEdit: boolean, supported: boolean): Partial<ChannelSettings> {
+  if (!supported) return { codexCreditPolicy: 'DISABLED' };
+  // An unrelated edit must not restore a policy another administrator has since revoked.
+  if (isEdit && !choice) return {};
+  return { codexCreditPolicy: choice ?? 'DISABLED' };
+}
+
+function CodexCreditPolicyField({
+  mode,
+  value,
+  onChange,
+}: {
+  mode?: ChannelQuotaRoutingMode;
+  value: CodexCreditPolicy;
+  onChange: (policy: CodexCreditPolicy) => void;
+}) {
+  const { t } = useTranslation();
+  const { data: collection } = useProviderQuotaCollectionSettings();
+  const ignored = mode === 'IGNORE_QUOTA';
+  const collectionDisabled = collection && (!collection.enabled || collection.providers.some((p) => p.provider === 'codex' && !p.enabled));
+  const inactive = ignored || collectionDisabled;
+  let notice = mode ? 'snapshot' : 'modeUnknown';
+  if (collectionDisabled) notice = 'collectionDisabled';
+  if (ignored) notice = 'ignored';
+
+  return (
+    <FormItem className='grid grid-cols-1 items-start gap-x-6 gap-y-2 md:grid-cols-8'>
+      <FormLabel htmlFor='codex-credit-policy' className='pt-2 font-medium md:col-span-2 md:text-right'>
+        {t('channels.dialogs.fields.codexCreditPolicy.label')}
+      </FormLabel>
+      <div className='space-y-1 md:col-span-6'>
+        <Select value={value} onValueChange={(policy) => onChange(policy as CodexCreditPolicy)} disabled={ignored}>
+          <SelectTrigger id='codex-credit-policy' className='w-full' aria-describedby='codex-credit-policy-help'>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {codexCreditPolicySchema.options.map((policy) => (
+              <SelectItem key={policy} value={policy}>
+                {t(`channels.dialogs.fields.codexCreditPolicy.options.${policy}`)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <div id='codex-credit-policy-help' className='text-muted-foreground space-y-1 text-xs'>
+          {!inactive && <p>{t(`channels.dialogs.fields.codexCreditPolicy.descriptions.${value}`)}</p>}
+          <p className={inactive ? 'text-amber-700 dark:text-amber-400' : undefined}>
+            {t(`channels.dialogs.fields.codexCreditPolicy.${notice}`)}
+          </p>
+        </div>
+      </div>
+    </FormItem>
+  );
 }
 
 function formatRetryableStatusCodes(codes: number[] | null | undefined): string {
@@ -432,7 +487,8 @@ function getNextDuplicateName(name: string, existingNames: Set<string>) {
 // Providers that are always OAuth (no third-party API key mode)
 const alwaysOAuthProviderKeys = ['antigravity', 'github_copilot', 'xai_subscription'];
 
-function isOfficialCodexChannel(channel: { credentials?: { apiKey?: string | null } | null }): boolean {
+function isOfficialCodexChannel(channel: { credentials?: { apiKey?: string | null; isOAuth?: boolean } | null }): boolean {
+  if (channel.credentials?.isOAuth) return true;
   try {
     const apiKey = channel.credentials?.apiKey || '';
     const json = JSON.parse(apiKey);
@@ -676,7 +732,11 @@ export function ChannelsActionDialog({
   const [passThroughBody, setPassThroughBody] = useState<boolean | null>(() => {
     return initialRow?.settings?.passThroughBody ?? null;
   });
-  const [quotaRoutingMode, setQuotaRoutingMode] = useState<ChannelQuotaRoutingMode>(() => recallQuotaRoutingMode(initialRow?.settings));
+  const [quotaRoutingModeChoice, setQuotaRoutingModeChoice] = useState<ChannelQuotaRoutingMode>();
+  const quotaRoutingMode = quotaRoutingModeChoice ?? recallQuotaRoutingMode(initialRow?.settings);
+  // A duplicate must not inherit permission to spend the original account's credits.
+  const [creditPolicyChoice, setCreditPolicyChoice] = useState<CodexCreditPolicy>();
+  const codexCreditPolicy = creditPolicyChoice ?? currentRow?.settings?.codexCreditPolicy ?? 'DISABLED';
   const [retryableStatusCodesText, setRetryableStatusCodesText] = useState(() =>
     formatRetryableStatusCodes(initialRow?.settings?.retryableStatusCodes)
   );
@@ -1129,6 +1189,7 @@ export function ChannelsActionDialog({
     passThroughUserAgent,
     passThroughBody,
     quotaRoutingMode,
+    codexCreditPolicy,
     retryableStatusCodesText,
     retryableErrorPatternsText,
     maxSingleChannelRetriesText,
@@ -1213,6 +1274,7 @@ export function ChannelsActionDialog({
 
   const activeChannelType = selectedType || derivedChannelType;
   const isCodexType = activeChannelType === 'codex';
+  const supportsCodexCredits = isCodexType && authMode !== 'third-party';
   const isAntigravityType = activeChannelType === 'antigravity';
   const isClineType = activeChannelType === 'cline';
   const isClaudeCodeType = activeChannelType === 'claudecode';
@@ -1846,6 +1908,8 @@ export function ChannelsActionDialog({
         dataWithModels.endpoints = buildCodexResponsesEndpoints(initialRow?.endpoints, codexResponsesWebSocket);
       }
       const webSocketPreferencePatch = isCodexType ? { preferResponsesWebSocket } : {};
+      const creditPatch =
+        isCodexType || initialRow?.type === 'codex' ? codexCreditPolicyPatch(creditPolicyChoice, isEdit, supportsCodexCredits) : {};
       const codexModelProtocols =
         isCodexType && initialRow ? translateLegacyCodexModelProtocols(initialRow, initialRow.settings?.modelProtocols) : undefined;
 
@@ -1870,7 +1934,8 @@ export function ChannelsActionDialog({
           // the settings patch; mergeChannelSettingsForUpdate preserves the
           // field when the patch omits it and carries the null clear through.
           providerQuota: settingsForSubmit?.providerQuota,
-          ...quotaRoutingModeSettingsPatch(quotaRoutingMode),
+          ...quotaRoutingModeSettingsPatch(quotaRoutingModeChoice),
+          ...creditPatch,
           ...(shouldUpdateModelProtocols
             ? { modelProtocols: getModelProtocolsForApiFormat(selectedApiFormat, supportedModels, existingModelProtocols) }
             : {}),
@@ -1946,6 +2011,7 @@ export function ChannelsActionDialog({
 
           responseTimeout,
           ...quotaRoutingModeSettingsPatch(quotaRoutingMode),
+          ...creditPatch,
           apiKeyStrategy,
           apiKeyRoundRobinSwitchAfter:
             apiKeyStrategy === 'round_robin' || apiKeyStrategy === 'round_robin_success' ? apiKeyRoundRobinSwitchAfter : null,
@@ -2420,7 +2486,8 @@ export function ChannelsActionDialog({
     setPassThroughUserAgent(initialRow?.settings?.passThroughUserAgent ?? null);
     setPassThroughBody(initialRow?.settings?.passThroughBody ?? null);
     setPreferResponsesWebSocket(undefined);
-    setQuotaRoutingMode(recallQuotaRoutingMode(initialRow?.settings));
+    setQuotaRoutingModeChoice(undefined);
+    setCreditPolicyChoice(undefined);
     setRetryableStatusCodesText(formatRetryableStatusCodes(initialRow?.settings?.retryableStatusCodes));
     setRetryableErrorPatternsText(formatRetryableErrorPatterns(initialRow?.settings?.retryableErrorPatterns));
     setMaxSingleChannelRetriesText(formatMaxSingleChannelRetries(initialRow?.settings?.maxSingleChannelRetries));
@@ -3616,7 +3683,7 @@ export function ChannelsActionDialog({
                           {t('channels.dialogs.fields.quotaRoutingMode.label')}
                         </FormLabel>
                         <div className='space-y-1 md:col-span-6'>
-                          <Select value={quotaRoutingMode} onValueChange={(value) => setQuotaRoutingMode(value as ChannelQuotaRoutingMode)}>
+                          <Select value={quotaRoutingMode} onValueChange={(value) => setQuotaRoutingModeChoice(value as ChannelQuotaRoutingMode)}>
                             <SelectTrigger>
                               <SelectValue placeholder={t('channels.dialogs.fields.quotaRoutingMode.options.INHERIT')} />
                             </SelectTrigger>
@@ -3640,10 +3707,20 @@ export function ChannelsActionDialog({
                             </SelectContent>
                           </Select>
                           <FormDescription className='text-xs'>
-                            {t(`channels.dialogs.fields.quotaRoutingMode.descriptions.${quotaRoutingMode}`)}
+                            {supportsCodexCredits && quotaRoutingMode === 'REMOVE_ON_EXHAUSTED'
+                              ? t('channels.dialogs.fields.codexCreditPolicy.planExhausted')
+                              : t(`channels.dialogs.fields.quotaRoutingMode.descriptions.${quotaRoutingMode}`)}
                           </FormDescription>
                         </div>
                       </FormItem>
+
+                      {supportsCodexCredits && (
+                        <CodexCreditPolicyField
+                          mode={quotaRoutingMode === 'INHERIT' ? quotaRoutingSettings?.defaultMode : quotaRoutingMode}
+                          value={codexCreditPolicy}
+                          onChange={setCreditPolicyChoice}
+                        />
+                      )}
 
                       <FormField
                         control={form.control}

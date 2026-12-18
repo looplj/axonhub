@@ -14,7 +14,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { useDebounce } from '@/hooks/use-debounce';
-import { useUpdateChannel } from '../data/channels';
+import { useUpdateChannelSettings } from '../data/channels';
 import { Channel, OverrideOperation } from '../data/schema';
 import {
   ChannelOverrideTemplate,
@@ -22,7 +22,7 @@ import {
   useCreateChannelOverrideTemplate,
   useDeleteChannelOverrideTemplate,
 } from '../data/templates';
-import { mergeChannelSettingsForUpdate, mergeOverrideHeaders, mergeOverrideOperations } from '../utils/merge';
+import { mergeOverrideHeaders, mergeOverrideOperations } from '../utils/merge';
 import {
   OverrideFormValues,
   isValidBodyOp,
@@ -125,7 +125,7 @@ function SaveTemplateDialog({ open, onOpenChange, onSave, isSaving }: SaveTempla
 
 export function ChannelsOverrideDialog({ open, onOpenChange, currentRow }: Props) {
   const { t } = useTranslation();
-  const updateChannel = useUpdateChannel();
+  const updateChannelSettings = useUpdateChannelSettings();
   const createTemplate = useCreateChannelOverrideTemplate();
   const deleteTemplate = useDeleteChannelOverrideTemplate();
 
@@ -238,15 +238,12 @@ export function ChannelsOverrideDialog({ open, onOpenChange, currentRow }: Props
     try {
       const validHeaderOps = headerOps.filter(isValidHeaderOp);
       const validBodyOps = bodyOps.filter(isValidBodyOp);
-      const nextSettings = mergeChannelSettingsForUpdate(currentRow.settings, {
-        bodyOverrideOperations: validBodyOps,
-        headerOverrideOperations: validHeaderOps,
-      });
 
-      await updateChannel.mutateAsync({
+      await updateChannelSettings.mutateAsync({
         id: currentRow.id,
-        input: {
-          settings: nextSettings,
+        patch: {
+          bodyOverrideOperations: validBodyOps,
+          headerOverrideOperations: validHeaderOps,
         },
       });
       toast.success(t('channels.messages.updateSuccess'));
@@ -498,8 +495,8 @@ export function ChannelsOverrideDialog({ open, onOpenChange, currentRow }: Props
             <Button type='button' variant='outline' onClick={() => onOpenChange(false)} data-testid='override-cancel-button'>
               {t('common.buttons.cancel')}
             </Button>
-            <Button type='submit' disabled={updateChannel.isPending} data-testid='override-save-button'>
-              {updateChannel.isPending ? t('common.buttons.saving') : t('common.buttons.save')}
+            <Button type='submit' disabled={updateChannelSettings.isPending} data-testid='override-save-button'>
+              {updateChannelSettings.isPending ? t('common.buttons.saving') : t('common.buttons.save')}
             </Button>
           </DialogFooter>
         </form>

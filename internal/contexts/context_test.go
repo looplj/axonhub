@@ -77,6 +77,30 @@ func TestGetAPIKey(t *testing.T) {
 	}
 }
 
+func TestGetAPIKeyForCurrentProject(t *testing.T) {
+	key := &ent.APIKey{ID: 5, ProjectID: 1}
+	for _, tc := range []struct {
+		name    string
+		project int
+		key     *ent.APIKey
+		want    *ent.APIKey
+	}{
+		{"same project", 1, key, key},
+		{"other project", 2, key, nil},
+		{"no key", 1, nil, nil},
+		{"zero key ID", 1, &ent.APIKey{ProjectID: 1}, nil},
+		{"zero project ID", 0, &ent.APIKey{ID: 5}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := WithAPIKey(WithProjectID(t.Context(), tc.project), tc.key)
+			got, ok := GetAPIKeyForCurrentProject(ctx)
+			if got != tc.want || ok != (tc.want != nil) {
+				t.Errorf("got key %p, ok %t, want key %p", got, ok, tc.want)
+			}
+		})
+	}
+}
+
 func TestWithUser(t *testing.T) {
 	ctx := t.Context()
 	user := &ent.User{

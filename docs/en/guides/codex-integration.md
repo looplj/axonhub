@@ -176,6 +176,27 @@ You can manually trigger a quota refresh by clicking the refresh icon in the quo
    - Plan type (if available)
    - Secondary window usage (if configured)
 
+### Using credits after the plan runs out
+
+Edit a Codex channel authenticated through OAuth or `auth.json` and select **Credit usage policy** under **Quota Routing Mode**. Existing quota rules apply while the plan has capacity. New and duplicated channels and channels without a policy default to **Never use credits**.
+
+| Policy | Automatic routing after detected plan exhaustion |
+| --- | --- |
+| Never use credits | Exclude the channel even if it has credits. |
+| Fallback only | Try all other eligible routes first, including throttled and pay-as-you-go channels. The channel retry budget still applies. |
+| Existing sessions only | Allow verified continuations on the original channel. Reject new sessions even if no other channel is available. |
+| Use normally | Include the channel in regular load balancing. Requests may use credits while other accounts still have plan capacity. |
+
+Ordinary continuations require a live trace or thread binding and a successful previous request on that channel from the same project and API key. Bindings last 30 minutes. Native WebSocket requests can also continue by matching `previous_response_id` to the last completed response on the same connection and stream.
+
+The quota popover shows plan status, credit balance, and routing separately. Plan exhaustion still triggers existing notifications. Finite credits require both an availability flag and a positive unrounded balance. Unlimited credits require an explicit flag. A failed poll, conflicting data, an account change, or two elapsed base polling intervals (10 minutes by default) invalidates the previous credit observation.
+
+After a restart, the last recorded plan status and credit balance remain visible. For an exhausted plan, the current instance must confirm and save a fresh observation of available credits before it can route requests using credits. Refresh the quota popover manually or wait for the next scheduled check.
+
+When using credits, the outbound request must have exactly one `Authorization` value and one `Chatgpt-Account-Id` value. Both must identify the account whose credits AxonHub checked. AxonHub skips the channel if header overrides remove or duplicate either value or switch accounts. Token refreshes for the same account still work.
+
+**Cost considerations**  Ignoring quota, including through the global default, or disabling quota collection bypasses this policy. Unknown plan status preserves existing routing. The plan can run out between polls. Manual channel tests, credential tests, and endpoint detection can also spend credits.
+
 ### Related Documentation
 - [Tracing Guide](tracing.md)
 - [OpenAI API](../api-reference/openai-api.md)

@@ -392,6 +392,9 @@ export const channelRealtimeSchema = z.union([z.object({
 }), z.object({ enabled: z.literal(false), protocol: z.literal(''), baseURL: z.literal(''), path: z.literal(''), handshakeTimeoutMs: z.null().optional(), clientEventsPerSecond: z.number().int().min(256).max(4096).optional().nullable() })]);
 export type ChannelRealtime = z.infer<typeof channelRealtimeSchema>;
 
+export const codexCreditPolicySchema = z.enum(['DISABLED', 'FALLBACK_ONLY', 'CONTINUATION_ONLY', 'ALWAYS']);
+export type CodexCreditPolicy = z.infer<typeof codexCreditPolicySchema>;
+
 export const channelSettingsSchema = z.object({
   realtime: channelRealtimeSchema.optional().nullable(),
   extraModelPrefix: z.string().optional(),
@@ -430,6 +433,7 @@ export const channelSettingsSchema = z.object({
     .optional(),
   apiKeyRoundRobinSwitchAfter: z.number().int().min(0).max(2147483647).optional().nullable(),
   quotaRoutingMode: z.enum(['INHERIT', 'IGNORE_QUOTA', 'REMOVE_ON_EXHAUSTED', 'BACKPRESSURE']).optional(),
+  codexCreditPolicy: codexCreditPolicySchema.optional(),
 });
 
 export type ChannelSettings = z.infer<typeof channelSettingsSchema>;
@@ -1202,6 +1206,7 @@ export const channelSummarySchema = z.object({
   baseURL: z.string(),
   settings: z.object({
     quotaRoutingMode: channelSettingsSchema.shape.quotaRoutingMode,
+    codexCreditPolicy: channelSettingsSchema.shape.codexCreditPolicy,
     realtime: z.object({
       enabled: z.boolean(),
       protocol: z.string(),

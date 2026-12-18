@@ -782,6 +782,15 @@ func (p *PersistentOutboundTransformer) TransformRequest(ctx context.Context, ll
 		)
 	}
 
+	if candidate.UsesCodexCredits {
+		// Keep the account selected by the transformer. The client's account
+		// header may identify a local AxonHub key and is shared across retries.
+		skip := httpRequest.SkipInboundHeaderFilter
+		httpRequest.SkipInboundHeaderFilter = func(key string) bool {
+			return key == "Chatgpt-Account-Id" || (skip != nil && skip(key))
+		}
+	}
+
 	return httpRequest, nil
 }
 

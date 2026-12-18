@@ -1,8 +1,13 @@
-// 职责: 展示渠道额度窗口、积分余额、逐 API key 额度账户、路由状态及可用的手动重置操作。
+// 职责: 展示渠道额度窗口、积分余额及生效策略、逐 API key 额度账户、路由状态及可用的手动重置操作。
 // 关联文件:
 //   frontend/src/features/system/data/quotas.ts
 //   frontend/src/features/system/data/mistral-quota.ts
 //   frontend/src/components/claude-reset-credits.tsx
+//   frontend/src/features/channels/utils/quota-routing-status.ts
+//   frontend/src/locales/en.json
+//   frontend/src/locales/zh.json
+//   frontend/src/locales/en/channels.json
+//   frontend/src/locales/zh-CN/channels.json
 //   frontend/src/locales/en/system.json
 //   frontend/src/locales/zh-CN/system.json
 // 注意事项:
@@ -29,8 +34,8 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ClaudeResetCredits } from '@/components/claude-reset-credits';
-import type { ChannelQuotaRoutingMode } from '@/features/channels/data/schema';
-import { getChannelQuotaRoutingIndicator } from '@/features/channels/utils/quota-routing-status';
+import type { ChannelQuotaRoutingMode, CodexCreditPolicy } from '@/features/channels/data/schema';
+import { getChannelQuotaRoutingIndicator, quotaRoutingLabels } from '@/features/channels/utils/quota-routing-status';
 import {
   isMistralChannelType,
   mistralAccountBudgetPool,
@@ -1185,7 +1190,7 @@ function PeriodQuotaEstimate({ limits, currency }: { limits: ProviderQuotaLimit[
   );
 }
 
-function CodexCreditBalance({ credits }: { credits?: ProviderCodexCredits | null }) {
+function CodexCreditBalance({ credits, policy }: { credits?: ProviderCodexCredits | null; policy?: CodexCreditPolicy }) {
   const { t } = useTranslation();
   if (!credits) return null;
 
@@ -1200,9 +1205,17 @@ function CodexCreditBalance({ credits }: { credits?: ProviderCodexCredits | null
   }
 
   return (
-    <div className='border-border/60 flex items-baseline justify-between gap-2 border-t border-dashed pt-3 text-xs'>
-      <span className='text-muted-foreground shrink-0 font-medium'>{t('quota.codex.creditBalance')}</span>
-      <span className='text-foreground text-right font-medium wrap-anywhere tabular-nums'>{value}</span>
+    <div className='border-border/60 space-y-2 border-t border-dashed pt-3 text-xs font-medium'>
+      <div className='flex items-baseline justify-between gap-2'>
+        <span className='text-muted-foreground shrink-0'>{t('quota.codex.creditBalance')}</span>
+        <span className='text-foreground text-right wrap-anywhere tabular-nums'>{value}</span>
+      </div>
+      {policy && (
+        <div className='flex items-baseline justify-between gap-2'>
+          <span className='text-muted-foreground shrink-0'>{t('quota.codex.creditPolicy')}</span>
+          <span className='text-foreground text-right'>{t(`channels.dialogs.fields.codexCreditPolicy.options.${policy}`)}</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -1235,16 +1248,15 @@ function QuotaRow({
 
   const status = quota.status;
   const clinePassUnavailable = channel.type === 'cline' && isClineUnavailablePassQuotaData(channel.quotaStatus.quotaData);
-  const statusLabel = clinePassUnavailable ? t('quota.status.cline_pass_unavailable') : t(STATUS_LABELS[status]);
+  const planExhausted = channel.type === 'codex' && status === 'exhausted';
+  const statusLabel = clinePassUnavailable
+    ? t('quota.status.cline_pass_unavailable')
+    : t(planExhausted ? 'quota.codex.planExhausted' : STATUS_LABELS[status]);
 
-  // Mode-aware effect badge, shown only under quota pressure: IGNORE_QUOTA
-  // channels are exempt from gating (blue), BACKPRESSURE channels are being
-  // throttled (amber), REMOVE_ON_EXHAUSTED channels are removed once exhausted
-  // (red). Without a resolvable mode the badge is omitted.
-  let modeBadge: { key: string; color: string } | null = null;
-  const routingIndicator = getChannelQuotaRoutingIndicator(channel, undefined, effectiveMode, quota.limits, status);
-  if (routingIndicator === 'exhausted') modeBadge = { key: 'quota.status.remove_on_exhausted', color: 'red' };
-  else if (routingIndicator === 'backpressure') modeBadge = { key: 'quota.status.backpressure', color: 'amber' };
+  // Only an active policy belongs beside the balance. Other routing states stay in the header.
+  const routingIndicator = getChannelQuotaRoutingIndicator(channel, undefined, effectiveMode);
+  const creditPolicy = routingIndicator === channel.codexCreditPolicy ? routingIndicator : undefined;
+  const modeBadge = routingIndicator && !creditPolicy && quotaRoutingLabels[routingIndicator];
 
   // A pool with no current observation renders the trigger's unknown
   // treatment: the warning icon without a battery level that implies charge.
@@ -1397,7 +1409,7 @@ function QuotaRow({
             {channel.name}
           </span>
         </div>
-        <div className='ml-2 flex shrink-0 items-center gap-1.5'>
+        <div className={planExhausted ? 'ml-2 flex max-w-[70%] flex-wrap justify-end gap-1.5' : 'ml-2 flex shrink-0 items-center gap-1.5'}>
           <Badge
             variant={status === 'exhausted' ? 'destructive' : 'outline'}
             className={status === 'available' ? BADGE_COLOR_CLASSES.green : status === 'warning' ? BADGE_COLOR_CLASSES.amber : ''}
@@ -1405,7 +1417,7 @@ function QuotaRow({
             {statusLabel}
           </Badge>
           {modeBadge && (
-            <Badge variant='outline' className={BADGE_COLOR_CLASSES[modeBadge.color]}>
+            <Badge variant='outline' className={`${BADGE_COLOR_CLASSES[modeBadge.color]} max-w-full text-center whitespace-normal`}>
               {t(modeBadge.key)}
             </Badge>
           )}
@@ -1754,7 +1766,7 @@ function QuotaRow({
                     );
                   })}
 
-                <CodexCreditBalance credits={qd.credits} />
+                <CodexCreditBalance credits={qd.credits} policy={creditPolicy} />
 
                 <div className='border-border/60 space-y-2 border-t border-dashed pt-3'>
                   <div className='flex items-center justify-between text-xs'>

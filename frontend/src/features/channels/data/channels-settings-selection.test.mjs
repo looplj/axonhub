@@ -1,5 +1,5 @@
 // Structural guard: every `settings { ... }` selection block in channels.ts must
-// request `quotaRoutingMode`, so a new or edited query/mutation cannot silently
+// request the routing policies, so a new or edited query/mutation cannot silently
 // drop the field and starve the zod schema / merge whitelist downstream.
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -48,4 +48,12 @@ test('every settings selection block in channels.ts requests quotaRoutingMode', 
     [],
     `settings selection block(s) missing quotaRoutingMode: ${missing.map((b) => b.name).join(', ')}`
   );
+});
+
+test('Codex credit policy is read for all settings mutations, lists, and the quota popover', () => {
+  const missing = extractSettingsBlocks().filter((block) => !/\bcodexCreditPolicy\b/.test(block.body));
+  assert.deepEqual(missing.map((block) => block.name), []);
+  const quotas = readFileSync(join(import.meta.dirname, '../../system/data/quotas.ts'), 'utf8');
+  assert.match(quotas, /settings\s*\{[^}]*\bcodexCreditPolicy\b/);
+  assert.match(quotas, /codexCreditPolicy: node\.settings\?\.codexCreditPolicy/);
 });

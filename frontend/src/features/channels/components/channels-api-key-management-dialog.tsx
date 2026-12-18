@@ -33,6 +33,7 @@ import {
   useUpdateChannel,
 } from '../data/channels';
 import { ChannelCredentials, TestAPIKeyResult } from '../data/schema';
+import { CodexCreditTestWarning } from './codex-credit-test-warning';
 import { getVertexServiceAccountIdentity, maskVertexCredentialRef, toVertexServiceAccountInputs } from '../data/vertex-service-account';
 
 interface ChannelsAPIKeyManagementDialogProps {
@@ -397,6 +398,7 @@ export function ChannelsAPIKeyManagementDialog({ open, onOpenChange }: ChannelsA
           </DialogTitle>
           <DialogDescription>{t('channels.dialogs.keyManagement.description', { name: currentRow.name })}</DialogDescription>
         </DialogHeader>
+        <CodexCreditTestWarning channels={[currentRow]} />
 
         <div className='min-h-0 flex-1 space-y-4 overflow-y-auto'>
           {/* 批量导入区 */}

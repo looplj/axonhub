@@ -19,6 +19,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/providerquotastatus"
 	"github.com/looplj/axonhub/internal/ent/schema/schematype"
 	"github.com/looplj/axonhub/internal/log"
+	"github.com/looplj/axonhub/internal/pkg/xcontext"
 	"github.com/looplj/axonhub/internal/server/biz/provider_quota"
 	"github.com/looplj/axonhub/internal/server/scheduler"
 	"github.com/looplj/axonhub/llm/httpclient"
@@ -135,6 +136,7 @@ type QuotaChannelStatus struct {
 	Status       providerquotastatus.Status
 	Ready        bool
 	Limits       []provider_quota.QuotaLimitStatus
+	CodexCredits CodexCreditStatus
 
 	// LastKnownStatus is the newest non-unknown status persisted by this
 	// service for the channel: the status itself when it is not `unknown`,
@@ -600,12 +602,11 @@ func (svc *ProviderQuotaService) loadQuotaCache(ctx context.Context) {
 	}
 
 	for _, r := range records {
-		svc.quotaCache.Store(r.ChannelID, &QuotaChannelStatus{
-			ProviderType:    r.ProviderType.String(),
-			Status:          r.Status,
-			Ready:           r.Ready,
-			Limits:          cloneLimits(extractLimitsFromQuotaData(r.QuotaData)),
-			LastKnownStatus: lastKnownQuotaStatusFromEntry(r.Status, r.QuotaData),
+		// A revocation may have failed to reach the database. Only the
+		// subscription state survives a restart, never permission to spend.
+		svc.updateQuotaCache(r.ChannelID, r.QuotaData, QuotaChannelStatus{
+			ProviderType: r.ProviderType.String(), Status: r.Status, Ready: r.Ready,
+			Limits: extractLimitsFromQuotaData(r.QuotaData),
 		})
 	}
 
@@ -629,26 +630,20 @@ func (svc *ProviderQuotaService) GetQuotaStatus(ctx context.Context, channelID i
 		}
 	}
 
-	return &QuotaChannelStatus{
-		ProviderType:    status.ProviderType,
-		Status:          status.Status,
-		Ready:           status.Ready,
-		Limits:          cloneLimits(status.Limits),
-		LastKnownStatus: status.LastKnownStatus,
+	snapshot := *status
+	if id, ok := ctx.Value(codexCreditScoringKey{}).(int); ok && id == channelID && status.ProviderType == "codex" {
+		snapshot.Limits = nil
+	} else {
+		snapshot.Limits = cloneLimits(status.Limits)
 	}
+	return &snapshot
 }
 
-// updateQuotaCache records the channel's newest known status (lastKnown: the
-// newest non-unknown status, see QuotaChannelStatus.LastKnownStatus)
-// alongside the raw status.
-func (svc *ProviderQuotaService) updateQuotaCache(channelID int, providerType string, status providerquotastatus.Status, ready bool, lastKnown string, limits []provider_quota.QuotaLimitStatus) {
-	svc.quotaCache.Store(channelID, &QuotaChannelStatus{
-		ProviderType:    providerType,
-		Status:          status,
-		Ready:           ready,
-		Limits:          cloneLimits(limits),
-		LastKnownStatus: lastKnown,
-	})
+// updateQuotaCache publishes an immutable snapshot for route selection.
+func (svc *ProviderQuotaService) updateQuotaCache(channelID int, data map[string]any, snapshot QuotaChannelStatus) {
+	snapshot.LastKnownStatus = lastKnownQuotaStatusFromEntry(snapshot.Status, data)
+	snapshot.Limits = cloneLimits(snapshot.Limits)
+	svc.quotaCache.Store(channelID, &snapshot)
 }
 
 // InvalidateChannelQuota removes a channel's persisted and cached quota state.
@@ -1063,6 +1058,11 @@ func (svc *ProviderQuotaService) checkChannelQuota(ctx context.Context, group qu
 	}
 	quotaData = provider_quota.NormalizeQuotaData(quotaData)
 
+	// The optional reset lookup can block after usage already reported zero credits.
+	if providerType == "codex" && !codexCreditsReported(quotaData.RawData) {
+		svc.revokeCodexCredits(ch.ID)
+	}
+
 	resetList := provider_quota.ResetList{Supported: false}
 	if quotaData.Resets != nil {
 		resetList = *quotaData.Resets
@@ -1124,6 +1124,16 @@ func (svc *ProviderQuotaService) saveQuotaStatus(
 ) {
 	nextCheck := now.Add(svc.nextCheckIntervalForStatus(providerquotastatus.Status(quotaData.Status)))
 	pt := providerquotastatus.ProviderType(providerType)
+	var credits CodexCreditStatus
+	if pt == providerquotastatus.ProviderTypeCodex {
+		credits = svc.codexCreditObservation(ch, quotaData.RawData, now)
+		if credits.account == "" {
+			svc.revokeCodexCredits(ch.ID)
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = xcontext.DetachWithTimeout(ctx, 10*time.Second)
+		defer cancel()
+	}
 
 	// The previous status is read from the channel's loaded edge (or the
 	// in-memory cache, which every save/updateQuotaCache keeps in sync with the
@@ -1235,7 +1245,11 @@ func (svc *ProviderQuotaService) saveQuotaStatus(
 		return
 	}
 
-	svc.updateQuotaCache(ch.ID, providerType, newStatus, quotaData.Ready, lastKnownQuotaStatusFromEntry(newStatus, quotaData.RawData), quotaData.Limits)
+	// Publish a grant only after this process has saved the fresh observation.
+	svc.updateQuotaCache(ch.ID, quotaData.RawData, QuotaChannelStatus{
+		ProviderType: providerType, Status: newStatus, Ready: quotaData.Ready,
+		Limits: quotaData.Limits, CodexCredits: credits,
+	})
 
 	// The transition is selected against the last known status of the source
 	// `previous` came from: the cache's monotonically fresh LastKnownStatus
@@ -1430,6 +1444,12 @@ func (svc *ProviderQuotaService) saveQuotaError(
 	accounts []provider_quota.APIKeyQuota,
 ) {
 	pt := providerquotastatus.ProviderType(providerType)
+	if pt == providerquotastatus.ProviderTypeCodex {
+		svc.revokeCodexCredits(ch.ID)
+		var cancel context.CancelFunc
+		ctx, cancel = xcontext.DetachWithTimeout(ctx, 10*time.Second)
+		defer cancel()
+	}
 	nextCheck := now.Add(quotaErrorBackoff(svc.getCheckInterval(), failures))
 	errorCode := quotaErrorCode(quotaErr)
 
@@ -1483,7 +1503,7 @@ func (svc *ProviderQuotaService) saveQuotaError(
 				return
 			}
 
-			svc.updateQuotaCache(ch.ID, providerType, providerquotastatus.StatusUnknown, false, lastKnown, nil)
+			svc.updateQuotaCache(ch.ID, quotaData, QuotaChannelStatus{ProviderType: providerType, Status: providerquotastatus.StatusUnknown})
 			return
 		}
 
@@ -1497,6 +1517,9 @@ func (svc *ProviderQuotaService) saveQuotaError(
 			"error_count": failures,
 		})
 		delete(merged, "error")
+		// Preserve the last known balance for display only.
+		delete(merged, codexGrantExpiryField)
+		delete(merged, codexGrantAccountField)
 		if accounts != nil {
 			// Replace the account detail rows with the fresh failure rows; the
 			// channel status, its limits and the carried _previous_status stay
@@ -1521,8 +1544,10 @@ func (svc *ProviderQuotaService) saveQuotaError(
 			return
 		}
 
-		existingLimits := extractLimitsFromQuotaData(existing.QuotaData)
-		svc.updateQuotaCache(ch.ID, providerType, existing.Status, existing.Ready, lastKnownQuotaStatusFromEntry(existing.Status, merged), existingLimits)
+		svc.updateQuotaCache(ch.ID, merged, QuotaChannelStatus{
+			ProviderType: providerType, Status: existing.Status, Ready: existing.Ready,
+			Limits: extractLimitsFromQuotaData(existing.QuotaData),
+		})
 
 		return
 	}
@@ -1553,7 +1578,7 @@ func (svc *ProviderQuotaService) saveQuotaError(
 		return
 	}
 
-	svc.updateQuotaCache(ch.ID, providerType, providerquotastatus.StatusUnknown, false, "", nil)
+	svc.updateQuotaCache(ch.ID, errorData, QuotaChannelStatus{ProviderType: providerType, Status: providerquotastatus.StatusUnknown})
 }
 
 // getProviderType maps a channel to the provider quota key used by the checker

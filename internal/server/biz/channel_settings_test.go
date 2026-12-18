@@ -156,6 +156,15 @@ func TestChannelService_UpdateChannelSettings_PreservesUntouchedFields(t *testin
 	require.True(t, updated.Settings.HideOriginalModels)
 	require.Equal(t, lo.ToPtr(int64(60)), updated.Settings.RateLimit.RPM)
 
+	// An empty rateLimit clears the limit without replacing other settings.
+	updated, err = svc.UpdateChannelSettings(ctx, created.ID, &UpdateChannelSettingsInput{
+		RateLimit: &objects.ChannelRateLimit{},
+	})
+	require.NoError(t, err)
+	require.Nil(t, updated.Settings.RateLimit)
+	require.True(t, updated.Settings.HideOriginalModels)
+	require.Equal(t, "anthropic", updated.Settings.ExtraModelPrefix)
+
 	// A missing channel surfaces as an error.
 	_, err = svc.UpdateChannelSettings(ctx, created.ID+1000, &UpdateChannelSettingsInput{})
 	require.Error(t, err)
