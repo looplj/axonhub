@@ -97,13 +97,10 @@ export function RequestDetailContent({ requestId, projectId, previewRequest, isP
     { projectId, enabled: true }
   );
 
-  const parsedResponse = useMemo(() => {
-    if (!request) return { content: '', reasoning: '', toolCalls: [] };
-    if (previewRequest) {
-      return parseResponse(undefined, previewRequest.responseChunks);
-    }
-    return parseResponse(request.responseBody, request.responseChunks);
-  }, [previewRequest, request]);
+  const parsedResponse = useMemo(
+    () => parseResponse(request?.responseBody, request?.responseChunks),
+    [request?.responseBody, request?.responseChunks]
+  );
 
   const hasPreviewData = !!(parsedResponse.content || parsedResponse.reasoning || parsedResponse.toolCalls.length > 0);
   const isLive = isPreviewStreaming || !!(request?.status === 'processing' && request?.stream);
@@ -789,8 +786,7 @@ export function RequestDetailContent({ requestId, projectId, previewRequest, isP
                       </div>
                     ) : hasPreviewData || isLive ? (
                       <ResponseFlow
-                        chunks={request.responseChunks}
-                        body={request.responseBody}
+                        parsedResponse={parsedResponse}
                         isLive={isLive}
                         reasoningDurationMs={request.metricsReasoningDurationMs}
                       />
