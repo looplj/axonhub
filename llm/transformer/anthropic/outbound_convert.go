@@ -216,6 +216,10 @@ func buildBaseRequest(chatReq *llm.Request, config *Config) *MessageRequest {
 		if effort, ok := chatReq.TransformerMetadata[TransformerMetadataKeyOutputConfigEffort].(string); ok && effort != "" && effort != llm.ReasoningEffortNone {
 			if supportsOutputConfig(config) {
 				req.OutputConfig = &OutputConfig{Effort: effort}
+				if config != nil && config.OmitImplicitBudgetWithEffort && chatReq.ReasoningBudget == nil &&
+					req.Thinking != nil && req.Thinking.Type == "enabled" {
+					req.Thinking.BudgetTokens = 0
+				}
 			} else if req.Thinking == nil || req.Thinking.Type == "adaptive" {
 				req.Thinking = &Thinking{
 					Type:         "enabled",
