@@ -74,13 +74,13 @@ func passThroughStreamAligned(originalStream, effectiveStream *bool) bool {
 	return originalEnabled == effectiveEnabled
 }
 
-func responsesTransportAdaptationEnabled(outbound *PersistentOutboundTransformer) bool {
-	if outbound == nil || outbound.state == nil || outbound.state.LlmRequest == nil || outbound.state.RawProviderRequest == nil {
+func responsesTransportAdaptationEnabled(state *PersistenceState) bool {
+	if state == nil || state.LlmRequest == nil || state.RawProviderRequest == nil {
 		return false
 	}
 
-	source := outbound.state.LlmRequest.APIFormat
-	target := llm.APIFormat(outbound.state.RawProviderRequest.APIFormat)
+	source := state.LlmRequest.APIFormat
+	target := llm.APIFormat(state.RawProviderRequest.APIFormat)
 	if source == target || !responsestransformer.IsResponsesFormat(source) || !responsestransformer.IsResponsesFormat(target) {
 		return false
 	}
@@ -88,25 +88,25 @@ func responsesTransportAdaptationEnabled(outbound *PersistentOutboundTransformer
 	return true
 }
 
-func responsesIdentityPreservationEnabled(outbound *PersistentOutboundTransformer) bool {
-	if outbound == nil || outbound.state == nil || outbound.state.LlmRequest == nil || outbound.state.RawProviderRequest == nil {
+func responsesIdentityPreservationEnabled(state *PersistenceState) bool {
+	if state == nil || state.LlmRequest == nil || state.RawProviderRequest == nil {
 		return false
 	}
 
-	source := outbound.state.LlmRequest.APIFormat
-	target := llm.APIFormat(outbound.state.RawProviderRequest.APIFormat)
+	source := state.LlmRequest.APIFormat
+	target := llm.APIFormat(state.RawProviderRequest.APIFormat)
 
 	return source == target && responsestransformer.IsResponsesFormat(source)
 }
 
-func responsesClientModel(outbound *PersistentOutboundTransformer) string {
-	if outbound == nil || outbound.state == nil || outbound.state.LlmRequest == nil {
+func responsesClientModel(state *PersistenceState) string {
+	if state == nil || state.LlmRequest == nil {
 		return ""
 	}
 
-	request := outbound.state.LlmRequest.RawRequest
+	request := state.LlmRequest.RawRequest
 	if request == nil {
-		request = outbound.state.RawRequest
+		request = state.RawRequest
 	}
 	if request == nil {
 		return ""
@@ -146,7 +146,7 @@ func preserveResponsesModel(body []byte, clientModel string) []byte {
 // adapted target format.
 func applyResponsesTransportRequestBody(outbound *PersistentOutboundTransformer) pipeline.Middleware {
 	return pipeline.OnRawRequest("responses-transport-request-body", func(ctx context.Context, request *httpclient.Request) (*httpclient.Request, error) {
-		if !responsesTransportAdaptationEnabled(outbound) {
+		if !responsesTransportAdaptationEnabled(outbound.state) {
 			return request, nil
 		}
 
@@ -212,7 +212,7 @@ func applyPassThroughRequestBody(outbound *PersistentOutboundTransformer, hooks 
 	return pipeline.OnRawRequest("pass-through-request-body", func(ctx context.Context, request *httpclient.Request) (*httpclient.Request, error) {
 		outbound.state.RawProviderRequest = request
 
-		if !outbound.isPassThroughEnabled() && !responsesTransportAdaptationEnabled(outbound) {
+		if !outbound.isPassThroughEnabled() && !responsesTransportAdaptationEnabled(outbound.state) {
 			return request, nil
 		}
 
@@ -537,7 +537,7 @@ func applyUserAgentPassThrough(outbound *PersistentOutboundTransformer) pipeline
 // captureRawProviderResponse stores the raw provider response on state for response pass-through.
 func captureRawProviderResponse(outbound *PersistentOutboundTransformer) pipeline.Middleware {
 	return pipeline.OnRawResponse("capture-raw-provider-response", func(ctx context.Context, response *httpclient.Response) (*httpclient.Response, error) {
-		if (outbound.isPassThroughEnabled() || responsesTransportAdaptationEnabled(outbound) || responsesIdentityPreservationEnabled(outbound)) &&
+		if (outbound.isPassThroughEnabled() || responsesTransportAdaptationEnabled(outbound.state) || responsesIdentityPreservationEnabled(outbound.state)) &&
 			outbound.allowPassThroughResponse(ctx) {
 			outbound.state.RawProviderResponse = response
 		}
@@ -551,7 +551,7 @@ func captureRawProviderResponse(outbound *PersistentOutboundTransformer) pipelin
 // outbound transformer vetoes it via transformer.PassThroughResponsePolicy.
 func applyPassThroughResponse(outbound *PersistentOutboundTransformer) pipeline.Middleware {
 	return pipeline.OnInboundRawResponse("pass-through-response", func(ctx context.Context, response *httpclient.Response) (*httpclient.Response, error) {
-		if !outbound.isPassThroughEnabled() && !responsesTransportAdaptationEnabled(outbound) && !responsesIdentityPreservationEnabled(outbound) {
+		if !outbound.isPassThroughEnabled() && !responsesTransportAdaptationEnabled(outbound.state) && !responsesIdentityPreservationEnabled(outbound.state) {
 			return response, nil
 		}
 
@@ -569,10 +569,10 @@ func applyPassThroughResponse(outbound *PersistentOutboundTransformer) pipeline.
 			log.String("api_format", outbound.state.RawProviderRequest.APIFormat),
 		)
 
-		if outbound.isPassThroughEnabled() || responsesIdentityPreservationEnabled(outbound) {
+		if outbound.isPassThroughEnabled() || responsesIdentityPreservationEnabled(outbound.state) {
 			cloned := *rawResp
-			if responsesIdentityPreservationEnabled(outbound) {
-				cloned.Body = preserveResponsesModel(rawResp.Body, responsesClientModel(outbound))
+			if responsesIdentityPreservationEnabled(outbound.state) {
+				cloned.Body = preserveResponsesModel(rawResp.Body, responsesClientModel(outbound.state))
 			}
 
 			return &cloned, nil
@@ -584,7 +584,7 @@ func applyPassThroughResponse(outbound *PersistentOutboundTransformer) pipeline.
 		if err != nil {
 			return nil, err
 		}
-		body = preserveResponsesModel(body, responsesClientModel(outbound))
+		body = preserveResponsesModel(body, responsesClientModel(outbound.state))
 		cloned := *rawResp
 		cloned.Body = body
 		cloned.Request = response.Request
@@ -599,7 +599,7 @@ func applyPassThroughResponse(outbound *PersistentOutboundTransformer) pipeline.
 // needs no fan-out goroutine or channel.
 func captureRawProviderStream(outbound *PersistentOutboundTransformer) pipeline.Middleware {
 	return pipeline.OnRawStream("capture-raw-provider-stream", func(ctx context.Context, stream streams.Stream[*httpclient.StreamEvent]) (streams.Stream[*httpclient.StreamEvent], error) {
-		if !outbound.isPassThroughEnabled() && !responsesTransportAdaptationEnabled(outbound) && !responsesIdentityPreservationEnabled(outbound) {
+		if !outbound.isPassThroughEnabled() && !responsesTransportAdaptationEnabled(outbound.state) && !responsesIdentityPreservationEnabled(outbound.state) {
 			return stream, nil
 		}
 
@@ -619,8 +619,13 @@ func captureRawProviderStream(outbound *PersistentOutboundTransformer) pipeline.
 // so LLM middlewares and persistence observe the attempt as they do without pass-through.
 func applyPassThroughStream(outbound *PersistentOutboundTransformer) pipeline.Middleware {
 	return pipeline.OnInboundRawStream("pass-through-response-stream", func(ctx context.Context, stream streams.Stream[*httpclient.StreamEvent]) (streams.Stream[*httpclient.StreamEvent], error) {
-		adaptResponses := responsesTransportAdaptationEnabled(outbound)
-		preserveResponses := responsesIdentityPreservationEnabled(outbound)
+		if outbound.state.DirectPassThroughStreamUsed {
+			// The inbound transformer already replays the recorded raw events.
+			return stream, nil
+		}
+
+		adaptResponses := responsesTransportAdaptationEnabled(outbound.state)
+		preserveResponses := responsesIdentityPreservationEnabled(outbound.state)
 		if !outbound.isPassThroughEnabled() && !adaptResponses && !preserveResponses {
 			return stream, nil
 		}
@@ -649,7 +654,7 @@ func applyPassThroughStream(outbound *PersistentOutboundTransformer) pipeline.Mi
 		if adaptResponses || preserveResponses {
 			rawStream = &responsesIdentityStream{
 				stream:      rawStream,
-				clientModel: responsesClientModel(outbound),
+				clientModel: responsesClientModel(outbound.state),
 			}
 		}
 
