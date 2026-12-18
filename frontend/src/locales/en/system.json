@@ -427,6 +427,7 @@
   "quota.label.m": "m",
   "quota.label.reset_now": "Reset now",
   "quota.codex.creditBalance": "Credit balance",
+  "quota.codex.creditPolicy": "Credit policy",
   "quota.codex.planExhausted": "Plan exhausted",
   "quota.codex.routing.FALLBACK_ONLY": "Credits as fallback",
   "quota.codex.routing.CONTINUATION_ONLY": "Credits for existing sessions",

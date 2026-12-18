@@ -1266,7 +1266,7 @@ const affectedQuotaBranches = quotaJsx.children.filter((node) => {
 });
 assert.equal(affectedQuotaBranches.length, 7);
 const apiKeyRenderModule = [
-  'const table = ' + JSON.stringify(enPeriodQuota) + ';',
+  'const table = ' + JSON.stringify({ ...enPeriodQuota, ...JSON.parse(read('locales/en/channels.json')) }) + ';',
   'function t(key, params) {',
   // currencies.format is the shared i18next currency formatter; mirror it with Intl.
   '  if (key === "currencies.format") return new Intl.NumberFormat(params.locale, { style: "currency", currency: params.currency, minimumFractionDigits: params.minimumFractionDigits, maximumFractionDigits: params.maximumFractionDigits }).format(params.val);',
@@ -1294,7 +1294,7 @@ const apiKeyRenderModule = [
     .map((node) => node.getText(badgesAst)),
   ...quotaParserNodes.map((node) => node.getText(quotaDataAst)),
   ...apiKeyFunctionNodes.map((node) => node.getText(badgesAst)),
-  'export default function QuotaDetails({ channel }) {',
+  'export default function QuotaDetails({ channel, creditPolicy }) {',
   '  const quota = channel.quotaStatus;',
   '  const status = quota.status;',
   '  return <>' + affectedQuotaBranches.map((node) => node.getText(badgesAst)).join('\n') + '</>;',
@@ -1357,11 +1357,11 @@ function perKeyChannel(
   return { id: 'fixture-channel', type, providerType, quotaStatus: { status, quotaData, limits, apiKeyQuotas: accounts } };
 }
 
-function renderKeyDetails(channel) {
+function renderKeyDetails(channel, creditPolicy) {
   const realNow = Date.now;
   Date.now = () => API_KEY_NOW;
   try {
-    return renderToStaticMarkup(React.createElement(QuotaDetails, { channel }));
+    return renderToStaticMarkup(React.createElement(QuotaDetails, { channel, creditPolicy }));
   } finally {
     Date.now = realNow;
   }
@@ -1421,6 +1421,24 @@ for (const [balance, expected] of [
   });
 }
 
+test('Codex shows the active policy below the balance and before quota resets', () => {
+  const channel = perKeyChannel([], {
+    type: 'codex',
+    status: 'exhausted',
+    quotaData: { credits: { has_credits: true, balance: '12.3456' } },
+  });
+  assert.doesNotMatch(renderKeyDetails(channel), /Credit policy/);
+  for (const [policy, label] of [
+    ['FALLBACK_ONLY', 'Fallback only'],
+    ['CONTINUATION_ONLY', 'Existing sessions only'],
+    ['ALWAYS', 'Use normally'],
+  ]) {
+    const html = renderKeyDetails(channel, policy);
+    assert.match(html, /Credit balance.*12\.3456 Credits.*Credit policy.*Available resets/);
+    assert.ok(html.includes(`>${label}<`));
+  }
+});
+
 test('Codex credit display distinguishes unknown, unlimited and legacy data', () => {
   const render = (quotaData) => renderKeyDetails(perKeyChannel([], { type: 'codex', quotaData }));
   for (const quotaData of [{}, { credits: null }]) {
@@ -1439,6 +1457,8 @@ test('Codex balances use the Credits unit in both locales', () => {
   const zhSystem = JSON.parse(read('locales/zh-CN/system.json'));
   assert.equal(enSystem['quota.codex.creditBalance'], 'Credit balance');
   assert.equal(zhSystem['quota.codex.creditBalance'], '积分余额');
+  assert.equal(enSystem['quota.codex.creditPolicy'], 'Credit policy');
+  assert.equal(zhSystem['quota.codex.creditPolicy'], '积分策略');
   for (const locale of [enSystem, zhSystem]) {
     assert.ok(locale['quota.codex.balanceUnknown']);
     assert.equal(locale['quota.codex.creditBalanceValue'], '{{balance}} Credits');

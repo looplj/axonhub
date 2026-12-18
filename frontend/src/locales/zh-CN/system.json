@@ -426,6 +426,7 @@
   "quota.label.m": " 分钟",
   "quota.label.reset_now": "正在重置",
   "quota.codex.creditBalance": "积分余额",
+  "quota.codex.creditPolicy": "积分策略",
   "quota.codex.planExhausted": "套餐已耗尽",
   "quota.codex.routing.FALLBACK_ONLY": "积分仅作备用",
   "quota.codex.routing.CONTINUATION_ONLY": "积分仅续接已有会话",
