@@ -26,8 +26,9 @@ var toolCallPattern = regexp.MustCompile(`<([a-zA-Z_][a-zA-Z0-9_-]*)[\s]*([^>]*)
 var selfClosingPattern = regexp.MustCompile(`<([a-zA-Z_][a-zA-Z0-9_-]*)[\s]*([^>]*)/>`)
 
 // attrPattern matches attributes like name="value" or name='value'
-// Handles both single and double quotes, allows empty values.
-var attrPattern = regexp.MustCompile(`([a-zA-Z_][a-zA-Z0-9_-]*)[\s]*=[\s]*["']([^"']*)["']`)
+// Handles both single and double quotes, allows empty values. A value ends at the
+// quote that opened it, so it may contain the other kind of quote.
+var attrPattern = regexp.MustCompile(`([a-zA-Z_][a-zA-Z0-9_-]*)[\s]*=[\s]*(?:"([^"]*)"|'([^']*)')`)
 
 // normalizeTagPattern matches tags without space before />.
 var normalizeTagPattern = regexp.MustCompile(`([^\s])/>`)
@@ -89,7 +90,8 @@ func ParseXMLToolCalls(content string) ([]llm.ToolCall, string, error) {
 		tagName      string
 		attrs        string
 		innerContent string
-		closingTag   string // for validation
+		closingTag   string            // for validation
+		args         map[string]string // set when values are already extracted
 	}
 
 	var matches []matchInfo
@@ -109,17 +111,13 @@ func ParseXMLToolCalls(content string) ([]llm.ToolCall, string, error) {
 
 			// Only process if opening and closing tags match
 			if strings.EqualFold(tagName, closingTag) {
-				// Create synthetic attributes - escape quotes to prevent XML injection
-				filePathEscaped := strings.ReplaceAll(filePath, `"`, `\"`)
-				innerContentEscaped := strings.ReplaceAll(innerContent, `"`, `\"`)
-				attrs := fmt.Sprintf(`file_path="%s" content="%s"`, filePathEscaped, innerContentEscaped)
+				// Pass the values through as-is: they may contain any kind of quote.
 				matches = append(matches, matchInfo{
-					start:        m[0],
-					end:          m[1],
-					tagName:      tagName,
-					attrs:        attrs,
-					innerContent: "", // Content is already in attrs
-					closingTag:   closingTag,
+					start:      m[0],
+					end:        m[1],
+					tagName:    tagName,
+					closingTag: closingTag,
+					args:       map[string]string{"file_path": filePath, "content": innerContent},
 				})
 			}
 		}
@@ -156,26 +154,35 @@ func ParseXMLToolCalls(content string) ([]llm.ToolCall, string, error) {
 	}
 
 	// Sort matches by start position using efficient O(n log n) sort
-	sort.Slice(matches, func(i, j int) bool {
+	sort.SliceStable(matches, func(i, j int) bool {
 		return matches[i].start < matches[j].start
 	})
 
 	for _, match := range matches {
-		// Skip if not a valid tool tag
+		// Skip matches inside an already consumed tool call, such as the
+		// <file_path> and <content> elements of the nested format.
+		if match.start < lastEnd {
+			continue
+		}
+
+		// Skip if not a valid tool tag; its text stays in the remaining content
 		toolName := extractToolName(match.tagName, match.attrs)
 		if toolName == "" {
-			// Not a recognized tool pattern, keep in remaining content
-			if lastEnd < match.start {
-				remainingContent.WriteString(content[lastEnd:match.start])
-			}
-
-			lastEnd = match.end
-
 			continue
 		}
 
 		// Extract tool arguments
-		args := extractToolArguments(toolName, match.attrs, match.innerContent)
+		var args string
+		if match.args != nil {
+			encoded, err := json.Marshal(match.args)
+			if err != nil {
+				return nil, content, fmt.Errorf("failed to marshal tool arguments: %w", err)
+			}
+
+			args = string(encoded)
+		} else {
+			args = extractToolArguments(toolName, match.attrs, match.innerContent)
+		}
 
 		// Generate deterministic ID
 		id := generateToolCallID(toolName, args)
@@ -269,8 +276,8 @@ func extractToolName(tagName, attrs string) string {
 		// Extract from name attribute
 		if matches := attrPattern.FindAllStringSubmatch(attrs, -1); matches != nil {
 			for _, match := range matches {
-				if len(match) >= 3 && strings.ToLower(match[1]) == "name" {
-					return strings.ToLower(match[2])
+				if len(match) >= 4 && strings.ToLower(match[1]) == "name" {
+					return strings.ToLower(match[2] + match[3])
 				}
 			}
 		}
@@ -286,9 +293,9 @@ func extractToolArguments(toolName, attrs, innerContent string) string {
 	// Extract attributes
 	attrMatches := attrPattern.FindAllStringSubmatch(attrs, -1)
 	for _, match := range attrMatches {
-		if len(match) >= 3 {
+		if len(match) >= 4 {
 			key := match[1]
-			value := match[2]
+			value := match[2] + match[3] // only one of the quote groups matches
 			// Skip the "name" attribute for use_tool tags
 			if strings.ToLower(key) == "name" && toolName != "" {
 				continue

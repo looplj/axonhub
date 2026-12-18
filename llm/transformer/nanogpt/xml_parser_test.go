@@ -246,3 +246,50 @@ func TestToOpenAIToolCalls(t *testing.T) {
 	assert.Equal(t, "test-id-1", result[0].ID)
 	assert.Equal(t, "write", result[0].Function.Name)
 }
+
+func TestParseXMLToolCallsKeepsValuesAndText(t *testing.T) {
+	tests := []struct {
+		name      string
+		content   string
+		arguments string
+		remaining string
+	}{
+		{
+			name:      "apostrophes in a double quoted attribute",
+			content:   `<Write file_path="a.py" content="print('hi')"/>`,
+			arguments: `{"file_path":"a.py","content":"print('hi')"}`,
+		},
+		{
+			name:      "double quotes in a single quoted attribute",
+			content:   `<use_tool name="bash" command='echo "hi"'/>`,
+			arguments: `{"command":"echo \"hi\""}`,
+		},
+		{
+			name:      "quotes in nested content",
+			content:   `<Write><file_path>a.go</file_path><content>fmt.Println("it's")</content></Write>`,
+			arguments: `{"file_path":"a.go","content":"fmt.Println(\"it's\")"}`,
+		},
+		{
+			name:      "text around a nested tool call",
+			content:   `Ok. <Write><file_path>a.txt</file_path><content>hello</content></Write> Done.`,
+			arguments: `{"file_path":"a.txt","content":"hello"}`,
+			remaining: "Ok.  Done.",
+		},
+		{
+			name:      "tags that are not tool calls",
+			content:   `Use <b>bold</b><br/> here. <Read file_path="a.txt"/>`,
+			arguments: `{"file_path":"a.txt"}`,
+			remaining: "Use <b>bold</b><br /> here.",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			toolCalls, remaining, err := ParseXMLToolCalls(tt.content)
+			require.NoError(t, err)
+			require.Len(t, toolCalls, 1)
+			assert.JSONEq(t, tt.arguments, toolCalls[0].Function.Arguments)
+			assert.Equal(t, tt.remaining, remaining)
+		})
+	}
+}
