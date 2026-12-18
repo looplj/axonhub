@@ -284,6 +284,78 @@ func TestChannelService_BulkRecoverChannels(t *testing.T) {
 	require.Nil(t, recovered2.ErrorMessage)
 }
 
+func TestChannelService_BulkEnableAndRecoverClearSingleKeyDisabledKeysOnly(t *testing.T) {
+	svc, client := setupTestChannelService(t)
+	defer client.Close()
+
+	ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+
+	single, err := client.Channel.Create().
+		SetType(channel.TypeOpenai).
+		SetName("Bulk Single Key").
+		SetBaseURL("https://api.openai.com/v1").
+		SetCredentials(objects.ChannelCredentials{APIKeys: []string{"only-key"}}).
+		SetSupportedModels([]string{"gpt-4"}).
+		SetDefaultTestModel("gpt-4").
+		SetStatus(channel.StatusDisabled).
+		SetErrorMessage("All API keys disabled (last error: 401)").
+		SetDisabledAPIKeys([]objects.DisabledAPIKey{{Key: "only-key", ErrorCode: 401}}).
+		Save(ctx)
+	require.NoError(t, err)
+
+	multi, err := client.Channel.Create().
+		SetType(channel.TypeOpenai).
+		SetName("Bulk Multi Key").
+		SetBaseURL("https://api.openai.com/v1").
+		SetCredentials(objects.ChannelCredentials{APIKeys: []string{"key-1", "key-2"}}).
+		SetSupportedModels([]string{"gpt-4"}).
+		SetDefaultTestModel("gpt-4").
+		SetStatus(channel.StatusDisabled).
+		SetErrorMessage("All API keys disabled (last error: 401)").
+		SetDisabledAPIKeys([]objects.DisabledAPIKey{{Key: "key-1", ErrorCode: 401}}).
+		Save(ctx)
+	require.NoError(t, err)
+
+	require.NoError(t, svc.BulkRecoverChannels(ctx, []int{single.ID, multi.ID}))
+
+	recoveredSingle, err := client.Channel.Get(ctx, single.ID)
+	require.NoError(t, err)
+	require.Equal(t, channel.StatusEnabled, recoveredSingle.Status)
+	require.Nil(t, recoveredSingle.ErrorMessage)
+	require.Empty(t, recoveredSingle.DisabledAPIKeys)
+
+	recoveredMulti, err := client.Channel.Get(ctx, multi.ID)
+	require.NoError(t, err)
+	require.Equal(t, channel.StatusEnabled, recoveredMulti.Status)
+	require.Nil(t, recoveredMulti.ErrorMessage)
+	require.Len(t, recoveredMulti.DisabledAPIKeys, 1)
+	require.Equal(t, "key-1", recoveredMulti.DisabledAPIKeys[0].Key)
+
+	// Re-disable both with disabled keys and verify BulkEnableChannels matches.
+	_, err = client.Channel.UpdateOneID(single.ID).
+		SetStatus(channel.StatusDisabled).
+		SetDisabledAPIKeys([]objects.DisabledAPIKey{{Key: "only-key", ErrorCode: 429}}).
+		Save(ctx)
+	require.NoError(t, err)
+	_, err = client.Channel.UpdateOneID(multi.ID).
+		SetStatus(channel.StatusDisabled).
+		Save(ctx)
+	require.NoError(t, err)
+
+	require.NoError(t, svc.BulkEnableChannels(ctx, []int{single.ID, multi.ID}))
+
+	enabledSingle, err := client.Channel.Get(ctx, single.ID)
+	require.NoError(t, err)
+	require.Equal(t, channel.StatusEnabled, enabledSingle.Status)
+	require.Empty(t, enabledSingle.DisabledAPIKeys)
+
+	enabledMulti, err := client.Channel.Get(ctx, multi.ID)
+	require.NoError(t, err)
+	require.Equal(t, channel.StatusEnabled, enabledMulti.Status)
+	require.Len(t, enabledMulti.DisabledAPIKeys, 1)
+	require.Equal(t, "key-1", enabledMulti.DisabledAPIKeys[0].Key)
+}
+
 func TestChannelService_BulkDisableChannels(t *testing.T) {
 	svc, client := setupTestChannelService(t)
 	defer client.Close()

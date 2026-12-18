@@ -116,8 +116,9 @@ func createTestOAuthChannel(t *testing.T, client *ent.Client, ctx context.Contex
 	return ch
 }
 
-// An OAuth channel holds exactly one credential, so disabling it must take the
-// channel down too, and the scheduled cleanup must bring both back together.
+// An OAuth channel holds a single credential, so a matching auto-disable rule
+// disables the channel directly (without parking a key in DisabledAPIKeys) and
+// the scheduled cleanup brings the channel back once its expiry passes.
 func TestChannelService_OAuthCredentialDisableAndCronRecovery(t *testing.T) {
 	client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
 	defer client.Close()
@@ -155,18 +156,14 @@ func TestChannelService_OAuthCredentialDisableAndCronRecovery(t *testing.T) {
 
 	disabled, err := client.Channel.Get(ctx, ch.ID)
 	require.NoError(t, err)
-	require.Len(t, disabled.DisabledAPIKeys, 1)
-	require.Equal(t, objects.OAuthCredentialRef, disabled.DisabledAPIKeys[0].Key)
-	require.NotNil(t, disabled.DisabledAPIKeys[0].ExpiresAt)
-	require.True(t, disabled.DisabledAPIKeys[0].ExpiresAt.After(time.Now()))
+	require.Empty(t, disabled.DisabledAPIKeys)
 
-	// The only credential is gone, so the channel itself must be disabled and
-	// carry the marker that makes it eligible for automatic recovery.
+	// The channel itself is disabled directly with its cron recovery instant.
 	require.Equal(t, channel.StatusDisabled, disabled.Status)
 	require.NotNil(t, disabled.ErrorMessage)
-	require.Contains(t, *disabled.ErrorMessage, allKeysDisabledErrorPrefix)
 	require.NotNil(t, disabled.AutoDisabledAt)
-	require.Nil(t, disabled.AutoDisableExpiresAt, "all-keys-unavailable must not set a channel expiry")
+	require.NotNil(t, disabled.AutoDisableExpiresAt)
+	require.True(t, disabled.AutoDisableExpiresAt.After(time.Now()))
 
 	// Credentials themselves must be untouched: the sentinel is bookkeeping only.
 	require.Empty(t, disabled.Credentials.GetAllAPIKeys())
@@ -176,11 +173,7 @@ func TestChannelService_OAuthCredentialDisableAndCronRecovery(t *testing.T) {
 	// Simulate the scheduled recovery instant arriving.
 	elapsed := time.Now().Add(-time.Minute)
 	_, err = client.Channel.UpdateOneID(ch.ID).
-		SetDisabledAPIKeys([]objects.DisabledAPIKey{{
-			Key:        objects.OAuthCredentialRef,
-			DisabledAt: time.Now().Add(-time.Hour),
-			ExpiresAt:  &elapsed,
-		}}).
+		SetAutoDisableExpiresAt(elapsed).
 		Save(ctx)
 	require.NoError(t, err)
 
@@ -192,12 +185,13 @@ func TestChannelService_OAuthCredentialDisableAndCronRecovery(t *testing.T) {
 	require.Equal(t, channel.StatusEnabled, recovered.Status)
 	require.Nil(t, recovered.ErrorMessage)
 	require.Nil(t, recovered.AutoDisabledAt)
+	require.Nil(t, recovered.AutoDisableExpiresAt)
 }
 
-// permanent_disable_delete has nothing to delete on an OAuth channel, and
-// DeleteDisabledAPIKeys rejects OAuth channels outright. The rule must therefore
-// degrade to a plain permanent disable and still report success, rather than
-// failing and retrying forever, and must leave the real credentials untouched.
+// permanent_disable_delete has nothing to delete on an OAuth channel (which
+// holds a single credential). The rule must therefore degrade to a permanent
+// channel disable and still report success, leaving the real credentials
+// untouched and DisabledAPIKeys empty.
 func TestChannelService_OAuthPermanentRuleDegradesToDisable(t *testing.T) {
 	client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
 	defer client.Close()
@@ -227,10 +221,10 @@ func TestChannelService_OAuthPermanentRuleDegradesToDisable(t *testing.T) {
 
 	updated, err := client.Channel.Get(ctx, ch.ID)
 	require.NoError(t, err)
-	require.Len(t, updated.DisabledAPIKeys, 1)
-	require.Equal(t, objects.OAuthCredentialRef, updated.DisabledAPIKeys[0].Key)
-	require.Nil(t, updated.DisabledAPIKeys[0].ExpiresAt, "permanent disable must never expire")
+	require.Empty(t, updated.DisabledAPIKeys)
 	require.Equal(t, channel.StatusDisabled, updated.Status)
+	require.NotNil(t, updated.AutoDisabledAt)
+	require.Nil(t, updated.AutoDisableExpiresAt, "permanent disable must never expire")
 
 	// The sentinel is bookkeeping only and must never reach real credentials.
 	require.NotContains(t, updated.Credentials.APIKeys, objects.OAuthCredentialRef)

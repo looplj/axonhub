@@ -656,7 +656,7 @@ func TestChannelService_ChannelAPIKeyRuleTemporaryDisableAfterThreshold(t *testi
 	require.WithinDuration(t, time.Now().Add(30*time.Minute), *updated.DisabledAPIKeys[0].ExpiresAt, 5*time.Second)
 }
 
-func TestChannelService_ChannelAPIKeyRulePermanentActionKeepsLastKeyDisabled(t *testing.T) {
+func TestChannelService_ChannelAPIKeyRulePermanentActionDisablesSingleKeyChannelDirectly(t *testing.T) {
 	client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
 	defer client.Close()
 
@@ -685,8 +685,250 @@ func TestChannelService_ChannelAPIKeyRulePermanentActionKeepsLastKeyDisabled(t *
 	require.NoError(t, err)
 	require.Equal(t, channel.StatusDisabled, updated.Status)
 	require.Equal(t, []string{"only-key"}, updated.Credentials.APIKeys)
-	require.Len(t, updated.DisabledAPIKeys, 1)
-	require.Nil(t, updated.DisabledAPIKeys[0].ExpiresAt)
+	require.Empty(t, updated.DisabledAPIKeys, "single-key channel should disable the channel directly instead of disabling its key")
+	require.NotNil(t, updated.AutoDisabledAt)
+	require.Nil(t, updated.AutoDisableExpiresAt)
+	require.NotNil(t, updated.ErrorMessage)
+
+	// Cleanup must leave permanent channel disables untouched.
+	svc.cleanupExpiredDisabledAPIKeys(ctx)
+	afterCleanup, err := client.Channel.Get(ctx, ch.ID)
+	require.NoError(t, err)
+	require.Equal(t, channel.StatusDisabled, afterCleanup.Status)
+
+	// Re-enabling the channel alone is enough to make it usable again.
+	reenabled, err := svc.UpdateChannelStatus(ctx, ch.ID, channel.StatusEnabled)
+	require.NoError(t, err)
+	require.Equal(t, channel.StatusEnabled, reenabled.Status)
+	require.Empty(t, reenabled.DisabledAPIKeys)
+	require.Nil(t, reenabled.AutoDisabledAt)
+
+	built, err := svc.GetChannel(ctx, ch.ID)
+	require.NoError(t, err)
+	require.Equal(t, []string{"only-key"}, built.GetEnabledAPIKeys())
+}
+
+func TestChannelService_SingleKeyChannelAutoDisableDisablesChannelDirectly(t *testing.T) {
+	t.Run("temporary disable recovers automatically or via channel enable", func(t *testing.T) {
+		client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+		defer client.Close()
+
+		ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+		svc := newTestChannelService(client)
+		ch := createTestChannelWithAPIKeys(t, client, ctx, "single-key-temp", []string{"only-key"})
+		duration := 30
+		withGlobalAutoDisable(t, svc, ctx, ch, []objects.APIKeyAutoDisableRule{{
+			StatusCodes:            []int{429},
+			Times:                  2,
+			Action:                 objects.APIKeyAutoDisableActionTemporary,
+			DisableDurationMinutes: &duration,
+		}})
+
+		now := time.Now()
+		perf := &PerformanceRecord{
+			ChannelID: ch.ID, APIKey: "only-key", ResponseStatusCode: 429,
+			RequestCompleted: true, StartTime: now, EndTime: now,
+		}
+		svc.IncrementChannelSelection(ch.ID)
+		svc.RecordPerformance(ctx, perf)
+		svc.IncrementChannelSelection(ch.ID)
+		svc.RecordPerformance(ctx, perf)
+
+		disabled, err := client.Channel.Get(ctx, ch.ID)
+		require.NoError(t, err)
+		require.Equal(t, channel.StatusDisabled, disabled.Status)
+		require.Empty(t, disabled.DisabledAPIKeys)
+		require.NotNil(t, disabled.AutoDisabledAt)
+		require.NotNil(t, disabled.AutoDisableExpiresAt)
+		require.WithinDuration(t, time.Now().Add(30*time.Minute), *disabled.AutoDisableExpiresAt, 5*time.Second)
+
+		// Automatic recovery works when the channel auto-disable expires.
+		elapsed := time.Now().Add(-time.Minute)
+		_, err = client.Channel.UpdateOneID(ch.ID).SetAutoDisableExpiresAt(elapsed).Save(ctx)
+		require.NoError(t, err)
+		svc.cleanupExpiredDisabledAPIKeys(ctx)
+
+		recovered, err := client.Channel.Get(ctx, ch.ID)
+		require.NoError(t, err)
+		require.Equal(t, channel.StatusEnabled, recovered.Status)
+		require.Empty(t, recovered.DisabledAPIKeys)
+		require.Nil(t, recovered.AutoDisabledAt)
+		require.Nil(t, recovered.AutoDisableExpiresAt)
+		require.Nil(t, recovered.ErrorMessage)
+	})
+
+	t.Run("permanent disable via global rule disables channel and notifies webhook", func(t *testing.T) {
+		client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+		defer client.Close()
+
+		ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+		notifications := make(chan string, 1)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			notifications <- string(body)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer server.Close()
+
+		svc := newTestChannelService(client)
+		svc.SystemService = newTestSystemServiceWithWebhookConfig(t, client, WebhookNotifierConfig{
+			Targets: []WebhookTarget{{
+				Name:      "default",
+				Enabled:   true,
+				URL:       server.URL,
+				TimeoutMs: 1000,
+				Body:      `{"channel_id":{{.Channel.ID}},"status":"{{.Channel.Status}}","status_code":{{.Trigger.StatusCode}},"threshold":{{.Trigger.Threshold}},"actual_count":{{.Trigger.ActualCount}}}`,
+			}},
+			Subscriptions: []WebhookSubscription{{Event: EventChannelAutoDisabled, TargetNames: []string{"default"}}},
+		})
+		svc.WebhookNotifier = NewWebhookNotifier(svc.SystemService, httpclient.NewHttpClient())
+
+		ch := createTestChannelWithAPIKeys(t, client, ctx, "single-key-perm", []string{"only-key"})
+		withGlobalAutoDisable(t, svc, ctx, ch, []objects.APIKeyAutoDisableRule{{
+			StatusCodes: []int{401},
+			Times:       2,
+			Action:      objects.APIKeyAutoDisableActionPermanent,
+		}})
+
+		perf := &PerformanceRecord{ChannelID: ch.ID, APIKey: "only-key", ResponseStatusCode: 401}
+		_, acted := svc.evaluateAutoDisableForFailure(ctx, perf)
+		require.False(t, acted)
+		_, acted = svc.evaluateAutoDisableForFailure(ctx, perf)
+		require.True(t, acted)
+
+		updated, err := client.Channel.Get(ctx, ch.ID)
+		require.NoError(t, err)
+		require.Equal(t, channel.StatusDisabled, updated.Status)
+		require.Empty(t, updated.DisabledAPIKeys)
+		require.NotNil(t, updated.AutoDisabledAt)
+		require.Nil(t, updated.AutoDisableExpiresAt)
+
+		select {
+		case body := <-notifications:
+			require.JSONEq(t, fmt.Sprintf(`{"channel_id":%d,"status":"disabled","status_code":401,"threshold":2,"actual_count":2}`, ch.ID), body)
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for channel auto-disabled webhook")
+		}
+	})
+
+	t.Run("disable_until_cron sets channel expiry without disabling key", func(t *testing.T) {
+		client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+		defer client.Close()
+
+		ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+		svc := newTestChannelService(client)
+		ch := createTestChannelWithAPIKeys(t, client, ctx, "single-key-cron", []string{"only-key"})
+		withGlobalAutoDisable(t, svc, ctx, ch, []objects.APIKeyAutoDisableRule{{
+			StatusCodes:      []int{429},
+			Times:            1,
+			Action:           objects.APIKeyAutoDisableActionUntilCron,
+			DisableUntilCron: "0 0 * * *",
+		}})
+
+		_, acted := svc.evaluateAutoDisableForFailure(ctx, &PerformanceRecord{
+			ChannelID: ch.ID, APIKey: "only-key", ResponseStatusCode: 429,
+		})
+		require.True(t, acted)
+
+		updated, err := client.Channel.Get(ctx, ch.ID)
+		require.NoError(t, err)
+		require.Equal(t, channel.StatusDisabled, updated.Status)
+		require.Empty(t, updated.DisabledAPIKeys)
+		require.NotNil(t, updated.AutoDisabledAt)
+		require.NotNil(t, updated.AutoDisableExpiresAt)
+		require.True(t, updated.AutoDisableExpiresAt.After(time.Now()))
+	})
+
+	t.Run("duplicate single key counts as one credential", func(t *testing.T) {
+		client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+		defer client.Close()
+
+		ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+		svc := newTestChannelService(client)
+		ch, err := client.Channel.Create().
+			SetName("dup-single-key").
+			SetType(channel.TypeOpenai).
+			SetBaseURL("https://api.openai.com").
+			SetCredentials(objects.ChannelCredentials{APIKey: "same-key", APIKeys: []string{"same-key"}}).
+			SetSupportedModels([]string{"gpt-4"}).
+			SetDefaultTestModel("gpt-4").
+			SetStatus(channel.StatusEnabled).
+			Save(ctx)
+		require.NoError(t, err)
+		withGlobalAutoDisable(t, svc, ctx, ch, []objects.APIKeyAutoDisableRule{{
+			StatusCodes: []int{401},
+			Times:       1,
+			Action:      objects.APIKeyAutoDisableActionPermanent,
+		}})
+
+		_, acted := svc.evaluateAutoDisableForFailure(ctx, &PerformanceRecord{
+			ChannelID: ch.ID, APIKey: "same-key", ResponseStatusCode: 401,
+		})
+		require.True(t, acted)
+
+		updated, err := client.Channel.Get(ctx, ch.ID)
+		require.NoError(t, err)
+		require.Equal(t, channel.StatusDisabled, updated.Status)
+		require.Empty(t, updated.DisabledAPIKeys)
+	})
+
+	t.Run("stale failure after key rotation does not disable rotated single-key channel", func(t *testing.T) {
+		client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+		defer client.Close()
+
+		ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+		svc := newTestChannelService(client)
+		ch := createTestChannelWithAPIKeys(t, client, ctx, "rotated-single-key", []string{"old-key"})
+		withGlobalAutoDisable(t, svc, ctx, ch, []objects.APIKeyAutoDisableRule{{
+			StatusCodes: []int{401},
+			Times:       1,
+			Action:      objects.APIKeyAutoDisableActionPermanent,
+		}})
+
+		// Rotate key in DB while cached snapshot still references old-key.
+		_, err := client.Channel.UpdateOneID(ch.ID).
+			SetCredentials(objects.ChannelCredentials{APIKeys: []string{"new-key"}}).
+			Save(ctx)
+		require.NoError(t, err)
+
+		_, acted := svc.evaluateAutoDisableForFailure(ctx, &PerformanceRecord{
+			ChannelID: ch.ID, APIKey: "old-key", ResponseStatusCode: 401,
+		})
+		require.True(t, acted)
+
+		updated, err := client.Channel.Get(ctx, ch.ID)
+		require.NoError(t, err)
+		require.Equal(t, channel.StatusEnabled, updated.Status)
+		require.Empty(t, updated.DisabledAPIKeys)
+	})
+
+	t.Run("multi-key channel still disables last remaining key in DisabledAPIKeys", func(t *testing.T) {
+		client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+		defer client.Close()
+
+		ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+		svc := newTestChannelService(client)
+		ch := createTestChannelWithAPIKeys(t, client, ctx, "multi-key-last-active", []string{"key1", "key2"})
+		require.NoError(t, svc.DisableAPIKey(ctx, ch.ID, "key1", 429, "temporary"))
+		ch, err := client.Channel.Get(ctx, ch.ID)
+		require.NoError(t, err)
+		withGlobalAutoDisable(t, svc, ctx, ch, []objects.APIKeyAutoDisableRule{{
+			StatusCodes: []int{401},
+			Times:       1,
+			Action:      objects.APIKeyAutoDisableActionPermanent,
+		}})
+
+		_, acted := svc.evaluateAutoDisableForFailure(ctx, &PerformanceRecord{
+			ChannelID: ch.ID, APIKey: "key2", ResponseStatusCode: 401,
+		})
+		require.True(t, acted)
+
+		updated, err := client.Channel.Get(ctx, ch.ID)
+		require.NoError(t, err)
+		require.Equal(t, channel.StatusDisabled, updated.Status)
+		require.Len(t, updated.DisabledAPIKeys, 2)
+		require.ElementsMatch(t, []string{"key1", "key2"}, disabledKeyValues(updated.DisabledAPIKeys))
+	})
 }
 
 func TestChannelService_ChannelAPIKeyRuleCountsAlternatingStatusesTogether(t *testing.T) {

@@ -1401,20 +1401,61 @@ func isZenmuxChannelType(channelType channel.Type) bool {
 
 // UpdateChannelStatus updates the status of a channel.
 func (svc *ChannelService) UpdateChannelStatus(ctx context.Context, id int, status channel.Status) (*ent.Channel, error) {
-	// A manual status change takes the channel out of the auto-disable lifecycle,
-	// so the auto-enable schedule no longer applies to it.
-	channel, err := svc.entFromContext(ctx).Channel.UpdateOneID(id).
-		SetStatus(status).
-		ClearAutoDisabledAt().
-		ClearAutoDisableExpiresAt().
-		Save(ctx)
+	if status == channel.StatusEnabled {
+		svc.apiKeyOpsLock.Lock()
+		defer svc.apiKeyOpsLock.Unlock()
+	}
+
+	var (
+		ch          *ent.Channel
+		clearedKeys []string
+	)
+
+	err := svc.RunInTransaction(ctx, func(ctx context.Context) error {
+		client := svc.entFromContext(ctx)
+
+		// A manual status change takes the channel out of the auto-disable lifecycle,
+		// so the auto-enable schedule no longer applies to it.
+		updated, err := client.Channel.UpdateOneID(id).
+			SetStatus(status).
+			ClearAutoDisabledAt().
+			ClearAutoDisableExpiresAt().
+			Save(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to update channel status: %w", err)
+		}
+
+		if status == channel.StatusEnabled && len(updated.DisabledAPIKeys) > 0 && hasAtMostOneCredential(updated.Credentials) {
+			clearedKeys = disabledKeyValues(updated.DisabledAPIKeys)
+			updated, err = client.Channel.UpdateOneID(id).
+				SetDisabledAPIKeys([]objects.DisabledAPIKey{}).
+				Save(ctx)
+			if err != nil {
+				return fmt.Errorf("failed to clear disabled api keys when enabling channel: %w", err)
+			}
+		}
+
+		ch = updated
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to update channel status: %w", err)
+		return nil, err
+	}
+	if ent.TxFromContext(ctx) == nil {
+		ch.Unwrap()
+	}
+
+	if len(clearedKeys) > 0 {
+		publishedChannel := ch
+		keys := clearedKeys
+		runAfterCommit(ctx, func(commitCtx context.Context) {
+			svc.publishCredentialEnabled(commitCtx, publishedChannel, keys, nil, credentialTriggerManual)
+		})
 	}
 
 	svc.reloadChannelsAfterCommit(ctx)
 
-	return channel, nil
+	return ch, nil
 }
 
 // For test, disable async reload.
