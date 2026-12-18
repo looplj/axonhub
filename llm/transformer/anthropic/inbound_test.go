@@ -786,6 +786,68 @@ func TestInboundTransformer_TransformRequest_ToolResultWithImage(t *testing.T) {
 	require.Equal(t, "data:image/png;base64,iVBORw0KGgo=", toolMsg.Content.MultipleContent[0].ImageURL.URL)
 }
 
+func TestInboundTransformer_TransformRequest_ToolResultWithoutContent(t *testing.T) {
+	tests := []struct {
+		name       string
+		toolResult string
+	}{
+		{
+			name:       "content omitted",
+			toolResult: `{"type": "tool_result", "tool_use_id": "toolu_123"}`,
+		},
+		{
+			name:       "empty content array",
+			toolResult: `{"type": "tool_result", "tool_use_id": "toolu_123", "content": []}`,
+		},
+		{
+			name:       "content omitted with error flag",
+			toolResult: `{"type": "tool_result", "tool_use_id": "toolu_123", "is_error": true}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			transformer := NewInboundTransformer()
+
+			httpReq := &httpclient.Request{
+				Headers: http.Header{
+					"Content-Type": []string{"application/json"},
+				},
+				Body: []byte(`{
+					"model": "claude-3-sonnet-20240229",
+					"max_tokens": 1024,
+					"messages": [
+						{"role": "user", "content": "Run the tool"},
+						{
+							"role": "assistant",
+							"content": [
+								{"type": "tool_use", "id": "toolu_123", "name": "noop", "input": {}}
+							]
+						},
+						{
+							"role": "user",
+							"content": [` + tt.toolResult + `]
+						}
+					]
+				}`),
+			}
+
+			result, err := transformer.TransformRequest(t.Context(), httpReq)
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			require.Len(t, result.Messages, 3)
+
+			toolMsg := result.Messages[2]
+			require.Equal(t, "tool", toolMsg.Role)
+			require.NotNil(t, toolMsg.ToolCallID)
+			require.Equal(t, "toolu_123", *toolMsg.ToolCallID)
+			require.NotNil(t, toolMsg.Content.Content)
+			require.Empty(t, *toolMsg.Content.Content)
+			require.Empty(t, toolMsg.Content.MultipleContent)
+		})
+	}
+}
+
 func TestInboundTransformer_TransformResponse(t *testing.T) {
 	transformer := NewInboundTransformer()
 
