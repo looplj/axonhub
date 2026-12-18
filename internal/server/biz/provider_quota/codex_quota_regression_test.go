@@ -63,6 +63,7 @@ func TestCodexQuotaChecker_CreditsLeaveSubscriptionUnchanged(t *testing.T) {
 
 func TestCodexCreditsUsable(t *testing.T) {
 	t.Parallel()
+
 	for _, tc := range []struct {
 		name    string
 		credits string
@@ -91,6 +92,8 @@ func TestCodexCreditsUsable(t *testing.T) {
 		{"unlimited negative", `{"unlimited":true,"balance":"-1"}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			quota, err := (&CodexQuotaChecker{}).parseResponse([]byte(`{"credits":` + tc.credits + `}`))
 			require.NoError(t, err)
 			require.Equal(t, tc.usable, CodexCreditsUsable(quota.RawData))

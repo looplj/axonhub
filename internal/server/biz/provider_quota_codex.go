@@ -36,8 +36,8 @@ func WithCodexCreditScoring(ctx context.Context, channelID int) context.Context 
 }
 
 const (
-	codexCreditsValidUntil = "_codex_credits_valid_until"
-	codexCreditsAccount    = "_codex_credits_account"
+	codexGrantExpiryField  = "_codex_credits_valid_until"
+	codexGrantAccountField = "_codex_credits_account"
 )
 
 // CodexCreditStatus is a value snapshot. A zero value grants no credit access.
@@ -126,10 +126,10 @@ func (svc *ProviderQuotaService) codexCreditObservation(ch *ent.Channel, data ma
 // current process's deadline. Do not mutate the shared Ent result.
 func (s *QuotaChannelStatus) CodexQuotaDataForDisplay(data map[string]any) map[string]any {
 	view := maps.Clone(data)
-	delete(view, codexCreditsValidUntil)
-	delete(view, codexCreditsAccount)
+	delete(view, codexGrantExpiryField)
+	delete(view, codexGrantAccountField)
 	if s != nil && s.ProviderType == "codex" && time.Now().Before(s.CodexCredits.ValidUntil) && codexCreditsReported(view) {
-		view[codexCreditsValidUntil] = s.CodexCredits.ValidUntil.UTC().Format(time.RFC3339Nano)
+		view[codexGrantExpiryField] = s.CodexCredits.ValidUntil.UTC().Format(time.RFC3339Nano)
 	}
 	return view
 }

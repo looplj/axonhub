@@ -1518,8 +1518,8 @@ func (svc *ProviderQuotaService) saveQuotaError(
 		})
 		delete(merged, "error")
 		// Preserve the last known balance for display only.
-		delete(merged, codexCreditsValidUntil)
-		delete(merged, codexCreditsAccount)
+		delete(merged, codexGrantExpiryField)
+		delete(merged, codexGrantAccountField)
 		if accounts != nil {
 			// Replace the account detail rows with the fresh failure rows; the
 			// channel status, its limits and the carried _previous_status stay

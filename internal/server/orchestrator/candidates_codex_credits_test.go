@@ -88,8 +88,8 @@ func TestCodexCreditRouting(t *testing.T) {
 			}
 			if tc.confirmed {
 				selector.previousChannelProvider = &creditBindingStub{
-					fakePreviousChannelProvider: fakePreviousChannelProvider{traceChannelIDs: map[int]int{10: 2}},
-					completedID:                 2,
+					traceChannelIDs: map[int]int{10: 2},
+					completedID:     2,
 				}
 			}
 			got, err := selector.Select(ctx, &llm.Request{})
@@ -331,6 +331,7 @@ func TestCodexCreditRequestAccountRejectsAmbiguousHeaders(t *testing.T) {
 // exercises middleware ordering without a timing race or a real provider.
 type creditRevokedAfterQueue struct {
 	*mockQuotaStatusProvider
+
 	manager *ChannelLimiterManager
 }
 

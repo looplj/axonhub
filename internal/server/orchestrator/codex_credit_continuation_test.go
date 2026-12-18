@@ -21,6 +21,7 @@ import (
 
 type creditBindingStub struct {
 	fakePreviousChannelProvider
+
 	completedID int
 	err         error
 }
