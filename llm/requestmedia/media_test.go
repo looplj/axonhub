@@ -23,6 +23,8 @@ func TestDiscard(t *testing.T) {
 		{"interactions", `{"input":[{"type":"audio","data":"QQ==","mime_type":"audio/wav"}]}`, `{"input":[{"type":"audio","data":"@","mime_type":"audio/wav"}]}`},
 		{"edits", `{"image":["data:image/png;base64,QQ==","https://example.org/a"],"mask":"DATA:IMAGE/PNG;charset=utf-8;BASE64,QQ=="}`, `{"image":["@ image/png","https://example.org/a"],"mask":"@ IMAGE/PNG"}`},
 		{"escaped", `{"messages":[{"content":[{"input_au\u0064io":{"data":"data:audio/mpeg;base64,QU\u004aD"}}]}]}`, `{"messages":[{"content":[{"input_au\u0064io":{"data":"@ audio/mpeg"}}]}]}`},
+		{"responses tool output", `{"input":[{"type":"function_call_output","call_id":"c1","output":[{"type":"input_image","image_url":"data:image/png;base64,QQ=="}]}]}`, `{"input":[{"type":"function_call_output","call_id":"c1","output":[{"type":"input_image","image_url":"@ image/png"}]}]}`},
+		{"custom tool output", `{"input":[{"type":"custom_tool_call_output","call_id":"c2","output":[{"type":"input_image","image_url":"data:image/jpeg;base64,QQ=="}]}]}`, `{"input":[{"type":"custom_tool_call_output","call_id":"c2","output":[{"type":"input_image","image_url":"@ image/jpeg"}]}]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := []byte(tc.body)
@@ -46,6 +48,9 @@ func TestPreserveNonMedia(t *testing.T) {
 		`{"messages":[{"content":[{"text":"data:image/png;base64,QQ=="},{"image_url":{"url":"https://example.org"}},{"video_url":{"url":"http://example.org"}},{"type":"tool_use","input":{"input_audio":{"data":"QQ=="}}}],"tool_calls":[{"function":{"arguments":{"image_url":"data:image/jpeg;base64,YQ=="}}}]}]}`,
 		`{"contents":[{"parts":[{"inlineData":{"mimeType":"application/pdf","data":"QQ=="}},{"functionCall":{"args":{"input_audio":{"data":"QQ=="}}}},{"fileData":{"fileUri":"gs://test","mimeType":"image/png"}}]}]}`,
 		`{"input":[{"type":"input_file","file_id":"file-1"},{"image_url":"data:image/png;base64,"},{"source":{"type":"base64","data":"QQ=="}},{"input_audio":{"data":""}},{"inline_data":{"data":"QQ=="}},{"image_url":"data:image/png,raw"}]}`,
+		`{"input":[{"type":"function_call_output","output":"plain text with data:image/png;base64,QQ=="}]}`,
+		`{"input":[{"type":"function_call","arguments":"{\"image_url\":\"data:image/png;base64,QQ==\"}"}]}`,
+		`{"output":[{"type":"input_image","image_url":"data:image/png;base64,QQ=="}]}`,
 		`{"input_audio":{"data":null},"image_url":{},"video_url":false,"data":123456789123456789}`, `null`, `{}`,
 	} {
 		got, ok := Discard([]byte(body))

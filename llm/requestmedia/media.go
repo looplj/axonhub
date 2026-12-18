@@ -136,8 +136,15 @@ func walk(node gjson.Result, field string, visit func(gjson.Result, bool)) {
 			if field == "" || field == "request" || field == "response" {
 				walk(v, k.Str, visit)
 			}
+		case "output":
+			// Typed tool results may carry media; tool arguments and plain output text stay untouched.
+			switch node.Get("type").Str {
+			case "function_call_output", "custom_tool_call_output":
+				walk(v, k.Str, visit)
+			}
 		case "image_url", "video_url", "audio_url", "image", "images", "mask", "file_data", "input_reference", "file", "input_audio", "audio", "source", "inlineData", "inline_data":
 			walk(v, k.Str, visit)
+
 		case "url":
 			if v.Type != gjson.String {
 				break
