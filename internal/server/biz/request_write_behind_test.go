@@ -1,3 +1,8 @@
+// 职责: 覆盖写后异步队列的持久化、恢复、幂等、死信和重试行为。
+// 关联文件:
+//
+//	internal/server/biz/request_write_behind.go
+//	internal/server/biz/request.go
 package biz
 
 import (

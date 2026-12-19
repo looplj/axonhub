@@ -1,3 +1,17 @@
+// 职责: 本地持久化请求/执行终结与 usage 的写后异步队列，包含重试、死信和重启恢复。
+// 关联文件:
+//
+//	internal/server/biz/request.go
+//	internal/server/biz/fx_module.go
+//	internal/server/biz/request_write_behind_test.go
+//
+// 遵循的 Rules:
+//
+//	.agents/rules/biz-services.md
+//
+// 注意事项:
+//
+//	spool 目录必须每实例独立；请求开始阶段的写入不经过此队列。
 package biz
 
 import (
@@ -225,10 +239,10 @@ func (w *requestWriteBehind) Start(ctx context.Context) error {
 		w.jobs = make(chan string, w.cfg.Workers*4)
 		for i := 0; i < w.cfg.Workers; i++ {
 			w.wg.Add(1)
-			go w.workerLoop()
+			go w.runLoop(w.workerLoop)
 		}
 		w.wg.Add(1)
-		go w.dispatchLoop()
+		go w.runLoop(w.dispatchLoop)
 		w.signal()
 	})
 	return nil
@@ -258,6 +272,11 @@ func (w *requestWriteBehind) Stop(ctx context.Context) {
 		}
 		done := make(chan struct{})
 		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					log.Error(context.Background(), "request write-behind: stop wait panicked", log.Any("panic", r))
+				}
+			}()
 			w.wg.Wait()
 			close(done)
 		}()
@@ -319,6 +338,15 @@ func (w *requestWriteBehind) recoverProcessing() error {
 		}
 	}
 	return nil
+}
+
+func (w *requestWriteBehind) runLoop(fn func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Error(context.Background(), "request write-behind: worker panicked", log.Any("panic", r))
+		}
+	}()
+	fn()
 }
 
 func (w *requestWriteBehind) dispatchLoop() {

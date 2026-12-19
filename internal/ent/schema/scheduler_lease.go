@@ -1,3 +1,12 @@
+// 职责: scheduler 全局选主的数据库租约表定义。
+// 关联文件:
+//
+//	internal/server/scheduler/leader.go
+//	internal/server/scheduler/leader_test.go
+//
+// 注意事项:
+//
+//	name 唯一；租约时间使用 Unix 毫秒；由 scheduler 在系统 bypass 上下文中读写。
 package schema
 
 import (

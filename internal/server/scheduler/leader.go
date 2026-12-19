@@ -1,3 +1,14 @@
+// 职责: 基于数据库租约的 scheduler 选主，保证同一时刻只有一个实例执行全局后台任务。
+// 关联文件:
+//
+//	internal/server/scheduler/scheduler.go
+//	internal/server/scheduler/fx_module.go
+//	internal/server/scheduler/leader_test.go
+//	internal/ent/schema/scheduler_lease.go
+//
+// 注意事项:
+//
+//	Start 必须脱离 fx OnStart 的短期 context；IsLeader 依赖本地缓存截止时间。
 package scheduler
 
 import (
@@ -102,6 +113,11 @@ func (l *DBLeader) Start(ctx context.Context) {
 
 	go func() {
 		defer close(done)
+		defer func() {
+			if r := recover(); r != nil {
+				log.Error(context.Background(), "scheduler: leader loop panicked", log.Any("panic", r))
+			}
+		}()
 		l.loop(runCtx)
 	}()
 }

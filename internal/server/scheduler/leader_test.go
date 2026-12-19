@@ -1,3 +1,9 @@
+// 职责: 覆盖 scheduler 选主的获取、续租、过期接管和启动上下文取消后的续租。
+// 关联文件:
+//
+//	internal/server/scheduler/leader.go
+//	internal/server/scheduler/scheduler.go
+//	internal/ent/schema/scheduler_lease.go
 package scheduler
 
 import (
