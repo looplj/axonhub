@@ -15,7 +15,18 @@ var Module = fx.Module("biz",
 	fx.Provide(NewWebhookNotifier),
 	fx.Provide(NewAuthService),
 	fx.Provide(NewChannelService),
-	fx.Provide(NewRequestService),
+	fx.Provide(NewRequestServiceWithWriteBehind),
+	fx.Invoke(func(lc fx.Lifecycle, svc *RequestService) {
+		lc.Append(fx.Hook{
+			OnStart: func(ctx context.Context) error {
+				return svc.StartWriteBehind(ctx)
+			},
+			OnStop: func(ctx context.Context) error {
+				svc.StopWriteBehind(ctx)
+				return nil
+			},
+		})
+	}),
 	fx.Provide(NewUsageLogService),
 	fx.Provide(NewVideoService),
 	fx.Provide(NewUserService),

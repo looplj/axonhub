@@ -321,6 +321,18 @@ func (f RoleFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error)
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.RoleMutation", m)
 }
 
+// The SchedulerLeaseFunc type is an adapter to allow the use of ordinary
+// function as SchedulerLease mutator.
+type SchedulerLeaseFunc func(context.Context, *ent.SchedulerLeaseMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f SchedulerLeaseFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.SchedulerLeaseMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.SchedulerLeaseMutation", m)
+}
+
 // The SystemFunc type is an adapter to allow the use of ordinary
 // function as System mutator.
 type SystemFunc func(context.Context, *ent.SystemMutation) (ent.Value, error)

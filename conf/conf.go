@@ -28,17 +28,18 @@ import (
 type Config struct {
 	fx.Out `yaml:"-" json:"-"`
 
-	DB               db.Config           `conf:"db" yaml:"db" json:"db"`
-	Log              log.Config          `conf:"log" yaml:"log" json:"log"`
-	APIServer        server.Config       `conf:"server" yaml:"server" json:"server"`
-	Metrics          metrics.Config      `conf:"metrics" yaml:"metrics" json:"metrics"`
-	GC               gc.Config           `conf:"gc" yaml:"gc" json:"gc"`
-	Cache            xcache.Config       `conf:"cache" yaml:"cache" json:"cache"`
-	ProviderQuota    providerQuotaConfig `conf:"provider_quota" yaml:"provider_quota" json:"provider_quota"`
-	OIDC             biz.OIDCConfig      `conf:"oidc" yaml:"oidc" json:"oidc"`
-	DisableSSLVerify bool                `name:"disable_ssl_verify" yaml:"-" json:"-"`
-	AllowNoAuth      bool                `name:"allow_no_auth" yaml:"-" json:"-"`
-	APIKeyPrefix     string              `name:"api_key_prefix" yaml:"-" json:"-"`
+	DB               db.Config             `conf:"db" yaml:"db" json:"db"`
+	Log              log.Config            `conf:"log" yaml:"log" json:"log"`
+	APIServer        server.Config         `conf:"server" yaml:"server" json:"server"`
+	Metrics          metrics.Config        `conf:"metrics" yaml:"metrics" json:"metrics"`
+	GC               gc.Config             `conf:"gc" yaml:"gc" json:"gc"`
+	Cache            xcache.Config         `conf:"cache" yaml:"cache" json:"cache"`
+	WriteBehind      biz.WriteBehindConfig `conf:"write_behind" yaml:"write_behind" json:"write_behind"`
+	ProviderQuota    providerQuotaConfig   `conf:"provider_quota" yaml:"provider_quota" json:"provider_quota"`
+	OIDC             biz.OIDCConfig        `conf:"oidc" yaml:"oidc" json:"oidc"`
+	DisableSSLVerify bool                  `name:"disable_ssl_verify" yaml:"-" json:"-"`
+	AllowNoAuth      bool                  `name:"allow_no_auth" yaml:"-" json:"-"`
+	APIKeyPrefix     string                `name:"api_key_prefix" yaml:"-" json:"-"`
 }
 
 type providerQuotaConfig struct {
@@ -330,6 +331,14 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("server.cors.max_age", "30m")
 	v.SetDefault("server.api.auth.allow_no_auth", false)
 	v.SetDefault("server.api.auth.key_prefix", "ah")
+
+	// Request finalization write-behind defaults
+	v.SetDefault("write_behind.enabled", false)
+	v.SetDefault("write_behind.dir", "write-behind")
+	v.SetDefault("write_behind.workers", 4)
+	v.SetDefault("write_behind.retry_initial", "1s")
+	v.SetDefault("write_behind.retry_max", "1m")
+	v.SetDefault("write_behind.scan_interval", "1s")
 
 	// Database defaults
 	v.SetDefault("db.dialect", "sqlite3")

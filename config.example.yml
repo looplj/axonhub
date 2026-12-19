@@ -153,6 +153,18 @@ cache:
     tls_insecure_skip_verify: false # Skip TLS cert verification (env: AXONHUB_CACHE_REDIS_TLS_INSECURE_SKIP_VERIFY)
     expiration: "30m"           # Redis cache TTL (env: AXONHUB_CACHE_REDIS_EXPIRATION)
 
+# Request finalization write-behind
+# Request/execution terminal writes and usage logs are queued to a durable
+# local spool after the response is produced, then persisted with retries.
+# Request start writes (trace/thread/request/execution creation) stay synchronous.
+write_behind:
+  enabled: false                  # (env: AXONHUB_WRITE_BEHIND_ENABLED)
+  dir: "write-behind"             # Local durable spool directory, unique per instance (env: AXONHUB_WRITE_BEHIND_DIR)
+  workers: 4                      # Concurrent persistence workers (env: AXONHUB_WRITE_BEHIND_WORKERS)
+  retry_initial: "1s"             # First retry delay (env: AXONHUB_WRITE_BEHIND_RETRY_INITIAL)
+  retry_max: "1m"                 # Maximum retry delay (env: AXONHUB_WRITE_BEHIND_RETRY_MAX)
+  scan_interval: "1s"             # Spool scan interval (env: AXONHUB_WRITE_BEHIND_SCAN_INTERVAL)
+
 # Logging configuration
 log:
   name: "axonhub"               # Logger name (env: AXONHUB_LOG_NAME)

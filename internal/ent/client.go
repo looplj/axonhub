@@ -41,6 +41,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/requestbodychunkref"
 	"github.com/looplj/axonhub/internal/ent/requestexecution"
 	"github.com/looplj/axonhub/internal/ent/role"
+	"github.com/looplj/axonhub/internal/ent/schedulerlease"
 	"github.com/looplj/axonhub/internal/ent/system"
 	"github.com/looplj/axonhub/internal/ent/thread"
 	"github.com/looplj/axonhub/internal/ent/trace"
@@ -107,6 +108,8 @@ type Client struct {
 	RequestExecution *RequestExecutionClient
 	// Role is the client for interacting with the Role builders.
 	Role *RoleClient
+	// SchedulerLease is the client for interacting with the SchedulerLease builders.
+	SchedulerLease *SchedulerLeaseClient
 	// System is the client for interacting with the System builders.
 	System *SystemClient
 	// Thread is the client for interacting with the Thread builders.
@@ -160,6 +163,7 @@ func (c *Client) init() {
 	c.RequestBodyChunkRef = NewRequestBodyChunkRefClient(c.config)
 	c.RequestExecution = NewRequestExecutionClient(c.config)
 	c.Role = NewRoleClient(c.config)
+	c.SchedulerLease = NewSchedulerLeaseClient(c.config)
 	c.System = NewSystemClient(c.config)
 	c.Thread = NewThreadClient(c.config)
 	c.Trace = NewTraceClient(c.config)
@@ -285,6 +289,7 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		RequestBodyChunkRef:      NewRequestBodyChunkRefClient(cfg),
 		RequestExecution:         NewRequestExecutionClient(cfg),
 		Role:                     NewRoleClient(cfg),
+		SchedulerLease:           NewSchedulerLeaseClient(cfg),
 		System:                   NewSystemClient(cfg),
 		Thread:                   NewThreadClient(cfg),
 		Trace:                    NewTraceClient(cfg),
@@ -337,6 +342,7 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		RequestBodyChunkRef:      NewRequestBodyChunkRefClient(cfg),
 		RequestExecution:         NewRequestExecutionClient(cfg),
 		Role:                     NewRoleClient(cfg),
+		SchedulerLease:           NewSchedulerLeaseClient(cfg),
 		System:                   NewSystemClient(cfg),
 		Thread:                   NewThreadClient(cfg),
 		Trace:                    NewTraceClient(cfg),
@@ -379,8 +385,8 @@ func (c *Client) Use(hooks ...Hook) {
 		c.PluginSchedule, c.PluginScheduleRun, c.PluginStorage, c.PluginTableOperation,
 		c.PluginTableStorage, c.Project, c.Prompt, c.PromptProtectionRule,
 		c.ProviderQuotaStatus, c.Request, c.RequestBodyChunk, c.RequestBodyChunkRef,
-		c.RequestExecution, c.Role, c.System, c.Thread, c.Trace, c.UsageLog, c.User,
-		c.UserProject, c.UserRole,
+		c.RequestExecution, c.Role, c.SchedulerLease, c.System, c.Thread, c.Trace,
+		c.UsageLog, c.User, c.UserProject, c.UserRole,
 	} {
 		n.Use(hooks...)
 	}
@@ -396,8 +402,8 @@ func (c *Client) Intercept(interceptors ...Interceptor) {
 		c.PluginSchedule, c.PluginScheduleRun, c.PluginStorage, c.PluginTableOperation,
 		c.PluginTableStorage, c.Project, c.Prompt, c.PromptProtectionRule,
 		c.ProviderQuotaStatus, c.Request, c.RequestBodyChunk, c.RequestBodyChunkRef,
-		c.RequestExecution, c.Role, c.System, c.Thread, c.Trace, c.UsageLog, c.User,
-		c.UserProject, c.UserRole,
+		c.RequestExecution, c.Role, c.SchedulerLease, c.System, c.Thread, c.Trace,
+		c.UsageLog, c.User, c.UserProject, c.UserRole,
 	} {
 		n.Intercept(interceptors...)
 	}
@@ -458,6 +464,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.RequestExecution.mutate(ctx, m)
 	case *RoleMutation:
 		return c.Role.mutate(ctx, m)
+	case *SchedulerLeaseMutation:
+		return c.SchedulerLease.mutate(ctx, m)
 	case *SystemMutation:
 		return c.System.mutate(ctx, m)
 	case *ThreadMutation:
@@ -4791,6 +4799,140 @@ func (c *RoleClient) mutate(ctx context.Context, m *RoleMutation) (Value, error)
 	}
 }
 
+// SchedulerLeaseClient is a client for the SchedulerLease schema.
+type SchedulerLeaseClient struct {
+	config
+}
+
+// NewSchedulerLeaseClient returns a client for the SchedulerLease from the given config.
+func NewSchedulerLeaseClient(c config) *SchedulerLeaseClient {
+	return &SchedulerLeaseClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `schedulerlease.Hooks(f(g(h())))`.
+func (c *SchedulerLeaseClient) Use(hooks ...Hook) {
+	c.hooks.SchedulerLease = append(c.hooks.SchedulerLease, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `schedulerlease.Intercept(f(g(h())))`.
+func (c *SchedulerLeaseClient) Intercept(interceptors ...Interceptor) {
+	c.inters.SchedulerLease = append(c.inters.SchedulerLease, interceptors...)
+}
+
+// Create returns a builder for creating a SchedulerLease entity.
+func (c *SchedulerLeaseClient) Create() *SchedulerLeaseCreate {
+	mutation := newSchedulerLeaseMutation(c.config, OpCreate)
+	return &SchedulerLeaseCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of SchedulerLease entities.
+func (c *SchedulerLeaseClient) CreateBulk(builders ...*SchedulerLeaseCreate) *SchedulerLeaseCreateBulk {
+	return &SchedulerLeaseCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *SchedulerLeaseClient) MapCreateBulk(slice any, setFunc func(*SchedulerLeaseCreate, int)) *SchedulerLeaseCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &SchedulerLeaseCreateBulk{err: fmt.Errorf("calling to SchedulerLeaseClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*SchedulerLeaseCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &SchedulerLeaseCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for SchedulerLease.
+func (c *SchedulerLeaseClient) Update() *SchedulerLeaseUpdate {
+	mutation := newSchedulerLeaseMutation(c.config, OpUpdate)
+	return &SchedulerLeaseUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *SchedulerLeaseClient) UpdateOne(_m *SchedulerLease) *SchedulerLeaseUpdateOne {
+	mutation := newSchedulerLeaseMutation(c.config, OpUpdateOne, withSchedulerLease(_m))
+	return &SchedulerLeaseUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *SchedulerLeaseClient) UpdateOneID(id int) *SchedulerLeaseUpdateOne {
+	mutation := newSchedulerLeaseMutation(c.config, OpUpdateOne, withSchedulerLeaseID(id))
+	return &SchedulerLeaseUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for SchedulerLease.
+func (c *SchedulerLeaseClient) Delete() *SchedulerLeaseDelete {
+	mutation := newSchedulerLeaseMutation(c.config, OpDelete)
+	return &SchedulerLeaseDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *SchedulerLeaseClient) DeleteOne(_m *SchedulerLease) *SchedulerLeaseDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *SchedulerLeaseClient) DeleteOneID(id int) *SchedulerLeaseDeleteOne {
+	builder := c.Delete().Where(schedulerlease.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &SchedulerLeaseDeleteOne{builder}
+}
+
+// Query returns a query builder for SchedulerLease.
+func (c *SchedulerLeaseClient) Query() *SchedulerLeaseQuery {
+	return &SchedulerLeaseQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeSchedulerLease},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a SchedulerLease entity by its id.
+func (c *SchedulerLeaseClient) Get(ctx context.Context, id int) (*SchedulerLease, error) {
+	return c.Query().Where(schedulerlease.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *SchedulerLeaseClient) GetX(ctx context.Context, id int) *SchedulerLease {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *SchedulerLeaseClient) Hooks() []Hook {
+	hooks := c.hooks.SchedulerLease
+	return append(hooks[:len(hooks):len(hooks)], schedulerlease.Hooks[:]...)
+}
+
+// Interceptors returns the client interceptors.
+func (c *SchedulerLeaseClient) Interceptors() []Interceptor {
+	return c.inters.SchedulerLease
+}
+
+func (c *SchedulerLeaseClient) mutate(ctx context.Context, m *SchedulerLeaseMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&SchedulerLeaseCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&SchedulerLeaseUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&SchedulerLeaseUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&SchedulerLeaseDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown SchedulerLease mutation op: %q", m.Op())
+	}
+}
+
 // SystemClient is a client for the System schema.
 type SystemClient struct {
 	config
@@ -6043,8 +6185,8 @@ type (
 		Invitation, Model, OIDCIdentity, Plugin, PluginSchedule, PluginScheduleRun,
 		PluginStorage, PluginTableOperation, PluginTableStorage, Project, Prompt,
 		PromptProtectionRule, ProviderQuotaStatus, Request, RequestBodyChunk,
-		RequestBodyChunkRef, RequestExecution, Role, System, Thread, Trace, UsageLog,
-		User, UserProject, UserRole []ent.Hook
+		RequestBodyChunkRef, RequestExecution, Role, SchedulerLease, System, Thread,
+		Trace, UsageLog, User, UserProject, UserRole []ent.Hook
 	}
 	inters struct {
 		APIKey, APIKeyProfileTemplate, Channel, ChannelModelPrice,
@@ -6052,7 +6194,7 @@ type (
 		Invitation, Model, OIDCIdentity, Plugin, PluginSchedule, PluginScheduleRun,
 		PluginStorage, PluginTableOperation, PluginTableStorage, Project, Prompt,
 		PromptProtectionRule, ProviderQuotaStatus, Request, RequestBodyChunk,
-		RequestBodyChunkRef, RequestExecution, Role, System, Thread, Trace, UsageLog,
-		User, UserProject, UserRole []ent.Interceptor
+		RequestBodyChunkRef, RequestExecution, Role, SchedulerLease, System, Thread,
+		Trace, UsageLog, User, UserProject, UserRole []ent.Interceptor
 	}
 )

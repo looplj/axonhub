@@ -84,6 +84,9 @@ type RequestExecution func(*sql.Selector)
 // Role is the predicate function for role builders.
 type Role func(*sql.Selector)
 
+// SchedulerLease is the predicate function for schedulerlease builders.
+type SchedulerLease func(*sql.Selector)
+
 // System is the predicate function for system builders.
 type System func(*sql.Selector)
 

@@ -31,6 +31,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/requestbodychunkref"
 	"github.com/looplj/axonhub/internal/ent/requestexecution"
 	"github.com/looplj/axonhub/internal/ent/role"
+	"github.com/looplj/axonhub/internal/ent/schedulerlease"
 	"github.com/looplj/axonhub/internal/ent/schema"
 	"github.com/looplj/axonhub/internal/ent/system"
 	"github.com/looplj/axonhub/internal/ent/thread"
@@ -1186,6 +1187,49 @@ func init() {
 	roleDescScopes := roleFields[3].Descriptor()
 	// role.DefaultScopes holds the default value on creation for the scopes field.
 	role.DefaultScopes = roleDescScopes.Default.([]string)
+	schedulerlease.Policy = privacy.NewPolicies(schema.SchedulerLease{})
+	schedulerlease.Hooks[0] = func(next ent.Mutator) ent.Mutator {
+		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+			if err := schedulerlease.Policy.EvalMutation(ctx, m); err != nil {
+				return nil, err
+			}
+			return next.Mutate(ctx, m)
+		})
+	}
+	schedulerleaseFields := schema.SchedulerLease{}.Fields()
+	_ = schedulerleaseFields
+	// schedulerleaseDescName is the schema descriptor for name field.
+	schedulerleaseDescName := schedulerleaseFields[0].Descriptor()
+	// schedulerlease.NameValidator is a validator for the "name" field. It is called by the builders before save.
+	schedulerlease.NameValidator = func() func(string) error {
+		validators := schedulerleaseDescName.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(name string) error {
+			for _, fn := range fns {
+				if err := fn(name); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// schedulerleaseDescOwner is the schema descriptor for owner field.
+	schedulerleaseDescOwner := schedulerleaseFields[1].Descriptor()
+	// schedulerlease.DefaultOwner holds the default value on creation for the owner field.
+	schedulerlease.DefaultOwner = schedulerleaseDescOwner.Default.(string)
+	// schedulerlease.OwnerValidator is a validator for the "owner" field. It is called by the builders before save.
+	schedulerlease.OwnerValidator = schedulerleaseDescOwner.Validators[0].(func(string) error)
+	// schedulerleaseDescEpoch is the schema descriptor for epoch field.
+	schedulerleaseDescEpoch := schedulerleaseFields[2].Descriptor()
+	// schedulerlease.DefaultEpoch holds the default value on creation for the epoch field.
+	schedulerlease.DefaultEpoch = schedulerleaseDescEpoch.Default.(int64)
+	// schedulerleaseDescLeaseUntil is the schema descriptor for lease_until field.
+	schedulerleaseDescLeaseUntil := schedulerleaseFields[3].Descriptor()
+	// schedulerlease.DefaultLeaseUntil holds the default value on creation for the lease_until field.
+	schedulerlease.DefaultLeaseUntil = schedulerleaseDescLeaseUntil.Default.(int64)
 	systemMixin := schema.System{}.Mixin()
 	system.Policy = privacy.NewPolicies(schema.System{})
 	system.Hooks[0] = func(next ent.Mutator) ent.Mutator {

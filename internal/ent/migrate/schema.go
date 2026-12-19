@@ -979,6 +979,27 @@ var (
 			},
 		},
 	}
+	// SchedulerLeasesColumns holds the columns for the "scheduler_leases" table.
+	SchedulerLeasesColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "name", Type: field.TypeString, Size: 64},
+		{Name: "owner", Type: field.TypeString, Size: 191, Default: ""},
+		{Name: "epoch", Type: field.TypeInt64, Default: 0},
+		{Name: "lease_until", Type: field.TypeInt64, Default: 0},
+	}
+	// SchedulerLeasesTable holds the schema information for the "scheduler_leases" table.
+	SchedulerLeasesTable = &schema.Table{
+		Name:       "scheduler_leases",
+		Columns:    SchedulerLeasesColumns,
+		PrimaryKey: []*schema.Column{SchedulerLeasesColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "scheduler_leases_by_name",
+				Unique:  true,
+				Columns: []*schema.Column{SchedulerLeasesColumns[1]},
+			},
+		},
+	}
 	// SystemsColumns holds the columns for the "systems" table.
 	SystemsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt, Increment: true},
@@ -1317,6 +1338,7 @@ var (
 		RequestBodyChunkRefsTable,
 		RequestExecutionsTable,
 		RolesTable,
+		SchedulerLeasesTable,
 		SystemsTable,
 		ThreadsTable,
 		TracesTable,

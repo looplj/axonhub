@@ -106,8 +106,7 @@ func (m *persistRequestMiddleware) OnOutboundLlmResponse(ctx context.Context, ll
 	usageToLog := llmResp.Usage
 	m.injectUsageCost(ctx, llmResp)
 
-	_, err := state.UsageLogService.CreateUsageLogFromRequest(persistCtx, state.Request, state.RequestExec, usageToLog)
-	if err != nil {
+	if err := state.RequestService.RecordUsageLog(persistCtx, state.Request, state.RequestExec, usageToLog); err != nil {
 		log.Warn(persistCtx, "Failed to create usage log from request", log.Cause(err))
 	}
 

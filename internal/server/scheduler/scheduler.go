@@ -15,6 +15,7 @@ type Scheduler struct {
 	executor executors.ScheduledExecutor
 	tasks    map[string]*task
 	mu       sync.RWMutex
+	leader   *DBLeader
 }
 
 func New(exec executors.ScheduledExecutor) *Scheduler {
@@ -22,6 +23,47 @@ func New(exec executors.ScheduledExecutor) *Scheduler {
 		executor: exec,
 		tasks:    make(map[string]*task),
 	}
+}
+
+// SetLeader installs the leader elector. It must be called before the
+// scheduler starts registering tasks. A nil leader means every task runs
+// locally, which is the behavior tests and single-process embedded uses expect.
+func (s *Scheduler) SetLeader(leader *DBLeader) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.leader = leader
+}
+
+// StartLeader starts the acquire/renew loop. It is a no-op for a Scheduler
+// without a leader.
+func (s *Scheduler) StartLeader(ctx context.Context) {
+	s.mu.RLock()
+	leader := s.leader
+	s.mu.RUnlock()
+	if leader != nil {
+		leader.Start(ctx)
+	}
+}
+
+// StopLeader stops the acquire/renew loop and releases the lease.
+func (s *Scheduler) StopLeader(ctx context.Context) {
+	s.mu.RLock()
+	leader := s.leader
+	s.mu.RUnlock()
+	if leader != nil {
+		leader.Stop(ctx)
+	}
+}
+
+// IsLeader reports whether this process may run scheduled tasks.
+func (s *Scheduler) IsLeader() bool {
+	s.mu.RLock()
+	leader := s.leader
+	s.mu.RUnlock()
+	if leader == nil {
+		return true
+	}
+	return leader.IsLeader()
 }
 
 // Register schedules a task and starts its cron. Returns an error if a task
@@ -145,6 +187,13 @@ func (s *Scheduler) Shutdown(_ context.Context) {
 
 func (s *Scheduler) schedule(ctx context.Context, t *task) error {
 	wrapped := func(ctx context.Context) {
+		if !s.IsLeader() {
+			log.Debug(ctx, "scheduler: skipping task on non-leader",
+				log.String("name", t.spec.Name),
+			)
+			return
+		}
+
 		t.mu.Lock()
 		t.lastRunAt = time.Now()
 		t.lastError = ""

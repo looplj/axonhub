@@ -45,6 +45,7 @@ type RequestService struct {
 	LiveStreamRegistry   *LiveStreamRegistry
 	previousChannelCache xcache.Cache[int]
 	metricClaims         *requestMetricClaims
+	writeBehind          *requestWriteBehind
 }
 
 // recordedMetricRequestsTTL bounds how long a claimed request ID is kept in
@@ -77,7 +78,23 @@ func NewRequestService(
 	dataStorageService *DataStorageService,
 	liveStreamRegistry *LiveStreamRegistry,
 ) *RequestService {
-	return &RequestService{
+	return NewRequestServiceWithWriteBehind(
+		ent, cacheConfig, systemService, usageLogService, dataStorageService, liveStreamRegistry, WriteBehindConfig{},
+	)
+}
+
+// NewRequestServiceWithWriteBehind is the fx constructor; tests and embedded
+// callers use NewRequestService, which leaves write-behind disabled.
+func NewRequestServiceWithWriteBehind(
+	ent *ent.Client,
+	cacheConfig xcache.Config,
+	systemService *SystemService,
+	usageLogService *UsageLogService,
+	dataStorageService *DataStorageService,
+	liveStreamRegistry *LiveStreamRegistry,
+	writeBehind WriteBehindConfig,
+) *RequestService {
+	svc := &RequestService{
 		AbstractService: &AbstractService{
 			db: ent,
 		},
@@ -88,6 +105,8 @@ func NewRequestService(
 		previousChannelCache: xcache.NewFromConfig[int](cacheConfig),
 		metricClaims:         newRequestMetricClaims(),
 	}
+	svc.writeBehind = newRequestWriteBehind(svc, writeBehind)
+	return svc
 }
 
 // shouldUseExternalStorage checks if data should be saved to external storage.
@@ -858,7 +877,29 @@ func (s *RequestService) recordDataStorage(ctx context.Context, dataStorageID in
 }
 
 // UpdateRequestFinalized persists a terminal response and its final request status.
+// With write-behind enabled the write is queued to a durable local spool and
+// applied after the response has been handed to the client.
 func (s *RequestService) UpdateRequestFinalized(
+	ctx context.Context,
+	req *ent.Request,
+	status request.Status,
+	externalId string,
+	responseBody any,
+	metrics *LatencyMetrics,
+	responseHeaders http.Header,
+	chunks ...*httpclient.StreamEvent,
+) error {
+	if s.writeBehindEnabled() {
+		if err := s.writeBehind.enqueueFinalizeRequest(req, status, externalId, responseBody, metrics, responseHeaders, chunks); err == nil {
+			return nil
+		} else {
+			log.Warn(ctx, "request write-behind: failed to enqueue request finalize; falling back to synchronous write", log.Cause(err))
+		}
+	}
+	return s.updateRequestFinalizedSync(ctx, req, status, externalId, responseBody, metrics, responseHeaders, chunks...)
+}
+
+func (s *RequestService) updateRequestFinalizedSync(
 	ctx context.Context,
 	req *ent.Request,
 	status request.Status,
@@ -1068,6 +1109,26 @@ func (s *RequestService) UpdateRequestCompletedWithAudio(
 	metrics *LatencyMetrics,
 	responseHeaders http.Header,
 ) error {
+	if s.writeBehindEnabled() {
+		if err := s.writeBehind.enqueueFinalizeRequestAudio(req, externalId, responseBody, audio, filename, metrics, responseHeaders); err == nil {
+			return nil
+		} else {
+			log.Warn(ctx, "request write-behind: failed to enqueue audio request finalize; falling back to synchronous write", log.Cause(err))
+		}
+	}
+	return s.updateRequestCompletedWithAudioSync(ctx, req, externalId, responseBody, audio, filename, metrics, responseHeaders)
+}
+
+func (s *RequestService) updateRequestCompletedWithAudioSync(
+	ctx context.Context,
+	req *ent.Request,
+	externalId string,
+	responseBody any,
+	audio []byte,
+	filename string,
+	metrics *LatencyMetrics,
+	responseHeaders http.Header,
+) error {
 	// Decide whether to store the final response body metadata.
 	storeResponseBody := true
 	if policy, err := s.SystemService.StoragePolicy(ctx); err == nil {
@@ -1229,7 +1290,30 @@ func (s *RequestService) UpdateRequestStatusExternalIDAndResponseBody(
 }
 
 // UpdateRequestExecutionFinalized persists a terminal response and its final execution status.
+// With write-behind enabled the write is queued to a durable local spool.
 func (s *RequestService) UpdateRequestExecutionFinalized(
+	ctx context.Context,
+	execution *ent.RequestExecution,
+	status requestexecution.Status,
+	errorMessage string,
+	externalId string,
+	responseBody any,
+	metrics *LatencyMetrics,
+	upstreamModelID string,
+	responseHeaders http.Header,
+	chunks ...*httpclient.StreamEvent,
+) error {
+	if s.writeBehindEnabled() {
+		if err := s.writeBehind.enqueueFinalizeExecution(execution, status, errorMessage, externalId, responseBody, metrics, upstreamModelID, responseHeaders, chunks); err == nil {
+			return nil
+		} else {
+			log.Warn(ctx, "request write-behind: failed to enqueue execution finalize; falling back to synchronous write", log.Cause(err))
+		}
+	}
+	return s.updateRequestExecutionFinalizedSync(ctx, execution, status, errorMessage, externalId, responseBody, metrics, upstreamModelID, responseHeaders, chunks...)
+}
+
+func (s *RequestService) updateRequestExecutionFinalizedSync(
 	ctx context.Context,
 	execution *ent.RequestExecution,
 	status requestexecution.Status,
