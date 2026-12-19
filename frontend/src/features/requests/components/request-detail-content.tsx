@@ -50,7 +50,7 @@ export function RequestDetailContent({ requestId, projectId, previewRequest, isP
   const [showExecutionChunks, setShowExecutionChunks] = useState(false);
   const [selectedExecutionChunks, setSelectedExecutionChunks] = useState<any[]>([]);
   const [showCurlPreview, setShowCurlPreview] = useState(false);
-  const [curlCommand, setCurlCommand] = useState('');
+  const [curlCommand, setCurlCommand] = useState<string | null>(null);
   const [isDownloadingVideo, setIsDownloadingVideo] = useState(false);
   const [audioObjectUrl, setAudioObjectUrl] = useState<string | null>(null);
   const [isLoadingAudio, setIsLoadingAudio] = useState(false);

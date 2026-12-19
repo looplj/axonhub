@@ -1,18 +1,18 @@
 // 移植自 magpie day-card 的页面。小票的绘制、撕边、背景和分享按钮保持原样。
 // 用量不在这里加总：analyticsOverview / analyticsDailyStats 给出当天和历史，
-// analyticsDimensionStats 的 apiKey 维度是 Agent，每把要画出来的 Key 再按模型聚合一次。
+// analyticsDimensionStats 按所选维度汇总，只有 API Key 和渠道需要再查下属模型。
 const V = globalThis.DayView;
 const B = globalThis.DayBackgrounds;
 const $ = (id) => document.getElementById(id);
 const HISTORY_DAYS = 400;
-const SHOWN_KEYS = 8;
+const SHOWN_GROUPS = 8;
 
 const bridge = window.axonhub;
 let lang = "en";
 let timeZone = "UTC";
 let currency = "USD";
 let canWriteKV = false;
-const state = { date: "", today: "", period: "day", day: null, icons: new Map(), loading: 0, drawn: 0, bg: B.norm(null) };
+const state = { date: "", today: "", period: "day", grouping: "apiKey", day: null, icons: new Map(), loading: 0, drawn: 0, bg: B.norm(null) };
 let history = [];
 let historyKey = "";
 
@@ -375,13 +375,16 @@ async function ensureHistory(today, force) {
   return history;
 }
 
-async function loadModels(ids, from, to) {
-  const real = ids.filter((id) => V.apiKeyGUID(id));
-  if (!real.length) return {};
+async function loadModels(grouping, ids, from, to) {
+  const real = [];
   const variables = {};
-  real.forEach((id, i) => {
-    variables[`f${i}`] = { startTime: from, endTime: to, apiKeyIDs: [V.apiKeyGUID(id)] };
-  });
+  for (const id of ids) {
+    const filter = V.modelFilter(grouping, id);
+    if (!filter) continue;
+    variables[`f${real.length}`] = { startTime: from, endTime: to, ...filter };
+    real.push(id);
+  }
+  if (!real.length) return {};
   const result = await gql(V.modelsQuery(real.length), variables);
   const out = {};
   real.forEach((id, i) => { out[id] = (result && result.data && result.data[`m${i}`]) || []; });
@@ -395,7 +398,7 @@ async function load(date) {
     const today = V.calendarDate(new Date(), timeZone);
     state.today = today;
     const picked = date || today;
-    const period = state.period;
+    const { period, grouping } = state;
     const from = V.startOfDay(V.periodStart(picked, period), timeZone).toISOString();
     const to = V.endOfDay(V.periodEnd(picked, period), timeZone).toISOString();
     const current = V.periodStart(picked, period) === V.periodStart(today, period);
@@ -403,19 +406,23 @@ async function load(date) {
     const unpriced = { createdAtGTE: from, createdAtLTE: to, totalCostIsNil: true };
     const [days, result] = await Promise.all([
       ensureHistory(today, current),
-      gql(V.DAY_QUERY, { filter: { startTime: from, endTime: to }, failed, unpriced }),
+      gql(V.DAY_QUERY, { dimension: grouping, filter: { startTime: from, endTime: to }, failed, unpriced }),
     ]);
     if (n !== state.loading) return;
     const data = (result && result.data) || {};
-    if (!data.analyticsOverview) throw new Error(problem(result));
-    const keys = data.analyticsDimensionStats || [];
-    const ranked = V.rankedKeys(keys, data.analyticsOverview, SHOWN_KEYS);
-    const modelsByKey = await loadModels(ranked.shown.map((item) => item.raw.id), from, to);
+    if (!data.analyticsOverview || !Array.isArray(data.analyticsDimensionStats)) throw new Error(problem(result));
+    const keys = data.analyticsDimensionStats;
+    let modelsByKey;
+    if (grouping !== "model") {
+      const ranked = V.rankedKeys(keys, data.analyticsOverview, SHOWN_GROUPS);
+      modelsByKey = await loadModels(grouping, ranked.shown.map((item) => item.raw.id), from, to);
+    }
     if (n !== state.loading) return;
     state.day = V.assemble({
       date: picked,
       today,
       period,
+      grouping,
       currency,
       errors: data.failed ? data.failed.totalCount : 0,
       unpriced: data.unpriced ? data.unpriced.totalCount : 0,
@@ -423,12 +430,16 @@ async function load(date) {
       keys,
       modelsByKey,
       days,
-      limit: SHOWN_KEYS,
+      limit: SHOWN_GROUPS,
     });
     state.date = picked;
     status("");
   } catch (e) {
     if (n !== state.loading) return;
+    if (state.day) {
+      state.grouping = state.day.grouping;
+      state.period = state.day.period;
+    }
     status(`${V.text(lang).failed}: ${e?.message || e}`, true, true);
   }
   paintBar();
@@ -442,6 +453,7 @@ function paintBar() {
   const at = d ? V.periodStart(d.date, p) : "";
   const now = d ? V.periodStart(d.today, p) : "";
   $("period").value = p;
+  $("grouping").value = state.grouping;
   $("date-text").textContent = d ? V.periodLabel(d.date, p, lang) : "…";
   $("next").disabled = !d || at >= now;
   $("today").disabled = !d || at === now;
@@ -509,14 +521,15 @@ menu.addEventListener("click", (e) => {
 document.addEventListener("click", (e) => { if (!e.target.closest(".pick")) closeMenu(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeMenu(); closePop(); } });
 
-$("period").addEventListener("change", (e) => {
-  const next = e.target.value;
-  if (next === state.period) return;
-  state.period = next;
-  closeMenu();
-  paintBar();
-  load(state.date || "");
-});
+for (const field of ["period", "grouping"]) {
+  $(field).addEventListener("change", (e) => {
+    if (e.target.value === state[field]) return;
+    state[field] = e.target.value;
+    closeMenu();
+    paintBar();
+    load(state.date || "");
+  });
+}
 
 $("prev").addEventListener("click", () => state.date && load(V.shiftPeriod(state.date, state.period, -1)));
 $("next").addEventListener("click", () => state.date && state.day && V.periodStart(state.date, state.period) < V.periodStart(state.day.today, state.period) && load(V.shiftPeriod(state.date, state.period, 1)));
@@ -742,17 +755,55 @@ document.addEventListener("paste", (e) => {
 });
 
 const png = () => new Promise((ok, no) => $("card").toBlob((b) => (b ? ok(b) : no(new Error("no picture"))), "image/png"));
+// HTTP pages may only support copying an image selection as rich text.
+// The plugin sandbox allows data: images, but not blob: images.
+async function copySelection() {
+  const selection = window.getSelection();
+  if (!selection || typeof document.execCommand !== "function") return false;
+  const image = new Image();
+  image.src = $("card").toDataURL("image/png");
+  await image.decode();
+  const holder = document.createElement("div");
+  holder.contentEditable = "true";
+  holder.style.cssText = "position:fixed;left:-10000px;top:0;opacity:0;pointer-events:none";
+  holder.append(image);
+  const previous = document.activeElement;
+  const ranges = Array.from({ length: selection.rangeCount }, (_, i) => selection.getRangeAt(i).cloneRange());
+  document.body.append(holder);
+  try {
+    holder.focus({ preventScroll: true });
+    const range = document.createRange();
+    range.selectNode(image);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return document.execCommand("copy");
+  } finally {
+    holder.remove();
+    previous?.focus({ preventScroll: true });
+    selection.removeAllRanges();
+    for (const range of ranges) selection.addRange(range);
+  }
+}
+
 $("copy").addEventListener("click", async () => {
   const b = $("copy");
   b.disabled = true;
   try {
-    const blob = await png();
-    if (!navigator.clipboard || typeof ClipboardItem === "undefined") throw new Error("clipboard");
-    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-    b.textContent = V.text(lang).copied;
-    setTimeout(() => { b.textContent = V.text(lang).copy; }, 1500);
-  } catch (e) {
-    status(`${V.text(lang).shareFailed}: ${e?.message || e}`, true);
+    if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+      try {
+        // Start the write during the click, before PNG encoding finishes.
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": png() })]);
+        b.textContent = V.text(lang).copied;
+        setTimeout(() => { b.textContent = V.text(lang).copy; }, 1500);
+        return;
+      } catch {
+        // Even a secure iframe can be denied clipboard access.
+      }
+    }
+    const copied = await copySelection();
+    status(copied ? V.text(lang).copyRich : V.text(lang).copyHint, !copied);
+  } catch {
+    status(V.text(lang).copyHint, true);
   } finally {
     b.disabled = false;
   }

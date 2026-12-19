@@ -75,6 +75,11 @@ func CreatedAt(v time.Time) predicate.RequestBodyChunk {
 	return predicate.RequestBodyChunk(sql.FieldEQ(FieldCreatedAt, v))
 }
 
+// Encoding applies equality check predicate on the "encoding" field. It's identical to EncodingEQ.
+func Encoding(v int16) predicate.RequestBodyChunk {
+	return predicate.RequestBodyChunk(sql.FieldEQ(FieldEncoding, v))
+}
+
 // ProjectIDEQ applies the EQ predicate on the "project_id" field.
 func ProjectIDEQ(v int) predicate.RequestBodyChunk {
 	return predicate.RequestBodyChunk(sql.FieldEQ(FieldProjectID, v))
@@ -258,6 +263,46 @@ func CreatedAtLT(v time.Time) predicate.RequestBodyChunk {
 // CreatedAtLTE applies the LTE predicate on the "created_at" field.
 func CreatedAtLTE(v time.Time) predicate.RequestBodyChunk {
 	return predicate.RequestBodyChunk(sql.FieldLTE(FieldCreatedAt, v))
+}
+
+// EncodingEQ applies the EQ predicate on the "encoding" field.
+func EncodingEQ(v int16) predicate.RequestBodyChunk {
+	return predicate.RequestBodyChunk(sql.FieldEQ(FieldEncoding, v))
+}
+
+// EncodingNEQ applies the NEQ predicate on the "encoding" field.
+func EncodingNEQ(v int16) predicate.RequestBodyChunk {
+	return predicate.RequestBodyChunk(sql.FieldNEQ(FieldEncoding, v))
+}
+
+// EncodingIn applies the In predicate on the "encoding" field.
+func EncodingIn(vs ...int16) predicate.RequestBodyChunk {
+	return predicate.RequestBodyChunk(sql.FieldIn(FieldEncoding, vs...))
+}
+
+// EncodingNotIn applies the NotIn predicate on the "encoding" field.
+func EncodingNotIn(vs ...int16) predicate.RequestBodyChunk {
+	return predicate.RequestBodyChunk(sql.FieldNotIn(FieldEncoding, vs...))
+}
+
+// EncodingGT applies the GT predicate on the "encoding" field.
+func EncodingGT(v int16) predicate.RequestBodyChunk {
+	return predicate.RequestBodyChunk(sql.FieldGT(FieldEncoding, v))
+}
+
+// EncodingGTE applies the GTE predicate on the "encoding" field.
+func EncodingGTE(v int16) predicate.RequestBodyChunk {
+	return predicate.RequestBodyChunk(sql.FieldGTE(FieldEncoding, v))
+}
+
+// EncodingLT applies the LT predicate on the "encoding" field.
+func EncodingLT(v int16) predicate.RequestBodyChunk {
+	return predicate.RequestBodyChunk(sql.FieldLT(FieldEncoding, v))
+}
+
+// EncodingLTE applies the LTE predicate on the "encoding" field.
+func EncodingLTE(v int16) predicate.RequestBodyChunk {
+	return predicate.RequestBodyChunk(sql.FieldLTE(FieldEncoding, v))
 }
 
 // HasReferences applies the HasEdge predicate on the "references" edge.

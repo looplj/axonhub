@@ -577,6 +577,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			requestbodychunk.FieldHash:      {Type: field.TypeString, Column: requestbodychunk.FieldHash},
 			requestbodychunk.FieldData:      {Type: field.TypeBytes, Column: requestbodychunk.FieldData},
 			requestbodychunk.FieldCreatedAt: {Type: field.TypeTime, Column: requestbodychunk.FieldCreatedAt},
+			requestbodychunk.FieldEncoding:  {Type: field.TypeInt16, Column: requestbodychunk.FieldEncoding},
 		},
 	}
 	graph.Nodes[23] = &sqlgraph.Node{
@@ -4304,6 +4305,11 @@ func (f *RequestBodyChunkFilter) WhereData(p entql.BytesP) {
 // WhereCreatedAt applies the entql time.Time predicate on the created_at field.
 func (f *RequestBodyChunkFilter) WhereCreatedAt(p entql.TimeP) {
 	f.Where(p.Field(requestbodychunk.FieldCreatedAt))
+}
+
+// WhereEncoding applies the entql int16 predicate on the encoding field.
+func (f *RequestBodyChunkFilter) WhereEncoding(p entql.Int16P) {
+	f.Where(p.Field(requestbodychunk.FieldEncoding))
 }
 
 // WhereHasReferences applies a predicate to check if query has an edge references.

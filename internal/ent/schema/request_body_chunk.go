@@ -4,7 +4,7 @@
 //	internal/ent/schema/request_body_chunk_ref.go
 //	internal/server/biz/request_body_chunks.go
 //
-// 注意事项: 不对 GraphQL 暴露内容；仍被引用的块不得删除。
+// 注意事项: 不对 GraphQL 暴露内容；仍被引用的块不得删除。encoding 为 0 时是原始字节（含旧块），为 1 时是 Zstd。
 package schema
 
 import (
@@ -29,6 +29,7 @@ func (RequestBodyChunk) Fields() []ent.Field {
 		field.String("hash").MaxLen(64).NotEmpty().Immutable(),
 		field.Bytes("data").Immutable().SchemaType(map[string]string{dialect.MySQL: "mediumblob"}),
 		field.Time("created_at").Default(time.Now).Immutable().Annotations(entsql.DefaultExpr("CURRENT_TIMESTAMP")),
+		field.Int16("encoding").Default(0).Immutable(),
 	}
 }
 

@@ -727,14 +727,14 @@ for model in models.data:
 
 ## API Key 用量
 
-使用 `GET /v1/usage` 可查询当前认证 API Key 的历史累计用量。该接口只使用 Bearer 凭证中的 Key，不能查询其他 Key 的用量；无需用户会话、关联用户账户或管理权限。
+使用 `GET /v1/usage` 可查询当前认证 API Key 的用量。该接口只使用 Bearer 凭证中的 Key，不能查询其他 Key 的用量；无需用户会话、关联用户账户或管理权限。
+
+未提供查询参数时，接口按原有的三字段结构返回历史累计用量：
 
 ```bash
 curl http://localhost:8090/v1/usage \
   -H "Authorization: Bearer $AXONHUB_API_KEY"
 ```
-
-成功响应包含已记录的用量条目数、Token 总量和数值形式的总费用。统计使用与 API Key 限额相同的用量记录；没有用量记录的请求，以及未关联 API Key 的历史用量记录不计入统计。未定价的用量对 `total_cost` 的贡献为零。
 
 ```json
 {
@@ -744,7 +744,64 @@ curl http://localhost:8090/v1/usage \
 }
 ```
 
-没有用量的 Key，三个字段均返回零。未提供凭证、凭证无效、Key 已禁用或使用保留的 no-auth 凭证时，接口返回 `401 Unauthorized`。
+统计使用与 API Key 限额相同的用量记录；没有用量记录的请求，以及未关联 API Key 的历史用量记录不计入统计。未定价的用量对数值字段 `total_cost` 的贡献为零。没有用量时，三个字段均返回零。
+
+### 时间范围与图表时间桶
+
+可选参数支持按时间筛选汇总，以及用于绘图的时间序列：
+
+| 参数 | 格式 | 行为 |
+|---|---|---|
+| `start_time` | RFC3339 时间戳 | 包含开始时间。仅提供此参数且不含 `bucket` 时，服务器获取当前时间作为结束时间。 |
+| `end_time` | RFC3339 时间戳 | 不包含结束时间。仅提供此参数时，统计严格早于该时间的全部记录。 |
+| `bucket` | `hour` 或 `day` | 返回汇总和按 UTC 对齐、填补空值的时间桶。提供此参数时必须同时显式提供 `start_time` 和 `end_time`。 |
+
+选定区间为 `[start_time, end_time)`。不含 `bucket` 时，汇总响应仍为原来的三字段结构。时间桶响应额外包含规范化后的范围、粒度和 `buckets` 数组。时间桶使用 UTC 时间戳，空桶各字段返回数值零，首尾时间桶按实际请求区间裁剪。
+
+时间桶请求的范围不能超过 366 天或 1,000 个时间桶。无法识别的时间格式、空值、重复的已知参数、无效区间、暂不支持的时间桶及过大范围返回 `400 Bad Request`。未提供凭证、凭证无效、Key 已禁用或使用保留的 no-auth 凭证时返回 `401 Unauthorized`。
+
+```bash
+curl --get http://localhost:8090/v1/usage \
+  -H "Authorization: Bearer $AXONHUB_API_KEY" \
+  --data-urlencode "start_time=2026-03-01T00:00:00Z" \
+  --data-urlencode "end_time=2026-03-03T00:00:00Z" \
+  --data-urlencode "bucket=day"
+```
+
+```json
+{
+  "request_count": 2,
+  "total_tokens": 300,
+  "total_cost": 2,
+  "start_time": "2026-03-01T00:00:00Z",
+  "end_time": "2026-03-03T00:00:00Z",
+  "bucket": "day",
+  "buckets": [
+    {
+      "start_time": "2026-03-01T00:00:00Z",
+      "end_time": "2026-03-02T00:00:00Z",
+      "request_count": 1,
+      "total_tokens": 100,
+      "total_cost": 0.75
+    },
+    {
+      "start_time": "2026-03-02T00:00:00Z",
+      "end_time": "2026-03-03T00:00:00Z",
+      "request_count": 1,
+      "total_tokens": 200,
+      "total_cost": 1.25
+    }
+  ]
+}
+```
+
+带正时区偏移的时间戳请使用 `--data-urlencode` 编码，因为查询字符串中的字面量 `+` 会被解码为空格。
+
+### 独立用量图表
+
+无需用户会话即可打开 `/api-key-usage` 使用图表。显式输入 API Key 后，可选择 24 个 UTC 小时时间桶、7 或 30 个 UTC 每日时间桶（包含当前尚未结束的时间桶），或本地时间的自定义区间。页面提供按小时/按天图表、汇总卡片和时间桶明细。
+
+页面仅通过 `Authorization` 请求头发送 Key，并将 Key 保存在内存中，不会放入 URL 或浏览器存储。刷新页面或清除 Key 后即会移除。图表时间桶以 UTC 显示。
 
 ## 认证
 

@@ -29,7 +29,7 @@ const overview = {
 test("asks the server for aggregates, not usage rows", () => {
   const view = read("view.js");
   const app = read("app.js");
-  assert.match(view, /dimension: "apiKey"/);
+  assert.match(V.DAY_QUERY, /dimension: \$dimension/);
   assert.match(view, /analyticsOverview/);
   assert.match(view, /analyticsDailyStats/);
   assert.match(V.modelsQuery(2), /dimension: "model"/);
@@ -41,10 +41,41 @@ test("asks the server for aggregates, not usage rows", () => {
     assert.equal(source.includes("edges"), false);
     assert.equal(/\bfetch\(|XMLHttpRequest|WebSocket/.test(source), false);
   }
-  assert.match(app, /apiKeyGUID/);
-  assert.equal(V.apiKeyGUID("12"), "gid://axonhub/APIKey/12");
-  assert.equal(V.apiKeyGUID("gid://axonhub/APIKey/12"), "gid://axonhub/APIKey/12");
-  assert.equal(V.apiKeyGUID(""), "");
+  assert.deepEqual(V.modelFilter("apiKey", "12"), { apiKeyIDs: ["gid://axonhub/APIKey/12"] });
+  assert.deepEqual(V.modelFilter("apiKey", "gid://axonhub/APIKey/12"), { apiKeyIDs: ["gid://axonhub/APIKey/12"] });
+  assert.deepEqual(V.modelFilter("channel", "12"), { channelIDs: ["gid://axonhub/Channel/12"] });
+  assert.equal(V.modelFilter("channel", ""), null);
+  assert.equal(V.modelFilter("model", "12"), null);
+});
+
+test("provider channels rank by cost with models under their own channel", () => {
+  const day = V.assemble({
+    date: "2026-12-06", today: "2026-12-06", period: "week", grouping: "channel",
+    overview: { totalRequests: 4, totalCost: 10 },
+    keys: [{ id: "1", name: "A", cost: 2, requestCount: 1 }, { id: "2", name: "B", cost: 7, requestCount: 2 }],
+    modelsByKey: { 1: [{ name: "x", cost: 2 }], 2: [{ name: "x", cost: 1 }, { name: "y", cost: 6 }] },
+  });
+  const c = V.card(day, "zh");
+  assert.equal(c.agentHead[0], "供应商 / 模型");
+  assert.deepEqual(c.agents.map((a) => a.name), ["B", "A", "未关联供应商"]);
+  assert.deepEqual(c.agents[0].models.map((m) => m.name), ["Y", "X"]);
+  assert.equal(c.total, "$10.00");
+  assert.match(c.footer[1][0], /渠道/);
+});
+
+test("model totals are flat and independent of the displayed group limit", () => {
+  const day = V.assemble({
+    date: "2026-12-06", today: "2026-12-06", period: "month", grouping: "model", limit: 1,
+    overview: { totalRequests: 3, totalCost: 9 },
+    keys: [{ id: "x", cost: 2, requestCount: 1 }, { id: "y", cost: 7, requestCount: 2 }],
+  });
+  const c = V.card(day, "zh");
+  assert.equal(c.agentHead[0], "模型");
+  assert.equal(c.total, "$9.00");
+  assert.equal(c.agents[0].name, "Y");
+  assert.equal(c.agents[0].value, "$7.00");
+  assert.deepEqual(c.agents[0].models, []);
+  assert.equal(c.moreAgents, "还有 1 个");
 });
 
 test("API keys become the receipt's agents, with models already aggregated", () => {

@@ -22,8 +22,9 @@ svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width:
 .pick { position: relative; }
 #date { display: inline-flex; align-items: center; gap: 6px; min-width: 9em; max-width: 100%; justify-content: space-between; font-variant-numeric: tabular-nums; }
 #date-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#period { flex: none; font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 4px 6px; cursor: default; }
-@media (hover: hover) and (pointer: fine) { #period:hover { border-color: var(--muted); } }
+.filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.filters select { flex: none; font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 4px 6px; cursor: default; }
+@media (hover: hover) and (pointer: fine) { .filters select:hover { border-color: var(--muted); } }
 #menu { position: absolute; z-index: 2; top: calc(100% + 4px); left: 0; min-width: 100%; max-height: 300px; overflow: auto; margin: 0; padding: 4px; list-style: none; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 8px 24px rgba(0, 0, 0, .14); transform-origin: top left; transition: opacity .15s cubic-bezier(.23, 1, .32, 1), transform .15s cubic-bezier(.23, 1, .32, 1); }
 #menu.closing, #menu.opening { opacity: 0; transform: scale(.96); }
 #menu.closing { transition-duration: .1s; }

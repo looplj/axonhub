@@ -191,6 +191,31 @@ func TestConvertGeminiToLLMRequest_Basic(t *testing.T) {
 			},
 		},
 		{
+			name: "request with thinking budget zero disables reasoning",
+			input: &GenerateContentRequest{
+				Contents: []*Content{
+					{
+						Role: "user",
+						Parts: []*Part{
+							{Text: "Quick question"},
+						},
+					},
+				},
+				GenerationConfig: &GenerationConfig{
+					ThinkingConfig: &ThinkingConfig{
+						ThinkingBudget: lo.ToPtr(int64(0)),
+					},
+				},
+			},
+			validate: func(t *testing.T, result *llm.Request) {
+				t.Helper()
+				// thinkingBudget 0 turns thinking off; "low" would still enable it upstream.
+				require.Equal(t, llm.ReasoningEffortNone, result.ReasoningEffort)
+				require.NotNil(t, result.ReasoningBudget)
+				require.Equal(t, int64(0), lo.FromPtr(result.ReasoningBudget))
+			},
+		},
+		{
 			name: "request with thinking config high budget",
 			input: &GenerateContentRequest{
 				Contents: []*Content{

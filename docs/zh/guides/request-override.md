@@ -300,18 +300,20 @@ AxonHub 支持以下重写操作：
 ]
 ```
 
-请求体的 `delete` 操作支持用 `[*]` 遍历数组中的每个元素，删除字段并保留消息本身：
+请求体的 `delete` 操作中，`array.*.field` 与 `array[*].field` 等价，都会遍历数组中的每个元素，删除字段并保留元素本身：
 
 ```json
 [
   {
     "op": "delete",
-    "path": "input[*].internal_chat_message_metadata_passthrough"
+    "path": "messages.*.reasoning_content"
   }
 ]
 ```
 
-通配符可以嵌套，例如 `messages[*].content[*].cache_control`。字段不存在、数组为空或目标不是数组时，保持原值不变。其他操作和请求头路径继续使用原有语法。
+此配置可以删除每条消息中动态生成的 `reasoning_content`，无需预先知道字段的值。同一路径也可写成 `messages[*].reasoning_content`。如需清理 Codex 请求元数据，可使用 `input[*].internal_chat_message_metadata_passthrough` 或 `input.*.internal_chat_message_metadata_passthrough`。
+
+通配符支持嵌套和混用，例如 `messages[*].content[*].cache_control` 或 `messages.*.content.*.cache_control`。字段不存在、数组为空或目标不是数组时，保持原值不变。数组通配符仅适用于请求体 `delete`；其他操作和请求头路径继续使用原有语法。
 
 ## 重写请求头 (Override Headers)
 

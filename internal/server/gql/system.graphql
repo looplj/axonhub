@@ -28,6 +28,8 @@ type StoragePolicy {
   storeChunks: Boolean!
   livePreview: Boolean!
   storeRequestBody: Boolean!
+  discardBase64Media: Boolean!
+  requestBodyZstd: Boolean!
   storeResponseBody: Boolean!
   cleanupOptions: [CleanupOption!]!
 }
@@ -48,7 +50,10 @@ input UpdateStoragePolicyInput {
   storeChunks: Boolean
   livePreview: Boolean
   storeRequestBody: Boolean
+  discardBase64Media: Boolean
+  requestBodyZstd: Boolean
   storeResponseBody: Boolean
+
   cleanupOptions: [CleanupOptionInput!]
 }
 

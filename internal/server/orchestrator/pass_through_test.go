@@ -1636,12 +1636,24 @@ func TestPassThroughResponsesStream_DeepSeekReasoningDoesNotDeadlock(t *testing.
 	}
 	inbound, outbound := NewPersistentTransformers(state, responsestransformer.NewInboundTransformer())
 	executor := &mockExecutor{streamEvents: deepSeekResponsesReasoningEvents(reasoningEventCount)}
+	tracker := &trackingLLM{}
+	var consumedAtDelta []int
+	observe := pipeline.OnInboundRawStream("observe-reasoning", func(_ context.Context, stream streams.Stream[*httpclient.StreamEvent]) (streams.Stream[*httpclient.StreamEvent], error) {
+		return streams.Map(stream, func(event *httpclient.StreamEvent) *httpclient.StreamEvent {
+			if event.Type == "response.reasoning_text.delta" {
+				consumedAtDelta = append(consumedAtDelta, tracker.eventCount())
+			}
+			return event
+		}), nil
+	})
 	pipe := pipeline.NewFactory(executor).Pipeline(
 		inbound,
 		outbound,
 		pipeline.WithEmptyResponseDetection(),
 		pipeline.WithMiddlewares(
 			applyPassThroughStream(outbound),
+			observe,
+			tracker,
 			applyPassThroughRequestBody(outbound, nil),
 			captureRawProviderStream(outbound),
 		),
@@ -1672,6 +1684,12 @@ func TestPassThroughResponsesStream_DeepSeekReasoningDoesNotDeadlock(t *testing.
 	}
 	require.Equal(t, reasoningEventCount, reasoningDeltaCount)
 	require.Contains(t, eventTypes, "response.output_text.delta")
+	// Pre-read consumes response.created and the first delta. Each subsequent
+	// delta must reach the client before the next provider chunk is consumed.
+	require.Len(t, consumedAtDelta, reasoningEventCount)
+	for i, consumed := range consumedAtDelta {
+		require.Equal(t, i+2, consumed, "LLM chunks consumed at reasoning delta %d", i+1)
+	}
 }
 
 // processPassThroughStream runs a streaming pass-through pipeline and drains its

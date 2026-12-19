@@ -802,6 +802,7 @@ var (
 		{Name: "hash", Type: field.TypeString, Size: 64},
 		{Name: "data", Type: field.TypeBytes, SchemaType: map[string]string{"mysql": "mediumblob"}},
 		{Name: "created_at", Type: field.TypeTime, Default: schema.Expr("CURRENT_TIMESTAMP")},
+		{Name: "encoding", Type: field.TypeInt16, Default: 0},
 	}
 	// RequestBodyChunksTable holds the schema information for the "request_body_chunks" table.
 	RequestBodyChunksTable = &schema.Table{
