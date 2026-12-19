@@ -71,6 +71,28 @@ func TestDBLeader_AcquiresRenewsAndFencesStaleHolder(t *testing.T) {
 	require.False(t, leader2.IsLeader())
 }
 
+func TestDBLeader_KeepsRenewingAfterStartContextCancelled(t *testing.T) {
+	client := enttest.Open(t, dialect.SQLite, "file:scheduler-leader-start-ctx?mode=memory&_fk=1")
+	t.Cleanup(func() { _ = client.Close() })
+	ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+
+	leader := NewDBLeader(client, "scheduler", "owner-1", 300*time.Millisecond)
+	leader2 := NewDBLeader(client, "scheduler", "owner-2", 300*time.Millisecond)
+	startCtx, cancelStart := context.WithCancel(context.Background())
+	leader.Start(startCtx)
+	cancelStart()
+	t.Cleanup(func() { leader.Stop(context.Background()) })
+
+	require.Eventually(t, func() bool { return leader.IsLeader() }, 2*time.Second, 10*time.Millisecond)
+	// Wait beyond the original TTL. A loop tied to the cancelled Start context
+	// would have let the lease expire and leader2 would take over.
+	time.Sleep(500 * time.Millisecond)
+	require.True(t, leader.IsLeader())
+	ok, err := leader2.tryAcquireOrRenew(ctx)
+	require.NoError(t, err)
+	require.False(t, ok)
+}
+
 func TestScheduler_IsLeaderDefaultsToTrueAndFollowsLeader(t *testing.T) {
 	require.True(t, New(nil).IsLeader())
 

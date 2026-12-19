@@ -91,7 +91,10 @@ func (l *DBLeader) Start(ctx context.Context) {
 		l.mu.Unlock()
 		return
 	}
-	runCtx, cancel := context.WithCancel(ctx)
+	// The fx OnStart context is cancelled once startup completes. The lease
+	// loop must outlive it, so use an independent background context that only
+	// Stop cancels.
+	runCtx, cancel := context.WithCancel(context.Background())
 	l.cancel = cancel
 	l.done = make(chan struct{})
 	done := l.done
