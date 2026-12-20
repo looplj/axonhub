@@ -254,15 +254,15 @@ func isImageDataURL(content string) bool {
 }
 
 // applyCopilotReasoningOpaque copies Copilot reasoning state onto assistant messages.
-// RequestFromLLM drops system messages after merging them, so non-system messages stay aligned.
+// Match assistant turns only: Chat may merge system messages and insert tool images.
 func applyCopilotReasoningOpaque(src []llm.Message, dst []openai.Message) {
 	dstIndex := 0
 	for i := range src {
-		if src[i].Role == "system" {
+		if src[i].Role != "assistant" {
 			continue
 		}
 
-		for dstIndex < len(dst) && dst[dstIndex].Role == "system" {
+		for dstIndex < len(dst) && dst[dstIndex].Role != "assistant" {
 			dstIndex++
 		}
 
@@ -270,7 +270,7 @@ func applyCopilotReasoningOpaque(src []llm.Message, dst []openai.Message) {
 			return
 		}
 
-		if opaque := reasoningOpaqueForReplay(src[i].ReasoningSignature); opaque != nil && dst[dstIndex].Role == "assistant" {
+		if opaque := reasoningOpaqueForReplay(src[i].ReasoningSignature); opaque != nil {
 			dst[dstIndex].ReasoningOpaque = opaque
 			// Gemini clients carry opaque state in thoughtSignature. Do not
 			// replay that carrier as a Google tool-call extension as well.
