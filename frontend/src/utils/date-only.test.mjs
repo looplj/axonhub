@@ -19,10 +19,14 @@ test('preserves timestamp parsing', () => {
 
 test('preserves years below 0100', () => {
   const date = parseCalendarDate('0099-12-31');
+  const leapDay = parseCalendarDate('0000-02-29');
 
   assert.equal(date.getFullYear(), 99);
   assert.equal(date.getMonth(), 11);
   assert.equal(date.getDate(), 31);
+  assert.equal(leapDay.getFullYear(), 0);
+  assert.equal(leapDay.getMonth(), 1);
+  assert.equal(leapDay.getDate(), 29);
 });
 
 test('keeps the selected day in non-UTC timezones', () => {

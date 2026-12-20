@@ -8,8 +8,8 @@ export function parseCalendarDate(value: string): Date {
   const match = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(value);
   if (!match) return new Date(value);
 
-  const year = Number(match[1]);
-  const date = new Date(year, Number(match[2]) - 1, Number(match[3] ?? 1));
-  if (year < 100) date.setFullYear(year);
+  const date = new Date(0);
+  date.setFullYear(Number(match[1]), Number(match[2]) - 1, Number(match[3] ?? 1));
+  date.setHours(0, 0, 0, 0);
   return date;
 }
