@@ -10,12 +10,12 @@ importers:
     dependencies:
       '@google/genai':
         specifier: ^3.6.1
-        version: 3.9.0
+        version: 3.11.1
 
 packages:
 
-  '@google/genai@3.9.0':
-    resolution: {integrity: sha512-IJmV+iCOjuV41C96fj/liWrCoFNH0rb894MP05fHitAfTBOrGGlt3hNSW1wQiTDHwmBDN+XyQzd66eGzFtub2A==}
+  '@google/genai@3.11.1':
+    resolution: {integrity: sha512-IhazjUofhgDthSIZ5ngWjjplLOKUnRO4O4yN6znAfyQiVA68EvssL0igPNWeYbkSdY06KbaTdcBfSIvJaiCfjA==}
     engines: {node: '>=22.0.0'}
     peerDependencies:
       '@modelcontextprotocol/sdk': ^1.25.2
@@ -316,7 +316,7 @@ packages:
 
 snapshots:
 
-  '@google/genai@3.9.0':
+  '@google/genai@3.11.1':
     dependencies:
       google-auth-library: 10.5.0
       p-retry: 4.6.2
