@@ -700,8 +700,18 @@ func convertToAnthropicResponse(chatResp *llm.Response) *Message {
 			resp.Content = mergeAnthropicResponseContentBlocks(contentBlocks, chatResp.TransformerMetadata, message.Annotations)
 		}
 
-		// Convert finish reason
-		if choice.FinishReason != nil {
+		// Convert finish reason. Prefer the provider-native stop_reason carried
+		// in TransformerMetadata so same-protocol round-trips restore values
+		// that collapse into the unified finish reason (stop_sequence,
+		// pause_turn, model_context_window_exceeded). Cross-protocol responses
+		// carry no metadata and keep the standard mapping below.
+		if nativeStopSequence, ok := getAnthropicStopSequenceFromMetadata(chatResp.TransformerMetadata); ok {
+			resp.StopSequence = &nativeStopSequence
+		}
+
+		if nativeStopReason, ok := getAnthropicStopReasonFromMetadata(chatResp.TransformerMetadata); ok {
+			resp.StopReason = &nativeStopReason
+		} else if choice.FinishReason != nil {
 			switch *choice.FinishReason {
 			case "stop":
 				stopReason := "end_turn"

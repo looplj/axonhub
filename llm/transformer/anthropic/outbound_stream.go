@@ -334,6 +334,12 @@ func (s *outboundStream) transformStreamChunk(event *httpclient.StreamEvent) (*l
 			state.streamUsage = usage
 		}
 
+		if streamEvent.Delta != nil {
+			// Keep the native stop_reason / stop_sequence on the finish chunk so
+			// an Anthropic -> unified -> Anthropic round-trip can restore them.
+			setAnthropicStopReasonMeta(&resp.TransformerMetadata, streamEvent.Delta.StopReason, streamEvent.Delta.StopSequence)
+		}
+
 		if streamEvent.Delta != nil && streamEvent.Delta.StopReason != nil {
 			// Determine finish reason (shared with the non-streaming path).
 			finishReason := convertToLlmFinishReason(streamEvent.Delta.StopReason)
