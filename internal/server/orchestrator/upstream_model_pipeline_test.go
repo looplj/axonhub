@@ -163,6 +163,77 @@ func TestUpstreamModelPipeline_NonStreaming(t *testing.T) {
 	}
 }
 
+func TestCommandCodeCompatibilityUsesFinalPassthroughModelAfterMappingAndOverride(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		selectedModel string
+		wantRole      string
+	}{
+		{name: "override selects an enabled upstream model", selectedModel: "provider/overridden", wantRole: "user"},
+		{name: "override moves the request outside the selection", selectedModel: "provider/mapped", wantRole: "system"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			body := []byte(`{"model":"client-alias","messages":[{"role":"system","content":"intermediate"}]}`)
+			outbound, err := anthropic.NewOutboundTransformerWithConfig(&anthropic.Config{
+				Type:                           anthropic.PlatformCommandCode,
+				BaseURL:                        "https://example.invalid/provider/v1",
+				CommandCodeCompatibilityModels: []string{tt.selectedModel},
+			})
+			require.NoError(t, err)
+			channel := &biz.Channel{Channel: &ent.Channel{
+				ID:   1,
+				Name: "commandcode-anthropic",
+				Settings: &objects.ChannelSettings{
+					PassThroughBody: lo.ToPtr(true),
+					BodyOverrideOperations: []objects.OverrideOperation{{
+						Op:    objects.OverrideOpSet,
+						Path:  "model",
+						Value: "provider/overridden",
+					}},
+				},
+			}, Outbound: outbound}
+			candidate := &ChannelModelsCandidate{
+				Channel:   channel,
+				APIFormat: llm.APIFormatAnthropicMessage.String(),
+				Models:    []biz.ChannelModelEntry{{RequestModel: "client-alias", ActualModel: "provider/mapped"}},
+			}
+			llmRequest := &llm.Request{
+				APIFormat: llm.APIFormatAnthropicMessage,
+				Model:     "provider/mapped",
+				RawRequest: &httpclient.Request{
+					APIFormat: llm.APIFormatAnthropicMessage.String(),
+					Body:      body,
+					Headers:   make(http.Header),
+				},
+			}
+			state := &PersistenceState{
+				OriginalModel:           "client-alias",
+				CurrentCandidate:        candidate,
+				CurrentCandidateIndex:   0,
+				ChannelModelsCandidates: []*ChannelModelsCandidate{candidate},
+				LlmRequest:              llmRequest,
+			}
+			persistent := &PersistentOutboundTransformer{state: state, wrapped: outbound}
+			request := &httpclient.Request{
+				APIFormat: llm.APIFormatAnthropicMessage.String(),
+				Body:      []byte(`{"model":"provider/mapped","messages":[{"role":"system","content":"transformed"}]}`),
+				Headers:   make(http.Header),
+			}
+
+			passedThrough, err := applyPassThroughRequestBody(persistent, nil).OnOutboundRawRequest(t.Context(), request)
+			require.NoError(t, err)
+			withOverride, err := applyOverrideRequestBody(persistent).OnOutboundRawRequest(t.Context(), passedThrough)
+			require.NoError(t, err)
+			finalized, err := finalizeTransportRequest(persistent).OnOutboundRawRequest(t.Context(), withOverride)
+			require.NoError(t, err)
+
+			require.Equal(t, "provider/overridden", gjson.GetBytes(finalized.Body, "model").String())
+			require.Equal(t, tt.wantRole, gjson.GetBytes(finalized.Body, "messages.0.role").String())
+			require.Equal(t, "system", gjson.GetBytes(body, "messages.0.role").String(), "pass-through and finalization must not mutate the client body")
+		})
+	}
+}
+
 func TestUpstreamModelPipeline_ChannelModelPricingAfterOverride(t *testing.T) {
 	ctx, db, state := newUpstreamModelPersistenceTest(t)
 	prepareModelAuditCandidate(t, ctx, db, state, llm.APIFormatOpenAIChatCompletion, false, false)

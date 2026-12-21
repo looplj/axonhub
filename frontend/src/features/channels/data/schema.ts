@@ -381,6 +381,12 @@ export const channelResponseTimeoutSchema = z.object({
 });
 export type ChannelResponseTimeout = z.infer<typeof channelResponseTimeoutSchema>;
 
+export const commandCodeCompatibilitySettingsSchema = z.object({
+  enabled: z.boolean().optional().nullable(),
+  models: z.array(z.string()).optional().nullable(),
+});
+export type CommandCodeCompatibilitySettings = z.infer<typeof commandCodeCompatibilitySettingsSchema>;
+
 // Channel Settings
 export const channelRealtimeSchema = z.union([z.object({
   enabled: z.boolean(),
@@ -419,6 +425,7 @@ export const channelSettingsSchema = z.object({
   responseTimeout: channelResponseTimeoutSchema.optional().nullable(),
   modelProtocols: z.array(modelProtocolSchema).optional().nullable(),
   providerQuota: channelProviderQuotaSettingsSchema.optional().nullable(),
+  commandCodeCompatibility: commandCodeCompatibilitySettingsSchema.optional().nullable(),
   // The backend stores an empty strategy for "unset" and returns it verbatim, and
   // an API client may store any string. Normalize every unrecognized value to the
   // default instead of rejecting it, so such a channel still loads and the

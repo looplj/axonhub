@@ -66,6 +66,10 @@ type Config struct {
 	// Thinking configuration
 	// Maps ReasoningEffort values to Anthropic thinking budget tokens
 	ReasoningEffortToBudget map[string]int64 `json:"reasoning_effort_to_budget,omitempty"`
+
+	// CommandCodeCompatibilityModels lists exact upstream model IDs that opt in
+	// to the Command Code Anthropic transport request fixes.
+	CommandCodeCompatibilityModels []string `json:"command_code_compatibility_models,omitempty"`
 }
 
 // OutboundTransformer implements transformer.Outbound for Anthropic format.

@@ -672,6 +672,7 @@ type ComplexityRoot struct {
 		APIKeyStrategy              func(childComplexity int) int
 		AutoTrimedModelPrefixes     func(childComplexity int) int
 		BodyOverrideOperations      func(childComplexity int) int
+		CommandCodeCompatibility    func(childComplexity int) int
 		ExtraModelPrefix            func(childComplexity int) int
 		HeaderOverrideOperations    func(childComplexity int) int
 		HideMappedModels            func(childComplexity int) int
@@ -777,6 +778,11 @@ type ComplexityRoot struct {
 	CodexCompatibilitySettings struct {
 		ChannelID func(childComplexity int) int
 		Enabled   func(childComplexity int) int
+	}
+
+	CommandCodeCompatibility struct {
+		Enabled func(childComplexity int) int
+		Models  func(childComplexity int) int
 	}
 
 	CommandCodeQuotaSettings struct {
@@ -5189,6 +5195,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.ChannelSettings.BodyOverrideOperations(childComplexity), true
+	case "ChannelSettings.commandCodeCompatibility":
+		if e.complexity.ChannelSettings.CommandCodeCompatibility == nil {
+			break
+		}
+
+		return e.complexity.ChannelSettings.CommandCodeCompatibility(childComplexity), true
 	case "ChannelSettings.extraModelPrefix":
 		if e.complexity.ChannelSettings.ExtraModelPrefix == nil {
 			break
@@ -5598,6 +5610,19 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.CodexCompatibilitySettings.Enabled(childComplexity), true
+
+	case "CommandCodeCompatibility.enabled":
+		if e.complexity.CommandCodeCompatibility.Enabled == nil {
+			break
+		}
+
+		return e.complexity.CommandCodeCompatibility.Enabled(childComplexity), true
+	case "CommandCodeCompatibility.models":
+		if e.complexity.CommandCodeCompatibility.Models == nil {
+			break
+		}
+
+		return e.complexity.CommandCodeCompatibility.Models(childComplexity), true
 
 	case "CommandCodeQuotaSettings.authCookie":
 		if e.complexity.CommandCodeQuotaSettings.AuthCookie == nil {
@@ -13871,6 +13896,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputCleanupOptionInput,
 		ec.unmarshalInputClearCacheInput,
 		ec.unmarshalInputClearChannelOverrideTemplatesInput,
+		ec.unmarshalInputCommandCodeCompatibilityInput,
 		ec.unmarshalInputCommandCodeQuotaSettingsInput,
 		ec.unmarshalInputCompleteAutoDisableChannelOnboardingInput,
 		ec.unmarshalInputCompleteOnboardingInput,
@@ -24845,6 +24871,8 @@ func (ec *executionContext) fieldContext_Channel_settings(_ context.Context, fie
 				return ec.fieldContext_ChannelSettings_apiKeyRoundRobinSwitchAfter(ctx, field)
 			case "providerQuota":
 				return ec.fieldContext_ChannelSettings_providerQuota(ctx, field)
+			case "commandCodeCompatibility":
+				return ec.fieldContext_ChannelSettings_commandCodeCompatibility(ctx, field)
 			case "quotaRoutingMode":
 				return ec.fieldContext_ChannelSettings_quotaRoutingMode(ctx, field)
 			}
@@ -30527,6 +30555,41 @@ func (ec *executionContext) fieldContext_ChannelSettings_providerQuota(_ context
 	return fc, nil
 }
 
+func (ec *executionContext) _ChannelSettings_commandCodeCompatibility(ctx context.Context, field graphql.CollectedField, obj *objects.ChannelSettings) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelSettings_commandCodeCompatibility,
+		func(ctx context.Context) (any, error) {
+			return obj.CommandCodeCompatibility, nil
+		},
+		nil,
+		ec.marshalOCommandCodeCompatibility2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐCommandCodeCompatibilitySettings,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelSettings_commandCodeCompatibility(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelSettings",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "enabled":
+				return ec.fieldContext_CommandCodeCompatibility_enabled(ctx, field)
+			case "models":
+				return ec.fieldContext_CommandCodeCompatibility_models(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type CommandCodeCompatibility", field.Name)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _ChannelSettings_quotaRoutingMode(ctx context.Context, field graphql.CollectedField, obj *objects.ChannelSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -31940,6 +32003,64 @@ func (ec *executionContext) fieldContext_CodexCompatibilitySettings_channelID(_ 
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _CommandCodeCompatibility_enabled(ctx context.Context, field graphql.CollectedField, obj *objects.CommandCodeCompatibilitySettings) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_CommandCodeCompatibility_enabled,
+		func(ctx context.Context) (any, error) {
+			return obj.Enabled, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_CommandCodeCompatibility_enabled(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "CommandCodeCompatibility",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _CommandCodeCompatibility_models(ctx context.Context, field graphql.CollectedField, obj *objects.CommandCodeCompatibilitySettings) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_CommandCodeCompatibility_models,
+		func(ctx context.Context) (any, error) {
+			return obj.Models, nil
+		},
+		nil,
+		ec.marshalNString2ᚕstringᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_CommandCodeCompatibility_models(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "CommandCodeCompatibility",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
 		},
 	}
 	return fc, nil
@@ -80656,7 +80777,7 @@ func (ec *executionContext) unmarshalInputChannelSettingsInput(ctx context.Conte
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"realtime", "extraModelPrefix", "modelMappings", "autoTrimedModelPrefixes", "hideOriginalModels", "hideMappedModels", "lowercaseModelId", "proxy", "transformOptions", "headerOverrideOperations", "bodyOverrideOperations", "passThroughUserAgent", "passThroughBody", "syncModelPrices", "preferResponsesWebSocket", "rateLimit", "retryableStatusCodes", "retryableErrorPatterns", "maxSingleChannelRetries", "responseTimeout", "modelProtocols", "apiKeyStrategy", "apiKeyRoundRobinSwitchAfter", "providerQuota", "quotaRoutingMode"}
+	fieldsInOrder := [...]string{"realtime", "extraModelPrefix", "modelMappings", "autoTrimedModelPrefixes", "hideOriginalModels", "hideMappedModels", "lowercaseModelId", "proxy", "transformOptions", "headerOverrideOperations", "bodyOverrideOperations", "passThroughUserAgent", "passThroughBody", "syncModelPrices", "preferResponsesWebSocket", "rateLimit", "retryableStatusCodes", "retryableErrorPatterns", "maxSingleChannelRetries", "responseTimeout", "modelProtocols", "apiKeyStrategy", "apiKeyRoundRobinSwitchAfter", "providerQuota", "commandCodeCompatibility", "quotaRoutingMode"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -80831,6 +80952,13 @@ func (ec *executionContext) unmarshalInputChannelSettingsInput(ctx context.Conte
 				return it, err
 			}
 			it.ProviderQuota = data
+		case "commandCodeCompatibility":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("commandCodeCompatibility"))
+			data, err := ec.unmarshalOCommandCodeCompatibilityInput2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐCommandCodeCompatibilitySettings(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.CommandCodeCompatibility = data
 		case "quotaRoutingMode":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("quotaRoutingMode"))
 			data, err := ec.unmarshalOChannelQuotaRoutingMode2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐQuotaRoutingMode(ctx, v)
@@ -82194,6 +82322,40 @@ func (ec *executionContext) unmarshalInputClearChannelOverrideTemplatesInput(ctx
 				return it, err
 			}
 			it.ChannelIDs = data
+		}
+	}
+
+	return it, nil
+}
+
+func (ec *executionContext) unmarshalInputCommandCodeCompatibilityInput(ctx context.Context, obj any) (objects.CommandCodeCompatibilitySettings, error) {
+	var it objects.CommandCodeCompatibilitySettings
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"enabled", "models"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "enabled":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("enabled"))
+			data, err := ec.unmarshalNBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Enabled = data
+		case "models":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("models"))
+			data, err := ec.unmarshalNString2ᚕstringᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Models = data
 		}
 	}
 
@@ -97188,7 +97350,7 @@ func (ec *executionContext) unmarshalInputUpdateChannelSettingsInput(ctx context
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"realtime", "extraModelPrefix", "modelMappings", "autoTrimedModelPrefixes", "hideOriginalModels", "hideMappedModels", "lowercaseModelId", "proxy", "transformOptions", "headerOverrideOperations", "bodyOverrideOperations", "passThroughUserAgent", "passThroughBody", "syncModelPrices", "preferResponsesWebSocket", "rateLimit", "retryableStatusCodes", "retryableErrorPatterns", "modelProtocols", "apiKeyStrategy", "apiKeyRoundRobinSwitchAfter", "providerQuota", "quotaRoutingMode"}
+	fieldsInOrder := [...]string{"realtime", "extraModelPrefix", "modelMappings", "autoTrimedModelPrefixes", "hideOriginalModels", "hideMappedModels", "lowercaseModelId", "proxy", "transformOptions", "headerOverrideOperations", "bodyOverrideOperations", "passThroughUserAgent", "passThroughBody", "syncModelPrices", "preferResponsesWebSocket", "rateLimit", "retryableStatusCodes", "retryableErrorPatterns", "modelProtocols", "apiKeyStrategy", "apiKeyRoundRobinSwitchAfter", "providerQuota", "commandCodeCompatibility", "quotaRoutingMode"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -97349,6 +97511,13 @@ func (ec *executionContext) unmarshalInputUpdateChannelSettingsInput(ctx context
 				return it, err
 			}
 			it.ProviderQuota = data
+		case "commandCodeCompatibility":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("commandCodeCompatibility"))
+			data, err := ec.unmarshalOCommandCodeCompatibilityInput2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐCommandCodeCompatibilitySettings(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.CommandCodeCompatibility = data
 		case "quotaRoutingMode":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("quotaRoutingMode"))
 			data, err := ec.unmarshalOChannelQuotaRoutingMode2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐQuotaRoutingMode(ctx, v)
@@ -108279,6 +108448,8 @@ func (ec *executionContext) _ChannelSettings(ctx context.Context, sel ast.Select
 			}
 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+		case "commandCodeCompatibility":
+			out.Values[i] = ec._ChannelSettings_commandCodeCompatibility(ctx, field, obj)
 		case "quotaRoutingMode":
 			out.Values[i] = ec._ChannelSettings_quotaRoutingMode(ctx, field, obj)
 		default:
@@ -108939,6 +109110,50 @@ func (ec *executionContext) _CodexCompatibilitySettings(ctx context.Context, sel
 			}
 		case "channelID":
 			out.Values[i] = ec._CodexCompatibilitySettings_channelID(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var commandCodeCompatibilityImplementors = []string{"CommandCodeCompatibility"}
+
+func (ec *executionContext) _CommandCodeCompatibility(ctx context.Context, sel ast.SelectionSet, obj *objects.CommandCodeCompatibilitySettings) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, commandCodeCompatibilityImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("CommandCodeCompatibility")
+		case "enabled":
+			out.Values[i] = ec._CommandCodeCompatibility_enabled(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "models":
+			out.Values[i] = ec._CommandCodeCompatibility_models(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -136158,6 +136373,21 @@ func (ec *executionContext) marshalOCodexCatalogVersion2ᚖgithubᚗcomᚋlooplj
 		return graphql.Null
 	}
 	return ec._CodexCatalogVersion(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalOCommandCodeCompatibility2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐCommandCodeCompatibilitySettings(ctx context.Context, sel ast.SelectionSet, v *objects.CommandCodeCompatibilitySettings) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._CommandCodeCompatibility(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalOCommandCodeCompatibilityInput2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐCommandCodeCompatibilitySettings(ctx context.Context, v any) (*objects.CommandCodeCompatibilitySettings, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := ec.unmarshalInputCommandCodeCompatibilityInput(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
 }
 
 func (ec *executionContext) marshalOCommandCodeQuotaSettings2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐCommandCodeQuotaSettings(ctx context.Context, sel ast.SelectionSet, v *objects.CommandCodeQuotaSettings) graphql.Marshaler {

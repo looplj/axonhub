@@ -628,7 +628,6 @@ export function ChannelsActionDialog({
   const [showFetchedModelsPanel, setShowFetchedModelsPanel] = useState(false);
   const [showSupportedModelsPanel, setShowSupportedModelsPanel] = useState(false);
   const [confirmOpenModelMapping, setConfirmOpenModelMapping] = useState(false);
-  const modelPreview = useChannelModelPreview(supportedModels, initialRow?.settings, open && showSupportedModelsPanel);
   const [fetchedModelsSearch, setFetchedModelsSearch] = useState('');
   const [supportedModelsSearch, setSupportedModelsSearch] = useState('');
   const [selectedFetchedModels, setSelectedFetchedModels] = useState<string[]>([]);
@@ -1220,7 +1219,22 @@ export function ChannelsActionDialog({
   const isXAISubscriptionType = activeChannelType === 'xai_subscription';
   const isZenmuxType = ['zenmux', 'zenmux_responses', 'zenmux_anthropic', 'zenmux_gemini', 'zenmux_video'].includes(activeChannelType);
   const isCommandCodeType = activeChannelType === 'commandcode' || activeChannelType === 'commandcode_anthropic';
+  const isCommandCodeAnthropicType = activeChannelType === 'commandcode_anthropic';
   const isOllamaType = activeChannelType === 'ollama' || activeChannelType === 'ollama_anthropic';
+  const modelPreview = useChannelModelPreview(
+    supportedModels,
+    initialRow?.settings,
+    open && (showSupportedModelsPanel || isCommandCodeAnthropicType)
+  );
+  const selectedCompatibilityModels = form.watch('settings.commandCodeCompatibility.models') ?? [];
+  const commandCodeCompatibilityModelOptions = Array.from(
+    new Set([
+      ...(modelPreview.data?.map((entry) => entry.actualModel) ?? supportedModels),
+      ...manualModels,
+      ...selectedCompatibilityModels,
+    ])
+  ).sort();
+  const commandCodeCompatibilityEnabled = form.watch('settings.commandCodeCompatibility.enabled') === true;
 
   // OAuth providers cannot have their provider/API format changed during edit.
   // Derived from currentRow credentials so it stays stable across re-renders
@@ -1808,14 +1822,24 @@ export function ChannelsActionDialog({
       // removes the stored cookie.
       const isCommandCodeSubmit = valuesForSubmit.type === 'commandcode' || valuesForSubmit.type === 'commandcode_anthropic';
       const commandCodeAuthCookie = isCommandCodeSubmit ? values.settings?.providerQuota?.commandCode?.authCookie?.trim() : undefined;
+      const isCommandCodeAnthropicSubmit = valuesForSubmit.type === 'commandcode_anthropic';
+      const commandCodeCompatibility = isCommandCodeAnthropicSubmit
+        ? {
+            enabled: values.settings?.commandCodeCompatibility?.enabled === true,
+            models: [...(values.settings?.commandCodeCompatibility?.models ?? [])],
+          }
+        : null;
       const isOllamaSubmit = valuesForSubmit.type === 'ollama' || valuesForSubmit.type === 'ollama_anthropic';
       const ollamaAuthCookie = isOllamaSubmit ? values.settings?.providerQuota?.ollama?.authCookie?.trim() : undefined;
       const settingsForSubmit = values.settings
         ? {
             ...values.settings,
+            commandCodeCompatibility,
             ...((isCommandCodeSubmit && commandCodeAuthCookie) || (isOllamaSubmit && ollamaAuthCookie) ? {} : { providerQuota: null }),
           }
-        : undefined;
+        : isCommandCodeAnthropicSubmit
+          ? { commandCodeCompatibility }
+          : undefined;
 
       const shouldUseProtocolDefaultBaseURL =
         (isCodexType && (authMode === 'official' || authMode === 'auth-json')) ||
@@ -1870,6 +1894,7 @@ export function ChannelsActionDialog({
           // the settings patch; mergeChannelSettingsForUpdate preserves the
           // field when the patch omits it and carries the null clear through.
           providerQuota: settingsForSubmit?.providerQuota,
+          commandCodeCompatibility,
           ...quotaRoutingModeSettingsPatch(quotaRoutingMode),
           ...(shouldUpdateModelProtocols
             ? { modelProtocols: getModelProtocolsForApiFormat(selectedApiFormat, supportedModels, existingModelProtocols) }
@@ -1938,6 +1963,7 @@ export function ChannelsActionDialog({
         const nextSettings = mergeChannelSettingsForUpdate(settingsForSubmit, {
           realtime,
           proxy: proxyConfig,
+          commandCodeCompatibility,
           passThroughUserAgent,
           passThroughBody,
           retryableStatusCodes,
@@ -3964,6 +3990,89 @@ export function ChannelsActionDialog({
                           )}
                         </div>
                       </FormItem>
+
+                      {isCommandCodeAnthropicType && (
+                        <div className='space-y-3 rounded-md border p-3' data-testid='commandcode-anthropic-compatibility'>
+                          <FormField
+                            control={form.control}
+                            name='settings.commandCodeCompatibility.enabled'
+                            render={({ field }) => (
+                              <FormItem className='grid grid-cols-1 items-start gap-x-6 gap-y-2 md:grid-cols-8'>
+                                <div className='space-y-1 md:col-span-2'>
+                                  <FormLabel>{t('channels.dialogs.commandCodeCompatibility.label')}</FormLabel>
+                                  <FormDescription className='text-xs'>
+                                    {t('channels.dialogs.commandCodeCompatibility.description')}
+                                  </FormDescription>
+                                </div>
+                                <div className='flex items-center md:col-span-6'>
+                                  <Switch
+                                    checked={field.value === true}
+                                    onCheckedChange={field.onChange}
+                                    data-testid='commandcode-anthropic-compatibility-enabled'
+                                  />
+                                </div>
+                              </FormItem>
+                            )}
+                          />
+
+                          <FormField
+                            control={form.control}
+                            name='settings.commandCodeCompatibility.models'
+                            render={({ field }) => {
+                              const selected = field.value ?? [];
+                              return (
+                                <FormItem className='grid grid-cols-1 items-start gap-x-6 gap-y-2 md:grid-cols-8'>
+                                  <FormLabel className='pt-2 font-medium md:col-span-2 md:text-right'>
+                                    {t('channels.dialogs.commandCodeCompatibility.models.label')}
+                                  </FormLabel>
+                                  <div className='space-y-1 md:col-span-6'>
+                                    <Popover>
+                                      <PopoverTrigger asChild>
+                                        <Button
+                                          type='button'
+                                          variant='outline'
+                                          className='w-full justify-between font-normal'
+                                          disabled={!commandCodeCompatibilityEnabled || commandCodeCompatibilityModelOptions.length === 0}
+                                          data-testid='commandcode-anthropic-compatibility-models'
+                                        >
+                                          {selected.length > 0
+                                            ? t('channels.dialogs.commandCodeCompatibility.models.selected', { count: selected.length })
+                                            : t('channels.dialogs.commandCodeCompatibility.models.placeholder')}
+                                        </Button>
+                                      </PopoverTrigger>
+                                      <PopoverContent align='start' className='w-[var(--radix-popover-trigger-width)] p-1'>
+                                        <ScrollArea className='max-h-56'>
+                                          <div className='space-y-1 p-1'>
+                                            {commandCodeCompatibilityModelOptions.map((model) => (
+                                              <label key={model} className='hover:bg-accent flex cursor-pointer items-center gap-2 rounded-sm p-2 text-sm'>
+                                                <Checkbox
+                                                  checked={selected.includes(model)}
+                                                  onCheckedChange={(checked) =>
+                                                    field.onChange(
+                                                      checked === true ? [...selected, model] : selected.filter((selectedModel) => selectedModel !== model)
+                                                    )
+                                                  }
+                                                />
+                                                <span className='min-w-0 break-all'>{model}</span>
+                                              </label>
+                                            ))}
+                                          </div>
+                                        </ScrollArea>
+                                      </PopoverContent>
+                                    </Popover>
+                                    <FormDescription className='text-xs'>
+                                      {commandCodeCompatibilityModelOptions.length === 0
+                                        ? t('channels.dialogs.commandCodeCompatibility.models.empty')
+                                        : t('channels.dialogs.commandCodeCompatibility.models.description')}
+                                    </FormDescription>
+                                    <FormMessage />
+                                  </div>
+                                </FormItem>
+                              );
+                            }}
+                          />
+                        </div>
+                      )}
 
                       <FormItem className='grid grid-cols-1 items-start gap-x-6 gap-y-2 md:grid-cols-8'>
                         <div className='flex items-center gap-1.5 pt-2 md:col-span-2 md:justify-start'>
