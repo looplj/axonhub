@@ -144,6 +144,51 @@ func routingLimitExhausted(limit QuotaLimitStatus) bool {
 	return limit.Status == routingStatusExhausted || limit.UsageRatio >= 1
 }
 
+// QuotaPressure reports how far ahead of the window clock an account is
+// running for the given limit type: the largest usageRatio - elapsedRatio
+// across its window limits. Availability groups aggregate with OR semantics,
+// so a group's value is its least pressured member and one ahead key cannot
+// mask an open key; ungrouped windows are ANDed and keep the most pressured
+// limit. Balance limits are excluded because they have no reset window to
+// compare against. ok is false when no window limit carries usable period
+// data, leaving callers without a pressure signal.
+func QuotaPressure(limits []QuotaLimitStatus, limitType QuotaLimitType, now time.Time) (float64, bool) {
+	groups := routingGroups(limits, limitType)
+	hasSignal := false
+	worst := 0.0
+	for _, group := range groups {
+		grouped := group[0].AvailabilityGroup != ""
+		groupPressure := 0.0
+		groupHasSignal := false
+		for _, limit := range group {
+			if IsBalanceLimit(limit) {
+				continue
+			}
+			elapsedRatio, ok := ElapsedRatio(limit, now)
+			if !ok {
+				continue
+			}
+			p := limit.UsageRatio - elapsedRatio
+			if !groupHasSignal {
+				groupPressure, groupHasSignal = p, true
+				continue
+			}
+			if grouped {
+				groupPressure = min(groupPressure, p)
+			} else {
+				groupPressure = max(groupPressure, p)
+			}
+		}
+		if !groupHasSignal {
+			continue
+		}
+		if !hasSignal || groupPressure > worst {
+			worst, hasSignal = groupPressure, true
+		}
+	}
+	return worst, hasSignal
+}
+
 func routingGroups(limits []QuotaLimitStatus, limitType QuotaLimitType) [][]QuotaLimitStatus {
 	groupNames := make(map[string]bool)
 	for _, limit := range limits {

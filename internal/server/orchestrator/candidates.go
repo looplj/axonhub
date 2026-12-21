@@ -797,6 +797,7 @@ func (s *LoadBalancedSelector) selectCandidates(ctx context.Context, req *llm.Re
 	if s.quotaGate != nil {
 		var lastResort []*ChannelModelsCandidate
 		candidates, lastResort = s.quotaGate.Filter(ctx, candidates, req, stickyID)
+		s.quotaGate.OrderLastResort(ctx, lastResort, req)
 		quotaFallback = quotaFallbackCandidates(lastResort, quotaFallbackLimit(retryPolicy))
 	}
 
@@ -963,6 +964,9 @@ func (s *LoadBalancedSelector) sortCandidates(
 	if requiredCount <= 0 {
 		return nil
 	}
+
+	// Let quota-aware strategies pick the image or text limit set.
+	ctx = contextWithRequestImage(ctx, req.Image != nil)
 
 	if len(candidates) <= 1 {
 		if trackSelection && loadBalancer != nil && len(candidates) == 1 {
