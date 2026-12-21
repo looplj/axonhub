@@ -907,9 +907,36 @@ type Usage struct {
 	// For gemini models only.
 	CompletionModalityTokenDetails []ModalityTokenCount `json:"completion_modality_token_details,omitempty"`
 
+	// ServerToolUse reports provider-side tool invocation counts.
+	// For Anthropic models only.
+	ServerToolUse *ServerToolUseDetails `json:"server_tool_use,omitempty"`
+
+	// OutputTokensDetails reports provider-specific output token counts.
+	// For Anthropic models only (e.g. thinking_tokens).
+	OutputTokensDetails *OutputTokensDetails `json:"output_tokens_details,omitempty"`
+
+	// InferenceGeo reports the geographic region inferred for the request.
+	// For Anthropic models only.
+	InferenceGeo string `json:"inference_geo,omitempty"`
+
+	// Speed reports the inference speed mode reported by the provider.
+	// For Anthropic models only (e.g. "fast").
+	Speed string `json:"speed,omitempty"`
+
 	// Cost is the request cost calculated by AxonHub from channel model prices.
 	// Omitted when no matching price is configured or usage-cost injection is disabled.
 	Cost *float64 `json:"cost,omitempty"`
+}
+
+// ServerToolUseDetails reports provider-side tool invocation counts.
+type ServerToolUseDetails struct {
+	WebSearchRequests int64 `json:"web_search_requests,omitempty"`
+	WebFetchRequests  int64 `json:"web_fetch_requests,omitempty"`
+}
+
+// OutputTokensDetails reports provider-specific output token counts.
+type OutputTokensDetails struct {
+	ThinkingTokens int64 `json:"thinking_tokens,omitempty"`
 }
 
 // UnmarshalJSON tolerates both numeric and structured (object) cost values.

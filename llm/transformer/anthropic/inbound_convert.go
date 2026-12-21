@@ -747,6 +747,9 @@ func convertToAnthropicResponse(chatResp *llm.Response) *Message {
 	// Convert usage
 	if chatResp.Usage != nil {
 		resp.Usage = convertToAnthropicUsage(chatResp.Usage)
+		if chatResp.ServiceTier != "" {
+			resp.Usage.ServiceTier = chatResp.ServiceTier
+		}
 	}
 
 	return resp

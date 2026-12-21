@@ -167,6 +167,26 @@ func AggregateStreamChunks(ctx context.Context, chunks []*httpclient.StreamEvent
 					if event.Usage.CacheReadInputTokens > 0 {
 						usage.CacheReadInputTokens = event.Usage.CacheReadInputTokens
 					}
+
+					if event.Usage.ServiceTier != "" {
+						usage.ServiceTier = event.Usage.ServiceTier
+					}
+
+					if event.Usage.ServerToolUse != nil {
+						usage.ServerToolUse = event.Usage.ServerToolUse
+					}
+
+					if event.Usage.OutputTokensDetails != nil {
+						usage.OutputTokensDetails = event.Usage.OutputTokensDetails
+					}
+
+					if event.Usage.InferenceGeo != "" {
+						usage.InferenceGeo = event.Usage.InferenceGeo
+					}
+
+					if event.Usage.Speed != "" {
+						usage.Speed = event.Usage.Speed
+					}
 				}
 			}
 		case "content_block_stop":

@@ -1306,6 +1306,9 @@ func convertToLlmResponse(anthropicResp *Message, platformType PlatformType) *ll
 	resp.Choices = []llm.Choice{choice}
 
 	resp.Usage = convertToLlmUsage(anthropicResp.Usage, platformType)
+	if anthropicResp.Usage != nil && anthropicResp.Usage.ServiceTier != "" {
+		resp.ServiceTier = anthropicResp.Usage.ServiceTier
+	}
 	if transformerMetadata != nil {
 		resp.TransformerMetadata = transformerMetadata
 	}
