@@ -75,6 +75,24 @@ func convertToLLMRequest(anthropicReq *MessageRequest) (*llm.Request, error) {
 		chatReq.TransformerMetadata[TransformerMetadataKeyCacheControl] = anthropicReq.CacheControl
 	}
 
+	// Preserve provider-native request fields that have no unified equivalent
+	// so Anthropic -> unified -> Anthropic round-trips restore them verbatim.
+	if anthropicReq.Speed != "" {
+		chatReq.TransformerMetadata[TransformerMetadataKeyAnthropicSpeed] = anthropicReq.Speed
+	}
+
+	if anthropicReq.InferenceGeo != "" {
+		chatReq.TransformerMetadata[TransformerMetadataKeyAnthropicInferenceGeo] = anthropicReq.InferenceGeo
+	}
+
+	if len(anthropicReq.Diagnostics) > 0 && string(anthropicReq.Diagnostics) != "null" {
+		chatReq.TransformerMetadata[TransformerMetadataKeyAnthropicDiagnostics] = string(anthropicReq.Diagnostics)
+	}
+
+	if anthropicReq.ServiceTier != "" {
+		chatReq.TransformerMetadata[TransformerMetadataKeyAnthropicServiceTier] = anthropicReq.ServiceTier
+	}
+
 	// Convert messages
 	messages := make([]llm.Message, 0, len(anthropicReq.Messages))
 
