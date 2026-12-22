@@ -22,6 +22,7 @@ import { useGeneralSettings } from '@/features/system/data/system';
 import { useChannels } from '../context/channels-context';
 import { useChannelModelPrices, useSaveChannelModelPrices } from '../data/channels';
 import { isValidDefaultExchangeRate, resolveDefaultExchangeRate } from '../utils/default-exchange-rate';
+import { findProviderModelById, normalizeProviderKeyFromChannelType } from '../utils/provider-model';
 import {
   PricingMode,
   PriceItemCode,
@@ -448,31 +449,10 @@ function mapSaveInputsToFormData(inputs: SaveChannelModelPriceInput[]): PriceFor
   };
 }
 
-function normalizeProviderKeyFromChannelType(type?: string | null) {
-  if (!type) return '';
-  const first = type.split('_')[0] || '';
-  return first;
-}
-
 function getProviderModelLabel(model: ProviderModel) {
   const name = model.display_name || model.name || '';
   if (!name || name === model.id) return model.id;
   return `${name} (${model.id})`;
-}
-
-function findProviderModelById(providersData: ProvidersData, modelId: string, providerId?: string) {
-  const provider = providerId ? providersData.providers[providerId] : undefined;
-  if (provider?.models?.length) {
-    const found = provider.models.find((m) => m.id === modelId);
-    if (found) return { providerId, model: found };
-  }
-
-  for (const [pid, p] of Object.entries(providersData.providers)) {
-    const found = (p.models || []).find((m) => m.id === modelId);
-    if (found) return { providerId: pid, model: found };
-  }
-
-  return null;
 }
 
 function buildItemsFromProviderModel(
@@ -1089,9 +1069,9 @@ export function ChannelsModelPriceDialog() {
   );
 
   const applyProviderModelById = useCallback(
-    (modelId: string, providerId?: string) => {
+    (modelId: string) => {
       if (!providersData) return;
-      const found = findProviderModelById(providersData, modelId, providerId);
+      const found = findProviderModelById(providersData, modelId, selectedProviderId);
       if (!found) {
         toast.error(t('price.apply.notFound', { modelId }));
         return;
@@ -1116,14 +1096,13 @@ export function ChannelsModelPriceDialog() {
       });
       toast.success(t('price.apply.added', { modelId }));
     },
-    [append, applyProviderModelToIndex, getValues, providersData, t, multiplier, requireExchangeRate]
+    [append, applyProviderModelToIndex, getValues, providersData, selectedProviderId, t, multiplier, requireExchangeRate]
   );
 
   const onModelSelected = useCallback(
     (priceIndex: number, modelId: string) => {
       if (!modelId || !providersData) return true;
-      const preferredProviderId = defaultProviderId && providersData.providers[defaultProviderId] ? defaultProviderId : selectedProviderId;
-      const found = findProviderModelById(providersData, modelId, preferredProviderId);
+      const found = findProviderModelById(providersData, modelId, selectedProviderId);
       if (!found) return true;
       const rate = requireExchangeRate();
       if (rate === null) return false;
@@ -1131,7 +1110,7 @@ export function ChannelsModelPriceDialog() {
       toast.success(t('price.apply.applied', { modelId }));
       return true;
     },
-    [applyProviderModelToIndex, defaultProviderId, providersData, requireExchangeRate, selectedProviderId, t]
+    [applyProviderModelToIndex, providersData, requireExchangeRate, selectedProviderId, t]
   );
 
   const addItem = useCallback(
@@ -1257,7 +1236,7 @@ export function ChannelsModelPriceDialog() {
                       selectedValue={selectedModelId}
                       onSelectedValueChange={(value) => {
                         setSelectedModelId(value);
-                        if (value) applyProviderModelById(value, selectedProviderId);
+                        if (value) applyProviderModelById(value);
                       }}
                       items={providerModelOptions}
                       placeholder={t('price.apply.modelPlaceholder')}
@@ -1313,9 +1292,12 @@ export function ChannelsModelPriceDialog() {
                       variant='outline'
                       onClick={() => {
                         if (!providersData) return;
+                        if (!selectedProviderId) {
+                          toast.error(t('price.apply.providerRequired'));
+                          return;
+                        }
                         const rate = requireExchangeRate();
                         if (rate === null) return;
-                        const providerId = selectedProviderId || defaultProviderId;
                         const prices = getValues('prices') || [];
                         const existingModelIds = new Set(prices.map((p) => p?.modelId).filter(Boolean));
 
@@ -1324,7 +1306,7 @@ export function ChannelsModelPriceDialog() {
                         let missed = 0;
 
                         supportedModels.forEach((modelId) => {
-                          const found = findProviderModelById(providersData, modelId, providerId);
+                          const found = findProviderModelById(providersData, modelId, selectedProviderId);
                           if (!found) {
                             missed += 1;
                             return;

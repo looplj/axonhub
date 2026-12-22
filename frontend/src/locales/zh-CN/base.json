@@ -124,6 +124,7 @@
   "price.validation.priceRequired": "金额不能为空",
   "price.apply.provider": "服务商",
   "price.apply.providerPlaceholder": "选择服务商...",
+  "price.apply.providerRequired": "请先选择服务商。",
   "price.apply.model": "模型（来自模型库）",
   "price.apply.modelPlaceholder": "选择模型...",
   "price.apply.usdHint": "服务商数据均为美元",

@@ -276,6 +276,7 @@
   "price.validation.priceRequired": "Price is required",
   "price.apply.provider": "Provider",
   "price.apply.providerPlaceholder": "Select provider...",
+  "price.apply.providerRequired": "Select a provider first.",
   "price.apply.model": "Model",
   "price.apply.modelPlaceholder": "Select model...",
   "price.apply.usdHint": "Provider data is in USD",
