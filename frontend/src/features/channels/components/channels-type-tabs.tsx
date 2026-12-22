@@ -27,8 +27,8 @@ function groupTypesByPrefix(typeCounts: ChannelTypeCount[]): GroupedTypeCount[] 
   // Only fold `<prefix>_<suffix>` under `<prefix>` when `<prefix>` itself is
   // also a known channel type in this batch — otherwise the bare prefix has
   // no i18n entry and the tab label falls back to the raw key
-  // (e.g. `opencode_go` has no sibling `opencode`, so it stays as
-  // `opencode_go`; `deepseek_anthropic` + `deepseek` still fold to `deepseek`).
+  // (e.g. `mistral_vibe` has no sibling `mistral`, so it stays as
+  // `mistral_vibe`; `opencode_go` + `opencode` still fold to `opencode`).
   const knownTypes = new Set(typeCounts.map(({ type }) => type));
 
   typeCounts.forEach(({ type, count }) => {

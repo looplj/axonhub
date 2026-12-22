@@ -183,7 +183,15 @@ func TestExtractModelPricingGeminiWrapperAndUnsupportedType(t *testing.T) {
 }
 
 func TestExtractModelPricingSupportsEndpointTypes(t *testing.T) {
-	for _, typ := range []channel.Type{channel.TypeOpenrouter, channel.TypeNanogpt, channel.TypeNanogptResponses, channel.TypeOpencodeGo} {
+	for _, typ := range []channel.Type{
+		channel.TypeOpenrouter,
+		channel.TypeNanogpt,
+		channel.TypeNanogptResponses,
+		channel.TypeOpencodeGo,
+		channel.TypeOpencode,
+		channel.TypeOpencodeResponses,
+		channel.TypeOpencodeAnthropic,
+	} {
 		require.True(t, supportsEndpointPricing(typ), "%s should use endpoint pricing", typ)
 	}
 	for _, typ := range []channel.Type{

@@ -650,6 +650,10 @@ func (f *ModelFetcher) fetchModels(ctx context.Context, input FetchModelsInput, 
 	} else if isCommandCodeChannelType(channelType) {
 		// Command Code authenticates with a Bearer API key, never X-Api-Key.
 		req.Headers.Set("Authorization", "Bearer "+apiKey)
+	} else if isOpencodeChannelType(channelType) {
+		// OpenCode Console model listing accepts Authorization: Bearer (or x-api-key);
+		// send Bearer directly so Anthropic channels do not spend an unauthorized probe.
+		req.Headers.Set("Authorization", "Bearer "+apiKey)
 	} else if channelType.UsesAnthropicModelAPI() {
 		req.Headers.Set("X-Api-Key", apiKey)
 	} else if channelType.IsGemini() {
@@ -688,7 +692,7 @@ func (f *ModelFetcher) fetchModels(ctx context.Context, input FetchModelsInput, 
 	}
 
 	execute := httpClient.Do
-	if channelType.UsesAnthropicModelAPI() && !isCommandCodeChannelType(channelType) {
+	if channelType.UsesAnthropicModelAPI() && !isCommandCodeChannelType(channelType) && !isOpencodeChannelType(channelType) {
 		execute = func(ctx context.Context, req *httpclient.Request) (*httpclient.Response, error) {
 			resp, err := httpClient.Do(ctx, req)
 			if err != nil || resp.StatusCode != http.StatusOK {
@@ -875,6 +879,21 @@ func (f *ModelFetcher) prepareModelsEndpointWithVertexBinding(channelType channe
 	baseURL = httpModelsBaseURL(baseURL)
 
 	switch {
+	case isOpencodeChannelType(channelType):
+		if useRawURL {
+			return baseURL + "/models", headers
+		}
+
+		baseURL = strings.TrimSuffix(baseURL, "/openai/v1")
+		baseURL = strings.TrimSuffix(baseURL, "/openai")
+		baseURL = strings.TrimSuffix(baseURL, "/anthropic/v1")
+		baseURL = strings.TrimSuffix(baseURL, "/anthropic")
+
+		if strings.HasSuffix(baseURL, "/v1") {
+			return baseURL + "/models", headers
+		}
+
+		return baseURL + "/v1/models", headers
 	case channelType.IsAnthropic() || channelType == channel.TypeClaudecode:
 		headers.Set("Anthropic-Version", "2023-06-01")
 
@@ -1035,11 +1054,61 @@ func ExtractJSONArray(body []byte, target any) error {
 	return fmt.Errorf("failed to unmarshal any JSON array")
 }
 
+// opencodeModelAPIKeys maps each OpenCode Console channel type to the protocol
+// families its default endpoints can serve. The inference model list reports
+// each model's protocols in its "api" object so a channel only syncs models
+// that match its configured endpoint surface.
+var opencodeModelAPIKeys = map[channel.Type][]string{
+	channel.TypeOpencode:          {"chat-completions", "responses", "embeddings"},
+	channel.TypeOpencodeResponses: {"responses"},
+	channel.TypeOpencodeAnthropic: {"messages"},
+}
+
+func filterOpencodeModelItems(channelType channel.Type, items []json.RawMessage) ([]json.RawMessage, error) {
+	allowed := opencodeModelAPIKeys[channelType]
+	if len(allowed) == 0 {
+		return items, nil
+	}
+
+	filtered := make([]json.RawMessage, 0, len(items))
+	for _, item := range items {
+		var model struct {
+			API map[string]json.RawMessage `json:"api"`
+		}
+		if err := json.Unmarshal(item, &model); err != nil {
+			return nil, fmt.Errorf("failed to parse OpenCode model API metadata: %w", err)
+		}
+
+		// Minimal/outage model lists may omit api metadata; keep those rows so
+		// an upstream metadata outage does not empty the model sync.
+		if len(model.API) == 0 {
+			filtered = append(filtered, item)
+			continue
+		}
+
+		for _, key := range allowed {
+			if _, ok := model.API[key]; ok {
+				filtered = append(filtered, item)
+				break
+			}
+		}
+	}
+
+	return filtered, nil
+}
+
 // parseModelsResponse parses the models response from the provider API.
 func (f *ModelFetcher) parseModelsResponse(channelType channel.Type, body []byte) ([]ModelIdentify, error) {
 	rawItems, geminiModels, err := extractRawModelResponse(body)
 	if err != nil {
 		return nil, err
+	}
+
+	if isOpencodeChannelType(channelType) {
+		rawItems, err = filterOpencodeModelItems(channelType, rawItems)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	models := make([]ModelIdentify, 0, len(rawItems)+len(geminiModels))

@@ -22,7 +22,7 @@ import (
 // supportsEndpointPricing reports whether a channel fetches models from an
 // OpenAI-compatible endpoint whose response may include pricing.
 func supportsEndpointPricing(t channel.Type) bool {
-	if !t.IsOpenAI() {
+	if !t.IsOpenAI() && t != channel.TypeOpencodeAnthropic {
 		return false
 	}
 
