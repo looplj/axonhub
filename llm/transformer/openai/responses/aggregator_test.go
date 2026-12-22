@@ -81,6 +81,39 @@ func TestAggregateStreamChunks_TerminalUsageIsExplicitFinal(t *testing.T) {
 	}
 }
 
+func TestAggregateStreamChunks_ErrorEventPreservesError(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		chunk *httpclient.StreamEvent
+	}{
+		{
+			name: "nested error",
+			chunk: &httpclient.StreamEvent{
+				Type: "error",
+				Data: []byte(`{"error":{"type":"invalid_request_error","code":"context_length_exceeded","message":"context too long"}}`),
+			},
+		},
+		{
+			name: "flat error",
+			chunk: &httpclient.StreamEvent{
+				Data: []byte(`{"type":"error","code":"stream_error","message":"stream failed"}`),
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			body, meta, err := AggregateStreamChunks(t.Context(), []*httpclient.StreamEvent{tt.chunk})
+			require.NoError(t, err)
+			require.False(t, meta.Completed)
+
+			var resp Response
+			require.NoError(t, json.Unmarshal(body, &resp))
+			require.NotNil(t, resp.Status)
+			require.Equal(t, "failed", *resp.Status)
+			require.NotNil(t, resp.Error)
+		})
+	}
+}
+
 func TestAggregateStreamChunks_MissingTerminalUsageIsUnavailable(t *testing.T) {
 	_, meta, err := AggregateStreamChunks(t.Context(), []*httpclient.StreamEvent{
 		{Type: "response.in_progress", Data: []byte(`{"type":"response.in_progress","response":{"id":"resp","usage":{"input_tokens":12,"output_tokens":34,"total_tokens":46}}}`)},

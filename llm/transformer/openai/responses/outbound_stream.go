@@ -208,6 +208,9 @@ func (s *responsesOutboundStream) transformStreamChunk(event *httpclient.StreamE
 	if streamEvent.Type == "" && event.Type == string(StreamEventTypeResponseMetadata) {
 		streamEvent.Type = StreamEventTypeResponseMetadata
 	}
+	if streamEvent.Type == "" && (event.Type == string(StreamEventTypeError) || streamEvent.Error != nil) {
+		streamEvent.Type = StreamEventTypeError
+	}
 
 	if slog.Default().Enabled(context.Background(), slog.LevelDebug) {
 		slog.DebugContext(context.Background(), "received response stream event", slog.Any("event", streamEvent))
@@ -761,7 +764,7 @@ func (s *responsesOutboundStream) transformStreamChunk(event *httpclient.StreamE
 			return nil
 		}
 		if !s.contentCommitted && streamEvent.Response != nil && streamEvent.Response.Error != nil &&
-			streamEvent.Response.Error.Code != "" {
+			(streamEvent.Response.Error.Code != "" || streamEvent.Response.Error.Message != "" || streamEvent.Response.Error.Type != "") {
 			if streamEvent.Response.Usage != nil {
 				s.state.usage = streamEvent.Response.Usage.ToUsage()
 				s.enqueue(&llm.Response{
@@ -905,12 +908,57 @@ func responseFailedError(streamEvent StreamEvent) *llm.ResponseError {
 		}
 	}
 
-	return &llm.ResponseError{
-		StatusCode:         failedResponseStatus(streamEvent.Status),
+	statusCode := failedResponseStatus(streamEvent.Status)
+	responseErr := &llm.ResponseError{
+		StatusCode:         statusCode,
 		Detail:             detail,
 		SuppressStatusText: true,
-		Cause:              llm.ErrEmptyResponse,
 	}
+	if shouldSetEmptyResponseCause(detail, statusCode) {
+		responseErr.Cause = llm.ErrEmptyResponse
+	}
+
+	return responseErr
+}
+
+// shouldSetEmptyResponseCause preserves the legacy empty-response retry path for
+// transient response.failed errors while letting explicit client errors surface
+// as themselves instead of "empty response detected".
+func shouldSetEmptyResponseCause(detail llm.ErrorDetail, statusCode int) bool {
+	if detail.Code == "server_is_overloaded" {
+		return true
+	}
+	if detail.Code == "" {
+		return false
+	}
+
+	switch detail.Code {
+	case "context_length_exceeded",
+		"invalid_request",
+		"invalid_request_error",
+		"invalid_value",
+		"missing_required_parameter",
+		"unsupported_parameter",
+		"unsupported_value",
+		"content_policy_violation",
+		"moderation_blocked",
+		"model_not_found",
+		"invalid_api_key",
+		"insufficient_quota":
+		return false
+	}
+
+	switch detail.Type {
+	case "invalid_request_error", "authentication_error", "permission_error", "not_found_error":
+		return false
+	}
+
+	if statusCode >= http.StatusBadRequest && statusCode < http.StatusInternalServerError &&
+		statusCode != http.StatusRequestTimeout && statusCode != http.StatusTooManyRequests {
+		return false
+	}
+
+	return true
 }
 
 func failedResponseStatus(status int) int {

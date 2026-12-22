@@ -54,6 +54,13 @@ func (p *pipeline) notStream(
 		return nil, fmt.Errorf("failed to apply llm response middlewares: %w", err)
 	}
 
+	if llmResp != nil && llmResp.Error != nil {
+		upstreamErr := WrapUpstreamError(llmResp.Error)
+		p.applyRawErrorResponseMiddlewares(ctx, upstreamErr)
+
+		return nil, upstreamErr
+	}
+
 	if p.emptyResponseDetection && !hasResponseContent(llmResp) {
 		p.applyRawErrorResponseMiddlewares(ctx, ErrEmptyResponse)
 

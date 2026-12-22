@@ -217,10 +217,16 @@ func newErrorEventResponseError(raw []byte, eventType string) *llm.ResponseError
 // frames keep their existing behavior.
 func isErrorFrameCandidate(raw []byte) bool {
 	var frame struct {
-		Type string `json:"type"`
+		Type  string          `json:"type"`
+		Error json.RawMessage `json:"error"`
 	}
 	if err := json.Unmarshal(raw, &frame); err == nil {
-		return frame.Type == string(StreamEventTypeError)
+		if frame.Type == string(StreamEventTypeError) {
+			return true
+		}
+
+		trimmed := strings.TrimSpace(string(frame.Error))
+		return trimmed != "" && trimmed != "null"
 	}
 
 	return strings.HasPrefix(strings.TrimSpace(string(raw)), `{"type":"error"`)
