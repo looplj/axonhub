@@ -210,8 +210,10 @@ func getProxyFunc(config *ProxyConfig) func(*http.Request) (*url.URL, error) {
 		return http.ProxyURL(proxyURL)
 
 	default:
-		// Unknown type - fall back to environment
-		return http.ProxyFromEnvironment
+		// Unknown type - fail closed: never fall back to environment or direct dial.
+		return func(*http.Request) (*url.URL, error) {
+			return nil, fmt.Errorf("invalid proxy type %q (expected %q, %q, or %q); refusing fallback to environment or direct", config.Type, ProxyTypeDisabled, ProxyTypeEnvironment, ProxyTypeURL)
+		}
 	}
 }
 
