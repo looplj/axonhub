@@ -3,7 +3,9 @@ package orchestrator
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/samber/lo"
@@ -119,6 +121,65 @@ func requestStreamFromContext(ctx context.Context) bool {
 	return stream
 }
 
+// roundRobinCursorKey scopes round-robin rotation per requested model and
+// channel association priority group.
+type roundRobinCursorKey struct {
+	model    string
+	priority int
+}
+
+type roundRobinCursorStore struct {
+	mu   sync.Mutex
+	last map[roundRobinCursorKey]int
+}
+
+func newRoundRobinCursorStore() *roundRobinCursorStore {
+	return &roundRobinCursorStore{
+		last: make(map[roundRobinCursorKey]int),
+	}
+}
+
+func (s *roundRobinCursorStore) rotate(model string, priority int, ordered []candidateScore, advance bool) []candidateScore {
+	if len(ordered) == 0 {
+		return ordered
+	}
+
+	key := roundRobinCursorKey{model: model, priority: priority}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	lastID, hasCursor := s.last[key]
+	start := 0
+	if hasCursor {
+		for i, item := range ordered {
+			if item.candidate != nil && item.candidate.Channel != nil && item.candidate.Channel.ID > lastID {
+				start = i
+				break
+			}
+		}
+	}
+
+	rotated := make([]candidateScore, len(ordered))
+	copy(rotated, ordered[start:])
+	copy(rotated[len(ordered)-start:], ordered[:start])
+
+	if advance && rotated[0].candidate != nil && rotated[0].candidate.Channel != nil {
+		s.last[key] = rotated[0].candidate.Channel.ID
+	}
+
+	return rotated
+}
+
+func (s *roundRobinCursorStore) record(model string, priority int, channelID int) {
+	if s == nil || channelID == 0 {
+		return
+	}
+	s.mu.Lock()
+	s.last[roundRobinCursorKey{model: model, priority: priority}] = channelID
+	s.mu.Unlock()
+}
+
 // LoadBalancer applies multiple strategies to sort channels by priority.
 type LoadBalancer struct {
 	strategies             []LoadBalanceStrategy
@@ -126,6 +187,7 @@ type LoadBalancer struct {
 	selectionTracker       ChannelSelectionTracker
 	weightTieBreaker       bool
 	roundRobinHealthFilter *RoundRobinHealthStrategy
+	roundRobinCursor       *roundRobinCursorStore
 	debug                  bool
 }
 
@@ -161,6 +223,15 @@ func (lb *LoadBalancer) WithRoundRobinHealthFilter(filter *RoundRobinHealthStrat
 	return lb
 }
 
+// WithStrictRoundRobinCursor enables strict per-(model, priority) cursor rotation
+// across eligible channels, keeping health and hard rate limits strictly as
+// tiered filters.
+func (lb *LoadBalancer) WithStrictRoundRobinCursor() *LoadBalancer {
+	lb.roundRobinCursor = newRoundRobinCursorStore()
+
+	return lb
+}
+
 // candidateScore holds a candidate and its calculated score.
 type candidateScore struct {
 	candidate *ChannelModelsCandidate
@@ -173,20 +244,36 @@ type candidateScore struct {
 // Returns a new slice with the top topK candidates sorted by descending priority.
 // A topK of zero or less, or one at least len(candidates), sorts every candidate.
 func (lb *LoadBalancer) Sort(ctx context.Context, candidates []*ChannelModelsCandidate, model string, stream bool, topK int) []*ChannelModelsCandidate {
-	return lb.sort(ctx, candidates, model, stream, topK, true)
+	return lb.sort(ctx, candidates, model, stream, topK, true, true)
 }
 
 // SortWithoutTracking sorts candidates without recording a channel selection.
 // It is used when a sticky candidate is already selected and the remaining
 // candidates are only fallbacks.
 func (lb *LoadBalancer) SortWithoutTracking(ctx context.Context, candidates []*ChannelModelsCandidate, model string, stream bool, topK int) []*ChannelModelsCandidate {
-	return lb.sort(ctx, candidates, model, stream, topK, false)
+	return lb.sort(ctx, candidates, model, stream, topK, false, false)
+}
+
+// sortForGroup sorts one priority group while allowing the caller to advance the
+// round-robin cursor atomically when this group supplies the primary selection,
+// while still deferring external selectionTracker accounting until final assembly.
+func (lb *LoadBalancer) sortForGroup(ctx context.Context, candidates []*ChannelModelsCandidate, model string, stream bool, topK int, advanceCursor bool) []*ChannelModelsCandidate {
+	return lb.sort(ctx, candidates, model, stream, topK, false, advanceCursor)
 }
 
 // TrackSelection records a selected channel.
 func (lb *LoadBalancer) TrackSelection(candidate *ChannelModelsCandidate) {
 	if candidate != nil && candidate.Channel != nil && lb.selectionTracker != nil {
 		lb.selectionTracker.IncrementChannelSelection(candidate.Channel.ID)
+	}
+}
+
+// TrackModelSelection records a selected channel and advances the round-robin
+// cursor for (model, candidate.Priority) when strict cursor mode is active.
+func (lb *LoadBalancer) TrackModelSelection(model string, candidate *ChannelModelsCandidate) {
+	lb.TrackSelection(candidate)
+	if lb != nil && lb.roundRobinCursor != nil && candidate != nil && candidate.Channel != nil {
+		lb.roundRobinCursor.record(model, candidate.Priority, candidate.Channel.ID)
 	}
 }
 
@@ -197,8 +284,12 @@ func (lb *LoadBalancer) sort(
 	stream bool,
 	topK int,
 	trackSelection bool,
+	advanceCursor bool,
 ) []*ChannelModelsCandidate {
 	if len(candidates) <= 1 {
+		if advanceCursor && lb.roundRobinCursor != nil && len(candidates) == 1 && candidates[0] != nil && candidates[0].Channel != nil {
+			lb.roundRobinCursor.record(model, candidates[0].Priority, candidates[0].Channel.ID)
+		}
 		return candidates
 	}
 
@@ -210,14 +301,159 @@ func (lb *LoadBalancer) sort(
 		topK = len(candidates)
 	}
 
-	// Use debug path if debug mode is enabled
 	debugEnabled := IsDebugEnabled(ctx)
+	if lb.roundRobinCursor != nil {
+		return lb.sortStrictRoundRobin(ctx, candidates, model, topK, trackSelection, advanceCursor, lb.debug || debugEnabled)
+	}
+
+	// Use debug path if debug mode is enabled
 	if lb.debug || debugEnabled {
 		return lb.sortWithDebug(ctx, candidates, model, topK, trackSelection)
 	}
 
 	// Production path - minimal overhead
 	return lb.sortProduction(ctx, candidates, topK, trackSelection)
+}
+
+func sortCandidatesByChannelID(items []candidateScore) {
+	slices.SortStableFunc(items, func(a, b candidateScore) int {
+		var aID, bID int
+		if a.candidate != nil && a.candidate.Channel != nil {
+			aID = a.candidate.Channel.ID
+		}
+		if b.candidate != nil && b.candidate.Channel != nil {
+			bID = b.candidate.Channel.ID
+		}
+		if aID < bID {
+			return -1
+		}
+		if aID > bID {
+			return 1
+		}
+		if a.index < b.index {
+			return -1
+		}
+		if a.index > b.index {
+			return 1
+		}
+		return 0
+	})
+}
+
+func (lb *LoadBalancer) sortStrictRoundRobin(
+	ctx context.Context,
+	candidates []*ChannelModelsCandidate,
+	model string,
+	topK int,
+	trackSelection bool,
+	advanceCursor bool,
+	debugMode bool,
+) []*ChannelModelsCandidate {
+	startTime := time.Now()
+	priority := 0
+	if len(candidates) > 0 && candidates[0] != nil {
+		priority = candidates[0].Priority
+	}
+
+	eligible := make([]candidateScore, 0, len(candidates))
+	unhealthy := make([]candidateScore, 0)
+	hardUnavailable := make([]candidateScore, 0)
+	decisionsByIdx := make([]ChannelDecision, len(candidates))
+
+	for i, c := range candidates {
+		metrics, err := lb.channelMetrics(ctx, c.Channel)
+		if debugMode && err != nil {
+			log.Warn(ctx, "failed to get channel metrics, strategies use neutral scores",
+				log.Int("channel_id", c.Channel.ID),
+				log.String("channel_name", c.Channel.Name),
+				log.Cause(err),
+			)
+		}
+
+		hardBlocked := false
+		var strategyScores []StrategyScore
+		if debugMode {
+			strategyScores = make([]StrategyScore, 0, len(lb.strategies))
+		}
+		for _, strategy := range lb.strategies {
+			if _, isRR := strategy.(*RoundRobinStrategy); isRR {
+				continue
+			}
+			var score float64
+			if debugMode {
+				scoreStart := time.Now()
+				var sScore StrategyScore
+				score, sScore = strategy.ScoreWithDebug(ctx, c.Channel, metrics)
+				sScore.Duration = time.Since(scoreStart)
+				strategyScores = append(strategyScores, sScore)
+			} else {
+				score = strategy.Score(ctx, c.Channel, metrics)
+			}
+			if isHardUnavailableScore(score) {
+				hardBlocked = true
+			}
+		}
+
+		isUnhealthy := lb.roundRobinHealthFilter != nil && lb.roundRobinHealthFilter.IsUnhealthy(metrics)
+		item := candidateScore{
+			candidate: c,
+			index:     i,
+			metrics:   metrics,
+		}
+		switch {
+		case hardBlocked:
+			item.score = rateLimitExhaustedScore
+			hardUnavailable = append(hardUnavailable, item)
+		case isUnhealthy:
+			item.score = -1
+			unhealthy = append(unhealthy, item)
+		default:
+			item.score = 1
+			eligible = append(eligible, item)
+		}
+
+		if debugMode {
+			decisionsByIdx[i] = ChannelDecision{
+				Channel:        c.Channel,
+				OriginalIndex:  i,
+				TotalScore:     item.score,
+				StrategyScores: strategyScores,
+				metrics:        metrics,
+			}
+		}
+	}
+
+	sortCandidatesByChannelID(eligible)
+	sortCandidatesByChannelID(unhealthy)
+	sortCandidatesByChannelID(hardUnavailable)
+
+	if len(eligible) > 0 {
+		eligible = lb.roundRobinCursor.rotate(model, priority, eligible, advanceCursor)
+	}
+
+	ordered := make([]candidateScore, 0, len(candidates))
+	ordered = append(ordered, eligible...)
+	ordered = append(ordered, unhealthy...)
+	ordered = append(ordered, hardUnavailable...)
+	if len(ordered) > topK {
+		ordered = ordered[:topK]
+	}
+
+	if debugMode {
+		selectedDecisions := make([]ChannelDecision, len(ordered))
+		for i, item := range ordered {
+			dec := decisionsByIdx[item.index]
+			dec.FinalRank = i + 1
+			selectedDecisions[i] = dec
+		}
+		lb.logDecision(ctx, candidates, model, selectedDecisions, topK, time.Since(startTime))
+	}
+
+	result := lo.Map(ordered, func(ch candidateScore, _ int) *ChannelModelsCandidate { return ch.candidate })
+	if trackSelection && len(result) > 0 {
+		lb.TrackSelection(result[0])
+	}
+	return result
 }
 
 // sortProduction is the fast path without debug overhead.

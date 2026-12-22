@@ -75,7 +75,7 @@ func NewChatCompletionOrchestrator(
 	roundRobinLoadBalancer := NewLoadBalancer(channelService, channelService,
 		NewRoundRobinStrategy(),
 		rateLimitStrategy,
-	).WithoutWeightTieBreaker().WithRoundRobinHealthFilter(roundRobinHealthFilter)
+	).WithoutWeightTieBreaker().WithRoundRobinHealthFilter(roundRobinHealthFilter).WithStrictRoundRobinCursor()
 
 	return &ChatCompletionOrchestrator{
 		Inbound:            inbound,

@@ -966,7 +966,7 @@ func (s *LoadBalancedSelector) sortCandidates(
 
 	if len(candidates) <= 1 {
 		if trackSelection && loadBalancer != nil && len(candidates) == 1 {
-			loadBalancer.TrackSelection(candidates[0])
+			loadBalancer.TrackModelSelection(req.Model, candidates[0])
 		}
 		return candidates
 	}
@@ -996,7 +996,7 @@ func (s *LoadBalancedSelector) sortCandidates(
 		if loadBalancer == nil {
 			sortedCandidates = group
 		} else {
-			sortedCandidates = loadBalancer.SortWithoutTracking(ctx, group, req.Model, useStream, sortTopK)
+			sortedCandidates = loadBalancer.sortForGroup(ctx, group, req.Model, useStream, sortTopK, trackSelection && len(result) == 0)
 		}
 
 		// Add candidates, but stop if we have enough
