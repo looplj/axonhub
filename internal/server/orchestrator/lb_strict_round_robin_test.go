@@ -198,3 +198,90 @@ func TestStrictRoundRobin_ConcurrentDistributionIsEven(t *testing.T) {
 	require.Equal(t, 20, counts[2])
 	require.Equal(t, 20, counts[3])
 }
+
+func TestStrictRoundRobin_RotatesUnhealthyTierWhenNoEligibleChannels(t *testing.T) {
+	ctx := context.Background()
+	recentFailure := time.Now().Add(-time.Minute)
+	metricsProvider := &mockMetricsProvider{
+		metrics: map[int]*biz.AggregatedMetrics{
+			1: {ConsecutiveFailures: roundRobinFailureThreshold, LastFailureAt: &recentFailure},
+			2: {ConsecutiveFailures: roundRobinFailureThreshold, LastFailureAt: &recentFailure},
+			3: {ConsecutiveFailures: roundRobinFailureThreshold, LastFailureAt: &recentFailure},
+		},
+	}
+
+	lb := NewLoadBalancer(
+		metricsProvider,
+		metricsProvider,
+		NewRoundRobinStrategy(),
+	).WithoutWeightTieBreaker().WithRoundRobinHealthFilter(NewRoundRobinHealthStrategy()).WithStrictRoundRobinCursor()
+
+	candidates := []*ChannelModelsCandidate{
+		{Channel: &biz.Channel{Channel: &ent.Channel{ID: 1}}, Priority: 0},
+		{Channel: &biz.Channel{Channel: &ent.Channel{ID: 2}}, Priority: 0},
+		{Channel: &biz.Channel{Channel: &ent.Channel{ID: 3}}, Priority: 0},
+	}
+
+	wantOrder := []int{1, 2, 3, 1, 2}
+	gotOrder := make([]int, 0, len(wantOrder))
+	for range wantOrder {
+		sorted := lb.Sort(ctx, candidates, "gpt-4", false, 1)
+		require.Len(t, sorted, 1)
+		gotOrder = append(gotOrder, sorted[0].Channel.ID)
+	}
+	require.Equal(t, wantOrder, gotOrder)
+}
+
+func TestStrictRoundRobin_SelectAllAtomicAndSharedAcrossOrchestrators(t *testing.T) {
+	ctx := context.Background()
+	limiterManager := NewChannelLimiterManager()
+	lbChat := NewLoadBalancer(nil, nil, NewRoundRobinStrategy()).
+		WithoutWeightTieBreaker().
+		WithRoundRobinHealthFilter(NewRoundRobinHealthStrategy()).
+		WithSharedRoundRobinCursor(limiterManager.RoundRobinCursorStore())
+	lbRealtime := NewLoadBalancer(nil, nil, NewRoundRobinStrategy()).
+		WithoutWeightTieBreaker().
+		WithRoundRobinHealthFilter(NewRoundRobinHealthStrategy()).
+		WithSharedRoundRobinCursor(limiterManager.RoundRobinCursorStore())
+
+	baseSelector := &staticChannelSelector{
+		candidates: []*ChannelModelsCandidate{
+			{Channel: &biz.Channel{Channel: &ent.Channel{ID: 1}}, Priority: 0},
+			{Channel: &biz.Channel{Channel: &ent.Channel{ID: 2}}, Priority: 0},
+			{Channel: &biz.Channel{Channel: &ent.Channel{ID: 3}}, Priority: 0},
+		},
+	}
+	policy := &biz.RetryPolicy{LoadBalancerStrategy: biz.LoadBalancerStrategyRoundRobin}
+	chatSelector := WithLoadBalancedSelector(baseSelector, lbChat, policy)
+	realtimeSelector := WithLoadBalancedSelector(baseSelector, lbRealtime, policy)
+
+	// Alternating chat Select and realtime SelectAll rotate cleanly across shared cursor.
+	r1, err := chatSelector.Select(ctx, &llm.Request{Model: "route-model"})
+	require.NoError(t, err)
+	r2, err := realtimeSelector.SelectAll(ctx, &llm.Request{Model: "route-model"})
+	require.NoError(t, err)
+	r3, err := chatSelector.Select(ctx, &llm.Request{Model: "route-model"})
+	require.NoError(t, err)
+	require.Equal(t, []int{1, 2, 3}, []int{r1[0].Channel.ID, r2[0].Channel.ID, r3[0].Channel.ID})
+
+	// Concurrent SelectAll calls do not share the same primary candidate.
+	const total = 60
+	var mu sync.Mutex
+	counts := map[int]int{}
+	var wg sync.WaitGroup
+	for range total {
+		wg.Go(func() {
+			res, err := realtimeSelector.SelectAll(ctx, &llm.Request{Model: "concurrent-model"})
+			require.NoError(t, err)
+			require.Len(t, res, 3)
+			mu.Lock()
+			counts[res[0].Channel.ID]++
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+
+	require.Equal(t, 20, counts[1])
+	require.Equal(t, 20, counts[2])
+	require.Equal(t, 20, counts[3])
+}

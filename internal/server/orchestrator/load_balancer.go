@@ -227,7 +227,17 @@ func (lb *LoadBalancer) WithRoundRobinHealthFilter(filter *RoundRobinHealthStrat
 // across eligible channels, keeping health and hard rate limits strictly as
 // tiered filters.
 func (lb *LoadBalancer) WithStrictRoundRobinCursor() *LoadBalancer {
-	lb.roundRobinCursor = newRoundRobinCursorStore()
+	return lb.WithSharedRoundRobinCursor(newRoundRobinCursorStore())
+}
+
+// WithSharedRoundRobinCursor enables strict per-(model, priority) cursor
+// rotation using a caller-supplied cursor store so multiple orchestrators
+// can share a single rotation sequence.
+func (lb *LoadBalancer) WithSharedRoundRobinCursor(cursor *roundRobinCursorStore) *LoadBalancer {
+	if cursor == nil {
+		cursor = newRoundRobinCursorStore()
+	}
+	lb.roundRobinCursor = cursor
 
 	return lb
 }
@@ -268,13 +278,17 @@ func (lb *LoadBalancer) TrackSelection(candidate *ChannelModelsCandidate) {
 	}
 }
 
+func (lb *LoadBalancer) advanceRoundRobinCursor(model string, candidate *ChannelModelsCandidate) {
+	if lb != nil && lb.roundRobinCursor != nil && candidate != nil && candidate.Channel != nil {
+		lb.roundRobinCursor.record(model, candidate.Priority, candidate.Channel.ID)
+	}
+}
+
 // TrackModelSelection records a selected channel and advances the round-robin
 // cursor for (model, candidate.Priority) when strict cursor mode is active.
 func (lb *LoadBalancer) TrackModelSelection(model string, candidate *ChannelModelsCandidate) {
 	lb.TrackSelection(candidate)
-	if lb != nil && lb.roundRobinCursor != nil && candidate != nil && candidate.Channel != nil {
-		lb.roundRobinCursor.record(model, candidate.Priority, candidate.Channel.ID)
-	}
+	lb.advanceRoundRobinCursor(model, candidate)
 }
 
 func (lb *LoadBalancer) sort(
@@ -287,8 +301,12 @@ func (lb *LoadBalancer) sort(
 	advanceCursor bool,
 ) []*ChannelModelsCandidate {
 	if len(candidates) <= 1 {
-		if advanceCursor && lb.roundRobinCursor != nil && len(candidates) == 1 && candidates[0] != nil && candidates[0].Channel != nil {
-			lb.roundRobinCursor.record(model, candidates[0].Priority, candidates[0].Channel.ID)
+		if len(candidates) == 1 {
+			if trackSelection {
+				lb.TrackModelSelection(model, candidates[0])
+			} else if advanceCursor {
+				lb.advanceRoundRobinCursor(model, candidates[0])
+			}
 		}
 		return candidates
 	}
@@ -427,8 +445,13 @@ func (lb *LoadBalancer) sortStrictRoundRobin(
 	sortCandidatesByChannelID(unhealthy)
 	sortCandidatesByChannelID(hardUnavailable)
 
-	if len(eligible) > 0 {
+	switch {
+	case len(eligible) > 0:
 		eligible = lb.roundRobinCursor.rotate(model, priority, eligible, advanceCursor)
+	case len(unhealthy) > 0:
+		unhealthy = lb.roundRobinCursor.rotate(model, priority, unhealthy, advanceCursor)
+	case len(hardUnavailable) > 0:
+		hardUnavailable = lb.roundRobinCursor.rotate(model, priority, hardUnavailable, advanceCursor)
 	}
 
 	ordered := make([]candidateScore, 0, len(candidates))

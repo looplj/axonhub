@@ -173,7 +173,7 @@ func (s *RealtimeService) prepare(ctx context.Context, model string, native, tra
 				}
 			}
 			if loadBalancer := s.LoadBalancers[routingPolicy.LoadBalancerStrategy]; loadBalancer != nil {
-				loadBalancer.TrackModelSelection(model, candidate)
+				loadBalancer.TrackSelection(candidate)
 			}
 			clientEventsPerSecond := 0
 			if candidate.Channel.Settings != nil && candidate.Channel.Settings.Realtime != nil && candidate.Channel.Settings.Realtime.ClientEventsPerSecond != nil {
@@ -1480,7 +1480,7 @@ func newRealtimeLoadBalancers(channels *biz.ChannelService, limiterManager *Chan
 		biz.LoadBalancerStrategyRoundRobin: NewLoadBalancer(channels, channels,
 			NewRoundRobinStrategy(),
 			rateLimitStrategy,
-		).WithoutWeightTieBreaker().WithRoundRobinHealthFilter(NewRoundRobinHealthStrategy()).WithStrictRoundRobinCursor(),
+		).WithoutWeightTieBreaker().WithRoundRobinHealthFilter(NewRoundRobinHealthStrategy()).WithSharedRoundRobinCursor(limiterManager.RoundRobinCursorStore()),
 	}
 }
 
