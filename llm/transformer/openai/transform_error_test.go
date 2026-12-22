@@ -22,7 +22,7 @@ func TestInboundTransformer_TransformError_WrappedTypedNilReturnsInternalServerE
 
 	require.Equal(t, http.StatusInternalServerError, result.StatusCode)
 	require.Equal(t, http.StatusText(http.StatusInternalServerError), result.Status)
-	require.JSONEq(t, `{"error":{"message":"An unexpected error occurred","type":"unexpected_error"}}`, string(result.Body))
+	require.JSONEq(t, `{"error":{"code":null,"message":"An unexpected error occurred","param":null,"type":"unexpected_error"}}`, string(result.Body))
 }
 
 func TestInboundTransformer_TransformError_WrappedTypedNilResponseErrorReturnsInternalServerError(t *testing.T) {
@@ -35,7 +35,7 @@ func TestInboundTransformer_TransformError_WrappedTypedNilResponseErrorReturnsIn
 
 	require.Equal(t, http.StatusInternalServerError, result.StatusCode)
 	require.Equal(t, http.StatusText(http.StatusInternalServerError), result.Status)
-	require.JSONEq(t, `{"error":{"message":"An unexpected error occurred","type":"unexpected_error"}}`, string(result.Body))
+	require.JSONEq(t, `{"error":{"code":null,"message":"An unexpected error occurred","param":null,"type":"unexpected_error"}}`, string(result.Body))
 }
 
 func TestInboundTransformer_TransformError_StatuslessContextLengthExceededReturnsBadRequest(t *testing.T) {
