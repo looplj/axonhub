@@ -254,12 +254,62 @@ func TestResponsesWebSocketActiveTurnRetainedBudgetLifecycle(t *testing.T) {
 
 	turn.observeResponse([]byte(`{"type":"response.created","response":{"id":"r1"}}`))
 	turn.observeDeliveredEvent([]byte(`{"type":"response.output_item.done","sequence_number":1,"item":{"id":"i1"}}`))
+
+	_, _, _, items, truncated := turn.snapshotForIncomplete()
+	require.False(t, truncated)
+	require.Len(t, items, 1)
+
 	turn.observeDeliveredEvent([]byte(`{"type":"response.output_item.done","sequence_number":2,"item":{"id":"i2","text":"01234567890123456789012345678901234567890123456789"}}`))
 
-	_, _, _, items := turn.snapshotForIncomplete()
-	require.Len(t, items, 1)
+	_, _, _, items, truncated = turn.snapshotForIncomplete()
+	require.True(t, truncated)
+	require.Empty(t, items)
 
 	turn.releaseRetained()
 	require.True(t, budget.Replace(0, 64))
 	require.True(t, budget.Replace(64, 0))
+}
+
+func TestResponsesWebSocketInterruptedRetainedBudgetOverflowWritesError(t *testing.T) {
+	budget := shared.NewResponsesBudget(64)
+	turn := &responsesWebSocketActiveTurn{budget: budget}
+	turn.observeResponse([]byte(`{"type":"response.created","response":{"id":"r1"}}`))
+	turn.observeDeliveredEvent([]byte(`{"type":"response.output_item.done","sequence_number":1,"item":{"id":"i1"}}`))
+	turn.observeDeliveredEvent([]byte(`{"type":"response.output_item.done","sequence_number":2,"item":{"id":"i2","text":"01234567890123456789012345678901234567890123456789"}}`))
+
+	errCh := make(chan error, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			errCh <- err
+			return
+		}
+		defer conn.CloseNow()
+
+		writer := &responsesWebSocketWriter{conn: conn}
+		errCh <- writeResponsesWebSocketInterrupted(r.Context(), writer, turn, "lane-overflow")
+		_ = conn.Close(websocket.StatusNormalClosure, "done")
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	wsURL := "ws" + srv.URL[len("http"):]
+	conn, resp, err := websocket.Dial(ctx, wsURL, nil)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	require.NoError(t, err)
+	defer conn.CloseNow()
+
+	_, ev, err := conn.Read(ctx)
+	require.NoError(t, err)
+	require.NoError(t, <-errCh)
+
+	require.Equal(t, "error", gjson.GetBytes(ev, "type").String())
+	require.Equal(t, int64(http.StatusInternalServerError), gjson.GetBytes(ev, "status").Int())
+	require.Equal(t, "lane-overflow", gjson.GetBytes(ev, "stream_id").String())
+	require.Equal(t, "server_error", gjson.GetBytes(ev, "error.type").String())
+	require.Equal(t, "responses_incomplete_output_budget_exceeded", gjson.GetBytes(ev, "error.code").String())
 }

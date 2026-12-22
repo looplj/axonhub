@@ -404,6 +404,7 @@ type responsesWebSocketActiveTurn struct {
 	responseID          string
 	responseRaw         json.RawMessage
 	completedItems      []json.RawMessage
+	outputTruncated     bool
 	nextSequence        int64
 	interrupted         bool
 	interruptMode       string
@@ -464,6 +465,7 @@ func (t *responsesWebSocketActiveTurn) releaseRetained() {
 	t.responseRaw = nil
 	t.completedItems = nil
 	t.completedItemsBytes = 0
+	t.outputTruncated = false
 	t.mu.Unlock()
 }
 
@@ -503,22 +505,36 @@ func (t *responsesWebSocketActiveTurn) observeDeliveredEvent(data []byte) {
 		t.nextSequence = seq.Int() + 1
 	}
 	if eventType == "response.output_item.done" && item.Exists() && item.IsObject() {
+		if t.outputTruncated {
+			return
+		}
 		rawItem := []byte(item.Raw)
 		nextItemsBytes := t.completedItemsBytes + len(rawItem)
 		if t.reserveRetainedLocked(len(t.responseRaw) + nextItemsBytes) {
 			t.completedItems = append(t.completedItems, append(json.RawMessage(nil), rawItem...))
 			t.completedItemsBytes = nextItemsBytes
+			return
+		}
+		// Do not retain a partial prefix of completed items when the shared budget
+		// is exhausted; release item copies and mark output as truncated so an
+		// interrupt reports the omission explicitly instead of dropping items silently.
+		t.outputTruncated = true
+		t.completedItems = nil
+		t.completedItemsBytes = 0
+		if t.budget != nil && t.retainedBytes > len(t.responseRaw) {
+			t.budget.Replace(t.retainedBytes, len(t.responseRaw))
+			t.retainedBytes = len(t.responseRaw)
 		}
 	}
 }
 
-func (t *responsesWebSocketActiveTurn) snapshotForIncomplete() (string, int64, json.RawMessage, []json.RawMessage) {
+func (t *responsesWebSocketActiveTurn) snapshotForIncomplete() (string, int64, json.RawMessage, []json.RawMessage, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	items := make([]json.RawMessage, len(t.completedItems))
 	copy(items, t.completedItems)
 	raw := append(json.RawMessage(nil), t.responseRaw...)
-	return t.responseID, t.nextSequence, raw, items
+	return t.responseID, t.nextSequence, raw, items, t.outputTruncated
 }
 
 func (d *responsesWebSocketDispatcher) wait() {
@@ -1010,7 +1026,10 @@ func writeResponsesWebSocketInterrupted(
 	if sessionCtx != nil && sessionCtx.Err() != nil {
 		return nil
 	}
-	responseID, nextSeq, responseRaw, completedItems := turn.snapshotForIncomplete()
+	responseID, nextSeq, responseRaw, completedItems, outputTruncated := turn.snapshotForIncomplete()
+	if outputTruncated {
+		return writeResponsesWebSocketError(writer, responsesWebSocketRetainedBudgetError(), streamID)
+	}
 	if responseID == "" {
 		responseID = "resp_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	}
@@ -1034,6 +1053,23 @@ func writeResponsesWebSocketInterrupted(
 		"sequence_number": nextSeq,
 		"response":        responseObj,
 	}))
+}
+
+func responsesWebSocketRetainedBudgetError() *httpclient.Error {
+	body, _ := json.Marshal(map[string]any{
+		"error": map[string]any{
+			"message": "The interrupted response exceeded the WebSocket retained-output budget, so a complete response.incomplete payload cannot be constructed.",
+			"type":    "server_error",
+			"code":    "responses_incomplete_output_budget_exceeded",
+		},
+	})
+
+	return &httpclient.Error{
+		StatusCode: http.StatusInternalServerError,
+		Status:     http.StatusText(http.StatusInternalServerError),
+		Body:       body,
+		Headers:    nil,
+	}
 }
 
 func transformResponsesWebSocketError(ctx context.Context, err error, transformError responsesWebSocketErrorFunc) *httpclient.Error {
