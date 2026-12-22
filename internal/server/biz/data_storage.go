@@ -2,6 +2,7 @@ package biz
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -580,6 +581,12 @@ func (s *DataStorageService) SaveData(ctx context.Context, ds *ent.DataStorage, 
 			if err != nil {
 				return fmt.Errorf("failed to create directory: %w, key: %s", err, key)
 			}
+
+			if err := writeFileAtomic(fs, key, data); err != nil {
+				return fmt.Errorf("failed to write file: %w, key: %s", err, key)
+			}
+
+			return nil
 		} else if ds.Type == datastorage.TypeWebdav {
 			// For WebDAV, remove leading slash to avoid 405 error on some servers (e.g., Synology)
 			key = strings.TrimPrefix(key, "/")
@@ -643,6 +650,13 @@ func (s *DataStorageService) SaveDataFromReader(ctx context.Context, ds *ent.Dat
 			if err := fs.MkdirAll(filepath.Dir(key), 0o777); err != nil {
 				return "", 0, fmt.Errorf("failed to create directory: %w, key: %s", err, key)
 			}
+
+			n, err := writeReaderAtomic(fs, key, r)
+			if err != nil {
+				return "", 0, fmt.Errorf("failed to write file: %w, key: %s", err, key)
+			}
+
+			return key, n, nil
 		} else if ds.Type == datastorage.TypeWebdav {
 			// For WebDAV, remove leading slash to avoid 405 error on some servers (e.g., Synology)
 			key = strings.TrimPrefix(key, "/")
@@ -671,6 +685,82 @@ func (s *DataStorageService) SaveDataFromReader(ctx context.Context, ds *ent.Dat
 	default:
 		return "", 0, fmt.Errorf("unsupported storage type: %s", ds.Type)
 	}
+}
+
+const atomicWriteTempPrefix = ".tmp-"
+
+func writeFileAtomic(fs afero.Fs, key string, data []byte) error {
+	_, err := writeAtomic(fs, key, func(f afero.File) (int64, error) {
+		n, err := f.Write(data)
+		if err == nil && n != len(data) {
+			return int64(n), io.ErrShortWrite
+		}
+
+		return int64(n), err
+	})
+
+	return err
+}
+
+func writeReaderAtomic(fs afero.Fs, key string, r io.Reader) (int64, error) {
+	return writeAtomic(fs, key, func(f afero.File) (int64, error) {
+		return io.Copy(f, r)
+	})
+}
+
+func writeAtomic(fs afero.Fs, key string, write func(afero.File) (int64, error)) (int64, error) {
+	tempKey, f, err := createAtomicTempFile(fs, key)
+	if err != nil {
+		return 0, fmt.Errorf("failed to create temporary file: %w", err)
+	}
+
+	removeTemp := true
+	defer func() {
+		if removeTemp {
+			_ = fs.Remove(tempKey)
+		}
+	}()
+
+	written, writeErr := write(f)
+	closeErr := f.Close()
+	if writeErr != nil {
+		if closeErr != nil {
+			writeErr = errors.Join(writeErr, closeErr)
+		}
+
+		return 0, fmt.Errorf("failed to write temporary file: %w", writeErr)
+	}
+
+	if closeErr != nil {
+		return 0, fmt.Errorf("failed to close temporary file: %w", closeErr)
+	}
+
+	if err := fs.Rename(tempKey, key); err != nil {
+		return 0, fmt.Errorf("failed to rename temporary file: %w", err)
+	}
+
+	removeTemp = false
+
+	return written, nil
+}
+
+func createAtomicTempFile(fs afero.Fs, key string) (string, afero.File, error) {
+	suffix := make([]byte, 8)
+	if _, err := rand.Read(suffix); err != nil {
+		return "", nil, err
+	}
+
+	tempKey := filepath.Join(
+		filepath.Dir(key),
+		fmt.Sprintf("%s%s-%x", atomicWriteTempPrefix, filepath.Base(key), suffix),
+	)
+
+	f, err := fs.OpenFile(tempKey, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o777)
+	if err != nil {
+		return tempKey, nil, err
+	}
+
+	return tempKey, f, nil
 }
 
 // DeleteData removes data stored under the provided key for the given data storage.
