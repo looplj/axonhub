@@ -12,9 +12,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Form, FormField, FormItem, FormLabel, FormMessage, FormControl, FormDescription } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
-import { useUpdateChannel } from '../data/channels';
+import { useUpdateChannelSettings } from '../data/channels';
 import { Channel } from '../data/schema';
-import { mergeChannelSettingsForUpdate } from '../utils/merge';
 
 interface Props {
   open: boolean;
@@ -76,7 +75,7 @@ function normalize(value: number | '' | null | undefined): number | null {
 
 export function ChannelsRateLimitDialog({ open, onOpenChange, currentRow }: Props) {
   const { t } = useTranslation();
-  const updateChannel = useUpdateChannel();
+  const updateChannelSettings = useUpdateChannelSettings();
 
   const form = useForm<RateLimitFormValues>({
     resolver: zodResolver(rateLimitFormSchema),
@@ -111,24 +110,10 @@ export function ChannelsRateLimitDialog({ open, onOpenChange, currentRow }: Prop
         queueTimeoutMs: normalize(values.queueTimeoutMs),
       };
 
-      const allEmpty =
-        rateLimit.rpm == null &&
-        rateLimit.tpm == null &&
-        rateLimit.maxConcurrent == null &&
-        rateLimit.queueSize == null &&
-        rateLimit.queueTimeoutMs == null;
-
-      const rateLimitValue = allEmpty ? null : rateLimit;
-
-      const nextSettings = mergeChannelSettingsForUpdate(currentRow.settings, {
-        rateLimit: rateLimitValue,
-      });
-
-      await updateChannel.mutateAsync({
+      // An empty limit clears the setting through the same atomic patch.
+      await updateChannelSettings.mutateAsync({
         id: currentRow.id,
-        input: {
-          settings: nextSettings,
-        },
+        patch: { rateLimit },
       });
       toast.success(t('channels.messages.updateSuccess'));
       onOpenChange(false);
@@ -264,9 +249,9 @@ export function ChannelsRateLimitDialog({ open, onOpenChange, currentRow }: Prop
           <Button
             type='button'
             onClick={form.handleSubmit(onSubmit)}
-            disabled={updateChannel.isPending || !form.formState.isValid}
+            disabled={updateChannelSettings.isPending || !form.formState.isValid}
           >
-            {updateChannel.isPending ? t('common.buttons.saving') : t('common.buttons.save')}
+            {updateChannelSettings.isPending ? t('common.buttons.saving') : t('common.buttons.save')}
           </Button>
         </DialogFooter>
       </DialogContent>

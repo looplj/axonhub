@@ -790,6 +790,9 @@ models:
   ChannelQuotaRoutingMode:
     model:
       - github.com/looplj/axonhub/internal/objects.QuotaRoutingMode
+  CodexCreditPolicy:
+    model:
+      - github.com/looplj/axonhub/internal/objects.CodexCreditPolicy
   TraceStickyMode:
     model:
       - github.com/looplj/axonhub/internal/server/biz.TraceStickyMode

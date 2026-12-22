@@ -14,6 +14,20 @@ function parseLocale(locale) {
   return JSON.parse(read(`locales/${locale}/channels.json`));
 }
 
+test('Codex credit policies, routing labels and manual-test warning are localized', () => {
+  for (const locale of ['zh-CN', 'en']) {
+    const channels = parseLocale(locale);
+    const quotas = JSON.parse(read(`locales/${locale}/system.json`));
+    assert.ok(channels['channels.dialogs.test.codexCreditWarning']);
+    assert.ok(quotas['quota.codex.planExhausted']);
+    for (const policy of ['DISABLED', 'FALLBACK_ONLY', 'CONTINUATION_ONLY', 'ALWAYS']) {
+      assert.ok(channels[`channels.dialogs.fields.codexCreditPolicy.options.${policy}`]);
+      assert.ok(channels[`channels.dialogs.fields.codexCreditPolicy.descriptions.${policy}`]);
+      if (policy !== 'DISABLED') assert.ok(quotas[`quota.codex.routing.${policy}`]);
+    }
+  }
+});
+
 test('Cline is available as a channel type in frontend schemas and configs', () => {
   const schema = read('features/channels/data/schema.ts');
   const channelsConfig = read('features/channels/data/config_channels.ts');

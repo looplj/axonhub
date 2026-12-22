@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { graphqlRequest } from '@/gql/graphql';
-import type { ChannelQuotaRoutingMode } from '@/features/channels/data/schema';
+import type { ChannelQuotaRoutingMode, CodexCreditPolicy } from '@/features/channels/data/schema';
 
 const CHECK_PROVIDER_QUOTAS_QUERY = `
   mutation CheckProviderQuotas {
@@ -26,6 +26,7 @@ const PROVIDER_QUOTA_STATUSES_QUERY = `
           orderingWeight
           settings {
             quotaRoutingMode
+            codexCreditPolicy
           }
           # The persisted per-key view is only recomputed during collection, so
           # the current disable records carry the ownership the popover shows:
@@ -122,6 +123,7 @@ export type ProviderCodexCredits = {
 };
 
 type ProviderCodexQuotaData = ProviderQuotaDataCommon & {
+  _codex_credits_valid_until?: string;
   credits?: ProviderCodexCredits | null;
   rate_limit?: {
     primary_window?: {
@@ -843,6 +845,7 @@ export type ProviderQuotaChannel = {
   sharedAccountNames?: string[];
   // Quota routing mode declared on the channel settings; INHERIT defers to the global default.
   quotaRoutingMode: ChannelQuotaRoutingMode;
+  codexCreditPolicy?: CodexCreditPolicy;
   quotaStatus: {
     status: 'available' | 'warning' | 'exhausted' | 'unknown';
     nextResetAt: string | null;
@@ -1013,7 +1016,7 @@ type QueryChannelNode = {
   name: string;
   type: string;
   orderingWeight: number;
-  settings: { quotaRoutingMode: ChannelQuotaRoutingMode } | null;
+  settings: { quotaRoutingMode: ChannelQuotaRoutingMode; codexCreditPolicy?: CodexCreditPolicy } | null;
   disabledAPIKeys: Array<{ key: string; expiresAt: string | null; quotaDisabled: boolean }> | null;
   providerQuotaStatus: ProviderQuotaStatusNode | null;
 };
@@ -1136,6 +1139,7 @@ function parseChannelNode(node: QueryChannelNodeWithQuota): ProviderQuotaChannel
     name: node.name,
     orderingWeight: node.orderingWeight,
     quotaRoutingMode: node.settings?.quotaRoutingMode ?? 'INHERIT',
+    codexCreditPolicy: node.settings?.codexCreditPolicy,
     accountKey: optionalString(quotaStatus.accountKey),
     quotaStatus: {
       status: quotaStatus.status,

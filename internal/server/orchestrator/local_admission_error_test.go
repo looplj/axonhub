@@ -27,10 +27,11 @@ import (
 func localAdmissionCases() map[string]error {
 	ch := &biz.Channel{Channel: &ent.Channel{ID: 42, Name: "test"}}
 	return map[string]error{
-		"queue full":    asChannelQueueError(ch, ErrChannelQueueFull),
-		"queue timeout": asChannelQueueError(ch, ErrChannelQueueTimeout),
-		"rpm":           newLocalRPMExhaustedError(ch, 1),
-		"plugin":        NewPluginOverloadedError(&llm.ResponseError{StatusCode: http.StatusTooManyRequests}),
+		"credit revoked": NewQuotaExhaustedError("m"),
+		"queue full":     asChannelQueueError(ch, ErrChannelQueueFull),
+		"queue timeout":  asChannelQueueError(ch, ErrChannelQueueTimeout),
+		"rpm":            newLocalRPMExhaustedError(ch, 1),
+		"plugin":         NewPluginOverloadedError(&llm.ResponseError{StatusCode: http.StatusTooManyRequests}),
 	}
 }
 

@@ -249,6 +249,14 @@ type ChannelSettings {
   apiKeyRoundRobinSwitchAfter: Int
   providerQuota: ChannelProviderQuotaSettings @goField(forceResolver: true)
   quotaRoutingMode: ChannelQuotaRoutingMode
+  codexCreditPolicy: CodexCreditPolicy!
+}
+
+enum CodexCreditPolicy {
+  DISABLED
+  FALLBACK_ONLY
+  CONTINUATION_ONLY
+  ALWAYS
 }
 
 enum ChannelQuotaRoutingMode {
@@ -376,6 +384,7 @@ input ChannelSettingsInput {
   apiKeyRoundRobinSwitchAfter: Int
   providerQuota: ChannelProviderQuotaSettingsInput
   quotaRoutingMode: ChannelQuotaRoutingMode
+  codexCreditPolicy: CodexCreditPolicy
 }
 
 # A partial patch of channel settings. Absent fields keep their stored
@@ -405,6 +414,7 @@ input UpdateChannelSettingsInput {
   apiKeyRoundRobinSwitchAfter: Int
   providerQuota: ChannelProviderQuotaSettingsInput
   quotaRoutingMode: ChannelQuotaRoutingMode
+  codexCreditPolicy: CodexCreditPolicy
 }
 
 input ChannelRateLimitInput {

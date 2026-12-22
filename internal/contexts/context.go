@@ -48,6 +48,17 @@ func GetAPIKey(ctx context.Context) (*ent.APIKey, bool) {
 	return container.APIKey, container.APIKey != nil
 }
 
+// GetAPIKeyForCurrentProject requires a persisted key belonging to the request's project.
+func GetAPIKeyForCurrentProject(ctx context.Context) (*ent.APIKey, bool) {
+	key, ok := GetAPIKey(ctx)
+	projectID, _ := GetProjectID(ctx)
+	if !ok || key.ID <= 0 || projectID <= 0 || key.ProjectID != projectID {
+		return nil, false
+	}
+
+	return key, true
+}
+
 // GetAPIKeyString retrieves the API key string from the context (for backward compatibility).
 func GetAPIKeyString(ctx context.Context) (string, bool) {
 	apiKey, ok := GetAPIKey(ctx)

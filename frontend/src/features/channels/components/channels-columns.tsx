@@ -49,7 +49,7 @@ import { CHANNEL_CONFIGS, getProvider } from '../data/config_channels';
 import { Channel } from '../data/schema';
 import { formatQuotaBalance, parseQuotaBalances, parseQuotaLimits } from '../../system/data/quotas';
 import type { QuotaRoutingMode } from '../../system/data/system';
-import { getChannelQuotaRoutingIndicator } from '../utils/quota-routing-status';
+import { getChannelQuotaRoutingIndicator, isCodexPlanExhausted, quotaRoutingLabels } from '../utils/quota-routing-status';
 import { ChannelHealthCell } from './channel-health-cell';
 import { ChannelLimiterCell } from './channel-limiter-cell';
 import { ChannelsStatusDialog } from './channels-status-dialog';
@@ -156,6 +156,7 @@ const ActionCell = memo(({ row }: { row: Row<Channel> }) => {
   const { setOpen, setCurrentRow } = useChannels();
   const { channelPermissions } = usePermissions();
   const testChannel = useTestChannel();
+  const warnAboutCredits = isCodexPlanExhausted(channel);
   const isArchived = channel.status === 'archived';
   const hasError = channel.errorMessage != null;
   const hasDisabledAPIKeys = channelPermissions.canWrite && (channel.disabledAPIKeys?.length ?? 0) > 0;
@@ -182,9 +183,24 @@ const ActionCell = memo(({ row }: { row: Row<Channel> }) => {
       <Button size='sm' variant='outline' className='h-8 w-8 p-0' onClick={handleEdit}>
         <IconEdit className='h-3 w-3' />
       </Button>
-      <Button size='sm' variant='outline' className='h-8 px-3' onClick={handleDefaultTest} disabled={testChannel.isPending}>
-        <IconPlayerPlay className='mr-1 h-3 w-3' />
-      </Button>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            size='sm'
+            variant='outline'
+            className='h-8 px-3'
+            onClick={handleDefaultTest}
+            disabled={testChannel.isPending}
+            aria-label={t('channels.actions.test')}
+          >
+            <IconPlayerPlay className='h-3 w-3' />
+            {warnAboutCredits && <IconAlertTriangle className='h-3 w-3 text-amber-600 dark:text-amber-400' />}
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent className='max-w-xs'>
+          {t(warnAboutCredits ? 'channels.dialogs.test.codexCreditWarning' : 'channels.actions.test')}
+        </TooltipContent>
+      </Tooltip>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button size='sm' variant='outline' className='h-8 w-8 p-0' data-testid='row-actions'>
@@ -406,6 +422,8 @@ const NameCell = memo(({ row, globalDefaultMode }: { row: Row<Channel>; globalDe
   const hasDisabledKeys = disabledKeysCount > 0;
   const websiteURL = getChannelWebsiteURL(channel.baseURL);
   const quotaRoutingIndicator = getChannelQuotaRoutingIndicator(channel, globalDefaultMode);
+  const routing = quotaRoutingIndicator && quotaRoutingLabels[quotaRoutingIndicator];
+  const routingLabel = routing && t(quotaRoutingIndicator === 'exhausted' && channel.type !== 'codex' ? 'quota.status.exhausted' : routing.key);
 
   const nameElement = websiteURL ? (
     <a
@@ -427,16 +445,14 @@ const NameCell = memo(({ row, globalDefaultMode }: { row: Row<Channel>; globalDe
         {nameElement}
         {hasError && <IconAlertTriangle className='text-destructive h-4 w-4 shrink-0' />}
         {hasDisabledKeys && <IconKeyOff className='h-4 w-4 shrink-0 text-amber-500' />}
-        {quotaRoutingIndicator === 'exhausted' && (
+        {routing && (
           <>
-            <IconCoin className='h-4 w-4 shrink-0 text-destructive' aria-hidden='true' />
-            <span className='sr-only'>{t('quota.status.exhausted')}</span>
-          </>
-        )}
-        {quotaRoutingIndicator === 'backpressure' && (
-          <>
-            <IconGauge className='h-4 w-4 shrink-0 text-amber-500' aria-hidden='true' />
-            <span className='sr-only'>{t('quota.status.backpressure')}</span>
+            {quotaRoutingIndicator === 'backpressure' ? (
+              <IconGauge className='h-4 w-4 shrink-0 text-amber-500' aria-hidden='true' />
+            ) : (
+              <IconCoin className={cn('h-4 w-4 shrink-0', routing.color === 'red' ? 'text-destructive' : 'text-blue-500')} aria-hidden='true' />
+            )}
+            <span className='sr-only'>{routingLabel}</span>
           </>
         )}
       </div>
@@ -462,8 +478,8 @@ const NameCell = memo(({ row, globalDefaultMode }: { row: Row<Channel>; globalDe
           {hasDisabledKeys && (
             <p className='text-sm text-amber-500'>{t('channels.actions.disabledAPIKeys', { count: disabledKeysCount })}</p>
           )}
-          {quotaRoutingIndicator === 'exhausted' && <p className='text-destructive text-sm'>{t('quota.status.exhausted')}</p>}
-          {quotaRoutingIndicator === 'backpressure' && <p className='text-sm text-amber-500'>{t('quota.status.backpressure')}</p>}
+          {isCodexPlanExhausted(channel) && <p className='text-sm'>{t('quota.codex.planExhausted')}</p>}
+          {routingLabel && <p className='text-sm'>{routingLabel}</p>}
         </div>
       </TooltipContent>
     </Tooltip>
@@ -515,7 +531,9 @@ const QuotaCell = memo(({ row }: { row: Row<Channel> }) => {
     if (quotaStatus.status === 'exhausted') {
       return (
         <div className='flex justify-center'>
-          <span className='text-xs font-medium text-red-500'>{t('quota.status.exhausted')}</span>
+          <span className='text-xs font-medium text-red-500'>
+            {isCodexPlanExhausted(channel) ? t('quota.codex.planExhausted') : t('quota.status.exhausted')}
+          </span>
         </div>
       );
     }
@@ -597,7 +615,7 @@ const QuotaCell = memo(({ row }: { row: Row<Channel> }) => {
     <Tooltip>
       <TooltipTrigger asChild>{content}</TooltipTrigger>
       <TooltipContent className='space-y-1'>
-        <div className='font-medium'>{t(`quota.status.${quotaStatus.status}`)}</div>
+        <div className='font-medium'>{t(isCodexPlanExhausted(channel) ? 'quota.codex.planExhausted' : `quota.status.${quotaStatus.status}`)}</div>
         {balances.map((balance, index) => {
           const currency = balance.currency?.trim().toUpperCase();
           const total = formatQuotaBalance(balance.total);

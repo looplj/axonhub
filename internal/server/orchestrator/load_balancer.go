@@ -220,6 +220,13 @@ func (lb *LoadBalancer) sort(
 	return lb.sortProduction(ctx, candidates, topK, trackSelection)
 }
 
+func (c *ChannelModelsCandidate) scoringContext(ctx context.Context) context.Context {
+	if c.UsesCodexCredits {
+		return biz.WithCodexCreditScoring(ctx, c.Channel.ID)
+	}
+	return ctx
+}
+
 // sortProduction is the fast path without debug overhead.
 // Uses partial sorting to efficiently get only the top k candidates.
 func (lb *LoadBalancer) sortProduction(
@@ -232,10 +239,11 @@ func (lb *LoadBalancer) sortProduction(
 	for i, c := range candidates {
 		metrics, _ := lb.channelMetrics(ctx, c.Channel)
 
+		scoreCtx := c.scoringContext(ctx)
 		totalScore := 0.0
 		// Apply all strategies
 		for _, strategy := range lb.strategies {
-			totalScore += strategy.Score(ctx, c.Channel, metrics)
+			totalScore += strategy.Score(scoreCtx, c.Channel, metrics)
 		}
 
 		scored[i] = candidateScore{
@@ -356,12 +364,13 @@ func (lb *LoadBalancer) sortWithDebug(
 		}
 
 		totalScore := 0.0
+		scoreCtx := c.scoringContext(ctx)
 		strategyScores := make([]StrategyScore, 0, len(lb.strategies))
 
 		// Apply all strategies and collect detailed scores
 		for _, strategy := range lb.strategies {
 			scoreStart := time.Now()
-			score, strategyScore := strategy.ScoreWithDebug(ctx, c.Channel, metrics)
+			score, strategyScore := strategy.ScoreWithDebug(scoreCtx, c.Channel, metrics)
 			strategyScore.Duration = time.Since(scoreStart)
 			strategyScores = append(strategyScores, strategyScore)
 			totalScore += score

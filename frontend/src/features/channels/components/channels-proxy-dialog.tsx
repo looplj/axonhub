@@ -15,12 +15,12 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import LongText from '@/components/long-text';
-import { useUpdateChannel, useTestChannel } from '../data/channels';
+import { useUpdateChannelSettings, useTestChannel } from '../data/channels';
 import { Channel } from '../data/schema';
-import { mergeChannelSettingsForUpdate } from '../utils/merge';
 import { ErrorDisplay } from '../utils/error-formatter';
 import { useProxyPresets, useSaveProxyPreset } from '@/features/system/data/system';
 import { usePermissions } from '@/hooks/usePermissions';
+import { CodexCreditTestWarning } from './codex-credit-test-warning';
 
 interface Props {
   open: boolean;
@@ -62,7 +62,7 @@ type ProxyConfig = z.infer<typeof proxyConfigSchema>;
 
 export function ChannelsProxyDialog({ open, onOpenChange, currentRow }: Props) {
   const { t } = useTranslation();
-  const updateChannel = useUpdateChannel();
+  const updateChannelSettings = useUpdateChannelSettings();
   const testChannel = useTestChannel();
   const [isTesting, setIsTesting] = useState(false);
   const { data: proxyPresets = [] } = useProxyPresets();
@@ -106,15 +106,9 @@ export function ChannelsProxyDialog({ open, onOpenChange, currentRow }: Props) {
         }),
       };
 
-      const nextSettings = mergeChannelSettingsForUpdate(currentRow.settings, {
-        proxy: proxyConfig,
-      });
-
-      await updateChannel.mutateAsync({
+      await updateChannelSettings.mutateAsync({
         id: currentRow.id,
-        input: {
-          settings: nextSettings,
-        },
+        patch: { proxy: proxyConfig },
       });
       toast.success(t('channels.messages.updateSuccess'));
       // Auto-save to proxy presets (preserve existing name if available)
@@ -197,6 +191,7 @@ export function ChannelsProxyDialog({ open, onOpenChange, currentRow }: Props) {
           <DialogTitle>{t('channels.dialogs.proxy.title')}</DialogTitle>
           <DialogDescription>{t('channels.dialogs.proxy.description', { name: currentRow.name })}</DialogDescription>
         </DialogHeader>
+        <CodexCreditTestWarning channels={[currentRow]} />
 
         <div className='space-y-6'>
           <Card>
@@ -357,8 +352,8 @@ export function ChannelsProxyDialog({ open, onOpenChange, currentRow }: Props) {
             <Button type='button' variant='outline' onClick={() => onOpenChange(false)}>
               {t('common.buttons.cancel')}
             </Button>
-            <Button type='button' onClick={form.handleSubmit(onSubmit)} disabled={updateChannel.isPending}>
-              {updateChannel.isPending ? t('common.buttons.saving') : t('common.buttons.save')}
+            <Button type='button' onClick={form.handleSubmit(onSubmit)} disabled={updateChannelSettings.isPending}>
+              {updateChannelSettings.isPending ? t('common.buttons.saving') : t('common.buttons.save')}
             </Button>
           </div>
         </DialogFooter>

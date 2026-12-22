@@ -25,6 +25,7 @@ import { Switch } from '@/components/ui/switch';
 import { AutoCompleteSelect } from '@/components/auto-complete-select';
 import { cn } from '@/lib/utils';
 import { useDetectChannelEndpoints, useUpdateChannelSettings } from '../data/channels';
+import { CodexCreditTestWarning } from './codex-credit-test-warning';
 import {
   buildCodexResponsesEndpoints,
   getAvailableProtocolFormats,
@@ -830,6 +831,7 @@ export function ChannelsEndpointsDialog({ channel, open, onOpenChange }: Props) 
               </div>
             </div>
             <p className='text-muted-foreground text-xs'>{t('channels.endpoints.detect.description')}</p>
+            <CodexCreditTestWarning channels={[channel]} />
             {savedEndpoints.length === 0 ? (
               <div className='text-muted-foreground rounded-lg border border-dashed p-4 text-center text-sm'>
                 {t('channels.endpoints.noOverridesHint', 'No custom endpoint overrides configured.')}

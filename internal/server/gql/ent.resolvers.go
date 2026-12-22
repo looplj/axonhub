@@ -141,6 +141,15 @@ func (r *channelResolver) ProviderQuotaStatus(ctx context.Context, obj *ent.Chan
 		return nil, nil
 	}
 
+	if pqs.ProviderType == providerquotastatus.ProviderTypeCodex && pqs.QuotaData != nil {
+		var cached *biz.QuotaChannelStatus
+		if r.providerQuotaService != nil {
+			cached = r.providerQuotaService.GetQuotaStatus(ctx, obj.ID)
+		}
+		view := *pqs
+		view.QuotaData = cached.CodexQuotaDataForDisplay(pqs.QuotaData)
+		return &view, nil
+	}
 	return pqs, nil
 }
 
