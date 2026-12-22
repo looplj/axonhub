@@ -52,6 +52,18 @@ In short: **API Key Profile renames → Model Association selects channel → Ch
 | API Key | sk-your-deepseek-key |
 | Supported Models | deepseek-chat, deepseek-reasoner |
 
+**MartLLM Channel:**
+
+MartLLM is an OpenAI-compatible API, so create the channel with the `openai` type and point the Base URL at MartLLM:
+
+| Field | Value |
+|-------|-------|
+| Name | MartLLM |
+| Type | openai |
+| Base URL | https://api.martllm.com/v1 |
+| API Key | your MartLLM key |
+| Supported Models | deepseek/deepseek-v3.2, anthropic/claude-sonnet-4.6 |
+
 ## Multiple API Keys
 
 When an account has multiple API Keys, you can configure them all in the same channel. AxonHub will automatically rotate between them for better stability.
