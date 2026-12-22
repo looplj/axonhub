@@ -40,18 +40,18 @@ function renderSettings(initial: { enabled?: boolean | null; models?: string[] |
 }
 
 describe('CommandCodeCompatibilitySettings', () => {
-  it('关闭且配置缺失时只显示标题、说明与开关', async () => {
+  it('关闭且配置缺失时只显示标题、帮助与开关', async () => {
     await i18n.changeLanguage('en');
     const { html } = renderSettings({}, ['deepseek/deepseek-v4.1-flash']);
     expect(html).toContain('commandcode-anthropic-compatibility');
     expect(html).toContain('commandcode-anthropic-compatibility-enabled');
-    expect(html).toContain('Claude Code compatibility mode');
+    expect(html).toContain('Claude Code compatibility<');
     expect(html).not.toContain('commandcode-anthropic-compatibility-models');
     expect(html).not.toContain('Upstream models');
 
     await i18n.changeLanguage('zh-CN');
     const zh = renderSettings({ enabled: null, models: null }, ['deepseek/deepseek-v4.1-flash']);
-    expect(zh.html).toContain('Claude Code 兼容模式');
+    expect(zh.html).toContain('Claude Code 兼容<');
     expect(zh.html).not.toContain('commandcode-anthropic-compatibility-models');
   });
 
@@ -73,7 +73,7 @@ describe('CommandCodeCompatibilitySettings', () => {
     await i18n.changeLanguage('en');
     const { html } = renderSettings({ enabled: true, models: [] }, ['deepseek/deepseek-v4.1-flash']);
     expect(html).toContain('commandcode-anthropic-compatibility-models');
-    expect(html).toContain('Upstream models');
+    expect(html).not.toContain('commandcode-anthropic-compatibility-clear');
     expect(html).toContain('No models selected. Compatibility mode is inactive.');
   });
 
@@ -91,6 +91,19 @@ describe('CommandCodeCompatibilitySettings', () => {
     expect(html).toContain('not in the current model list');
   });
 
+  it('为长模型 ID 保留可区分的尾部与完整的移除按钮标签', async () => {
+    await i18n.changeLanguage('en');
+    const models = [
+      'us.anthropic.claude-sonnet-4-5-20250929:standard',
+      'us.anthropic.claude-sonnet-4-5-20250929:thinking',
+    ];
+    const { html } = renderSettings({ enabled: true, models }, models);
+    for (const model of models) {
+      expect(html).toContain(`>${model.slice(-14)}</span>`);
+      expect(html).toContain(`aria-label="Remove model ${model}"`);
+    }
+  });
+
   it('当前列表为空但保留历史值时仍可管理', async () => {
     await i18n.changeLanguage('en');
     const { html } = renderSettings({ enabled: true, models: ['old-provider/model'] }, []);
@@ -105,7 +118,7 @@ describe('CommandCodeCompatibilitySettings', () => {
       { enabled: true, models: ['a-model', 'b-model', 'c-model', 'old-provider/model'] },
       ['a-model', 'b-model', 'c-model']
     );
-    expect(singular.html).toContain('commandcode-anthropic-compatibility-more');
+    expect(singular.html).toMatch(/<button[^>]+data-testid="commandcode-anthropic-compatibility-more"/);
     expect(singular.html).toContain('+1 more selected model');
     expect(singular.html).toContain('1 selected model is not in the current model list.');
     expect(singular.html).not.toContain('+1 more selected models');

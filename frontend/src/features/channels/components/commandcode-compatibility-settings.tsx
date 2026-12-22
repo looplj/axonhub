@@ -1,4 +1,4 @@
-// Purpose: Render the full-width setting row and expanded model picker for Claude Code compatibility mode and upstream model selection on Command Code Anthropic channels.
+// Purpose: Render the Claude Code compatibility setting and its upstream model picker on Command Code Anthropic channels.
 // Related files:
 //   frontend/src/features/channels/components/channels-action-dialog.tsx
 //   frontend/src/features/channels/data/commandcode-compatibility.ts
@@ -16,8 +16,9 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useFormContext, useWatch } from 'react-hook-form';
-import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Check, ChevronDown, Info, Loader2, RefreshCw, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
@@ -62,6 +63,7 @@ const MODELS_FIELD = 'settings.commandCodeCompatibility.models' as const;
 
 /** Maximum number of selected chips shown directly; overflow is represented by +N and remains manageable via removal actions. */
 const MAX_VISIBLE_SELECTED = 3;
+const MAX_HIDDEN_PREVIEW = 3;
 
 interface CommandCodeCompatibilitySettingsProps {
   supportedModels: readonly string[];
@@ -71,6 +73,18 @@ interface CommandCodeCompatibilitySettingsProps {
     onRetry: () => void;
   };
   portalContainer?: HTMLElement | null;
+}
+
+function ModelId({ model }: { model: string }) {
+  // Reserve space for the model variant while allowing CSS to truncate the prefix to the available width.
+  const characters = Array.from(model);
+  const suffix = characters.splice(-14).join('');
+  return (
+    <span className='flex min-w-0'>
+      <span className='min-w-0 truncate'>{characters.join('')}</span>
+      <span className='min-w-0 shrink-0'>{suffix}</span>
+    </span>
+  );
 }
 
 function ModelOptionLabel({
@@ -87,7 +101,9 @@ function ModelOptionLabel({
   return (
     <Tooltip open={tooltipOpen}>
       <TooltipTrigger asChild>
-        <span className='min-w-0 flex-1 truncate'>{model}</span>
+        <span className='min-w-0 flex-1'>
+          <ModelId model={model} />
+        </span>
       </TooltipTrigger>
       <TooltipContent className='max-w-xs'>
         <p className='font-mono break-all'>{model}</p>
@@ -111,15 +127,16 @@ function SelectedModelChip({
   onRemove: () => void;
 }) {
   return (
-    <span className='bg-secondary/70 text-secondary-foreground inline-flex max-w-full min-w-0 items-center gap-1 rounded-md border py-0.5 pr-1 pl-2 text-xs'>
+    <span
+      className={cn(
+        'bg-secondary/70 text-secondary-foreground inline-flex max-w-full min-w-0 items-center gap-1 rounded-md border py-0.5 pr-1 pl-2 text-xs',
+        isStale && 'border-amber-500/40'
+      )}
+    >
       <Tooltip>
         <TooltipTrigger asChild>
-          <span
-            tabIndex={0}
-            data-testid='commandcode-anthropic-compatibility-selected-model'
-            className='min-w-0 truncate font-mono'
-          >
-            {model}
+          <span tabIndex={0} data-testid='commandcode-anthropic-compatibility-selected-model' className='min-w-0 font-mono'>
+            <ModelId model={model} />
           </span>
         </TooltipTrigger>
         <TooltipContent className='max-w-xs'>
@@ -127,12 +144,7 @@ function SelectedModelChip({
           {isStale && <p className='mt-1'>{notInListLabel}</p>}
         </TooltipContent>
       </Tooltip>
-      {isStale && (
-        <AlertTriangle
-          aria-hidden='true'
-          className='h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400'
-        />
-      )}
+      {isStale && <AlertTriangle aria-hidden='true' className='h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400' />}
       <button
         type='button'
         aria-label={removeLabel}
@@ -151,9 +163,8 @@ export function CommandCodeCompatibilitySettings({ supportedModels, preview, por
   const { t } = useTranslation();
   const form = useFormContext<CompatibilityFormValues>();
   const titleId = useId();
-  const descriptionId = useId();
-  const modelsTitleId = useId();
-  const switchRef = useRef<HTMLButtonElement | null>(null);
+  const selectionStatusId = useId();
+  const modelsTriggerRef = useRef<HTMLButtonElement>(null);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [activeModel, setActiveModel] = useState<string | null>(null);
@@ -162,16 +173,10 @@ export function CommandCodeCompatibilitySettings({ supportedModels, preview, por
   const enabled = useWatch({ control: form.control, name: ENABLED_FIELD }) === true;
   const selectedModels = useWatch({ control: form.control, name: MODELS_FIELD }) ?? [];
 
-  const selection = useMemo(
-    () => buildCompatibilityModelSelection({ supportedModels, selectedModels }),
-    [supportedModels, selectedModels]
-  );
+  const selection = useMemo(() => buildCompatibilityModelSelection({ supportedModels, selectedModels }), [supportedModels, selectedModels]);
   const selectedSet = useMemo(() => new Set(selection.selected), [selection.selected]);
   const staleSet = useMemo(() => new Set(selection.staleSelected), [selection.staleSelected]);
-  const filteredCandidates = useMemo(
-    () => filterCompatibilityCandidates(selection.candidates, search),
-    [selection.candidates, search]
-  );
+  const filteredCandidates = useMemo(() => filterCompatibilityCandidates(selection.candidates, search), [selection.candidates, search]);
 
   const visibleSelected = selection.selected.slice(0, MAX_VISIBLE_SELECTED);
   const hiddenSelected = selection.selected.slice(MAX_VISIBLE_SELECTED);
@@ -185,7 +190,7 @@ export function CommandCodeCompatibilitySettings({ supportedModels, preview, por
     search
   );
 
-  // Turning the switch off also closes the picker popover; the collapsed section is unreachable, so focus returns to the switch.
+  // Close the picker when an external form reset disables compatibility.
   useEffect(() => {
     if (!enabled) {
       setPopoverOpen(false);
@@ -195,7 +200,8 @@ export function CommandCodeCompatibilitySettings({ supportedModels, preview, por
     }
   }, [enabled]);
 
-  const resetPopoverState = () => {
+  const handlePopoverOpenChange = (open: boolean) => {
+    setPopoverOpen(open);
     setSearch('');
     setActiveModel(null);
     setShowActiveModelTooltip(false);
@@ -211,13 +217,12 @@ export function CommandCodeCompatibilitySettings({ supportedModels, preview, por
     onChange(latestSelectedModels().filter((item) => item !== model));
   };
 
-  const clearSelection = (onChange: (models: string[]) => void) => {
-    onChange([]);
-  };
-
   const label = t('channels.dialogs.commandCodeCompatibility.label');
   const tooltipTitle = t('channels.dialogs.commandCodeCompatibility.tooltip.title');
   const notInListLabel = t('channels.dialogs.commandCodeCompatibility.models.notInCurrentList');
+  const hasSelection = selection.selected.length > 0;
+  const hasNoCandidates = !preview.isError && selection.candidates.length === 0;
+  const hasStatus = preview.isUpdating || preview.isError || hasNoCandidates || !hasSelection || selection.staleSelected.length > 0;
   const popoverEmptyState = resolveCompatibilityPopoverEmptyState({
     hasSearchQuery: search.trim().length > 0,
     hasCandidates: selection.candidates.length > 0,
@@ -225,145 +230,83 @@ export function CommandCodeCompatibilitySettings({ supportedModels, preview, por
   });
 
   return (
-    <div className='space-y-3 rounded-md border p-3' data-testid='commandcode-anthropic-compatibility'>
+    <div className='grid grid-cols-1 items-start gap-x-6 gap-y-2 md:grid-cols-8' data-testid='commandcode-anthropic-compatibility'>
+      <div className='min-w-0 text-sm leading-5 font-medium md:col-span-2 md:pt-2'>
+        <span id={titleId}>{label}</span>{' '}
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type='button'
+              aria-label={tooltipTitle}
+              data-testid='commandcode-anthropic-compatibility-tooltip-trigger'
+              className='text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex rounded-sm align-middle outline-none focus-visible:ring-2'
+            >
+              <Info className='size-3.5' aria-hidden='true' />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side='top' className='max-w-xs text-left text-wrap'>
+            <p>{t('channels.dialogs.commandCodeCompatibility.description')}</p>
+            <ul className='mt-1 list-disc space-y-1 pl-4'>
+              <li>{t('channels.dialogs.commandCodeCompatibility.tooltip.system')}</li>
+              <li>{t('channels.dialogs.commandCodeCompatibility.tooltip.thinking')}</li>
+              <li>{t('channels.dialogs.commandCodeCompatibility.tooltip.images')}</li>
+            </ul>
+          </TooltipContent>
+        </Tooltip>
+      </div>
+
       <FormField
         control={form.control}
-        name={ENABLED_FIELD}
+        name={MODELS_FIELD}
         render={({ field }) => (
-          <FormItem className='grid-cols-1'>
-            <div className='flex items-start justify-between gap-3'>
-              <div className='min-w-0 space-y-1'>
-                <div className='flex items-center gap-1.5'>
-                  <span id={titleId} className='text-sm leading-none font-medium'>
-                    {label}
-                  </span>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type='button'
-                        aria-label={tooltipTitle}
-                        data-testid='commandcode-anthropic-compatibility-tooltip-trigger'
-                        className='text-muted-foreground hover:text-foreground inline-flex shrink-0 items-center outline-none focus-visible:ring-ring focus-visible:ring-2 focus-visible:ring-offset-2 rounded-sm'
-                      >
-                        <Info className='h-3.5 w-3.5' aria-hidden='true' />
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent side='top' className='max-w-xs'>
-                      <p className='font-medium'>{tooltipTitle}</p>
-                      <ul className='mt-1 list-disc space-y-1 pl-4 text-left'>
-                        <li>{t('channels.dialogs.commandCodeCompatibility.tooltip.system')}</li>
-                        <li>{t('channels.dialogs.commandCodeCompatibility.tooltip.thinking')}</li>
-                        <li>{t('channels.dialogs.commandCodeCompatibility.tooltip.images')}</li>
-                      </ul>
-                    </TooltipContent>
-                  </Tooltip>
-                </div>
-                <p id={descriptionId} className='text-muted-foreground text-xs'>
-                  {t('channels.dialogs.commandCodeCompatibility.description')}
-                </p>
-              </div>
-              <Switch
-                ref={(node: HTMLButtonElement | null) => {
-                  switchRef.current = node;
-                  field.ref(node);
-                }}
-                checked={field.value === true}
-                onBlur={field.onBlur}
-                onCheckedChange={(checked) => {
-                  field.onChange(checked);
-                  if (!checked) {
-                    setPopoverOpen(false);
-                    resetPopoverState();
-                    switchRef.current?.focus();
-                  }
-                }}
-                aria-labelledby={titleId}
-                aria-describedby={descriptionId}
-                className='mt-0.5 shrink-0'
-                data-testid='commandcode-anthropic-compatibility-enabled'
-              />
-            </div>
-          </FormItem>
-        )}
-      />
-
-      {!enabled && selection.selected.length > 0 && (
-        <p
-          role='status'
-          className='text-muted-foreground bg-muted/60 inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs'
-        >
-          <Info className='h-3.5 w-3.5 shrink-0' aria-hidden='true' />
-          <span className='min-w-0'>
-            {t('channels.dialogs.commandCodeCompatibility.models.retained', {
-              count: selection.selected.length,
-              defaultValue: '{{count}} models retained while disabled',
-            })}
-          </span>
-        </p>
-      )}
-
-      {enabled && (
-        <FormField
-          control={form.control}
-          name={MODELS_FIELD}
-          render={({ field }) => (
-            <FormItem className='grid-cols-1 space-y-2 border-t pt-3' role='group' aria-labelledby={modelsTitleId}>
-              <div className='flex min-w-0 flex-wrap items-center justify-between gap-2'>
-                <span id={modelsTitleId} className='text-sm font-medium'>
-                  {t('channels.dialogs.commandCodeCompatibility.models.label')}
-                </span>
-                {selection.selected.length > 0 && (
-                  <Button
-                    type='button'
-                    variant='ghost'
-                    size='sm'
-                    className='h-6 shrink-0 px-2 text-xs'
-                    onClick={() => clearSelection(field.onChange)}
-                    data-testid='commandcode-anthropic-compatibility-clear'
-                  >
-                    {t('channels.dialogs.commandCodeCompatibility.models.clear')}
-                  </Button>
-                )}
-              </div>
-
-              <div className='flex min-w-0 flex-wrap items-center gap-1.5'>
-                {visibleSelected.map((model) => (
-                  <SelectedModelChip
-                    key={model}
-                    model={model}
-                    isStale={staleSet.has(model)}
-                    removeLabel={t('channels.dialogs.commandCodeCompatibility.models.remove', { model })}
-                    notInListLabel={notInListLabel}
-                    onRemove={() => handleRemoveModel(field.onChange, model)}
-                  />
-                ))}
-                {hiddenSelectedCount > 0 && (
-                  <Badge
-                    variant='secondary'
+          <FormItem className='min-w-0 md:col-span-6'>
+            <div className='flex min-h-9 flex-wrap items-center gap-x-2.5 gap-y-1'>
+              <FormField
+                control={form.control}
+                name={ENABLED_FIELD}
+                render={({ field: enabledField }) => (
+                  <Switch
+                    ref={enabledField.ref}
+                    checked={enabled}
+                    onBlur={enabledField.onBlur}
+                    onCheckedChange={(checked) => {
+                      enabledField.onChange(checked);
+                      if (!checked) handlePopoverOpenChange(false);
+                    }}
+                    aria-labelledby={titleId}
+                    aria-describedby={hasSelection === enabled ? undefined : selectionStatusId}
                     className='shrink-0'
-                    data-testid='commandcode-anthropic-compatibility-more'
-                  >
-                    <span aria-hidden='true'>+{hiddenSelectedCount}</span>
-                    <span className='sr-only'>
-                      {t('channels.dialogs.commandCodeCompatibility.models.moreLabel', { count: hiddenSelectedCount })}
-                    </span>
-                  </Badge>
+                    data-testid='commandcode-anthropic-compatibility-enabled'
+                  />
                 )}
+              />
 
-                <Popover
-                  open={popoverOpen}
-                  onOpenChange={(open) => {
-                    setPopoverOpen(open);
-                    resetPopoverState();
-                  }}
+              {!enabled && hasSelection && (
+                <p
+                  id={selectionStatusId}
+                  role='status'
+                  className='text-muted-foreground bg-muted/60 inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs'
                 >
+                  <Info className='size-3.5 shrink-0' aria-hidden='true' />
+                  {t('channels.dialogs.commandCodeCompatibility.models.retained', {
+                    count: selection.selected.length,
+                    defaultValue: '{{count}} models retained while disabled',
+                  })}
+                </p>
+              )}
+
+              {enabled && (
+                <Popover open={popoverOpen} onOpenChange={handlePopoverOpenChange}>
                   <PopoverTrigger asChild>
                     <Button
                       type='button'
                       variant='outline'
                       size='sm'
-                      className='h-7 shrink-0 font-normal'
-                      ref={field.ref}
+                      className='text-xs font-normal'
+                      ref={(node) => {
+                        modelsTriggerRef.current = node;
+                        field.ref(node);
+                      }}
                       onBlur={field.onBlur}
                       data-testid='commandcode-anthropic-compatibility-models'
                     >
@@ -376,7 +319,7 @@ export function CommandCodeCompatibilitySettings({ supportedModels, preview, por
                     side='bottom'
                     collisionPadding={8}
                     container={portalContainer ?? undefined}
-                    className='w-72 max-w-[calc(100vw-2rem)] p-0'
+                    className='w-[min(26rem,calc(100vw-2rem))] p-0'
                   >
                     <Command
                       shouldFilter={false}
@@ -403,6 +346,7 @@ export function CommandCodeCompatibilitySettings({ supportedModels, preview, por
                           setActiveModel(null);
                           setShowActiveModelTooltip(false);
                         }}
+                        className='text-base md:text-sm'
                         placeholder={t('channels.dialogs.commandCodeCompatibility.models.search')}
                         data-testid='commandcode-anthropic-compatibility-search'
                         autoCorrect='off'
@@ -423,6 +367,7 @@ export function CommandCodeCompatibilitySettings({ supportedModels, preview, por
                                 data-testid='commandcode-anthropic-compatibility-hidden-selected'
                                 data-model={model}
                                 className='font-mono'
+                                aria-label={t('channels.dialogs.commandCodeCompatibility.models.remove', { model })}
                                 onSelect={() => handleRemoveModel(field.onChange, model)}
                               >
                                 <Check className='size-4 shrink-0' aria-hidden='true' />
@@ -432,26 +377,15 @@ export function CommandCodeCompatibilitySettings({ supportedModels, preview, por
                                   notInListLabel={notInListLabel}
                                   tooltipOpen={showActiveModelTooltip && activeModel === model}
                                 />
-                                <AlertTriangle
+                                <AlertTriangle aria-hidden='true' className='h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400' />
+                                <span
                                   aria-hidden='true'
-                                  className='h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400'
-                                />
-                                <span className='sr-only'>
-                                  ({t('channels.dialogs.commandCodeCompatibility.models.selectedState')})
-                                </span>
-                                <button
-                                  type='button'
-                                  aria-label={t('channels.dialogs.commandCodeCompatibility.models.remove', { model })}
                                   data-testid='commandcode-anthropic-compatibility-remove-hidden-model'
                                   data-model={model}
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    handleRemoveModel(field.onChange, model);
-                                  }}
-                                  className='hover:text-destructive focus-visible:ring-ring inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-sm outline-none focus-visible:ring-2'
+                                  className='text-destructive inline-flex size-5 shrink-0 items-center justify-center'
                                 >
-                                  <X className='h-3.5 w-3.5' aria-hidden='true' />
-                                </button>
+                                  <X className='size-3.5' />
+                                </span>
                               </CommandItem>
                             ))}
                             {filteredCandidates.map((model) => {
@@ -477,9 +411,7 @@ export function CommandCodeCompatibilitySettings({ supportedModels, preview, por
                                     tooltipOpen={showActiveModelTooltip && activeModel === model}
                                   />
                                   {isSelected && (
-                                    <span className='sr-only'>
-                                      ({t('channels.dialogs.commandCodeCompatibility.models.selectedState')})
-                                    </span>
+                                    <span className='sr-only'>({t('channels.dialogs.commandCodeCompatibility.models.selectedState')})</span>
                                   )}
                                 </CommandItem>
                               );
@@ -490,8 +422,81 @@ export function CommandCodeCompatibilitySettings({ supportedModels, preview, por
                     </Command>
                   </PopoverContent>
                 </Popover>
-              </div>
+              )}
+              {enabled && hasSelection && (
+                <Button
+                  type='button'
+                  variant='ghost'
+                  size='sm'
+                  className='text-muted-foreground hover:text-destructive ml-auto h-8 px-2 text-xs'
+                  onClick={() => {
+                    field.onChange([]);
+                    modelsTriggerRef.current?.focus();
+                  }}
+                  data-testid='commandcode-anthropic-compatibility-clear'
+                >
+                  {t('channels.dialogs.commandCodeCompatibility.models.clear')}
+                </Button>
+              )}
+            </div>
 
+            {enabled && hasSelection && (
+              <div
+                role='group'
+                aria-label={t('channels.dialogs.commandCodeCompatibility.models.label')}
+                className='flex min-w-0 flex-wrap items-center gap-1.5'
+              >
+                {visibleSelected.map((model) => (
+                  <SelectedModelChip
+                    key={model}
+                    model={model}
+                    isStale={staleSet.has(model)}
+                    removeLabel={t('channels.dialogs.commandCodeCompatibility.models.remove', { model })}
+                    notInListLabel={notInListLabel}
+                    onRemove={() => {
+                      handleRemoveModel(field.onChange, model);
+                      modelsTriggerRef.current?.focus();
+                    }}
+                  />
+                ))}
+                {hiddenSelectedCount > 0 && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Badge variant='secondary' className='hover:bg-accent cursor-pointer outline-none' asChild>
+                        <button
+                          type='button'
+                          aria-haspopup='dialog'
+                          aria-expanded={popoverOpen}
+                          data-testid='commandcode-anthropic-compatibility-more'
+                          onClick={() => handlePopoverOpenChange(true)}
+                        >
+                          <span aria-hidden='true'>+{hiddenSelectedCount}</span>
+                          <span className='sr-only'>
+                            {t('channels.dialogs.commandCodeCompatibility.models.moreLabel', { count: hiddenSelectedCount })}
+                          </span>
+                        </button>
+                      </Badge>
+                    </TooltipTrigger>
+                    <TooltipContent className='max-w-xs text-left'>
+                      <ul className='font-mono break-all'>
+                        {hiddenSelected.slice(0, MAX_HIDDEN_PREVIEW).map((model) => (
+                          <li key={model}>{model}</li>
+                        ))}
+                      </ul>
+                      {hiddenSelectedCount > MAX_HIDDEN_PREVIEW && (
+                        <p className='mt-1'>
+                          {t('channels.dialogs.commandCodeCompatibility.models.moreLabel', {
+                            count: hiddenSelectedCount - MAX_HIDDEN_PREVIEW,
+                          })}
+                        </p>
+                      )}
+                    </TooltipContent>
+                  </Tooltip>
+                )}
+              </div>
+            )}
+
+            {enabled && hasStatus && (
               <div className='space-y-1'>
                 {preview.isUpdating && (
                   <p role='status' className='text-muted-foreground inline-flex items-center gap-1.5 text-xs'>
@@ -515,28 +520,27 @@ export function CommandCodeCompatibilitySettings({ supportedModels, preview, por
                     </Button>
                   </p>
                 )}
-                {!preview.isError && selection.candidates.length === 0 && (
+                {hasNoCandidates && (
                   <p role='status' className='text-muted-foreground text-xs'>
                     {t('channels.dialogs.commandCodeCompatibility.models.empty')}
                   </p>
                 )}
-                {selection.selected.length === 0 && (
-                  <p role='status' className='text-muted-foreground text-xs'>
+                {!hasSelection && (
+                  <p id={selectionStatusId} role='status' className='text-xs text-amber-600 dark:text-amber-400'>
                     {t('channels.dialogs.commandCodeCompatibility.models.inactive')}
                   </p>
                 )}
                 {selection.staleSelected.length > 0 && (
-                  <p role='status' className='text-muted-foreground text-xs'>
+                  <p role='status' className='text-xs text-amber-600 dark:text-amber-400'>
                     {t('channels.dialogs.commandCodeCompatibility.models.staleHint', { count: selection.staleSelected.length })}
                   </p>
                 )}
               </div>
-
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-      )}
+            )}
+            {enabled && <FormMessage />}
+          </FormItem>
+        )}
+      />
     </div>
   );
 }
