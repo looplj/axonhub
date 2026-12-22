@@ -147,6 +147,10 @@ func extractModelPriceItems(item json.RawMessage) ([]objects.ModelPriceItem, boo
 		return items, true
 	}
 
+	// OpenCode Console (models.dev) cost.text carries base per-million rates plus
+	// conditional context-tier overrides and multipliers. The shared extractor
+	// imports the base rates only; tiered context pricing remains a known
+	// limitation.
 	return extractCostPricing(model.Cost.Text)
 }
 

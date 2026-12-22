@@ -692,10 +692,11 @@ func (svc *ChannelService) buildNonDefaultEndpointOutbound(
 			})
 		})
 	case llm.APIFormatAnthropicMessage.String():
-		// Command Code and OpenCode Console only accept Authorization: Bearer,
-		// for both their Anthropic-format channel types and channels opting
-		// into a custom Anthropic endpoint; ordinary Anthropic direct channels
-		// keep X-API-Key.
+		// Command Code requires Authorization: Bearer. OpenCode Console accepts
+		// both Bearer and x-api-key for Anthropic Messages, and we use Bearer
+		// consistently across both its Anthropic-format channel types and channels
+		// opting into a custom Anthropic endpoint. Ordinary Anthropic direct
+		// channels keep X-API-Key.
 		switch {
 		case isCommandCodeChannelType(c.Type):
 			return withAPIKey(func(provider auth.APIKeyProvider) (transformer.Outbound, error) {

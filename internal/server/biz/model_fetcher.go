@@ -1055,11 +1055,13 @@ func ExtractJSONArray(body []byte, target any) error {
 }
 
 // opencodeModelAPIKeys maps each OpenCode Console channel type to the protocol
-// families its default endpoints can serve. The inference model list reports
-// each model's protocols in its "api" object so a channel only syncs models
-// that match its configured endpoint surface.
+// families its discovery should sync. The inference model list reports each
+// model's protocols in its "api" object; the OpenAI-compatible channel syncs
+// chat-completions and embeddings models, while responses-only models belong on
+// the dedicated responses channel so endpoint selection never pairs a model
+// with an unsupported protocol route.
 var opencodeModelAPIKeys = map[channel.Type][]string{
-	channel.TypeOpencode:          {"chat-completions", "responses", "embeddings"},
+	channel.TypeOpencode:          {"chat-completions", "embeddings"},
 	channel.TypeOpencodeResponses: {"responses"},
 	channel.TypeOpencodeAnthropic: {"messages"},
 }

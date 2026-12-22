@@ -1504,7 +1504,7 @@ func TestFetchModelsOpenCodeConsoleFiltersModelsByProtocol(t *testing.T) {
 		{
 			channelType: channel.TypeOpencode,
 			baseURL:     server.URL + "/inference/openai/v1",
-			expectedIDs: []string{"deepseek-v4.1-flash", "gpt-6-luna", "bge-m3", "big-pickle"},
+			expectedIDs: []string{"deepseek-v4.1-flash", "bge-m3", "big-pickle"},
 		},
 		{
 			channelType: channel.TypeOpencodeResponses,
