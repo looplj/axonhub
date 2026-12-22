@@ -182,6 +182,41 @@ func (a *streamAggregator) getItemForEvent(outputIndex int, itemID *string) *agg
 	return a.lastItemByOutputIndex(outputIndex)
 }
 
+// matchItemForOutputItemDone returns the pending item for a done event whose
+// ID lookup missed. Non-search items keep the historical output-index fallback;
+// web_search_call only reuses a slot when the pending item has the same type
+// and does not carry a different item ID.
+func (a *streamAggregator) matchItemForOutputItemDone(ev *StreamEvent) *aggregatedItem {
+	item := a.lastItemByOutputIndex(ev.OutputIndex)
+	if item == nil {
+		return nil
+	}
+
+	if ev.Item.Type != "web_search_call" {
+		return item
+	}
+	if item.Type != ev.Item.Type {
+		return nil
+	}
+	if ev.Item.ID != "" && item.ID != "" && ev.Item.ID != item.ID {
+		return nil
+	}
+
+	return item
+}
+
+func (a *streamAggregator) matchSnapshotWebSearchItem(outputIndex int, final Item) *aggregatedItem {
+	item := a.lastItemByOutputIndex(outputIndex)
+	if item == nil || item.Type != final.Type {
+		return nil
+	}
+	if final.ID != "" && item.ID != "" && final.ID != item.ID {
+		return nil
+	}
+
+	return item
+}
+
 func applyDoneText(dst *strings.Builder, doneText string) {
 	if doneText == "" {
 		return
@@ -533,10 +568,26 @@ func (a *streamAggregator) processEvent(ev *StreamEvent) {
 		if ev.Item != nil {
 			item := a.outputItemsByID[ev.Item.ID]
 			if item == nil {
-				item = a.lastItemByOutputIndex(ev.OutputIndex)
+				item = a.matchItemForOutputItemDone(ev)
+			}
+			if item == nil && ev.Item.Type == "web_search_call" {
+				item = newAggregatedItem()
+				item.ID = ev.Item.ID
+				item.Type = ev.Item.Type
+				a.outputItems[ev.OutputIndex] = append(a.outputItems[ev.OutputIndex], item)
+				if item.ID != "" {
+					a.outputItemsByID[item.ID] = item
+				}
 			}
 
 			if item != nil {
+				if item.ID == "" && ev.Item.ID != "" {
+					item.ID = ev.Item.ID
+					a.outputItemsByID[item.ID] = item
+				}
+				if item.Type == "" {
+					item.Type = ev.Item.Type
+				}
 				if ev.Item.Action != nil {
 					item.Action = ev.Item.Action
 				}
@@ -643,13 +694,36 @@ func (a *streamAggregator) applyResponseSnapshot(response *Response) {
 	if response == nil {
 		return
 	}
-	// A terminal snapshot may add search sources after output_item.done.
+	// A terminal snapshot may add search sources after output_item.done, or
+	// contain a web_search_call that was never emitted as a stream item.
 	// Match by ID to keep the output slots already published in the stream.
-	for _, final := range response.Output {
-		if final.Type == "web_search_call" && final.Action != nil {
-			if item := a.outputItemsByID[final.ID]; item != nil && item.Type == final.Type {
-				item.Action = mergeWebSearchAction(item.Action, final.Action)
+	for idx, final := range response.Output {
+		if final.Type != "web_search_call" {
+			continue
+		}
+
+		item := a.outputItemsByID[final.ID]
+		if item == nil {
+			item = a.matchSnapshotWebSearchItem(idx, final)
+		}
+		if item == nil {
+			item = newAggregatedItem()
+			item.ID = final.ID
+			item.Type = final.Type
+			item.Status = lo.FromPtr(final.Status)
+			if item.Status == "" {
+				item.Status = "completed"
 			}
+			item.Action = mergeWebSearchAction(nil, final.Action)
+			a.outputItems[idx] = append(a.outputItems[idx], item)
+			if item.ID != "" {
+				a.outputItemsByID[item.ID] = item
+			}
+			continue
+		}
+
+		if item.Type == final.Type && final.Action != nil {
+			item.Action = mergeWebSearchAction(item.Action, final.Action)
 		}
 	}
 
