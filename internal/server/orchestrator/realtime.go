@@ -1480,7 +1480,7 @@ func newRealtimeLoadBalancers(channels *biz.ChannelService, limiterManager *Chan
 		biz.LoadBalancerStrategyRoundRobin: NewLoadBalancer(channels, channels,
 			NewRoundRobinStrategy(),
 			rateLimitStrategy,
-		).WithoutWeightTieBreaker().WithRoundRobinHealthFilter(NewRoundRobinHealthStrategy()),
+		).WithoutWeightTieBreaker().WithRoundRobinHealthFilter(NewRoundRobinHealthStrategy()).WithSharedRoundRobinCursor(limiterManager.RoundRobinCursorStore()),
 	}
 }
 
