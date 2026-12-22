@@ -1,5 +1,6 @@
 // Purpose: Verify rendering contracts of the Claude Code compatibility settings row in disabled, enabled, empty-candidate, and failure states.
 // Related files:
+//   frontend/src/features/channels/components/model-chip.tsx
 //   frontend/src/features/channels/components/commandcode-compatibility-settings.tsx
 //   frontend/src/features/channels/data/schema.ts
 //   frontend/src/locales/en/channels.json
@@ -12,6 +13,7 @@ import { describe, expect, it } from 'vitest';
 import i18n from '@/lib/i18n';
 import { Form } from '@/components/ui/form';
 import { CommandCodeCompatibilitySettings, resolveCompatibilityPopoverEmptyState } from './commandcode-compatibility-settings';
+import { ModelChip } from './model-chip';
 
 type CompatibilityForm = UseFormReturn<{ settings: { commandCodeCompatibility: { enabled?: boolean | null; models?: string[] | null } | null } }>;
 
@@ -87,6 +89,19 @@ describe('CommandCodeCompatibilitySettings', () => {
     expect(html).toContain('Remove model old-provider/model');
     expect(html).toContain('commandcode-anthropic-compatibility-clear');
     expect(html).toContain('not in the current model list');
+  });
+
+  it('支持模型和兼容模型共用标签，手动标记只出现在手动添加的支持模型上', async () => {
+    await i18n.changeLanguage('zh-CN');
+    const model = 'deepseek/deepseek-v4.1-flash';
+    const manual = renderToStaticMarkup(<ModelChip model={model} isManual onRemove={() => {}} />);
+    const { html } = renderSettings({ enabled: true, models: [model] }, [model]);
+    expect(manual).toContain('手动');
+    expect(html).not.toContain('手动');
+    for (const markup of [manual, html]) {
+      expect(markup).toContain('data-slot="badge"');
+      expect(markup).toContain(`aria-label="移除模型 ${model}"`);
+    }
   });
 
   it('为长模型 ID 保留可区分的尾部与完整的移除按钮标签', async () => {

@@ -112,6 +112,7 @@ import { ProxyType } from './channels-proxy-dialog';
 import { CopilotDeviceFlow } from './copilot-device-flow';
 import { CommandCodeCompatibilitySettings } from './commandcode-compatibility-settings';
 import { ManualModelBadge } from './manual-model-badge';
+import { ModelChip } from './model-chip';
 import { getChannelBaseURLInputValue, getModelFetchBaseURL, getRealtimeClientEventsPerSecondInputValue, getRealtimeHandshakeTimeoutInputValue, getRealtimeQuickModels, isRealtimeProtocol, isRealtimeQuickModel, realtimeForSelection, withoutRealtimeModelProtocols } from '../data/channel-realtime';
 
 interface Props {
@@ -3742,13 +3743,7 @@ export function ChannelsActionDialog({
                           {/* Supported models display - limited to 3 with expand button */}
                           <div className='flex flex-wrap items-center gap-1'>
                             {displayedSupportedModels.map((model) => (
-                              <Badge key={model} variant='secondary' className='text-xs'>
-                                {model}
-                                <ManualModelBadge isManual={isModelManual(model)} className='ml-1' />
-                                <button type='button' onClick={() => removeModel(model)} className='hover:text-destructive ml-1'>
-                                  <X size={12} />
-                                </button>
-                              </Badge>
+                              <ModelChip key={model} model={model} isManual={isModelManual(model)} onRemove={() => removeModel(model)} />
                             ))}
                             {supportedModels.length > MAX_MODELS_DISPLAY && !supportedModelsExpanded && (
                               <Button

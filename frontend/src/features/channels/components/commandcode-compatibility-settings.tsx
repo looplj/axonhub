@@ -1,5 +1,6 @@
 // Purpose: Render the Claude Code compatibility setting and its upstream model picker on Command Code Anthropic channels.
 // Related files:
+//   frontend/src/features/channels/components/model-chip.tsx
 //   frontend/src/features/channels/components/channels-action-dialog.tsx
 //   frontend/src/features/channels/data/commandcode-compatibility.ts
 //   frontend/src/features/channels/data/schema.ts
@@ -18,7 +19,6 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useFormContext, useWatch } from 'react-hook-form';
 import { AlertTriangle, Check, ChevronDown, Info, Loader2, RefreshCw, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
@@ -32,6 +32,7 @@ import {
   filterCompatibilityCandidates,
   toggleCompatibilityModel,
 } from '../data/commandcode-compatibility';
+import { ModelChip, ModelId } from './model-chip';
 
 export type CompatibilityPopoverEmptyState = 'noMatches' | 'updateFailed' | 'empty';
 
@@ -75,18 +76,6 @@ interface CommandCodeCompatibilitySettingsProps {
   portalContainer?: HTMLElement | null;
 }
 
-function ModelId({ model }: { model: string }) {
-  // Reserve space for the model variant while allowing CSS to truncate the prefix to the available width.
-  const characters = Array.from(model);
-  const suffix = characters.splice(-14).join('');
-  return (
-    <span className='flex min-w-0'>
-      <span className='min-w-0 truncate'>{characters.join('')}</span>
-      <span className='min-w-0 shrink-0'>{suffix}</span>
-    </span>
-  );
-}
-
 function ModelOptionLabel({
   model,
   isStale,
@@ -110,52 +99,6 @@ function ModelOptionLabel({
         {isStale && <p className='mt-1'>{notInListLabel}</p>}
       </TooltipContent>
     </Tooltip>
-  );
-}
-
-function SelectedModelChip({
-  model,
-  isStale,
-  removeLabel,
-  notInListLabel,
-  onRemove,
-}: {
-  model: string;
-  isStale: boolean;
-  removeLabel: string;
-  notInListLabel: string;
-  onRemove: () => void;
-}) {
-  return (
-    <span
-      className={cn(
-        'bg-secondary/70 text-secondary-foreground inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded-md border pr-1 pl-2 text-xs leading-none',
-        isStale && 'border-amber-500/40'
-      )}
-    >
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span tabIndex={0} data-testid='commandcode-anthropic-compatibility-selected-model' className='relative top-px min-w-0 font-mono'>
-            <ModelId model={model} />
-          </span>
-        </TooltipTrigger>
-        <TooltipContent className='max-w-xs'>
-          <p className='font-mono break-all'>{model}</p>
-          {isStale && <p className='mt-1'>{notInListLabel}</p>}
-        </TooltipContent>
-      </Tooltip>
-      {isStale && <AlertTriangle aria-hidden='true' className='h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400' />}
-      <button
-        type='button'
-        aria-label={removeLabel}
-        data-testid='commandcode-anthropic-compatibility-remove-model'
-        data-model={model}
-        onClick={onRemove}
-        className='hover:text-destructive focus-visible:ring-ring inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-sm outline-none focus-visible:ring-2'
-      >
-        <X className='h-3 w-3' aria-hidden='true' />
-      </button>
-    </span>
   );
 }
 
@@ -354,7 +297,7 @@ export function CommandCodeCompatibilitySettings({ supportedModels, preview, por
                                 data-testid='commandcode-anthropic-compatibility-hidden-selected'
                                 data-model={model}
                                 className='font-mono'
-                                aria-label={t('channels.dialogs.commandCodeCompatibility.models.remove', { model })}
+                                aria-label={t('channels.models.remove', { model })}
                                 onSelect={() => handleRemoveModel(field.onChange, model)}
                               >
                                 <Check className='size-4 shrink-0' aria-hidden='true' />
@@ -431,15 +374,15 @@ export function CommandCodeCompatibilitySettings({ supportedModels, preview, por
               <div
                 role='group'
                 aria-label={t('channels.dialogs.commandCodeCompatibility.models.label')}
-                className='flex min-w-0 flex-wrap items-center gap-1.5'
+                className='flex min-w-0 flex-wrap items-center gap-1'
               >
                 {visibleSelected.map((model) => (
-                  <SelectedModelChip
+                  <ModelChip
                     key={model}
                     model={model}
-                    isStale={staleSet.has(model)}
-                    removeLabel={t('channels.dialogs.commandCodeCompatibility.models.remove', { model })}
-                    notInListLabel={notInListLabel}
+                    warning={staleSet.has(model) ? notInListLabel : undefined}
+                    labelTestId='commandcode-anthropic-compatibility-selected-model'
+                    removeTestId='commandcode-anthropic-compatibility-remove-model'
                     onRemove={() => {
                       handleRemoveModel(field.onChange, model);
                       modelsTriggerRef.current?.focus();
