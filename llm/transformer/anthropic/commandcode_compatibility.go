@@ -65,43 +65,66 @@ func normalizeCommandCodeMessages(body []byte) []byte {
 		return body
 	}
 
-	for index, message := range messages.Array() {
-		path := "messages." + strconv.Itoa(index)
+	items := messages.Array()
+	normalizedMessages := make([][]byte, 0, len(items))
+	changed := false
+	for _, message := range items {
+		messageBody := []byte(message.Raw)
 		role := message.Get("role")
 		roleName := role.String()
 		if role.Type == gjson.String && roleName == "system" {
-			updated, err := sjson.SetBytes(body, path+".role", "user")
+			content := message.Get("content")
+			if content.IsArray() && len(content.Array()) == 0 {
+				changed = true
+				continue
+			}
+
+			updated, err := sjson.SetBytes(messageBody, "role", "user")
 			if err == nil {
-				body = updated
+				messageBody = updated
 				roleName = "user"
+				changed = true
 			}
 		}
 
 		if role.Type != gjson.String || roleName != "user" {
+			normalizedMessages = append(normalizedMessages, messageBody)
 			continue
 		}
 
-		contentPath := path + ".content"
 		content := message.Get("content")
 		if !content.IsArray() {
+			normalizedMessages = append(normalizedMessages, messageBody)
 			continue
 		}
 
-		updatedContent, changed := liftCommandCodeToolResultImages([]byte(content.Raw))
-		if !changed {
+		updatedContent, contentChanged := normalizeCommandCodeToolResultContent([]byte(content.Raw))
+		if !contentChanged {
+			normalizedMessages = append(normalizedMessages, messageBody)
 			continue
 		}
 
-		updated, err := sjson.SetRawBytes(body, contentPath, updatedContent)
+		updated, err := sjson.SetRawBytes(messageBody, "content", updatedContent)
 		if err == nil {
-			body = updated
+			messageBody = updated
+			changed = true
 		}
+		normalizedMessages = append(normalizedMessages, messageBody)
 	}
 
-	return body
+	if !changed {
+		return body
+	}
+
+	updated, err := sjson.SetRawBytes(body, "messages", encodeJSONArray(normalizedMessages))
+	if err != nil {
+		return body
+	}
+
+	return updated
 }
 
-func liftCommandCodeToolResultImages(content []byte) ([]byte, bool) {
+func normalizeCommandCodeToolResultContent(content []byte) ([]byte, bool) {
 	var blocks []json.RawMessage
 	if err := json.Unmarshal(content, &blocks); err != nil {
 		return content, false
@@ -132,30 +155,51 @@ func liftCommandCodeToolResultImages(content []byte) ([]byte, bool) {
 
 		kept := make([][]byte, 0, len(innerBlocks))
 		refs := make([]string, 0)
+		toolReferencesChanged := false
 		for _, rawInnerBlock := range innerBlocks {
 			innerBlock := []byte(rawInnerBlock)
-			if gjson.GetBytes(innerBlock, "type").String() == "image" {
+			switch gjson.GetBytes(innerBlock, "type").String() {
+			case "image":
 				images = append(images, innerBlock)
 				refs = append(refs, strconv.Itoa(len(images)))
+				changed = true
+				continue
+			case "tool_reference":
+				name := gjson.GetBytes(innerBlock, "tool_name").String()
+				if name == "" {
+					name = "unknown"
+				}
+				textBlock, err := json.Marshal(map[string]string{
+					"type": "text",
+					"text": "Tool reference: " + name,
+				})
+				if err != nil {
+					return content, false
+				}
+				kept = append(kept, textBlock)
+				toolReferencesChanged = true
 				changed = true
 				continue
 			}
 			kept = append(kept, innerBlock)
 		}
 
-		if len(refs) == 0 {
+		if len(refs) == 0 && !toolReferencesChanged {
 			result = append(result, block)
 			continue
 		}
 
-		marker, err := json.Marshal(map[string]string{
-			"type": "text",
-			"text": "[Images from this tool result are appended below as image " + strings.Join(refs, ", image ") + ".]",
-		})
-		if err != nil {
-			return content, false
+		if len(refs) != 0 {
+			marker, err := json.Marshal(map[string]string{
+				"type": "text",
+				"text": "[Images from this tool result are appended below as image " + strings.Join(refs, ", image ") + ".]",
+			})
+			if err != nil {
+				return content, false
+			}
+			kept = append(kept, marker)
 		}
-		kept = append(kept, marker)
+
 		updatedInnerContent := encodeJSONArray(kept)
 		updatedBlock, err := sjson.SetRawBytes(block, "content", updatedInnerContent)
 		if err != nil {

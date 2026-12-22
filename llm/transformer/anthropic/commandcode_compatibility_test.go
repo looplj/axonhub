@@ -121,6 +121,76 @@ func TestCommandCodeCompatibilityFinalizerPreservesSelectedRequestData(t *testin
 	require.Same(t, finalized, again, "a finalized body must be idempotent")
 }
 
+func TestCommandCodeCompatibilityDropsEmptySystemMessages(t *testing.T) {
+	t.Parallel()
+
+	body := []byte(`{"model":"provider/model-v2","metadata":{"keep":true},"messages":[
+		{"role":"user","content":[{"type":"text","text":"before"}]},
+		{"role":"system","content":[]},
+		{"role":"assistant","content":[]},
+		{"role":"system","content":[{"type":"text","text":"nonempty system"}]},
+		{"role":"system","content":[]},
+		{"role":"user","content":[]}
+	]}`)
+	outbound := &OutboundTransformer{config: &Config{Type: PlatformCommandCode, CommandCodeCompatibilityModels: []string{"provider/model-v2"}}}
+	request := &httpclient.Request{APIFormat: llm.APIFormatAnthropicMessage.String(), Body: body}
+
+	finalized := outbound.FinalizeTransportRequest(request)
+
+	require.NotSame(t, request, finalized)
+	require.Equal(t, 4, len(gjson.GetBytes(finalized.Body, "messages").Array()))
+	require.Equal(t, "user", gjson.GetBytes(finalized.Body, "messages.0.role").String())
+	require.Equal(t, "before", gjson.GetBytes(finalized.Body, "messages.0.content.0.text").String())
+	require.Equal(t, "assistant", gjson.GetBytes(finalized.Body, "messages.1.role").String())
+	require.Empty(t, gjson.GetBytes(finalized.Body, "messages.1.content").Array())
+	require.Equal(t, "user", gjson.GetBytes(finalized.Body, "messages.2.role").String())
+	require.Equal(t, "nonempty system", gjson.GetBytes(finalized.Body, "messages.2.content.0.text").String())
+	require.Equal(t, "user", gjson.GetBytes(finalized.Body, "messages.3.role").String())
+	require.Empty(t, gjson.GetBytes(finalized.Body, "messages.3.content").Array())
+	require.True(t, gjson.GetBytes(finalized.Body, "metadata.keep").Bool())
+	require.Same(t, finalized, outbound.FinalizeTransportRequest(finalized))
+}
+
+func TestCommandCodeCompatibilityConvertsToolReferencesInToolResults(t *testing.T) {
+	t.Parallel()
+
+	body := []byte(`{"model":"provider/model-v2","metadata":{"request_id":"keep-me"},
+	"tools":[{"name":"ToolSearch","defer_loading":true},{"name":"Read","input_schema":{"type":"object"},"defer_loading":true}],
+	"messages":[
+		{"role":"assistant","content":[{"type":"text","text":"I searched the tools."},{"type":"tool_use","id":"search-1","name":"ToolSearch","input":{"query":"Read"}}]},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"search-1","is_error":false,"content":[
+			{"type":"text","text":"Found tools."},
+			{"type":"tool_reference","tool_name":"Read"},
+			{"type":"text","text":"More details."},
+			{"type":"tool_reference","tool_name":"Write"},
+			{"type":"image","source":{"type":"base64","media_type":"image/png","data":"image-data"}}
+		]},{"type":"text","text":"Keep this after the tool result."}]}
+	]}`)
+	outbound := &OutboundTransformer{config: &Config{Type: PlatformCommandCode, CommandCodeCompatibilityModels: []string{"provider/model-v2"}}}
+	request := &httpclient.Request{APIFormat: llm.APIFormatAnthropicMessage.String(), Body: body}
+
+	finalized := outbound.FinalizeTransportRequest(request)
+
+	require.NotSame(t, request, finalized)
+	require.Equal(t, "keep-me", gjson.GetBytes(finalized.Body, "metadata.request_id").String())
+	require.Equal(t, "Read", gjson.GetBytes(finalized.Body, "tools.1.name").String())
+	require.True(t, gjson.GetBytes(finalized.Body, "tools.1.defer_loading").Bool())
+	require.Equal(t, "object", gjson.GetBytes(finalized.Body, "tools.1.input_schema.type").String())
+	require.Equal(t, "search-1", gjson.GetBytes(finalized.Body, "messages.0.content.1.id").String())
+	require.Equal(t, "search-1", gjson.GetBytes(finalized.Body, "messages.1.content.0.tool_use_id").String())
+	require.False(t, gjson.GetBytes(finalized.Body, "messages.1.content.0.is_error").Bool())
+	require.Equal(t, "Found tools.", gjson.GetBytes(finalized.Body, "messages.1.content.0.content.0.text").String())
+	require.Equal(t, "Tool reference: Read", gjson.GetBytes(finalized.Body, "messages.1.content.0.content.1.text").String())
+	require.Equal(t, "More details.", gjson.GetBytes(finalized.Body, "messages.1.content.0.content.2.text").String())
+	require.Equal(t, "Tool reference: Write", gjson.GetBytes(finalized.Body, "messages.1.content.0.content.3.text").String())
+	require.Contains(t, gjson.GetBytes(finalized.Body, "messages.1.content.0.content.4.text").String(), "image 1")
+	require.Equal(t, "Keep this after the tool result.", gjson.GetBytes(finalized.Body, "messages.1.content.1.text").String())
+	require.Equal(t, "image-data", gjson.GetBytes(finalized.Body, "messages.1.content.2.source.data").String())
+	require.NotContains(t, string(finalized.Body), `"type":"tool_reference"`)
+	require.Equal(t, body, request.Body)
+	require.Same(t, finalized, outbound.FinalizeTransportRequest(finalized))
+}
+
 func TestCommandCodeCompatibilityThinkingBudgetAndEffortOff(t *testing.T) {
 	t.Parallel()
 
