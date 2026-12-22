@@ -312,9 +312,11 @@ func (d *responsesWebSocketDispatcher) processMessage(lane *responsesWebSocketLa
 	turn := &responsesWebSocketActiveTurn{
 		streamID: streamID,
 		cancel:   cancel,
+		budget:   d.retainedBudget,
 	}
 	lane.setActiveTurn(turn)
 	defer lane.clearActiveTurn(turn)
+	defer turn.releaseRetained()
 
 	if request.RawRequest != nil {
 		request.RawRequest = request.RawRequest.WithContext(requestCtx)
@@ -393,32 +395,32 @@ func (l *responsesWebSocketLane) currentTurn() *responsesWebSocketActiveTurn {
 }
 
 type responsesWebSocketActiveTurn struct {
-	mu             sync.Mutex
-	streamID       string
-	cancel         context.CancelCauseFunc
-	responseID     string
-	responseRaw    json.RawMessage
-	completedItems []json.RawMessage
-	nextSequence   int64
-	interrupted    bool
-	interruptMode  string
+	mu                  sync.Mutex
+	streamID            string
+	cancel              context.CancelCauseFunc
+	budget              *shared.ResponsesBudget
+	retainedBytes       int
+	completedItemsBytes int
+	responseID          string
+	responseRaw         json.RawMessage
+	completedItems      []json.RawMessage
+	nextSequence        int64
+	interrupted         bool
+	interruptMode       string
 }
 
 func (t *responsesWebSocketActiveTurn) tryInterrupt(responseID, mode string) bool {
 	t.mu.Lock()
+	if responseID != "" && t.responseID != responseID {
+		t.mu.Unlock()
+		return false
+	}
 	if t.interrupted {
 		t.mu.Unlock()
 		return true
 	}
-	if responseID != "" && t.responseID != "" && t.responseID != responseID {
-		t.mu.Unlock()
-		return false
-	}
 	t.interrupted = true
 	t.interruptMode = mode
-	if responseID != "" && t.responseID == "" {
-		t.responseID = responseID
-	}
 	cancel := t.cancel
 	t.mu.Unlock()
 
@@ -438,6 +440,33 @@ func (t *responsesWebSocketActiveTurn) isInterrupted() bool {
 	return interrupted
 }
 
+func (t *responsesWebSocketActiveTurn) reserveRetainedLocked(nextBytes int) bool {
+	if t.budget == nil {
+		t.retainedBytes = nextBytes
+		return true
+	}
+	if !t.budget.Replace(t.retainedBytes, nextBytes) {
+		return false
+	}
+	t.retainedBytes = nextBytes
+	return true
+}
+
+func (t *responsesWebSocketActiveTurn) releaseRetained() {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	if t.budget != nil && t.retainedBytes > 0 {
+		t.budget.Replace(t.retainedBytes, 0)
+	}
+	t.retainedBytes = 0
+	t.responseRaw = nil
+	t.completedItems = nil
+	t.completedItemsBytes = 0
+	t.mu.Unlock()
+}
+
 func (t *responsesWebSocketActiveTurn) observeResponse(data []byte) {
 	if t == nil || len(data) == 0 {
 		return
@@ -452,7 +481,10 @@ func (t *responsesWebSocketActiveTurn) observeResponse(data []byte) {
 			t.responseID = id
 		}
 		if eventType == "response.created" || eventType == "response.in_progress" || len(t.responseRaw) == 0 {
-			t.responseRaw = append(json.RawMessage(nil), []byte(respResult.Raw)...)
+			nextRaw := []byte(respResult.Raw)
+			if t.reserveRetainedLocked(t.completedItemsBytes + len(nextRaw)) {
+				t.responseRaw = append(json.RawMessage(nil), nextRaw...)
+			}
 		}
 	}
 }
@@ -471,7 +503,12 @@ func (t *responsesWebSocketActiveTurn) observeDeliveredEvent(data []byte) {
 		t.nextSequence = seq.Int() + 1
 	}
 	if eventType == "response.output_item.done" && item.Exists() && item.IsObject() {
-		t.completedItems = append(t.completedItems, append(json.RawMessage(nil), []byte(item.Raw)...))
+		rawItem := []byte(item.Raw)
+		nextItemsBytes := t.completedItemsBytes + len(rawItem)
+		if t.reserveRetainedLocked(len(t.responseRaw) + nextItemsBytes) {
+			t.completedItems = append(t.completedItems, append(json.RawMessage(nil), rawItem...))
+			t.completedItemsBytes = nextItemsBytes
+		}
 	}
 }
 

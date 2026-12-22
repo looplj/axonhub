@@ -15,6 +15,7 @@ import (
 	"github.com/looplj/axonhub/internal/server/orchestrator"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/streams"
+	"github.com/looplj/axonhub/llm/transformer/shared"
 )
 
 func TestResponsesWebSocketInterruptsActiveHTTPStreamAndPreservesCompletedItems(t *testing.T) {
@@ -171,4 +172,94 @@ func TestResponsesWebSocketInterruptIsolatesNamedLanesAndHandlesNoOps(t *testing
 	}
 	require.Equal(t, "resp_b", seen["lane-b"])
 	require.Equal(t, "resp_followup", seen["lane-a"])
+}
+
+func TestResponsesWebSocketInterruptByResponseIDSkipsUnknownDefaultLane(t *testing.T) {
+	defaultStarted := make(chan struct{})
+	releaseDefault := make(chan struct{})
+	upstreamB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		flusher := w.(http.Flusher)
+		_, _ = io.WriteString(w, "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_b\",\"object\":\"response\",\"status\":\"in_progress\",\"output\":[]}}\n\n")
+		flusher.Flush()
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+		}
+	}))
+	defer upstreamB.Close()
+
+	client := httpclient.NewHttpClientWithClient(upstreamB.Client())
+	defer client.CloseIdleConnections()
+	process := func(ctx context.Context, request *httpclient.Request) (orchestrator.ChatCompletionResult, error) {
+		input := gjson.GetBytes(request.Body, "input").String()
+		if input == "default-waiting" {
+			close(defaultStarted)
+			<-releaseDefault
+			return orchestrator.ChatCompletionResult{
+				ChatCompletionStream: streams.SliceStream([]*httpclient.StreamEvent{{
+					Type: "response.completed",
+					Data: []byte(`{"type":"response.completed","response":{"id":"resp_default","status":"completed"}}`),
+				}}),
+			}, nil
+		}
+		upstreamRequest := *request
+		upstreamRequest.URL = upstreamB.URL + "/v1/responses"
+		upstreamRequest.Auth = nil
+		stream, err := client.DoStream(ctx, &upstreamRequest)
+		if err != nil {
+			return orchestrator.ChatCompletionResult{}, err
+		}
+		return orchestrator.ChatCompletionResult{ChatCompletionStream: stream}, nil
+	}
+
+	server := newResponsesWebSocketTestServer(t, process, nil)
+	conn := dialResponsesWebSocket(t, server.URL, nil)
+	defer conn.CloseNow()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	// Default lane is active but has not announced a response ID yet.
+	require.NoError(t, conn.Write(ctx, websocket.MessageText, []byte(`{"type":"response.create","model":"gpt-test","input":"default-waiting"}`)))
+	<-defaultStarted
+
+	// Named lane announces resp_b.
+	require.NoError(t, conn.Write(ctx, websocket.MessageText, []byte(`{"type":"response.create","stream_id":"lane-b","model":"gpt-test","input":"named-b"}`)))
+	_, evCreated, err := conn.Read(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "response.created", gjson.GetBytes(evCreated, "type").String())
+	require.Equal(t, "resp_b", gjson.GetBytes(evCreated, "response.id").String())
+
+	// Interrupt targeting resp_b without stream_id must not hit default lane.
+	require.NoError(t, conn.Write(ctx, websocket.MessageText, []byte(`{"type":"response.interrupt","response_id":"resp_b"}`)))
+	_, evIncomplete, err := conn.Read(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "response.incomplete", gjson.GetBytes(evIncomplete, "type").String())
+	require.Equal(t, "lane-b", gjson.GetBytes(evIncomplete, "stream_id").String())
+	require.Equal(t, "resp_b", gjson.GetBytes(evIncomplete, "response.id").String())
+
+	// Default lane remains uninterrupted and completes normally.
+	close(releaseDefault)
+	_, evDefault, err := conn.Read(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "response.completed", gjson.GetBytes(evDefault, "type").String())
+	require.Equal(t, "resp_default", gjson.GetBytes(evDefault, "response.id").String())
+}
+
+func TestResponsesWebSocketActiveTurnRetainedBudgetLifecycle(t *testing.T) {
+	budget := shared.NewResponsesBudget(64)
+	turn := &responsesWebSocketActiveTurn{budget: budget}
+
+	turn.observeResponse([]byte(`{"type":"response.created","response":{"id":"r1"}}`))
+	turn.observeDeliveredEvent([]byte(`{"type":"response.output_item.done","sequence_number":1,"item":{"id":"i1"}}`))
+	turn.observeDeliveredEvent([]byte(`{"type":"response.output_item.done","sequence_number":2,"item":{"id":"i2","text":"01234567890123456789012345678901234567890123456789"}}`))
+
+	_, _, _, items := turn.snapshotForIncomplete()
+	require.Len(t, items, 1)
+
+	turn.releaseRetained()
+	require.True(t, budget.Replace(0, 64))
+	require.True(t, budget.Replace(64, 0))
 }
