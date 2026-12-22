@@ -36,12 +36,12 @@ func withAPIKeyConfig(auth *biz.AuthService, config *APIKeyConfig, allowNoAuth b
 	return func(c *gin.Context) {
 		key, err := ExtractAPIKeyFromRequest(c.Request, config)
 		if err != nil && !allowNoAuth {
-			AbortWithError(c, http.StatusUnauthorized, errors.New("Invalid API key"))
+			AbortWithUnauthorized(c, errors.New("Invalid API key"))
 			return
 		}
 		// DO NOT ALLOW USE NO AUTH API KEY DIRECTLY.
 		if key == biz.NoAuthAPIKeyValue {
-			AbortWithError(c, http.StatusUnauthorized, errors.New("Invalid API key"))
+			AbortWithUnauthorized(c, errors.New("Invalid API key"))
 			return
 		}
 
@@ -54,7 +54,7 @@ func withAPIKeyConfig(auth *biz.AuthService, config *APIKeyConfig, allowNoAuth b
 		}
 		if err != nil {
 			if ent.IsNotFound(err) || errors.Is(err, biz.ErrInvalidAPIKey) {
-				AbortWithError(c, http.StatusUnauthorized, errors.New("Invalid API key"))
+				AbortWithUnauthorized(c, errors.New("Invalid API key"))
 			} else {
 				log.Error(c.Request.Context(), "Failed to validate API key", log.Cause(err))
 				AbortWithError(c, http.StatusInternalServerError, errors.New("Failed to validate API key"))
@@ -81,7 +81,7 @@ func withAPIKeyConfig(auth *biz.AuthService, config *APIKeyConfig, allowNoAuth b
 
 		ctx, err = withAPIKeyPrincipal(ctx, apiKey)
 		if err != nil {
-			AbortWithError(c, http.StatusUnauthorized, errors.New("Invalid authentication context"))
+			AbortWithUnauthorized(c, errors.New("Invalid authentication context"))
 			return
 		}
 
@@ -281,7 +281,7 @@ func WithGeminiKeyAuth(auth *biz.AuthService) gin.HandlerFunc {
 
 			key, err = ExtractAPIKeyFromRequest(c.Request, nil)
 			if err != nil {
-				AbortWithError(c, http.StatusUnauthorized, err)
+				AbortWithUnauthorized(c, err)
 				return
 			}
 		}
@@ -289,7 +289,7 @@ func WithGeminiKeyAuth(auth *biz.AuthService) gin.HandlerFunc {
 		apiKey, err := auth.AuthenticateAPIKey(c.Request.Context(), key)
 		if err != nil {
 			if ent.IsNotFound(err) || errors.Is(err, biz.ErrInvalidAPIKey) {
-				AbortWithError(c, http.StatusUnauthorized, biz.ErrInvalidAPIKey)
+				AbortWithUnauthorized(c, biz.ErrInvalidAPIKey)
 			} else {
 				AbortWithError(c, http.StatusInternalServerError, errors.New("Failed to validate API key"))
 			}
@@ -316,7 +316,7 @@ func WithGeminiKeyAuth(auth *biz.AuthService) gin.HandlerFunc {
 
 		ctx, err = withAPIKeyPrincipal(ctx, apiKey)
 		if err != nil {
-			AbortWithError(c, http.StatusUnauthorized, errors.New("Invalid authentication context"))
+			AbortWithUnauthorized(c, errors.New("Invalid authentication context"))
 			return
 		}
 
