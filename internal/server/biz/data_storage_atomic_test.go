@@ -31,6 +31,7 @@ import (
 
 type atomicTestFS struct {
 	afero.Fs
+
 	openFile func(string, int, os.FileMode) (afero.File, error)
 	rename   func(string, string) error
 }
@@ -53,6 +54,7 @@ func (f *atomicTestFS) Rename(oldname, newname string) error {
 
 type atomicTestFile struct {
 	afero.File
+
 	write    func([]byte) (int, error)
 	closeErr error
 }
