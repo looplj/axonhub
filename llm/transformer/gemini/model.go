@@ -577,6 +577,34 @@ type ErrorDetail struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 	Status  string `json:"status"`
+	// Details carries the stable machine-readable reason in the native
+	// google.rpc.ErrorInfo shape.
+	Details []ErrorInfo `json:"details"`
+}
+
+// MarshalJSON keeps the AIP-193 details array on the wire even when no
+// ErrorInfo applies, so clients can always iterate error.details.
+func (d ErrorDetail) MarshalJSON() ([]byte, error) {
+	details := d.Details
+	if details == nil {
+		details = []ErrorInfo{}
+	}
+
+	return json.Marshal(struct {
+		Code    int         `json:"code"`
+		Message string      `json:"message"`
+		Status  string      `json:"status"`
+		Details []ErrorInfo `json:"details"`
+	}{
+		Code: d.Code, Message: d.Message, Status: d.Status, Details: details,
+	})
+}
+
+// ErrorInfo follows google.rpc.ErrorInfo. Reason is the stable code.
+type ErrorInfo struct {
+	Type     string            `json:"@type"`
+	Reason   string            `json:"reason"`
+	Metadata map[string]string `json:"metadata,omitempty"`
 }
 
 // GroundingMetadata is the metadata returned to client when grounding is enabled.
