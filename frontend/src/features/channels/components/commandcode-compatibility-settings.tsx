@@ -135,7 +135,7 @@ function SelectedModelChip({
     >
       <Tooltip>
         <TooltipTrigger asChild>
-          <span tabIndex={0} data-testid='commandcode-anthropic-compatibility-selected-model' className='min-w-0 font-mono'>
+          <span tabIndex={0} data-testid='commandcode-anthropic-compatibility-selected-model' className='relative top-px min-w-0 font-mono'>
             <ModelId model={model} />
           </span>
         </TooltipTrigger>
