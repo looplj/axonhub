@@ -422,6 +422,9 @@ func (f *ModelFetcher) fetchModels(ctx context.Context, input FetchModelsInput, 
 
 	if input.ChannelType == channel.TypeCline.String() {
 		httpClient := f.httpClient
+		if input.Proxy != nil {
+			httpClient = f.httpClient.WithProxy(input.Proxy)
+		}
 		if input.ChannelID != nil {
 			ch, err := f.channelService.entFromContext(ctx).Channel.Get(ctx, *input.ChannelID)
 			if err != nil {
@@ -430,7 +433,7 @@ func (f *ModelFetcher) fetchModels(ctx context.Context, input FetchModelsInput, 
 					Error:  lo.ToPtr(fmt.Sprintf("failed to get channel: %v", err)),
 				}, nil
 			}
-			if ch.Settings != nil && ch.Settings.Proxy != nil {
+			if input.Proxy == nil && ch.Settings != nil && ch.Settings.Proxy != nil {
 				httpClient = f.httpClient.WithProxy(ch.Settings.Proxy)
 			}
 		}
@@ -454,6 +457,8 @@ func (f *ModelFetcher) fetchModels(ctx context.Context, input FetchModelsInput, 
 	if input.APIKey != nil && *input.APIKey != "" {
 		apiKey = *input.APIKey
 	}
+
+	proxyConfig = input.Proxy
 
 	if input.ChannelID != nil {
 		ch, err := f.channelService.entFromContext(ctx).Channel.Get(ctx, *input.ChannelID)
@@ -513,7 +518,9 @@ func (f *ModelFetcher) fetchModels(ctx context.Context, input FetchModelsInput, 
 		}
 
 		if ch.Settings != nil {
-			proxyConfig = ch.Settings.Proxy
+			if proxyConfig == nil {
+				proxyConfig = ch.Settings.Proxy
+			}
 
 			headerOverrideOps = channelHeaderOverrideOperations(ch)
 		}

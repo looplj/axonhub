@@ -2102,9 +2102,11 @@ export function ChannelsActionDialog({
         channelType,
         baseURL,
         apiKey: sameSavedClaudeOAuth ? undefined : firstApiKey || undefined,
-        proxy: claudeOAuth
-          ? { type: proxyType, ...proxyConfig, disableConnectionReuse: currentRow?.settings?.proxy?.disableConnectionReuse ?? undefined }
-          : undefined,
+        proxy: {
+          type: proxyType,
+          ...proxyConfig,
+          disableConnectionReuse: currentRow?.settings?.proxy?.disableConnectionReuse ?? undefined,
+        },
         projectID: selectedVertexCredential?.projectID.trim() || undefined,
         region: selectedVertexCredential?.region.trim() || undefined,
         channelID: includeChannelID ? currentRow?.id : undefined,
