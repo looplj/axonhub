@@ -45,28 +45,26 @@ describe('CommandCodeCompatibilitySettings', () => {
     const { html } = renderSettings({}, ['deepseek/deepseek-v4.1-flash']);
     expect(html).toContain('commandcode-anthropic-compatibility');
     expect(html).toContain('commandcode-anthropic-compatibility-enabled');
-    expect(html).toContain('Claude Code compatibility<');
+    expect(html).toContain('Claude Code<');
     expect(html).not.toContain('commandcode-anthropic-compatibility-models');
     expect(html).not.toContain('Upstream models');
 
     await i18n.changeLanguage('zh-CN');
     const zh = renderSettings({ enabled: null, models: null }, ['deepseek/deepseek-v4.1-flash']);
-    expect(zh.html).toContain('Claude Code 兼容<');
+    expect(zh.html).toContain('Claude 兼容<');
+    expect(zh.html).toContain('aria-label="Claude Code 兼容模式"');
     expect(zh.html).not.toContain('commandcode-anthropic-compatibility-models');
   });
 
-  it('关闭且已有模型时显示中性的保留计数提示', async () => {
-    await i18n.changeLanguage('en');
-    const singular = renderSettings({ enabled: false, models: ['a-model'] }, ['a-model']);
-    expect(singular.html).toContain('1 model retained while disabled');
-
-    const plural = renderSettings({ enabled: false, models: ['a-model', 'b-model'] }, ['a-model']);
-    expect(plural.html).toContain('2 models retained while disabled');
-    expect(plural.html).not.toContain('commandcode-anthropic-compatibility-models');
-
-    await i18n.changeLanguage('zh-CN');
-    const zh = renderSettings({ enabled: false, models: ['a-model', 'b-model'] }, ['a-model']);
-    expect(zh.html).toContain('已保留 2 个模型');
+  it('关闭时隐藏模型计数并保留已选模型和历史模型', async () => {
+    for (const language of ['en', 'zh-CN']) {
+      await i18n.changeLanguage(language);
+      const models = ['a-model', 'b-model'];
+      const { html, form } = renderSettings({ enabled: false, models }, ['a-model']);
+      expect(html).not.toContain('role="status"');
+      expect(html).not.toContain('commandcode-anthropic-compatibility-models');
+      expect(form.getValues('settings.commandCodeCompatibility.models')).toEqual(models);
+    }
   });
 
   it('开启未选择时展开模型区并提示暂不生效', async () => {

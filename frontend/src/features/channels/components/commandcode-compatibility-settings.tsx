@@ -129,7 +129,7 @@ function SelectedModelChip({
   return (
     <span
       className={cn(
-        'bg-secondary/70 text-secondary-foreground inline-flex max-w-full min-w-0 items-center gap-1 rounded-md border py-0.5 pr-1 pl-2 text-xs',
+        'bg-secondary/70 text-secondary-foreground inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded-md border pr-1 pl-2 text-xs leading-none',
         isStale && 'border-amber-500/40'
       )}
     >
@@ -231,20 +231,21 @@ export function CommandCodeCompatibilitySettings({ supportedModels, preview, por
 
   return (
     <div className='grid grid-cols-1 items-start gap-x-6 gap-y-2 md:grid-cols-8' data-testid='commandcode-anthropic-compatibility'>
-      <div className='min-w-0 text-sm leading-5 font-medium md:col-span-2 md:pt-2'>
-        <span id={titleId}>{label}</span>{' '}
+      <div className='flex min-w-0 items-start gap-1.5 text-sm leading-5 font-medium md:col-span-2 md:pt-2'>
+        <span id={titleId}>{label}</span>
         <Tooltip>
           <TooltipTrigger asChild>
             <button
               type='button'
               aria-label={tooltipTitle}
               data-testid='commandcode-anthropic-compatibility-tooltip-trigger'
-              className='text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex rounded-sm align-middle outline-none focus-visible:ring-2'
+              className='text-muted-foreground hover:text-foreground focus-visible:ring-ring mt-0.5 inline-flex shrink-0 rounded-sm outline-none focus-visible:ring-2'
             >
               <Info className='size-3.5' aria-hidden='true' />
             </button>
           </TooltipTrigger>
           <TooltipContent side='top' className='max-w-xs text-left text-wrap'>
+            <p className='mb-1 font-medium'>{tooltipTitle}</p>
             <p>{t('channels.dialogs.commandCodeCompatibility.description')}</p>
             <ul className='mt-1 list-disc space-y-1 pl-4'>
               <li>{t('channels.dialogs.commandCodeCompatibility.tooltip.system')}</li>
@@ -274,26 +275,12 @@ export function CommandCodeCompatibilitySettings({ supportedModels, preview, por
                       if (!checked) handlePopoverOpenChange(false);
                     }}
                     aria-labelledby={titleId}
-                    aria-describedby={hasSelection === enabled ? undefined : selectionStatusId}
+                    aria-describedby={enabled && !hasSelection ? selectionStatusId : undefined}
                     className='shrink-0'
                     data-testid='commandcode-anthropic-compatibility-enabled'
                   />
                 )}
               />
-
-              {!enabled && hasSelection && (
-                <p
-                  id={selectionStatusId}
-                  role='status'
-                  className='text-muted-foreground bg-muted/60 inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs'
-                >
-                  <Info className='size-3.5 shrink-0' aria-hidden='true' />
-                  {t('channels.dialogs.commandCodeCompatibility.models.retained', {
-                    count: selection.selected.length,
-                    defaultValue: '{{count}} models retained while disabled',
-                  })}
-                </p>
-              )}
 
               {enabled && (
                 <Popover open={popoverOpen} onOpenChange={handlePopoverOpenChange}>
