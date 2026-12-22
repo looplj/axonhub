@@ -52,6 +52,18 @@
 | API Key | sk-your-deepseek-key |
 | 支持模型 | deepseek-chat, deepseek-reasoner |
 
+**MartLLM 渠道：**
+
+MartLLM 是兼容 OpenAI 接口的 API，创建渠道时类型选择 `openai`，并将 Base URL 指向 MartLLM：
+
+| 字段 | 值 |
+|------|-----|
+| 名称 | MartLLM |
+| 类型 | openai |
+| Base URL | https://api.martllm.com/v1 |
+| API Key | 你的 MartLLM Key |
+| 支持模型 | deepseek/deepseek-v3.2, anthropic/claude-sonnet-4.6 |
+
 ## 配置多个 API Key
 
 当一个账号有多个 API Key 时，可以都配置到同一个渠道中，AxonHub 会自动轮流使用，提高稳定性。
