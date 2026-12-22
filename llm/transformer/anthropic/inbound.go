@@ -10,7 +10,6 @@ import (
 
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
-	"github.com/looplj/axonhub/llm/internal/pkg/xjson"
 	transformer "github.com/looplj/axonhub/llm/transformer"
 )
 
@@ -152,70 +151,29 @@ func (t *InboundTransformer) AggregateStreamChunks(ctx context.Context, chunks [
 // TransformError transforms LLM error response to HTTP error response in Anthropic format.
 func (t *InboundTransformer) TransformError(ctx context.Context, rawErr error) *httpclient.Error {
 	if rawErr == nil {
-		return &httpclient.Error{
-			StatusCode: http.StatusInternalServerError,
-			Status:     http.StatusText(http.StatusInternalServerError),
-			Body: xjson.MustMarshal(
-				&AnthropicError{Type: "error", StatusCode: http.StatusInternalServerError, RequestID: "", Error: ErrorDetail{Message: "internal server error"}},
-			),
-		}
+		return anthropicHTTPError(ctx, http.StatusInternalServerError, "internal server error", "api_error", "")
 	}
 
 	if errors.Is(rawErr, transformer.ErrInvalidModel) {
-		return &httpclient.Error{
-			StatusCode: http.StatusUnprocessableEntity,
-			Status:     http.StatusText(http.StatusUnprocessableEntity),
-			Body: xjson.MustMarshal(
-				&AnthropicError{Type: "invalid_model_error", StatusCode: http.StatusUnprocessableEntity, RequestID: "", Error: ErrorDetail{Message: rawErr.Error()}},
-			),
-		}
+		return anthropicHTTPError(ctx, http.StatusNotFound, rawErr.Error(), "not_found_error", "")
 	}
 
 	if llmErr, ok := errors.AsType[*llm.ResponseError](rawErr); ok {
-		return &httpclient.Error{
-			StatusCode: llmErr.StatusCode,
-			Status:     http.StatusText(llmErr.StatusCode),
-			Body: xjson.MustMarshal(
-				&AnthropicError{
-					Type:       llmErr.Detail.Type,
-					StatusCode: llmErr.StatusCode,
-					RequestID:  llmErr.Detail.RequestID,
-					Error:      ErrorDetail{Type: llmErr.Detail.Type, Message: llmErr.Detail.Message},
-				},
-			),
+		statusCode := llmErr.StatusCode
+		if statusCode < http.StatusBadRequest || statusCode > 599 {
+			statusCode = http.StatusInternalServerError
 		}
+
+		return anthropicHTTPError(ctx, statusCode, llmErr.Detail.Message, llmErr.Detail.Type, llmErr.Detail.RequestID)
 	}
 
 	if httpErr, ok := errors.AsType[*httpclient.Error](rawErr); ok {
 		return httpErr
 	}
 
-	// Handle validation errors
 	if errors.Is(rawErr, transformer.ErrInvalidRequest) {
-		return &httpclient.Error{
-			StatusCode: http.StatusBadRequest,
-			Status:     http.StatusText(http.StatusBadRequest),
-			Body: xjson.MustMarshal(
-				&AnthropicError{
-					Type:       "invalid_request_error",
-					StatusCode: http.StatusBadRequest,
-					RequestID:  "",
-					Error:      ErrorDetail{Type: "invalid_request_error", Message: rawErr.Error()},
-				},
-			),
-		}
+		return anthropicHTTPError(ctx, http.StatusBadRequest, rawErr.Error(), "invalid_request_error", "")
 	}
 
-	return &httpclient.Error{
-		StatusCode: http.StatusInternalServerError,
-		Status:     http.StatusText(http.StatusInternalServerError),
-		Body: xjson.MustMarshal(
-			&AnthropicError{
-				Type:       "internal_server_error",
-				StatusCode: http.StatusInternalServerError,
-				RequestID:  "",
-				Error:      ErrorDetail{Type: "internal_server_error", Message: rawErr.Error()},
-			},
-		),
-	}
+	return anthropicHTTPError(ctx, http.StatusInternalServerError, rawErr.Error(), "api_error", "")
 }

@@ -130,3 +130,23 @@ func TestWithTracingEmptyConfig(t *testing.T) {
 	// Verify the response
 	assert.Equal(t, http.StatusOK, w.Code)
 }
+
+func TestWithTracing_ProtocolRequestIDHeaders(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	req, _ := http.NewRequest(http.MethodGet, "/", nil)
+	w := httptest.NewRecorder()
+
+	engine := gin.New()
+	engine.Use(WithLoggingTracing(tracing.Config{}))
+	engine.GET("/", func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+	engine.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	requestID := w.Header().Get("AH-Request-Id")
+	assert.NotEmpty(t, requestID)
+	assert.Equal(t, requestID, w.Header().Get("X-Request-Id"))
+	assert.Equal(t, requestID, w.Header().Get("Request-Id"))
+}
