@@ -48,8 +48,21 @@ func EvaluateQuotaRouting(
 	limitType QuotaLimitType,
 	now time.Time,
 ) (RoutingState, string) {
+	return EvaluateQuotaRoutingWithReset(limits, overallStatus, nil, limitType, now)
+}
+
+func EvaluateQuotaRoutingWithReset(
+	limits []QuotaLimitStatus,
+	overallStatus string,
+	overallNextResetAt *time.Time,
+	limitType QuotaLimitType,
+	now time.Time,
+) (RoutingState, string) {
 	if overallStatus == routingStatusExhausted {
-		return RoutingExhausted, ""
+		if !routingExhaustionExpired(limits, overallNextResetAt, now) {
+			return RoutingExhausted, ""
+		}
+		overallStatus = routingStatusAvailable
 	}
 
 	groups := routingGroups(limits, limitType)
@@ -68,22 +81,22 @@ func EvaluateQuotaRouting(
 		groupAvailable := len(group) > 0 && group[0].AvailabilityGroup == ""
 		for _, limit := range group {
 			if group[0].AvailabilityGroup == "" {
-				if routingLimitExhausted(limit) {
+				if routingLimitExhausted(limit, now) {
 					groupAvailable = false
 				}
-			} else if !routingLimitExhausted(limit) {
+			} else if !routingLimitExhausted(limit, now) {
 				groupAvailable = true
 			}
 
 			if IsBalanceLimit(limit) {
-				if !routingLimitExhausted(limit) {
+				if !routingLimitExhausted(limit, now) {
 					balanceAvailable = true
 				}
 				continue
 			}
 
 			hasWindow = true
-			if !routingLimitExhausted(limit) {
+			if !routingLimitExhausted(limit, now) {
 				allWindowsExhausted = false
 			}
 		}
@@ -108,7 +121,7 @@ func EvaluateQuotaRouting(
 		// stay ANDed, per the pre-existing per-limit rule.
 		if group[0].AvailabilityGroup == "" {
 			for _, limit := range group {
-				if IsBalanceLimit(limit) || routingLimitExhausted(limit) {
+				if IsBalanceLimit(limit) || routingLimitExhausted(limit, now) {
 					continue
 				}
 				elapsedRatio, ok := ElapsedRatio(limit, now)
@@ -122,7 +135,7 @@ func EvaluateQuotaRouting(
 		groupHasOpen := false
 		groupAhead := false
 		for _, limit := range group {
-			if IsBalanceLimit(limit) || routingLimitExhausted(limit) {
+			if IsBalanceLimit(limit) || routingLimitExhausted(limit, now) {
 				continue
 			}
 			elapsedRatio, ok := ElapsedRatio(limit, now)
@@ -140,8 +153,36 @@ func EvaluateQuotaRouting(
 	return RoutingOpen, ""
 }
 
-func routingLimitExhausted(limit QuotaLimitStatus) bool {
+func routingExhaustionExpired(limits []QuotaLimitStatus, overallNextResetAt *time.Time, now time.Time) bool {
+	exhaustedWindowCount := 0
+	for _, limit := range limits {
+		if IsDisplayOnlyLimit(limit) || IsBalanceLimit(limit) || !routingLimitStatusExhausted(limit) {
+			continue
+		}
+
+		exhaustedWindowCount++
+		if !routingLimitResetElapsed(limit, now) {
+			return false
+		}
+	}
+
+	if exhaustedWindowCount > 0 {
+		return true
+	}
+
+	return overallNextResetAt != nil && !overallNextResetAt.After(now)
+}
+
+func routingLimitExhausted(limit QuotaLimitStatus, now time.Time) bool {
+	return routingLimitStatusExhausted(limit) && !routingLimitResetElapsed(limit, now)
+}
+
+func routingLimitStatusExhausted(limit QuotaLimitStatus) bool {
 	return limit.Status == routingStatusExhausted || limit.UsageRatio >= 1
+}
+
+func routingLimitResetElapsed(limit QuotaLimitStatus, now time.Time) bool {
+	return !IsBalanceLimit(limit) && limit.NextResetAt != nil && !limit.NextResetAt.After(now)
 }
 
 func routingGroups(limits []QuotaLimitStatus, limitType QuotaLimitType) [][]QuotaLimitStatus {

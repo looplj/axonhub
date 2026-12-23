@@ -152,9 +152,10 @@ func (g *QuotaRoutingGate) evaluate(
 
 		for i, entry := range candidate.Models {
 			limits := provider_quota.FilterLimitsForModel(status.Limits, entry.ActualModel)
-			state, reason := provider_quota.EvaluateQuotaRouting(
+			state, reason := provider_quota.EvaluateQuotaRoutingWithReset(
 				limits,
 				string(status.Status),
+				status.NextResetAt,
 				limitType,
 				now,
 			)
@@ -181,9 +182,10 @@ func (g *QuotaRoutingGate) evaluate(
 		decision.state = usableStates[0]
 		decision.reason = usableReasons[0]
 	} else {
-		decision.state, decision.reason = provider_quota.EvaluateQuotaRouting(
+		decision.state, decision.reason = provider_quota.EvaluateQuotaRoutingWithReset(
 			status.Limits,
 			string(status.Status),
+			status.NextResetAt,
 			limitType,
 			now,
 		)

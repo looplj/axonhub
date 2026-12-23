@@ -489,6 +489,74 @@ func TestQuotaRoutingGate_does_not_reserve_exhausted_candidate(t *testing.T) {
 	require.Equal(t, 1, gate.DroppedCount())
 }
 
+func TestQuotaRoutingGate_uses_reset_times_for_stale_exhaustion(t *testing.T) {
+	now := time.Now()
+	pastReset := now.Add(-time.Minute)
+	futureReset := now.Add(time.Hour)
+
+	tests := []struct {
+		name     string
+		status   *biz.QuotaChannelStatus
+		wantIDs  []int
+		wantDrop int
+	}{
+		{
+			name: "expired overall reset",
+			status: &biz.QuotaChannelStatus{
+				Status:      providerquotastatus.StatusExhausted,
+				NextResetAt: &pastReset,
+			},
+			wantIDs: []int{1},
+		},
+		{
+			name: "exhausted window reset remains in future",
+			status: &biz.QuotaChannelStatus{
+				Status:      providerquotastatus.StatusExhausted,
+				NextResetAt: &pastReset,
+				Limits: []provider_quota.QuotaLimitStatus{{
+					Type:        provider_quota.QuotaLimitTypeToken,
+					Status:      "exhausted",
+					UsageRatio:  1,
+					Window:      provider_quota.QuotaWindow7d,
+					NextResetAt: &futureReset,
+				}},
+			},
+			wantDrop: 1,
+		},
+		{
+			name: "missing overall reset keeps exhausted channel dropped",
+			status: &biz.QuotaChannelStatus{
+				Status: providerquotastatus.StatusExhausted,
+			},
+			wantDrop: 1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gate := NewQuotaRoutingGate(
+				&mockQuotaStatusProvider{statuses: map[int]*biz.QuotaChannelStatus{1: tt.status}},
+				biz.QuotaRoutingSettings{DefaultMode: objects.QuotaRoutingModeRemoveOnExhausted},
+			)
+
+			got, lastResort := gate.Filter(
+				context.Background(),
+				[]*ChannelModelsCandidate{quotaRoutingCandidate(1, "")},
+				&llm.Request{},
+				0,
+			)
+
+			if len(tt.wantIDs) == 0 {
+				require.Empty(t, quotaRoutingIDs(got))
+			} else {
+				require.Equal(t, tt.wantIDs, quotaRoutingIDs(got))
+			}
+			require.Empty(t, lastResort)
+			require.Equal(t, tt.wantDrop, gate.DroppedCount())
+		})
+	}
+}
+
 func TestQuotaRoutingGate_keeps_pressured_candidate_in_removeOnExhausted_mode(t *testing.T) {
 	// Given a pressured channel under remove_on_exhausted mode.
 	gate := NewQuotaRoutingGate(&mockQuotaStatusProvider{statuses: map[int]*biz.QuotaChannelStatus{

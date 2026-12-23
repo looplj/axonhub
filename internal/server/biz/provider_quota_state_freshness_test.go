@@ -83,14 +83,14 @@ func seedExhaustedCodexQuotaRow(t *testing.T, ctx context.Context, client *ent.C
 
 	seedQuotaRow(t, ctx, client, channelID, providerquotastatus.ProviderTypeCodex, providerquotastatus.StatusExhausted, map[string]any{
 		"plan_type": "plus",
-		"_limits": []provider_quota.QuotaLimitStatus{{
+		"_limits": encodeQuotaLimits([]provider_quota.QuotaLimitStatus{{
 			Type:        provider_quota.QuotaLimitTypeToken,
 			Status:      string(providerquotastatus.StatusExhausted),
 			UsageRatio:  1,
 			Ready:       false,
 			NextResetAt: &nextResetAt,
 			Window:      provider_quota.QuotaWindow5h,
-		}},
+		}}),
 	})
 	affected, err := client.ProviderQuotaStatus.Update().
 		Where(providerquotastatus.ChannelIDEQ(channelID)).
@@ -98,6 +98,34 @@ func seedExhaustedCodexQuotaRow(t *testing.T, ctx context.Context, client *ent.C
 		Save(ctx)
 	require.NoError(t, err)
 	require.Equal(t, 1, affected)
+}
+
+func TestProviderQuotaService_LoadQuotaCachePreservesNextResetAt(t *testing.T) {
+	service, _, ctx, client := setupProviderQuotaCollectionService(t)
+	defer client.Close()
+
+	ch := newCodexCredentialTestChannel(t, ctx, client)
+	staleResetAt := time.Now().Add(-time.Hour).Truncate(time.Second)
+	seedExhaustedCodexQuotaRow(t, ctx, client, ch.ID, staleResetAt)
+
+	service.loadQuotaCache(ctx)
+
+	cached := service.GetQuotaStatus(ctx, ch.ID)
+	require.NotNil(t, cached)
+	require.NotNil(t, cached.NextResetAt)
+	require.True(t, cached.NextResetAt.Equal(staleResetAt))
+	require.Len(t, cached.Limits, 1)
+	require.NotNil(t, cached.Limits[0].NextResetAt)
+	require.True(t, cached.Limits[0].NextResetAt.Equal(staleResetAt))
+
+	state, _ := provider_quota.EvaluateQuotaRoutingWithReset(
+		cached.Limits,
+		string(cached.Status),
+		cached.NextResetAt,
+		provider_quota.QuotaLimitTypeToken,
+		time.Now(),
+	)
+	require.Equal(t, provider_quota.RoutingOpen, state)
 }
 
 func TestCheckChannelQuota_CodexCreditsKeepExhaustedRouting(t *testing.T) {
@@ -236,6 +264,8 @@ func TestCheckChannelQuota_CodexTransientFailureKeepsExhausted(t *testing.T) {
 	require.False(t, cached.Ready)
 	require.Len(t, cached.Limits, 1)
 	require.Equal(t, persisted.Status.String(), cached.Status.String(), "database and cache must agree")
+	require.NotNil(t, cached.NextResetAt)
+	require.True(t, cached.NextResetAt.Equal(oldResetAt))
 
 	expectNoQuotaWebhook(t, notifications)
 }
