@@ -401,6 +401,14 @@ func (s *RequestService) runChunkedTransaction(ctx context.Context, create func(
 	txCtx := ctx
 	detached := !s.hasOuterTransaction(ctx)
 	if detached {
+		// A caller that is already gone must not start a transaction. Earlier
+		// reads (notably the storage policy) fall back to defaults when the
+		// context is canceled, so detaching here could persist a body the
+		// configured policy forbids.
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+
 		var cancel context.CancelFunc
 		txCtx, cancel = xcontext.DetachWithTimeout(ctx, 10*time.Second)
 		defer cancel()

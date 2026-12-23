@@ -11,6 +11,8 @@ package biz
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -18,6 +20,8 @@ import (
 	"time"
 
 	"entgo.io/ent/dialect"
+	entsql "entgo.io/ent/dialect/sql"
+	"entgo.io/ent/dialect/sql/schema"
 	"github.com/stretchr/testify/require"
 
 	"github.com/looplj/axonhub/internal/authz"
@@ -25,6 +29,8 @@ import (
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/channel"
 	"github.com/looplj/axonhub/internal/ent/enttest"
+	"github.com/looplj/axonhub/internal/ent/migrate"
+	"github.com/looplj/axonhub/internal/ent/migrate/schemahook"
 	"github.com/looplj/axonhub/internal/ent/request"
 	"github.com/looplj/axonhub/internal/ent/requestbodychunkref"
 	"github.com/looplj/axonhub/internal/objects"
@@ -118,7 +124,31 @@ type chunkTxHarness struct {
 func newChunkTxHarness(t *testing.T) *chunkTxHarness {
 	t.Helper()
 
-	base := enttest.NewEntClient(t, "sqlite3", "file:"+strings.ReplaceAll(t.Name(), "/", "-")+"?mode=memory&_fk=0")
+	return newChunkTxHarnessWithConns(t, 1)
+}
+
+// newChunkTxHarnessWithConns builds the harness on a shared-cache in-memory
+// database. Tests that keep an outer transaction open while the code under test
+// also reads through the base client need more than the single connection
+// enttest normally configures.
+func newChunkTxHarnessWithConns(t *testing.T, maxConns int) *chunkTxHarness {
+	t.Helper()
+
+	sqlDB, err := sql.Open("sqlite3", "file:"+strings.ReplaceAll(t.Name(), "/", "-")+"?mode=memory&cache=shared&_fk=0")
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(maxConns)
+	sqlDB.SetMaxIdleConns(maxConns)
+
+	base := enttest.NewClient(t,
+		enttest.WithOptions(ent.Driver(entsql.OpenDB(dialect.SQLite, sqlDB))),
+		enttest.WithMigrateOptions(
+			migrate.WithGlobalUniqueID(false),
+			migrate.WithForeignKeys(false),
+			migrate.WithDropIndex(true),
+			migrate.WithDropColumn(true),
+			schema.WithHooks(schemahook.V0_3_0),
+		),
+	)
 	t.Cleanup(func() { _ = base.Close() })
 	driver := &chunkCommitWindowDriver{Driver: base.Driver()}
 	client := ent.NewClient(ent.Driver(driver))
@@ -173,6 +203,53 @@ func (h *chunkTxHarness) requestContext(source request.Source) context.Context {
 	ctx = contexts.WithTrace(ctx, h.trace)
 
 	return ctx
+}
+
+// requestContextWithoutTrace omits the trace so a transaction-only caller does
+// not trigger the post-transaction trace timestamp update, which reads through
+// the base client and would block behind the outer SQLite write transaction.
+func (h *chunkTxHarness) requestContextWithoutTrace(source request.Source) context.Context {
+	ctx := ent.NewContext(context.Background(), h.client)
+	ctx = authz.WithTestBypass(ctx)
+	ctx = contexts.WithProjectID(ctx, h.project.ID)
+	ctx = contexts.WithAPIKey(ctx, h.apiKey)
+	ctx = contexts.WithSource(ctx, source)
+	ctx = contexts.WithUser(ctx, h.user)
+
+	return ctx
+}
+
+// seedDisabledStoragePolicy stores a policy that forbids request body storage
+// without filling the service's cache, so the next policy read hits the DB.
+func seedDisabledStoragePolicy(t *testing.T, h *chunkTxHarness) {
+	t.Helper()
+
+	policy := defaultStoragePolicy
+	policy.StoreRequestBody = false
+	raw, err := json.Marshal(policy)
+	require.NoError(t, err)
+	h.client.System.Create().SetKey(SystemKeyStoragePolicy).SetValue(string(raw)).ExecX(h.ctx)
+
+	// Verify the stored row through a separate service so the harness cache
+	// stays cold.
+	verifier := NewSystemService(SystemServiceParams{Ent: h.client, CacheConfig: xcache.Config{Mode: xcache.ModeMemory}})
+	stored, err := verifier.StoragePolicy(h.ctx)
+	require.NoError(t, err)
+	require.False(t, stored.StoreRequestBody)
+}
+
+// warmTxOnlyStorageLookups prepares the system default and caches for a
+// transaction-only context, whose pre-transaction reads fall back to the base
+// client and would otherwise dereference a missing context client.
+func (h *chunkTxHarness) warmTxOnlyStorageLookups(t *testing.T) {
+	t.Helper()
+
+	primary := h.client.DataStorage.Query().OnlyX(h.ctx)
+	require.NoError(t, h.service.SystemService.SetDefaultDataStorageID(h.ctx, primary.ID))
+	_, err := h.service.DataStorageService.GetPrimaryDataStorage(h.ctx)
+	require.NoError(t, err)
+	_, err = h.service.DataStorageService.GetDataStorageByID(h.ctx, primary.ID)
+	require.NoError(t, err)
 }
 
 func requireDetachedChunkTxContext(t *testing.T, ctx context.Context, projectID, apiKeyID int) {
@@ -243,6 +320,12 @@ func TestCreateRequestChunkedTransactionDetachesClientCancel(t *testing.T) {
 		loaded, err := LoadChunkedRequestBody(h.ctx, h.client, h.project.ID, req.ID, 0, stored.RequestBody)
 		require.NoError(t, err)
 		require.Equal(t, body, []byte(loaded))
+
+		// The returned entity must be usable outside the finished transaction
+		// with a fresh context: Unwrap must have rebound it to the base driver.
+		executionCount, err := req.QueryExecutions().Count(h.ctx)
+		require.NoError(t, err)
+		require.Zero(t, executionCount)
 	})
 
 	t.Run("execution", func(t *testing.T) {
@@ -305,7 +388,95 @@ func TestCreateRequestChunkedTransactionDetachesClientCancel(t *testing.T) {
 		loaded, err := LoadChunkedRequestBody(h.ctx, h.client, h.project.ID, 0, execution.ID, stored.RequestBody)
 		require.NoError(t, err)
 		require.Equal(t, body, []byte(loaded))
+
+		owner, err := execution.QueryRequest().Only(h.ctx)
+		require.NoError(t, err)
+		require.Equal(t, req.ID, owner.ID)
 	})
+}
+
+func TestCreateRequestChunkedTransactionRejectsCanceledCallerBeforePolicyFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		cancel  func(context.Context) (context.Context, context.CancelFunc)
+		wantErr error
+	}{
+		{
+			name: "canceled",
+			cancel: func(parent context.Context) (context.Context, context.CancelFunc) {
+				ctx, cancel := context.WithCancel(parent)
+				cancel()
+				return ctx, cancel
+			},
+			wantErr: context.Canceled,
+		},
+		{
+			name: "deadline exceeded",
+			cancel: func(parent context.Context) (context.Context, context.CancelFunc) {
+				return context.WithDeadline(parent, time.Now().Add(-time.Second))
+			},
+			wantErr: context.DeadlineExceeded,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Run("request", func(t *testing.T) {
+				h := newChunkTxHarness(t)
+				seedDisabledStoragePolicy(t, h)
+
+				callerCtx, cancel := tc.cancel(h.requestContext(request.SourcePlayground))
+				defer cancel()
+
+				req, err := h.service.CreateRequest(
+					callerCtx,
+					&llm.Request{Model: "test"},
+					&httpclient.Request{JSONBody: chunkTxTestBody("canceled before request tx")},
+					llm.APIFormatOpenAIResponse,
+				)
+				require.Nil(t, req)
+				require.ErrorIs(t, err, tc.wantErr)
+				require.ErrorIs(t, callerCtx.Err(), tc.wantErr)
+
+				transactions, commits := h.driver.stats()
+				require.Zero(t, transactions, "a caller that is already gone must not start a chunked transaction")
+				require.Zero(t, commits)
+				require.Zero(t, h.client.Request.Query().CountX(h.ctx))
+				require.Zero(t, h.client.RequestBodyChunk.Query().CountX(h.ctx))
+				require.Zero(t, h.client.RequestBodyChunkRef.Query().CountX(h.ctx))
+			})
+
+			t.Run("execution", func(t *testing.T) {
+				h := newChunkTxHarness(t)
+				seedDisabledStoragePolicy(t, h)
+				owner := h.client.Request.Create().SetProjectID(h.project.ID).SetModelID("test").
+					SetRequestBody([]byte(`{}`)).SetStatus(request.StatusProcessing).SaveX(h.ctx)
+
+				callerCtx, cancel := tc.cancel(h.requestContext(request.SourceAPI))
+				defer cancel()
+				callerCtx = contexts.WithChannelAPIKey(callerCtx, chunkTxTestChannelAPIKey)
+
+				execution, err := h.service.CreateRequestExecution(
+					callerCtx,
+					&Channel{Channel: h.channel},
+					"test",
+					owner,
+					httpclient.Request{JSONBody: chunkTxTestBody("canceled before execution tx")},
+					llm.APIFormatOpenAIResponse,
+					false,
+				)
+				require.Nil(t, execution)
+				require.ErrorIs(t, err, tc.wantErr)
+				require.ErrorIs(t, callerCtx.Err(), tc.wantErr)
+
+				transactions, commits := h.driver.stats()
+				require.Zero(t, transactions, "a caller that is already gone must not start a chunked transaction")
+				require.Zero(t, commits)
+				require.Equal(t, 1, h.client.Request.Query().Where(request.ID(owner.ID)).CountX(h.ctx))
+				require.Zero(t, h.client.RequestExecution.Query().CountX(h.ctx))
+				require.Zero(t, h.client.RequestBodyChunk.Query().CountX(h.ctx))
+				require.Zero(t, h.client.RequestBodyChunkRef.Query().CountX(h.ctx))
+			})
+		})
+	}
 }
 
 func TestCreateRequestChunkedTransactionPreservesContextValues(t *testing.T) {
@@ -377,48 +548,86 @@ func TestCreateRequestChunkedTransactionPreservesContextValues(t *testing.T) {
 
 func TestCreateRequestChunkedTransactionRespectsOuterTransaction(t *testing.T) {
 	t.Run("rolls back with outer transaction", func(t *testing.T) {
-		h := newChunkTxHarness(t)
-		outer, err := h.client.Tx(h.ctx)
-		require.NoError(t, err)
+		for _, tc := range []struct {
+			name       string
+			maxConns   int
+			withTx     bool
+			withClient bool
+		}{
+			{name: "tx and client", maxConns: 1, withTx: true, withClient: true},
+			{name: "tx only", maxConns: 4, withTx: true, withClient: false},
+			{name: "client only", maxConns: 1, withTx: false, withClient: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				h := newChunkTxHarnessWithConns(t, tc.maxConns)
+				if !tc.withClient {
+					h.warmTxOnlyStorageLookups(t)
+				}
+				outer, err := h.client.Tx(h.ctx)
+				require.NoError(t, err)
 
-		txCtx := ent.NewTxContext(ent.NewContext(h.requestContext(request.SourcePlayground), outer.Client()), outer)
-		req, err := h.service.CreateRequest(
-			txCtx,
-			&llm.Request{Model: "test"},
-			&httpclient.Request{JSONBody: chunkTxTestBody("outer request")},
-			llm.APIFormatOpenAIResponse,
-		)
-		require.NoError(t, err)
-		require.NotNil(t, req)
-		execution, err := h.service.CreateRequestExecution(
-			txCtx,
-			&Channel{Channel: h.channel},
-			"test",
-			req,
-			httpclient.Request{JSONBody: chunkTxTestBody("outer execution")},
-			llm.APIFormatOpenAIResponse,
-			false,
-		)
-		require.NoError(t, err)
-		require.NotNil(t, execution)
+				var txCtx context.Context
+				if tc.withClient {
+					txCtx = h.requestContext(request.SourcePlayground)
+				} else {
+					// Drop the harness client so this is a genuine
+					// transaction-only context.
+					txCtx = ent.NewContext(h.requestContextWithoutTrace(request.SourcePlayground), nil)
+				}
+				if tc.withTx {
+					txCtx = ent.NewTxContext(txCtx, outer)
+				}
+				if tc.withClient {
+					txCtx = ent.NewContext(txCtx, outer.Client())
+				}
 
-		// The returned entity must stay bound to the outer transaction instead
-		// of waiting for a second connection to the single-connection test DB.
-		queryCtx, cancel := context.WithTimeout(txCtx, 2*time.Second)
-		defer cancel()
-		count, err := req.QueryExecutions().Count(queryCtx)
-		require.NoError(t, err)
-		require.Equal(t, 1, count)
+				req, err := h.service.CreateRequest(
+					txCtx,
+					&llm.Request{Model: "test"},
+					&httpclient.Request{JSONBody: chunkTxTestBody("outer request")},
+					llm.APIFormatOpenAIResponse,
+				)
+				require.NoError(t, err)
+				require.NotNil(t, req)
+				execution, err := h.service.CreateRequestExecution(
+					txCtx,
+					&Channel{Channel: h.channel},
+					"test",
+					req,
+					httpclient.Request{JSONBody: chunkTxTestBody("outer execution")},
+					llm.APIFormatOpenAIResponse,
+					false,
+				)
+				require.NoError(t, err)
+				require.NotNil(t, execution)
 
-		require.NoError(t, outer.Rollback())
+				// The returned entities must stay bound to the outer transaction
+				// instead of waiting for a second connection to the test DB.
+				queryCtx, cancel := context.WithTimeout(ent.NewContext(h.requestContext(request.SourcePlayground), outer.Client()), 2*time.Second)
+				defer cancel()
+				count, err := req.QueryExecutions().Count(queryCtx)
+				require.NoError(t, err)
+				require.Equal(t, 1, count)
+				owner, err := execution.QueryRequest().Only(queryCtx)
+				require.NoError(t, err)
+				require.Equal(t, req.ID, owner.ID)
+				require.Positive(t, outer.Client().RequestBodyChunk.Query().CountX(queryCtx))
+				require.Positive(t, outer.Client().RequestBodyChunkRef.Query().
+					Where(requestbodychunkref.RequestIDEQ(req.ID)).CountX(queryCtx))
+				require.Positive(t, outer.Client().RequestBodyChunkRef.Query().
+					Where(requestbodychunkref.ExecutionIDEQ(execution.ID)).CountX(queryCtx))
 
-		require.Zero(t, h.client.Request.Query().CountX(h.ctx))
-		require.Zero(t, h.client.RequestExecution.Query().CountX(h.ctx))
-		require.Zero(t, h.client.RequestBodyChunk.Query().CountX(h.ctx))
-		require.Zero(t, h.client.RequestBodyChunkRef.Query().CountX(h.ctx))
-		transactions, commits := h.driver.stats()
-		require.Equal(t, 1, transactions, "the chunked save must reuse the outer transaction")
-		require.Zero(t, commits)
+				require.NoError(t, outer.Rollback())
+
+				require.Zero(t, h.client.Request.Query().CountX(h.ctx))
+				require.Zero(t, h.client.RequestExecution.Query().CountX(h.ctx))
+				require.Zero(t, h.client.RequestBodyChunk.Query().CountX(h.ctx))
+				require.Zero(t, h.client.RequestBodyChunkRef.Query().CountX(h.ctx))
+				transactions, commits := h.driver.stats()
+				require.Equal(t, 1, transactions, "the chunked save must reuse the outer transaction")
+				require.Zero(t, commits)
+			})
+		}
 	})
 
 	t.Run("keeps caller context cancellation", func(t *testing.T) {
