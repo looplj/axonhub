@@ -17,12 +17,16 @@ import { AutoCompleteSelect } from '@/components/auto-complete-select';
 import { ModelPriceEditor } from '@/components/model-price-editor';
 import { PriceScheduleEditor } from '@/components/price-schedule-editor';
 import { useProvidersData } from '@/features/models/data/providers';
-import { type ProviderModel, type ProvidersData } from '@/features/models/data/providers.schema';
+import { type ProviderModel } from '@/features/models/data/providers.schema';
 import { useGeneralSettings } from '@/features/system/data/system';
 import { useChannels } from '../context/channels-context';
 import { useChannelModelPrices, useSaveChannelModelPrices } from '../data/channels';
 import { isValidDefaultExchangeRate, resolveDefaultExchangeRate } from '../utils/default-exchange-rate';
-import { findProviderModelById, normalizeProviderKeyFromChannelType } from '../utils/provider-model';
+import {
+  findProviderModelById,
+  resolveDefaultProviderIdFromChannelType,
+  shouldBlockUnmatchedInlineModelSwitch,
+} from '../utils/provider-model';
 import {
   PricingMode,
   PriceItemCode,
@@ -738,7 +742,10 @@ export function ChannelsModelPriceDialog() {
     [providersData]
   );
 
-  const defaultProviderId = useMemo(() => normalizeProviderKeyFromChannelType(currentRow?.type), [currentRow?.type]);
+  const defaultProviderId = useMemo(
+    () => resolveDefaultProviderIdFromChannelType(currentRow?.type, providersData),
+    [currentRow?.type, providersData]
+  );
   const [selectedProviderId, setSelectedProviderId] = useState<string>('');
   const [selectedModelId, setSelectedModelId] = useState<string>('');
   const [multiplier, setMultiplier] = useState<number>(1);
@@ -1102,15 +1109,23 @@ export function ChannelsModelPriceDialog() {
   const onModelSelected = useCallback(
     (priceIndex: number, modelId: string) => {
       if (!modelId || !providersData) return true;
+      const currentModelId = getValues(`prices.${priceIndex}.modelId`);
       const found = findProviderModelById(providersData, modelId, selectedProviderId);
-      if (!found) return true;
+      if (!found) {
+        // Empty cards (new or duplicated) keep manually entered / copied prices;
+        // an existing model must not silently carry its price over to a model the
+        // selected provider does not list.
+        if (!shouldBlockUnmatchedInlineModelSwitch(currentModelId)) return true;
+        toast.error(t('price.apply.modelNotInProvider', { modelId }));
+        return false;
+      }
       const rate = requireExchangeRate();
       if (rate === null) return false;
       applyProviderModelToIndex(priceIndex, found.model, rate);
       toast.success(t('price.apply.applied', { modelId }));
       return true;
     },
-    [applyProviderModelToIndex, providersData, requireExchangeRate, selectedProviderId, t]
+    [applyProviderModelToIndex, getValues, providersData, requireExchangeRate, selectedProviderId, t]
   );
 
   const addItem = useCallback(
