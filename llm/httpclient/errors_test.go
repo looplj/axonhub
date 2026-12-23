@@ -1,6 +1,7 @@
 package httpclient
 
 import (
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -290,4 +291,121 @@ func TestError_Error(t *testing.T) {
 		Status:     "429 Too Many Requests",
 	}
 	assert.Equal(t, "POST - https://api.example.com/v1/chat with status 429 Too Many Requests", err.Error())
+}
+
+func TestParseRetryAfterDuration(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	maxCap := 6 * time.Hour
+
+	tests := []struct {
+		name           string
+		err            error
+		expectedDur    time.Duration
+		expectedStatus RetryAfterStatus
+	}{
+		{
+			name:           "non-httpclient error",
+			err:            errors.New("boom"),
+			expectedDur:    0,
+			expectedStatus: RetryAfterNotRateLimit,
+		},
+		{
+			name:           "non-429 status",
+			err:            &Error{StatusCode: http.StatusInternalServerError, Headers: http.Header{"Retry-After": []string{"120"}}},
+			expectedDur:    0,
+			expectedStatus: RetryAfterNotRateLimit,
+		},
+		{
+			name:           "missing header",
+			err:            &Error{StatusCode: http.StatusTooManyRequests, Headers: http.Header{}},
+			expectedDur:    0,
+			expectedStatus: RetryAfterAbsent,
+		},
+		{
+			name:           "blank header",
+			err:            &Error{StatusCode: http.StatusTooManyRequests, Headers: http.Header{"Retry-After": []string{"   "}}},
+			expectedDur:    0,
+			expectedStatus: RetryAfterAbsent,
+		},
+		{
+			name:           "valid delta seconds under cap",
+			err:            &Error{StatusCode: http.StatusTooManyRequests, Headers: http.Header{"Retry-After": []string{"7200"}}},
+			expectedDur:    2 * time.Hour,
+			expectedStatus: RetryAfterOK,
+		},
+		{
+			name:           "delta seconds above cap clamped",
+			err:            &Error{StatusCode: http.StatusTooManyRequests, Headers: http.Header{"Retry-After": []string{"86400"}}},
+			expectedDur:    maxCap,
+			expectedStatus: RetryAfterOK,
+		},
+		{
+			name:           "delta seconds multiplication overflow clamped safely",
+			err:            &Error{StatusCode: http.StatusTooManyRequests, Headers: http.Header{"Retry-After": []string{"9223372037"}}},
+			expectedDur:    maxCap,
+			expectedStatus: RetryAfterOK,
+		},
+		{
+			name:           "delta seconds beyond int64 max clamped safely",
+			err:            &Error{StatusCode: http.StatusTooManyRequests, Headers: http.Header{"Retry-After": []string{"999999999999999999999999"}}},
+			expectedDur:    maxCap,
+			expectedStatus: RetryAfterOK,
+		},
+		{
+			name:           "zero seconds treated as past",
+			err:            &Error{StatusCode: http.StatusTooManyRequests, Headers: http.Header{"Retry-After": []string{"0"}}},
+			expectedDur:    0,
+			expectedStatus: RetryAfterPast,
+		},
+		{
+			name:           "negative seconds treated as past",
+			err:            &Error{StatusCode: http.StatusTooManyRequests, Headers: http.Header{"Retry-After": []string{"-30"}}},
+			expectedDur:    0,
+			expectedStatus: RetryAfterPast,
+		},
+		{
+			name:           "negative overflow treated as past",
+			err:            &Error{StatusCode: http.StatusTooManyRequests, Headers: http.Header{"Retry-After": []string{"-9223372036854775809"}}},
+			expectedDur:    0,
+			expectedStatus: RetryAfterPast,
+		},
+		{
+			name:           "leading plus rejected as invalid",
+			err:            &Error{StatusCode: http.StatusTooManyRequests, Headers: http.Header{"Retry-After": []string{"+30"}}},
+			expectedDur:    0,
+			expectedStatus: RetryAfterInvalid,
+		},
+		{
+			name:           "garbage header invalid",
+			err:            &Error{StatusCode: http.StatusTooManyRequests, Headers: http.Header{"Retry-After": []string{"soon"}}},
+			expectedDur:    0,
+			expectedStatus: RetryAfterInvalid,
+		},
+		{
+			name:           "valid future HTTP-date under cap",
+			err:            &Error{StatusCode: http.StatusTooManyRequests, Headers: http.Header{"Retry-After": []string{now.Add(90 * time.Minute).Format(http.TimeFormat)}}},
+			expectedDur:    90 * time.Minute,
+			expectedStatus: RetryAfterOK,
+		},
+		{
+			name:           "future HTTP-date over cap clamped",
+			err:            &Error{StatusCode: http.StatusTooManyRequests, Headers: http.Header{"Retry-After": []string{now.Add(48 * time.Hour).Format(http.TimeFormat)}}},
+			expectedDur:    maxCap,
+			expectedStatus: RetryAfterOK,
+		},
+		{
+			name:           "past HTTP-date treated as past",
+			err:            &Error{StatusCode: http.StatusTooManyRequests, Headers: http.Header{"Retry-After": []string{now.Add(-time.Minute).Format(http.TimeFormat)}}},
+			expectedDur:    0,
+			expectedStatus: RetryAfterPast,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dur, status := ParseRetryAfterDuration(tt.err, now, maxCap)
+			assert.Equal(t, tt.expectedStatus, status)
+			assert.Equal(t, tt.expectedDur, dur)
+		})
+	}
 }

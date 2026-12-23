@@ -372,7 +372,10 @@ export function RetrySettings() {
                   />
                 </div>
 
-                <p className='text-muted-foreground text-sm'>{t('system.retry.autoDisableChannel.noDeleteCredential')}</p>
+                <div className='bg-muted/40 text-muted-foreground space-y-1 rounded-md border p-3 text-xs leading-relaxed'>
+                  <p>{t('system.retry.autoDisableChannel.noDeleteCredential')}</p>
+                  <p>{t('system.retry.autoDisableChannel.softCooldownNote')}</p>
+                </div>
 
                 {(formData.autoDisableChannel?.rules?.length ?? 0) === 0 && (
                   <Button type='button' variant='outline' size='sm' onClick={insertRecommendedAutoDisableRules}>

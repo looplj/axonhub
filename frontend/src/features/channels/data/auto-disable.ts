@@ -14,12 +14,18 @@ export type AutoDisablePoliciesInput = {
   apiKeyAutoDisableRules?: APIKeyAutoDisableRule[] | null;
 };
 
+export const DEFAULT_MAX_RETRY_AFTER_HOURS = 6;
+export const MIN_MAX_RETRY_AFTER_HOURS = 1;
+export const MAX_MAX_RETRY_AFTER_HOURS = 72;
+
 export type ApiKeyAutoDisableRuleFormValue = {
   statusCodes?: number[] | null;
   keywordPatterns?: string[] | null;
   times: number;
   action: APIKeyAutoDisableRule['action'];
   disableDurationMinutes?: number | null;
+  followRetryAfter?: boolean | null;
+  maxRetryAfterHours?: number | null;
   disableUntilCron?: string | null;
   disableUntilTimezone?: string | null;
 };
@@ -40,28 +46,38 @@ export function effectiveAutoDisableMode(policies?: AutoDisablePoliciesInput | n
 
 export function toApiKeyAutoDisableRuleFormValues(rules?: APIKeyAutoDisableRule[] | null): ApiKeyAutoDisableRuleFormValue[] {
   return (
-    rules?.map((rule) => ({
-      statusCodes: rule.statusCodes ?? [],
-      keywordPatterns: rule.keywordPatterns ?? [],
-      times: rule.times,
-      action: rule.action,
-      disableDurationMinutes: rule.action === 'temporary_disable' ? (rule.disableDurationMinutes ?? 30) : null,
-      disableUntilCron: rule.action === 'disable_until_cron' ? (rule.disableUntilCron ?? '0 0 * * *') : null,
-      disableUntilTimezone: rule.action === 'disable_until_cron' ? rule.disableUntilTimezone || 'UTC' : null,
-    })) ?? []
+    rules?.map((rule) => {
+      const followRetryAfter = rule.action === 'temporary_disable' ? Boolean(rule.followRetryAfter) : false;
+      return {
+        statusCodes: rule.statusCodes ?? [],
+        keywordPatterns: rule.keywordPatterns ?? [],
+        times: rule.times,
+        action: rule.action,
+        disableDurationMinutes: rule.action === 'temporary_disable' ? (rule.disableDurationMinutes ?? 30) : null,
+        followRetryAfter,
+        maxRetryAfterHours: followRetryAfter ? (rule.maxRetryAfterHours ?? DEFAULT_MAX_RETRY_AFTER_HOURS) : null,
+        disableUntilCron: rule.action === 'disable_until_cron' ? (rule.disableUntilCron ?? '0 0 * * *') : null,
+        disableUntilTimezone: rule.action === 'disable_until_cron' ? rule.disableUntilTimezone || 'UTC' : null,
+      };
+    }) ?? []
   );
 }
 
 export function serializeApiKeyAutoDisableRules(rules: ApiKeyAutoDisableRuleFormValue[]): APIKeyAutoDisableRule[] {
-  return rules.map((rule) => ({
-    statusCodes: rule.statusCodes?.filter((code): code is number => code != null) ?? [],
-    keywordPatterns: rule.keywordPatterns?.map((pattern) => pattern.trim()).filter(Boolean) ?? [],
-    times: rule.times,
-    action: rule.action,
-    disableDurationMinutes: rule.action === 'temporary_disable' ? (rule.disableDurationMinutes ?? null) : null,
-    disableUntilCron: rule.action === 'disable_until_cron' ? rule.disableUntilCron?.trim() || null : null,
-    disableUntilTimezone: rule.action === 'disable_until_cron' ? rule.disableUntilTimezone?.trim() || null : null,
-  }));
+  return rules.map((rule) => {
+    const followRetryAfter = rule.action === 'temporary_disable' ? Boolean(rule.followRetryAfter) : false;
+    return {
+      statusCodes: rule.statusCodes?.filter((code): code is number => code != null) ?? [],
+      keywordPatterns: rule.keywordPatterns?.map((pattern) => pattern.trim()).filter(Boolean) ?? [],
+      times: rule.times,
+      action: rule.action,
+      disableDurationMinutes: rule.action === 'temporary_disable' ? (rule.disableDurationMinutes ?? null) : null,
+      followRetryAfter,
+      maxRetryAfterHours: followRetryAfter ? (rule.maxRetryAfterHours ?? DEFAULT_MAX_RETRY_AFTER_HOURS) : null,
+      disableUntilCron: rule.action === 'disable_until_cron' ? rule.disableUntilCron?.trim() || null : null,
+      disableUntilTimezone: rule.action === 'disable_until_cron' ? rule.disableUntilTimezone?.trim() || null : null,
+    };
+  });
 }
 
 export type ScheduledDisableFormValue = {

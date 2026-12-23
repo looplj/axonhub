@@ -117,6 +117,8 @@ const RETRY_POLICY_QUERY = `
           times
           action
           disableDurationMinutes
+          followRetryAfter
+          maxRetryAfterHours
           disableUntilCron
           disableUntilTimezone
         }

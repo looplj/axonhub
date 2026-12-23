@@ -3,8 +3,10 @@ package httpclient
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -87,4 +89,102 @@ type Error struct {
 
 func (e *Error) Error() string {
 	return fmt.Sprintf("%s - %s with status %s", e.Method, e.URL, e.Status)
+}
+
+// RetryAfterStatus classifies the outcome of parsing an upstream Retry-After header.
+type RetryAfterStatus string
+
+const (
+	RetryAfterOK           RetryAfterStatus = "ok"
+	RetryAfterAbsent       RetryAfterStatus = "absent"
+	RetryAfterInvalid      RetryAfterStatus = "invalid"
+	RetryAfterPast         RetryAfterStatus = "past"
+	RetryAfterNotRateLimit RetryAfterStatus = "not_rate_limit"
+)
+
+// ParseRetryAfterDuration parses the Retry-After header from a 429 error relative
+// to now, distinguishing absent, invalid, and past/non-positive values without
+// falling back to a default duration. When maxDuration > 0, valid positive
+// durations (including huge integer seconds that would overflow time.Duration)
+// are clamped to maxDuration.
+func ParseRetryAfterDuration(err error, now time.Time, maxDuration time.Duration) (time.Duration, RetryAfterStatus) {
+	var httpErr *Error
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusTooManyRequests {
+		return 0, RetryAfterNotRateLimit
+	}
+
+	if httpErr.Headers == nil {
+		return 0, RetryAfterAbsent
+	}
+
+	raw := strings.TrimSpace(httpErr.Headers.Get("Retry-After"))
+	if raw == "" {
+		return 0, RetryAfterAbsent
+	}
+
+	// 1. Try RFC 7231 delay-seconds (digits only, reject leading '+').
+	if !strings.HasPrefix(raw, "+") {
+		seconds, parseErr := strconv.ParseInt(raw, 10, 64)
+		if parseErr == nil {
+			if seconds <= 0 {
+				return 0, RetryAfterPast
+			}
+
+			return clampRetryAfterSeconds(seconds, maxDuration), RetryAfterOK
+		}
+
+		if errors.Is(parseErr, strconv.ErrRange) {
+			if isAllASCIIUnsignedDigits(raw) {
+				if maxDuration > 0 {
+					return maxDuration, RetryAfterOK
+				}
+				return time.Duration(math.MaxInt64), RetryAfterOK
+			}
+			if strings.HasPrefix(raw, "-") && isAllASCIIUnsignedDigits(raw[1:]) {
+				return 0, RetryAfterPast
+			}
+		}
+	}
+
+	// 2. Try HTTP-date.
+	if t, parseErr := http.ParseTime(raw); parseErr == nil {
+		duration := t.Sub(now)
+		if duration <= 0 {
+			return 0, RetryAfterPast
+		}
+		if maxDuration > 0 && duration > maxDuration {
+			return maxDuration, RetryAfterOK
+		}
+		return duration, RetryAfterOK
+	}
+
+	return 0, RetryAfterInvalid
+}
+
+func clampRetryAfterSeconds(seconds int64, maxDuration time.Duration) time.Duration {
+	if maxDuration > 0 {
+		maxSeconds := int64(maxDuration / time.Second)
+		if seconds >= maxSeconds {
+			return maxDuration
+		}
+		return time.Duration(seconds) * time.Second
+	}
+
+	const maxInt64Seconds = math.MaxInt64 / int64(time.Second)
+	if seconds >= maxInt64Seconds {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(seconds) * time.Second
+}
+
+func isAllASCIIUnsignedDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }

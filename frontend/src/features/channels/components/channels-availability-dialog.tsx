@@ -191,7 +191,10 @@ export function ChannelsAvailabilityDialog({ open, onOpenChange, currentRow }: P
           <DialogDescription>{t('channels.dialogs.availability.description', { name: currentRow.name })}</DialogDescription>
         </DialogHeader>
 
-        <div className='bg-muted/50 text-muted-foreground rounded-md border p-3 text-sm'>{t('channels.dialogs.availability.scope')}</div>
+        <div className='bg-muted/50 text-muted-foreground space-y-1.5 rounded-md border p-3 text-sm'>
+          <p>{t('channels.dialogs.availability.scope')}</p>
+          <p className='text-xs leading-relaxed'>{t('channels.dialogs.availability.softCooldownNote')}</p>
+        </div>
 
         <RadioGroup value={mode} onValueChange={(value) => setMode(value as APIKeyAutoDisableMode)} className='gap-2'>
           {(['inherit', 'custom', 'off'] as const).map((value) => (

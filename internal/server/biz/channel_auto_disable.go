@@ -3,6 +3,7 @@ package biz
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -239,10 +240,23 @@ func (svc *ChannelService) evaluateRules(
 		svc.apiKeyErrorCounts[perf.ChannelID][ruleKey][countKey]++
 		count := svc.apiKeyErrorCounts[perf.ChannelID][ruleKey][countKey]
 		threshold := max(rule.Times, 1)
+		followImmediate := shouldFollowUpstreamRetryAfter(rule, perf, time.Now())
+		if followImmediate {
+			// Upstream already specified an explicit Retry-After window for this 429;
+			// act immediately rather than waiting for additional wasted attempts while
+			// the channel is deprioritized by in-memory soft cooldown.
+			threshold = 1
+		}
 		_, actionInFlight := svc.apiKeyRuleActionsInFlight[perf.ChannelID][ruleKey]
 		shouldAct := count >= threshold && !actionInFlight
+		consumed := threshold
 		if shouldAct {
-			svc.apiKeyErrorCounts[perf.ChannelID][ruleKey][countKey] -= threshold
+			if followImmediate {
+				// Consume any previously accumulated streak so the credential starts
+				// fresh after recovering from the upstream-directed disable.
+				consumed = count
+			}
+			svc.apiKeyErrorCounts[perf.ChannelID][ruleKey][countKey] -= consumed
 			svc.apiKeyRuleActionsInFlight[perf.ChannelID][ruleKey] = false
 		}
 		svc.apiKeyErrorCountsLock.Unlock()
@@ -259,7 +273,7 @@ func (svc *ChannelService) evaluateRules(
 					if svc.apiKeyErrorCounts[perf.ChannelID][ruleKey] == nil {
 						svc.apiKeyErrorCounts[perf.ChannelID][ruleKey] = make(map[int]int)
 					}
-					svc.apiKeyErrorCounts[perf.ChannelID][ruleKey][countKey] += threshold
+					svc.apiKeyErrorCounts[perf.ChannelID][ruleKey][countKey] += consumed
 				}
 				if svc.apiKeyErrorCounts[perf.ChannelID][ruleKey][countKey] == 0 {
 					delete(svc.apiKeyErrorCounts[perf.ChannelID], ruleKey)
@@ -306,9 +320,13 @@ func apiKeyRuleCounterKey(identity string, scope autoDisableScope, ruleIndex int
 	if rule.DisableDurationMinutes != nil {
 		disableDurationMinutes = *rule.DisableDurationMinutes
 	}
+	maxRetryAfterHours := 0
+	if rule.FollowRetryAfter {
+		maxRetryAfterHours = rule.EffectiveMaxRetryAfterHours()
+	}
 
 	return fmt.Sprintf(
-		"%s:%s:rule:%d:%v:%v:%d:%s:%d",
+		"%s:%s:rule:%d:%v:%v:%d:%s:%d:%t:%d",
 		identity,
 		scope,
 		ruleIndex,
@@ -317,7 +335,59 @@ func apiKeyRuleCounterKey(identity string, scope autoDisableScope, ruleIndex int
 		rule.Times,
 		rule.Action,
 		disableDurationMinutes,
+		rule.FollowRetryAfter,
+		maxRetryAfterHours,
 	)
+}
+
+func shouldFollowUpstreamRetryAfter(rule objects.APIKeyAutoDisableRule, perf *PerformanceRecord, now time.Time) bool {
+	return rule.Action == objects.APIKeyAutoDisableActionTemporary &&
+		rule.FollowRetryAfter &&
+		perf != nil &&
+		perf.ResponseStatusCode == http.StatusTooManyRequests &&
+		perf.UpstreamRetryAfterExpiresAt != nil &&
+		perf.UpstreamRetryAfterExpiresAt.After(now)
+}
+
+func resolveTemporaryDisableSchedule(
+	rule objects.APIKeyAutoDisableRule,
+	perf *PerformanceRecord,
+	count int,
+	now time.Time,
+) (expiresAt *time.Time, reason string) {
+	if shouldFollowUpstreamRetryAfter(rule, perf, now) {
+		target := *perf.UpstreamRetryAfterExpiresAt
+		maxHours := rule.EffectiveMaxRetryAfterHours()
+		capTime := now.Add(time.Duration(maxHours) * time.Hour)
+		clamped := false
+		if target.After(capTime) {
+			target = capTime
+			clamped = true
+		}
+		expiresAt = &target
+		if clamped {
+			reason = fmt.Sprintf(
+				"Temporarily disabled until %s following upstream Retry-After (capped at %dh)",
+				target.Format(time.RFC3339),
+				maxHours,
+			)
+		} else {
+			reason = fmt.Sprintf(
+				"Temporarily disabled until %s following upstream Retry-After",
+				target.Format(time.RFC3339),
+			)
+		}
+		return expiresAt, reason
+	}
+
+	if rule.DisableDurationMinutes != nil {
+		disabledUntil := now.Add(time.Duration(*rule.DisableDurationMinutes) * time.Minute)
+		expiresAt = &disabledUntil
+		reason = fmt.Sprintf("Temporarily disabled for %d minutes by auto-disable rule after %d consecutive errors", *rule.DisableDurationMinutes, count)
+		return expiresAt, reason
+	}
+
+	return nil, fmt.Sprintf("Disabled by auto-disable rule after %d consecutive errors", count)
 }
 
 func matchesAPIKeyRule(rule objects.APIKeyAutoDisableRule, perf *PerformanceRecord) bool {
@@ -504,11 +574,9 @@ func (svc *ChannelService) executeAPIKeyRuleAction(
 		return true
 	}
 
-	var expiresAt *time.Time
-	if rule.DisableDurationMinutes != nil {
-		disabledUntil := time.Now().Add(time.Duration(*rule.DisableDurationMinutes) * time.Minute)
-		expiresAt = &disabledUntil
-		reason = fmt.Sprintf("Temporarily disabled for %d minutes by auto-disable rule after %d consecutive errors", *rule.DisableDurationMinutes, count)
+	expiresAt, tempReason := resolveTemporaryDisableSchedule(rule, perf, count, time.Now())
+	if tempReason != "" {
+		reason = tempReason
 	}
 
 	if err := svc.DisableAPIKey(ctx, perf.ChannelID, perf.APIKey, perf.ResponseStatusCode, reason, expiresAt); err != nil {
@@ -538,9 +606,11 @@ func (svc *ChannelService) executeChannelRuleAction(
 	}
 
 	var expiresAt *time.Time
+	now := time.Now()
+	effectiveThreshold := max(rule.Times, 1)
 	switch action {
 	case objects.APIKeyAutoDisableActionUntilCron:
-		next, err := nextAPIKeyRuleCronOccurrence(rule, time.Now())
+		next, err := nextAPIKeyRuleCronOccurrence(rule, now)
 		if err != nil {
 			log.Error(ctx, "Failed to resolve channel auto-disable cron schedule",
 				log.Int("channel_id", perf.ChannelID),
@@ -553,13 +623,12 @@ func (svc *ChannelService) executeChannelRuleAction(
 		reason = fmt.Sprintf("Disabled until %s by auto-disable rule after %d consecutive errors",
 			next.Format(time.RFC3339), count)
 	case objects.APIKeyAutoDisableActionTemporary:
-		if rule.DisableDurationMinutes != nil {
-			disabledUntil := time.Now().Add(time.Duration(*rule.DisableDurationMinutes) * time.Minute)
-			expiresAt = &disabledUntil
-			reason = fmt.Sprintf("Temporarily disabled for %d minutes by auto-disable rule after %d consecutive errors", *rule.DisableDurationMinutes, count)
+		if shouldFollowUpstreamRetryAfter(rule, perf, now) {
+			effectiveThreshold = 1
 		}
+		expiresAt, reason = resolveTemporaryDisableSchedule(rule, perf, count, now)
 	}
 
-	svc.markChannelUnavailable(ctx, perf.ChannelID, perf.ResponseStatusCode, max(rule.Times, 1), count, expiresAt, reason)
+	svc.markChannelUnavailable(ctx, perf.ChannelID, perf.ResponseStatusCode, effectiveThreshold, count, expiresAt, reason)
 	return true
 }
