@@ -2232,7 +2232,7 @@ func carryPersistedAccountModelEligibility(previousQuotaData, nextQuotaData map[
 			continue
 		}
 		prevObs, exists := prevByRef[ref]
-		if !exists {
+		if !exists || prevObs.Unverified {
 			continue
 		}
 		carried := map[string]any{}
@@ -2244,6 +2244,9 @@ func carryPersistedAccountModelEligibility(previousQuotaData, nextQuotaData map[
 		}
 		if encodedLimits := encodeQuotaLimits(prevObs.Limits); len(encodedLimits) > 0 {
 			carried["limits"] = encodedLimits
+		}
+		if len(carried) == 0 {
+			carried["confirmed"] = true
 		}
 		row["carriedModelEligibility"] = carried
 	}

@@ -2196,3 +2196,210 @@ func TestModelQuota_RoundRobinSuccessCrossModelIsolation(t *testing.T) {
 	gotYWrappedToB, _ := pick(modelY)
 	require.Equal(t, keyB, gotYWrappedToB, "modelY rotates keyC -> keyB after its own 2nd success")
 }
+
+type coldStartUnknownStubChecker struct {
+	primaryUnknown *atomic.Bool
+	backupBalance  *atomic.Value
+	subModel       string
+}
+
+func (c *coldStartUnknownStubChecker) SupportsChannel(ch *ent.Channel) bool {
+	return ch != nil && ch.Type == channel.TypeOpencodeGo
+}
+
+func (c *coldStartUnknownStubChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (provider_quota.QuotaData, error) {
+	now := time.Now().UTC()
+	return provider_quota.CollectAPIKeyQuotas(ctx, ch, "opencode_go", now, func(_ context.Context, ch *ent.Channel, apiKey string) (provider_quota.QuotaData, error) {
+		if strings.Contains(apiKey, "primary") && c.primaryUnknown.Load() {
+			return provider_quota.QuotaData{
+				Status:       "unknown",
+				ProviderType: "opencode_go",
+				Ready:        false,
+			}, nil
+		}
+		bal := "0"
+		if strings.Contains(apiKey, "backup") {
+			bal = c.backupBalance.Load().(string)
+		}
+		if bal != "0" {
+			return provider_quota.QuotaData{
+				Status:       "available",
+				ProviderType: "opencode_go",
+				Ready:        true,
+			}, nil
+		}
+		return provider_quota.QuotaData{
+			Status:       "available",
+			ProviderType: "opencode_go",
+			Ready:        true,
+			Limits: []provider_quota.QuotaLimitStatus{
+				{
+					Type:              provider_quota.QuotaLimitTypeToken,
+					Status:            "available",
+					UsageRatio:        0.1,
+					Ready:             true,
+					Window:            provider_quota.QuotaWindowMonthly,
+					AvailabilityGroup: provider_quota.ModelPoolsAvailabilityGroup,
+					Models:            []string{c.subModel},
+				},
+				{
+					Type:              provider_quota.QuotaLimitTypeToken,
+					Status:            "exhausted",
+					UsageRatio:        1,
+					Ready:             false,
+					Window:            provider_quota.QuotaWindowCredits,
+					AvailabilityGroup: provider_quota.ModelPoolsAvailabilityGroup,
+					ExcludeModels:     []string{c.subModel},
+				},
+			},
+		}, nil
+	})
+}
+
+func TestModelQuota_ColdStartUnverifiedKeyDeprioritization(t *testing.T) {
+	provider_quota.ClearObservedAccountModelLimitsForTest()
+	client := enttest.NewEntClient(t, "sqlite3", "file:cold_start_unverified_deprioritization?mode=memory&_fk=0")
+	t.Cleanup(func() { _ = client.Close() })
+
+	ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+	fixedNow := time.Date(2026, 4, 18, 12, 0, 0, 0, time.UTC)
+
+	const (
+		keyPrimary = "sk-cold-primary"
+		keyBackup  = "sk-cold-backup"
+		modelSub   = "sub-model"
+		modelPaid  = "paid-model"
+	)
+
+	var primaryUnknown atomic.Bool
+	var backupBalance atomic.Value
+	primaryUnknown.Store(true)
+	backupBalance.Store("12.00")
+
+	checker := &coldStartUnknownStubChecker{
+		primaryUnknown: &primaryUnknown,
+		backupBalance:  &backupBalance,
+		subModel:       modelSub,
+	}
+
+	hc := httpclient.NewHttpClient()
+	mockSysSvc := &SystemService{
+		AbstractService: &AbstractService{db: client},
+		Cache:           xcache.NewFromConfig[ent.System](xcache.Config{Mode: xcache.ModeMemory}),
+	}
+	modelCache := NewModelCacheService(ModelCacheServiceParams{Ent: client})
+	t.Cleanup(modelCache.Stop)
+	svc := NewChannelService(ChannelServiceParams{
+		ModelCache:      modelCache,
+		CacheConfig:     xcache.Config{Mode: xcache.ModeMemory},
+		Ent:             client,
+		SystemService:   mockSysSvc,
+		WebhookNotifier: NewWebhookNotifier(mockSysSvc, hc),
+		HttpClient:      hc,
+	})
+	t.Cleanup(svc.Stop)
+
+	quotaSvc := &ProviderQuotaService{
+		AbstractService:    &AbstractService{db: client},
+		WebhookNotifier:    NewWebhookNotifier(mockSysSvc, hc),
+		quotaKeyReconciler: svc,
+		checkers:           map[string]provider_quota.QuotaChecker{"opencode_go": checker},
+	}
+
+	entCh := client.Channel.Create().
+		SetName("Cold Start Unverified Key Deprioritization").
+		SetType(channel.TypeOpencodeGo).
+		SetStatus(channel.StatusEnabled).
+		SetBaseURL("https://opencode.ai/zen/go/v1").
+		SetSupportedModels([]string{modelSub, modelPaid}).
+		SetDefaultTestModel(modelSub).
+		SetCredentials(objects.ChannelCredentials{APIKeys: []string{keyPrimary, keyBackup}}).
+		SetSettings(&objects.ChannelSettings{APIKeyStrategy: lo.ToPtr(objects.APIKeyStrategyPriority)}).
+		SaveX(ctx)
+
+	// 1. Cold start: keyPrimary is unverified unknown; keyBackup is confirmed available ($12).
+	snap1 := client.Channel.Query().Where(channel.IDEQ(entCh.ID)).WithProviderQuotaStatus().OnlyX(ctx)
+	qCold, err := checker.CheckQuota(ctx, snap1)
+	require.NoError(t, err)
+
+	// Tier 3 (direct unreconciled build) prefers confirmed keyBackup over cold-start unknown keyPrimary.
+	directBuilt, err := svc.buildChannelWithOutbounds(snap1)
+	require.NoError(t, err)
+	t.Cleanup(func() { stopChannelOutbounds(directBuilt) })
+	directReq, err := directBuilt.Outbound.TransformRequest(contexts.EnsureContainer(ctx), &llm.Request{
+		Model:    modelPaid,
+		Messages: []llm.Message{{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("hi")}}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, keyBackup, directReq.Auth.APIKey)
+
+	// Tier 1 (reconciled serving cache) prefers confirmed keyBackup.
+	quotaSvc.reconcileAndSaveQuotaStatus(ctx, snap1, "opencode_go", "", qCold, fixedNow, false, resolveQuotaCASBaseline(snap1, nil))
+	require.NoError(t, svc.enabledChannelsCache.Load(ctx, true))
+	serving1 := svc.GetEnabledChannel(entCh.ID)
+	require.NotNil(t, serving1)
+	tier1Req, err := serving1.Outbound.TransformRequest(contexts.EnsureContainer(ctx), &llm.Request{
+		Model:    modelPaid,
+		Messages: []llm.Message{{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("hi")}}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, keyBackup, tier1Req.Auth.APIKey)
+
+	// Tier 2 (restarted ChannelService reading persisted DB edge) prefers confirmed keyBackup.
+	provider_quota.ClearObservedAccountModelLimitsForTest()
+	restartedSvc := NewChannelServiceForTest(client)
+	t.Cleanup(restartedSvc.Stop)
+	dbBuilt, err := restartedSvc.GetChannel(ctx, entCh.ID)
+	require.NoError(t, err)
+	t.Cleanup(func() { stopChannelOutbounds(dbBuilt) })
+	tier2Req, err := dbBuilt.Outbound.TransformRequest(contexts.EnsureContainer(ctx), &llm.Request{
+		Model:    modelPaid,
+		Messages: []llm.Message{{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("hi")}}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, keyBackup, tier2Req.Auth.APIKey)
+
+	// 2. Fallback: when keyBackup is confirmed exhausted for modelPaid ($0) and zero confirmed-eligible keys exist,
+	// selection falls back to unverified keyPrimary instead of globally blocking unknown keys.
+	backupBalance.Store("0")
+	snap2 := client.Channel.Query().Where(channel.IDEQ(entCh.ID)).WithProviderQuotaStatus().OnlyX(ctx)
+	qNoConfirmedPaid, err := checker.CheckQuota(ctx, snap2)
+	require.NoError(t, err)
+	quotaSvc.reconcileAndSaveQuotaStatus(ctx, snap2, "opencode_go", "", qNoConfirmedPaid, fixedNow.Add(time.Minute), false, resolveQuotaCASBaseline(snap2, nil))
+	require.NoError(t, svc.enabledChannelsCache.Load(ctx, true))
+
+	serving2 := svc.GetEnabledChannel(entCh.ID)
+	require.NotNil(t, serving2)
+	fallbackReq, err := serving2.Outbound.TransformRequest(contexts.EnsureContainer(ctx), &llm.Request{
+		Model:    modelPaid,
+		Messages: []llm.Message{{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("hi")}}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, keyPrimary, fallbackReq.Auth.APIKey)
+
+	// 3. Recovery: once keyPrimary becomes confirmed ($0 balance, eligible for modelSub) and keyBackup is funded ($12),
+	// keyPrimary reclaims Priority #1 for modelSub while modelPaid selects keyBackup.
+	backupBalance.Store("12.00")
+	primaryUnknown.Store(false)
+	snap3 := client.Channel.Query().Where(channel.IDEQ(entCh.ID)).WithProviderQuotaStatus().OnlyX(ctx)
+	qRecovered, err := checker.CheckQuota(ctx, snap3)
+	require.NoError(t, err)
+	quotaSvc.reconcileAndSaveQuotaStatus(ctx, snap3, "opencode_go", "", qRecovered, fixedNow.Add(2*time.Minute), false, resolveQuotaCASBaseline(snap3, nil))
+	require.NoError(t, svc.enabledChannelsCache.Load(ctx, true))
+
+	serving3 := svc.GetEnabledChannel(entCh.ID)
+	require.NotNil(t, serving3)
+	subReq, err := serving3.Outbound.TransformRequest(contexts.EnsureContainer(ctx), &llm.Request{
+		Model:    modelSub,
+		Messages: []llm.Message{{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("hi")}}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, keyPrimary, subReq.Auth.APIKey)
+
+	paidReq, err := serving3.Outbound.TransformRequest(contexts.EnsureContainer(ctx), &llm.Request{
+		Model:    modelPaid,
+		Messages: []llm.Message{{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("hi")}}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, keyBackup, paidReq.Auth.APIKey)
+}

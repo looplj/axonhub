@@ -42,6 +42,7 @@ type reconciledKeyModelObservation struct {
 	ObservationToken string
 	BaseEdgeToken    string
 	FromLoadedDBEdge bool
+	Unverified       bool
 }
 
 type edgeKeyModelObservation struct {
@@ -50,6 +51,7 @@ type edgeKeyModelObservation struct {
 	ObservedAt        time.Time
 	ObservationToken  string
 	SyntheticExplicit bool
+	Unverified        bool
 }
 
 type channelQuotaKeyModelState struct {
@@ -163,57 +165,28 @@ func (svc *ChannelService) updateChannelQuotaKeyModelLimitsWithSource(
 
 		unknown := acc.ErrorCode != "" || acc.Data.Status == "" || acc.Data.Status == "unknown"
 		if unknown {
-			var existing reconciledKeyModelObservation
-			hasExisting := false
-			if hadPrev && !prev.collectingDisabled && prev.scopeSig == scopeSig {
-				existing, hasExisting = lookupReconciledObservationByRef(prev.byRef, rawRef, trimmedRef)
-			}
-			edgeSupersededExisting := hasPreEdge && hasExisting &&
-				edgeObs.ObservationToken != existing.ObservationToken &&
-				((existing.FromLoadedDBEdge && edgeObs.ObservationToken != existing.BaseEdgeToken) ||
-					(!existing.FromLoadedDBEdge && (edgeObs.SyntheticExplicit || (!edgeObs.ObservedAt.IsZero() && edgeObs.ObservedAt.After(existing.ObservedAt)))))
-
-			switch {
-			case fromLoadedDBEdge && hasPreEdge && (!hasExisting || edgeSupersededExisting):
-				carried := reconciledKeyModelObservation{
-					Limits:           provider_quota.CloneModelScopedLimits(edgeObs.Limits),
-					ObservationID:    edgeObs.ObservationID,
-					ObservedAt:       edgeObs.ObservedAt,
-					ObservationToken: edgeObs.ObservationToken,
-					BaseEdgeToken:    edgeObs.ObservationToken,
-					FromLoadedDBEdge: true,
-				}
-				nextByRef[rawRef] = carried
-				nextByRef[trimmedRef] = carried
-			case hasExisting:
-				cloned := existing
-				cloned.Limits = provider_quota.CloneModelScopedLimits(existing.Limits)
-				if existing.ObservationToken == baseEdgeToken && baseEdgeToken != "" {
-					cloned.BaseEdgeToken = baseEdgeToken
-					cloned.FromLoadedDBEdge = true
-				}
-				nextByRef[rawRef] = cloned
-				nextByRef[trimmedRef] = cloned
-			}
+			carried := reconcileUnknownAccountModelObservation(
+				acc,
+				prev,
+				hadPrev,
+				scopeSig,
+				rawRef,
+				trimmedRef,
+				baseEdgeToken,
+				edgeObs,
+				hasPreEdge,
+				fromLoadedDBEdge,
+				&fallbackObsID,
+				&fallbackObsAt,
+			)
+			nextByRef[rawRef] = carried
+			nextByRef[trimmedRef] = carried
 			continue
 		}
 
-		obsID := acc.ObservationID
-		obsAt := acc.ObservedAt
-		if obsID == "" || obsAt.IsZero() {
-			if fallbackObsID == "" {
-				fallbackObsID, fallbackObsAt = provider_quota.NewQuotaObservationVersion()
-			}
-			if obsID == "" {
-				obsID = fallbackObsID
-			}
-			if obsAt.IsZero() {
-				obsAt = fallbackObsAt
-			}
-		}
-
+		obsID, obsAt := ensureAccountObservationVersion(acc.ObservationID, acc.ObservedAt, &fallbackObsID, &fallbackObsAt)
 		scoped := provider_quota.CloneModelScopedLimits(acc.Data.Limits)
-		token := buildObservationToken(obsID, obsAt, true, scoped)
+		token := buildObservationToken(obsID, obsAt, true, scoped, false)
 		obs := reconciledKeyModelObservation{
 			Limits:           scoped,
 			ObservationID:    obsID,
@@ -235,6 +208,80 @@ func (svc *ChannelService) updateChannelQuotaKeyModelLimitsWithSource(
 	next.pendingPostSaveBroadcast = prev.pendingPostSaveBroadcast || eligibilityChanged
 	svc.quotaKeyModelLimits[ch.ID] = next
 	return eligibilityChanged
+}
+
+func ensureAccountObservationVersion(
+	obsID string,
+	obsAt time.Time,
+	fallbackObsID *string,
+	fallbackObsAt *time.Time,
+) (string, time.Time) {
+	if obsID != "" && !obsAt.IsZero() {
+		return obsID, obsAt
+	}
+	if *fallbackObsID == "" {
+		*fallbackObsID, *fallbackObsAt = provider_quota.NewQuotaObservationVersion()
+	}
+	if obsID == "" {
+		obsID = *fallbackObsID
+	}
+	if obsAt.IsZero() {
+		obsAt = *fallbackObsAt
+	}
+	return obsID, obsAt
+}
+
+func reconcileUnknownAccountModelObservation(
+	acc provider_quota.APIKeyQuota,
+	prev channelQuotaKeyModelState,
+	hadPrev bool,
+	scopeSig, rawRef, trimmedRef, baseEdgeToken string,
+	edgeObs edgeKeyModelObservation,
+	hasPreEdge, fromLoadedDBEdge bool,
+	fallbackObsID *string,
+	fallbackObsAt *time.Time,
+) reconciledKeyModelObservation {
+	var existing reconciledKeyModelObservation
+	hasExisting := false
+	if hadPrev && !prev.collectingDisabled && prev.scopeSig == scopeSig {
+		existing, hasExisting = lookupReconciledObservationByRef(prev.byRef, rawRef, trimmedRef)
+	}
+	hasConfirmedPreEdge := hasPreEdge && !edgeObs.Unverified
+	hasConfirmedExisting := hasExisting && !existing.Unverified
+	edgeSupersededExisting := hasConfirmedPreEdge && hasConfirmedExisting &&
+		edgeObs.ObservationToken != existing.ObservationToken &&
+		((existing.FromLoadedDBEdge && edgeObs.ObservationToken != existing.BaseEdgeToken) ||
+			(!existing.FromLoadedDBEdge && (edgeObs.SyntheticExplicit || (!edgeObs.ObservedAt.IsZero() && edgeObs.ObservedAt.After(existing.ObservedAt)))))
+
+	switch {
+	case fromLoadedDBEdge && hasConfirmedPreEdge && (!hasConfirmedExisting || edgeSupersededExisting):
+		return reconciledKeyModelObservation{
+			Limits:           provider_quota.CloneModelScopedLimits(edgeObs.Limits),
+			ObservationID:    edgeObs.ObservationID,
+			ObservedAt:       edgeObs.ObservedAt,
+			ObservationToken: edgeObs.ObservationToken,
+			BaseEdgeToken:    edgeObs.ObservationToken,
+			FromLoadedDBEdge: true,
+		}
+	case hasConfirmedExisting:
+		cloned := existing
+		cloned.Limits = provider_quota.CloneModelScopedLimits(existing.Limits)
+		if existing.ObservationToken == baseEdgeToken && baseEdgeToken != "" {
+			cloned.BaseEdgeToken = baseEdgeToken
+			cloned.FromLoadedDBEdge = true
+		}
+		return cloned
+	default:
+		obsID, obsAt := ensureAccountObservationVersion(acc.ObservationID, acc.ObservedAt, fallbackObsID, fallbackObsAt)
+		return reconciledKeyModelObservation{
+			ObservationID:    obsID,
+			ObservedAt:       obsAt,
+			ObservationToken: buildObservationToken(obsID, obsAt, true, nil, true),
+			BaseEdgeToken:    baseEdgeToken,
+			FromLoadedDBEdge: fromLoadedDBEdge,
+			Unverified:       true,
+		}
+	}
 }
 
 // advanceKeyModelBaseToken records that the database ProviderQuotaStatus row has
@@ -294,6 +341,7 @@ func (svc *ChannelService) adoptEdgeModelObservation(
 		ObservationToken: edgeObs.ObservationToken,
 		BaseEdgeToken:    edgeObs.ObservationToken,
 		FromLoadedDBEdge: true,
+		Unverified:       edgeObs.Unverified,
 	}
 	clonedByRef := maps.Clone(st.byRef)
 	clonedByRef[rawRef] = adopted
@@ -358,6 +406,7 @@ func (svc *ChannelService) OnQuotaStatusConflict(ctx context.Context, channelID 
 						ObservationToken: obs.ObservationToken,
 						BaseEdgeToken:    obs.ObservationToken,
 						FromLoadedDBEdge: true,
+						Unverified:       obs.Unverified,
 					}
 				}
 			}
@@ -400,18 +449,21 @@ func isLimitExhaustedForKeySelection(l provider_quota.QuotaLimitStatus) bool {
 	return l.Status == "exhausted" || l.UsageRatio >= 1
 }
 
-func buildObservationToken(obsID string, obsAt time.Time, hasExplicitObsTime bool, scoped []provider_quota.QuotaLimitStatus) string {
+func buildObservationToken(obsID string, obsAt time.Time, hasExplicitObsTime bool, scoped []provider_quota.QuotaLimitStatus, unverified bool) string {
+	digest := limitsEligibilityDigest(scoped, unverified)
 	if obsID != "" {
-		return "id:" + obsID
+		return "id:" + obsID + ":" + digest
 	}
-	digest := limitsEligibilityDigest(scoped)
 	if hasExplicitObsTime && !obsAt.IsZero() {
 		return "ts:" + obsAt.UTC().Format(time.RFC3339Nano) + ":" + digest
 	}
 	return "raw:" + digest
 }
 
-func limitsEligibilityDigest(limits []provider_quota.QuotaLimitStatus) string {
+func limitsEligibilityDigest(limits []provider_quota.QuotaLimitStatus, unverified bool) string {
+	if unverified {
+		return "unverified"
+	}
 	effective := effectiveEligibilityLimits(limits)
 	if len(effective) == 0 {
 		return "open"
@@ -454,7 +506,9 @@ func quotaKeyModelEligibilityEqual(a, b channelQuotaKeyModelState) bool {
 	}
 
 	for ref := range refs {
-		if !effectiveLimitsSliceEqual(a.byRef[ref].Limits, b.byRef[ref].Limits) {
+		obsA := a.byRef[ref]
+		obsB := b.byRef[ref]
+		if obsA.Unverified != obsB.Unverified || !effectiveLimitsSliceEqual(obsA.Limits, obsB.Limits) {
 			return false
 		}
 	}
@@ -528,7 +582,7 @@ func (svc *ChannelService) hasServingModelQuotaEligibilityDrift(
 		}
 		pt, ok := quotaKeyProviderType(ch.Channel)
 		if !ok || !svc.quotaModelFilteringEnabled(ch.Channel, pt) {
-			if len(ch.cachedKeyModelLimits) > 0 {
+			if len(ch.cachedKeyModelLimits) > 0 || len(ch.cachedUnverifiedQuotaKeys) > 0 {
 				return true, nil
 			}
 			continue
@@ -554,8 +608,9 @@ func (svc *ChannelService) hasServingModelQuotaEligibilityDrift(
 	for _, curCh := range quotaChannels {
 		entCopy := *curCh.Channel
 		entCopy.Edges.ProviderQuotaStatus = statusByChannelID[curCh.ID]
-		nextLimits := computeChannelKeyModelLimits(svc, &entCopy, curCh.cachedEnabledAPIKeys)
-		if !channelKeyModelEligibilityMapsEqual(curCh.cachedKeyModelLimits, nextLimits) {
+		nextLimits, nextUnverified := computeChannelKeyModelLimits(svc, &entCopy, curCh.cachedEnabledAPIKeys)
+		if !channelKeyModelEligibilityMapsEqual(curCh.cachedKeyModelLimits, nextLimits) ||
+			!maps.Equal(curCh.cachedUnverifiedQuotaKeys, nextUnverified) {
 			return true, nil
 		}
 	}
@@ -588,20 +643,20 @@ func populateChannelKeyModelLimits(svc *ChannelService, c *ent.Channel, ch *Chan
 	if c == nil || ch == nil {
 		return
 	}
-	ch.cachedKeyModelLimits = computeChannelKeyModelLimits(svc, c, ch.cachedEnabledAPIKeys)
+	ch.cachedKeyModelLimits, ch.cachedUnverifiedQuotaKeys = computeChannelKeyModelLimits(svc, c, ch.cachedEnabledAPIKeys)
 }
 
 func computeChannelKeyModelLimits(
 	svc *ChannelService,
 	c *ent.Channel,
 	enabled []string,
-) map[string][]provider_quota.QuotaLimitStatus {
+) (map[string][]provider_quota.QuotaLimitStatus, map[string]struct{}) {
 	if c == nil || len(enabled) == 0 {
-		return nil
+		return nil, nil
 	}
 	providerType, ok := quotaKeyProviderType(c)
 	if !ok || !svc.quotaModelFilteringEnabled(c, providerType) {
-		return nil
+		return nil, nil
 	}
 
 	currentScopeSig := provider_quota.ChannelModelQuotaScope(providerType, c)
@@ -628,73 +683,36 @@ func computeChannelKeyModelLimits(
 
 	edgeByRef, edgeWipedByError := extractAccountModelObservationsFromEdge(edgeStatus, providerType)
 
-	var frozen map[string][]provider_quota.QuotaLimitStatus
+	var (
+		frozen         map[string][]provider_quota.QuotaLimitStatus
+		unverifiedKeys map[string]struct{}
+		confirmedCount int
+	)
 	for _, key := range enabled {
-		rawRef := provider_quota.APIKeyQuotaRef(key)
-		trimmedRef := provider_quota.APIKeyQuotaRef(strings.TrimSpace(key))
-
-		memObs, hasMemObs := lookupReconciledObservationByRef(memState.byRef, rawRef, trimmedRef)
-		if hasMemState && memState.collectingDisabled {
-			hasMemObs = false
-		}
-		edgeObs, hasEdgeObs := lookupEdgeObservationByRef(edgeByRef, rawRef, trimmedRef)
-
-		var (
-			chosenLimits []provider_quota.QuotaLimitStatus
-			hasChosen    bool
+		chosenLimits, chosenUnverified, hasChosen := selectKeyModelObservation(
+			svc,
+			c,
+			providerType,
+			currentScopeSig,
+			key,
+			memState,
+			hasMemState,
+			edgeStatus,
+			edgeByRef,
+			edgeWipedByError,
 		)
-
-		switch {
-		case hasMemObs && hasEdgeObs:
-			if edgeObs.ObservationToken == memObs.ObservationToken {
-				svc.advanceKeyModelBaseToken(c.ID, currentScopeSig, rawRef, trimmedRef, memObs.ObservationToken)
-				chosenLimits = edgeObs.Limits
-				hasChosen = true
-			} else if memObs.FromLoadedDBEdge {
-				if edgeObs.ObservationToken == memObs.BaseEdgeToken {
-					// DB still holds the pre-reconcile observation (even if
-					// NextCheckAt or error backoff bumped edge.UpdatedAt).
-					chosenLimits = memObs.Limits
-					hasChosen = true
-				} else {
-					// Another writer committed a new observation to DB after
-					// BaseEdgeToken; adopt DB regardless of cross-node clock skew.
-					svc.adoptEdgeModelObservation(c.ID, currentScopeSig, rawRef, trimmedRef, memObs.ObservationToken, edgeObs)
-					chosenLimits = edgeObs.Limits
-					hasChosen = true
-				}
-			} else if edgeObs.SyntheticExplicit || (!edgeObs.ObservedAt.IsZero() && edgeObs.ObservedAt.After(memObs.ObservedAt)) {
-				svc.adoptEdgeModelObservation(c.ID, currentScopeSig, rawRef, trimmedRef, memObs.ObservationToken, edgeObs)
-				chosenLimits = edgeObs.Limits
-				hasChosen = true
-			} else {
-				chosenLimits = memObs.Limits
-				hasChosen = true
-			}
-
-		case hasEdgeObs:
-			if !hasMemState || !memState.collectingDisabled || edgeObs.SyntheticExplicit || edgeObs.ObservedAt.After(memState.collectingAt) {
-				chosenLimits = edgeObs.Limits
-				hasChosen = true
-			}
-
-		case hasMemObs:
-			if !edgeWipedByError || !memObs.FromLoadedDBEdge || memObs.BaseEdgeToken == "" {
-				chosenLimits = memObs.Limits
-				hasChosen = true
-			}
-
-		case !hasMemState && edgeStatus == nil:
-			// Fallback strictly for edge-less, unreconciled unit-test Channel
-			// structs built directly after CheckQuota. Never consulted when a
-			// service memory state or persisted DB edge exists.
-			if directObs, ok := provider_quota.CachedAccountModelLimits(providerType, c, key); ok {
-				chosenLimits = directObs.Limits
-				hasChosen = true
-			}
+		if !hasChosen {
+			continue
 		}
-
-		if hasChosen && len(chosenLimits) > 0 {
+		if chosenUnverified {
+			if unverifiedKeys == nil {
+				unverifiedKeys = make(map[string]struct{}, len(enabled))
+			}
+			unverifiedKeys[key] = struct{}{}
+			continue
+		}
+		confirmedCount++
+		if len(chosenLimits) > 0 {
 			if frozen == nil {
 				frozen = make(map[string][]provider_quota.QuotaLimitStatus, len(enabled))
 			}
@@ -702,7 +720,78 @@ func computeChannelKeyModelLimits(
 		}
 	}
 
-	return frozen
+	if confirmedCount == 0 {
+		unverifiedKeys = nil
+	}
+	return frozen, unverifiedKeys
+}
+
+func selectKeyModelObservation(
+	svc *ChannelService,
+	c *ent.Channel,
+	providerType, currentScopeSig, key string,
+	memState channelQuotaKeyModelState,
+	hasMemState bool,
+	edgeStatus *ent.ProviderQuotaStatus,
+	edgeByRef map[string]edgeKeyModelObservation,
+	edgeWipedByError bool,
+) ([]provider_quota.QuotaLimitStatus, bool, bool) {
+	rawRef := provider_quota.APIKeyQuotaRef(key)
+	trimmedRef := provider_quota.APIKeyQuotaRef(strings.TrimSpace(key))
+
+	memObs, hasMemObs := lookupReconciledObservationByRef(memState.byRef, rawRef, trimmedRef)
+	if hasMemState && memState.collectingDisabled {
+		hasMemObs = false
+	}
+	edgeObs, hasEdgeObs := lookupEdgeObservationByRef(edgeByRef, rawRef, trimmedRef)
+
+	switch {
+	case hasMemObs && hasEdgeObs:
+		if edgeObs.ObservationToken == memObs.ObservationToken {
+			svc.advanceKeyModelBaseToken(c.ID, currentScopeSig, rawRef, trimmedRef, memObs.ObservationToken)
+			return edgeObs.Limits, edgeObs.Unverified, true
+		}
+		if memObs.FromLoadedDBEdge {
+			if edgeObs.ObservationToken == memObs.BaseEdgeToken {
+				// DB still holds the pre-reconcile observation (even if
+				// NextCheckAt or error backoff bumped edge.UpdatedAt).
+				return memObs.Limits, memObs.Unverified, true
+			}
+			// Another writer committed a new observation to DB after
+			// BaseEdgeToken; adopt DB regardless of cross-node clock skew.
+			svc.adoptEdgeModelObservation(c.ID, currentScopeSig, rawRef, trimmedRef, memObs.ObservationToken, edgeObs)
+			return edgeObs.Limits, edgeObs.Unverified, true
+		}
+		if edgeObs.SyntheticExplicit || (!edgeObs.ObservedAt.IsZero() && edgeObs.ObservedAt.After(memObs.ObservedAt)) {
+			svc.adoptEdgeModelObservation(c.ID, currentScopeSig, rawRef, trimmedRef, memObs.ObservationToken, edgeObs)
+			return edgeObs.Limits, edgeObs.Unverified, true
+		}
+		return memObs.Limits, memObs.Unverified, true
+
+	case hasEdgeObs:
+		if !hasMemState || !memState.collectingDisabled || edgeObs.SyntheticExplicit || edgeObs.ObservedAt.After(memState.collectingAt) {
+			return edgeObs.Limits, edgeObs.Unverified, true
+		}
+		return nil, false, false
+
+	case hasMemObs:
+		if !edgeWipedByError || !memObs.FromLoadedDBEdge || memObs.BaseEdgeToken == "" {
+			return memObs.Limits, memObs.Unverified, true
+		}
+		return nil, false, false
+
+	case !hasMemState && edgeStatus == nil:
+		// Fallback strictly for edge-less, unreconciled unit-test Channel
+		// structs built directly after CheckQuota. Never consulted when a
+		// service memory state or persisted DB edge exists.
+		if directObs, ok := provider_quota.CachedAccountModelLimits(providerType, c, key); ok {
+			return directObs.Limits, directObs.Unverified, true
+		}
+		return nil, false, false
+
+	default:
+		return nil, false, false
+	}
 }
 
 func lookupReconciledObservationByRef(
@@ -795,11 +884,27 @@ func extractAccountModelObservationsMap(
 		}
 		errCode, _ := row["errorCode"].(string)
 		status, _ := row["status"].(string)
+		obsID, _ := row["observationId"].(string)
+		rowAt, hasExplicitObsTime, syntheticExplicit := resolveEdgeRowObservationTime(
+			row,
+			obsID,
+			topObservedAt,
+			hasTopObservedAt,
+			legacyFallbackUpdatedAt,
+		)
 		if errCode != "" || status == "" || status == "unknown" {
 			if carried, ok := row["carriedModelEligibility"].(map[string]any); ok {
 				if obs, valid := decodeCarriedEdgeObservation(carried, topObservedAt, hasTopObservedAt, legacyFallbackUpdatedAt); valid {
 					out[ref] = obs
+					continue
 				}
+			}
+			out[ref] = edgeKeyModelObservation{
+				ObservationID:     obsID,
+				ObservedAt:        rowAt,
+				ObservationToken:  buildObservationToken(obsID, rowAt, hasExplicitObsTime, nil, true),
+				SyntheticExplicit: syntheticExplicit,
+				Unverified:        true,
 			}
 			continue
 		}
@@ -809,32 +914,11 @@ func extractAccountModelObservationsMap(
 			scoped = provider_quota.CloneModelScopedLimits(extractLimitsFromQuotaData(nested))
 		}
 
-		obsID, _ := row["observationId"].(string)
-		var (
-			rowAt              time.Time
-			hasExplicitObsTime bool
-		)
-		if rawRowObs, ok := row["observedAt"].(string); ok && rawRowObs != "" {
-			if parsed, err := parseQuotaTimestamp(rawRowObs); err == nil {
-				rowAt = parsed
-				hasExplicitObsTime = true
-			}
-		}
-		if !hasExplicitObsTime && hasTopObservedAt {
-			rowAt = topObservedAt
-			hasExplicitObsTime = true
-		}
-		syntheticExplicit := false
-		if !hasExplicitObsTime {
-			rowAt = legacyFallbackUpdatedAt
-			syntheticExplicit = legacyFallbackUpdatedAt.IsZero() && obsID == ""
-		}
-
 		out[ref] = edgeKeyModelObservation{
 			Limits:            scoped,
 			ObservationID:     obsID,
 			ObservedAt:        rowAt,
-			ObservationToken:  buildObservationToken(obsID, rowAt, hasExplicitObsTime, scoped),
+			ObservationToken:  buildObservationToken(obsID, rowAt, hasExplicitObsTime, scoped, false),
 			SyntheticExplicit: syntheticExplicit,
 		}
 	}
@@ -879,8 +963,37 @@ func decodeCarriedEdgeObservation(
 		Limits:           scoped,
 		ObservationID:    obsID,
 		ObservedAt:       rowAt,
-		ObservationToken: buildObservationToken(obsID, rowAt, hasExplicitObsTime, scoped),
+		ObservationToken: buildObservationToken(obsID, rowAt, hasExplicitObsTime, scoped, false),
 	}, true
+}
+
+func resolveEdgeRowObservationTime(
+	row map[string]any,
+	obsID string,
+	topObservedAt time.Time,
+	hasTopObservedAt bool,
+	legacyFallbackUpdatedAt time.Time,
+) (time.Time, bool, bool) {
+	var (
+		rowAt              time.Time
+		hasExplicitObsTime bool
+	)
+	if rawRowObs, ok := row["observedAt"].(string); ok && rawRowObs != "" {
+		if parsed, err := parseQuotaTimestamp(rawRowObs); err == nil {
+			rowAt = parsed
+			hasExplicitObsTime = true
+		}
+	}
+	if !hasExplicitObsTime && hasTopObservedAt {
+		rowAt = topObservedAt
+		hasExplicitObsTime = true
+	}
+	syntheticExplicit := false
+	if !hasExplicitObsTime {
+		rowAt = legacyFallbackUpdatedAt
+		syntheticExplicit = legacyFallbackUpdatedAt.IsZero() && obsID == ""
+	}
+	return rowAt, hasExplicitObsTime, syntheticExplicit
 }
 
 func parseQuotaTimestamp(raw string) (time.Time, error) {
@@ -983,23 +1096,38 @@ func selectableKeysForModel(ch *Channel, model string) ([]string, bool) {
 	if len(enabled) == 0 {
 		return nil, false
 	}
-	if model == "" || len(ch.cachedKeyModelLimits) == 0 ||
+	if model == "" || (len(ch.cachedKeyModelLimits) == 0 && len(ch.cachedUnverifiedQuotaKeys) == 0) ||
 		(ch.Settings != nil && ch.Settings.QuotaRoutingMode == objects.QuotaRoutingModeIgnoreQuota) {
 		return enabled, false
 	}
 
-	var filtered []string
-	narrowed := false
+	var (
+		filtered          []string
+		confirmedFiltered []string
+		narrowed          bool
+	)
+	hasUnverifiedMap := len(ch.cachedUnverifiedQuotaKeys) > 0
 	for i, key := range enabled {
 		if isKeyEligibleForModel(ch, key, model) {
 			if narrowed {
 				filtered = append(filtered, key)
+			}
+			if hasUnverifiedMap {
+				if _, unverified := ch.cachedUnverifiedQuotaKeys[key]; !unverified {
+					confirmedFiltered = append(confirmedFiltered, key)
+				}
 			}
 		} else if !narrowed {
 			narrowed = true
 			filtered = make([]string, 0, len(enabled)-1)
 			filtered = append(filtered, enabled[:i]...)
 		}
+	}
+	if !narrowed {
+		filtered = enabled
+	}
+	if hasUnverifiedMap && len(confirmedFiltered) > 0 && len(confirmedFiltered) < len(filtered) {
+		return confirmedFiltered, true
 	}
 	if !narrowed {
 		return enabled, false

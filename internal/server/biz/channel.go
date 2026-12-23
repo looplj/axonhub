@@ -90,6 +90,11 @@ type Channel struct {
 	// channel snapshot (keyed by the credential string in cachedEnabledAPIKeys).
 	cachedKeyModelLimits map[string][]provider_quota.QuotaLimitStatus
 
+	// cachedUnverifiedQuotaKeys records enabled credentials whose quota/model
+	// eligibility returned unknown on cold start (no prior confirmed observation),
+	// so key selection prefers confirmed-eligible sibling credentials first.
+	cachedUnverifiedQuotaKeys map[string]struct{}
+
 	// apiKeyOverride, if non-empty, forces all outbound transformers to use this key
 	// instead of the channel's normal key selection. Used by the channel key test flow.
 	apiKeyOverride string

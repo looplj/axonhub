@@ -113,8 +113,13 @@ func CollectAPIKeyQuotas(
 		trimmedKey := strings.TrimSpace(target.Key)
 		data, err := fetch(ctx, ch, trimmedKey)
 		if err != nil {
+			obsID, obsAt := NewQuotaObservationVersion()
+			account.ObservationID = obsID
+			account.ObservedAt = obsAt
 			if errors.Is(err, ErrInvalidCredentials) {
 				deleteObservedAccountModelLimits(providerType, ch, trimmedKey)
+			} else {
+				recordObservedAccountModelLimits(providerType, ch, trimmedKey, "unknown", nil, obsID, obsAt)
 			}
 			failures++
 			if firstErr == nil {
@@ -524,6 +529,7 @@ type AccountModelLimitObservation struct {
 	Limits        []QuotaLimitStatus
 	ObservationID string
 	ObservedAt    time.Time
+	Unverified    bool
 }
 
 var (
@@ -663,9 +669,6 @@ func recordObservedAccountModelLimits(
 	obsID string,
 	obsAt time.Time,
 ) {
-	if status == "" || status == "unknown" {
-		return
-	}
 	cacheKey := observedAccountModelLimitCacheKey(providerType, ch, apiKey)
 	if cacheKey == "" {
 		return
@@ -679,10 +682,22 @@ func recordObservedAccountModelLimits(
 			obsAt = genAt
 		}
 	}
-	scoped := CloneModelScopedLimits(limits)
+	unverified := status == "" || status == "unknown"
+	var scoped []QuotaLimitStatus
+	if !unverified {
+		scoped = CloneModelScopedLimits(limits)
+	}
 
 	observedAccountModelLimitsMu.Lock()
 	defer observedAccountModelLimitsMu.Unlock()
+
+	if unverified {
+		// Keep any previously confirmed model-eligibility snapshot across
+		// transient unknown polls; only mark Unverified on cold start.
+		if existing, ok := observedAccountModelLimits[cacheKey]; ok && !existing.Unverified {
+			return
+		}
+	}
 
 	if _, exists := observedAccountModelLimits[cacheKey]; !exists && len(observedAccountModelLimits) >= maxObservedAccountModelLimitEntries {
 		var (
@@ -708,6 +723,7 @@ func recordObservedAccountModelLimits(
 		Limits:        scoped,
 		ObservationID: obsID,
 		ObservedAt:    obsAt,
+		Unverified:    unverified,
 	}
 }
 
@@ -742,6 +758,7 @@ func CachedAccountModelLimits(providerType string, ch *ent.Channel, apiKey strin
 		Limits:        CloneModelScopedLimits(entry.Limits),
 		ObservationID: entry.ObservationID,
 		ObservedAt:    entry.ObservedAt,
+		Unverified:    entry.Unverified,
 	}, true
 }
 
