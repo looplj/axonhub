@@ -20,7 +20,7 @@ import (
 // Only limits whose checker could pin down a period start participate; the rest
 // keep a nil estimate. Any aggregation failure is logged and skipped so the
 // quota status itself is still saved. Providers that report the period's money
-// themselves (Synthetic and Mistral) are skipped so the checker's figures
+// themselves (Synthetic, Mistral, and Vercel) are skipped so the checker's figures
 // survive.
 func (svc *ProviderQuotaService) fillPeriodQuotas(
 	ctx context.Context,
@@ -43,7 +43,7 @@ func (svc *ProviderQuotaService) fillPeriodQuotas(
 		return
 	}
 
-	if quotaData.ProviderType == "mistral" {
+	if quotaData.ProviderType == "mistral" || quotaData.ProviderType == "vercel" {
 		return
 	}
 
@@ -109,8 +109,9 @@ func (svc *ProviderQuotaService) channelCostSince(
 	// Manual checks run from a GraphQL mutation, whose context carries a user
 	// principal that cannot read usage logs across projects; the scheduled path
 	// already runs under a system bypass.
-	metadata, err := authz.RunAsHost(ctx, svc.db, "provider-quota-period-cost", func(ctx context.Context) (*UsageMetadata, error) {
-		return aggregateUsageMetadata(ctx, svc.db.UsageLog.Query().Where(
+	db := svc.entFromContext(ctx)
+	metadata, err := authz.RunAsHost(ctx, db, "provider-quota-period-cost", func(ctx context.Context) (*UsageMetadata, error) {
+		return aggregateUsageMetadata(ctx, db.UsageLog.Query().Where(
 			usagelog.ChannelIDEQ(channelID),
 			usagelog.CreatedAtGTE(since),
 			usagelog.CreatedAtLT(until),

@@ -2,6 +2,7 @@
 // 关联文件:
 //   frontend/src/features/system/data/quotas.ts
 //   frontend/src/features/system/data/mistral-quota.ts
+//   frontend/src/features/system/data/vercel-quota.ts
 //   frontend/src/components/claude-reset-credits.tsx
 //   frontend/src/locales/en/system.json
 //   frontend/src/locales/zh-CN/system.json
@@ -9,6 +10,7 @@
 //   多密钥渠道折叠时按窗口展示可服务 key 的平均用量（最省 key 只决定重置标记），
 //   限流窗口不能相加；逐 key 明细只在展开后挂载。
 //   Mistral 是例外：月度花费按 ISO 币种汇总（多币种总电池取有可用 key 参与的币种池最小值），不渲染 PeriodQuotaEstimate；
+//   Vercel 按 key 区分 Standard 与 Token Pass-scoped 作用域（后者不回退 AI Gateway Credits），按团队摘要 budget_group 去重汇总美元额度与积分余额，不渲染 PeriodQuotaEstimate；
 //   金额必须经 currencies.format 格式化，不能硬编码货币符号。
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { format } from 'date-fns';
@@ -40,6 +42,16 @@ import {
   sumMistralCurrencyBars,
   type MistralBudgetPool,
 } from '@/features/system/data/mistral-quota';
+import {
+  formatVercelUSD,
+  isVercelChannelType,
+  summarizeVercelChannel,
+  vercelAccountBatteryPercent,
+  vercelAccountCreditsUSD,
+  vercelBarPercent,
+  vercelKeyCaption,
+  vercelWindowLabelKey,
+} from '@/features/system/data/vercel-quota';
 import {
   useProviderQuotaStatuses,
   ProviderQuotaBalance,
@@ -248,6 +260,23 @@ function getChannelPercentage(channel: ProviderQuotaChannel): number | undefined
       (account) => !account.disabled && !account.errorCode && (account.status === 'available' || account.status === 'warning')
     );
     return hasServiceableKey ? 0 : undefined;
+  }
+
+  if (isVercelChannelType(channel.type)) {
+    if (channel.quotaStatus.status === 'exhausted') return 100;
+    const isChannelUnknown = channel.quotaStatus.status === 'unknown';
+    const serviceable = channel.quotaStatus.apiKeyQuotas.filter(
+      (account) =>
+        !account.disabled &&
+        !account.errorCode &&
+        account.status !== 'unknown' &&
+        (!isChannelUnknown || account.status === 'available' || account.status === 'warning')
+    );
+    if (serviceable.length === 0) return undefined;
+    const percents = serviceable
+      .map((account) => vercelAccountBatteryPercent(account))
+      .filter((value): value is number => value !== undefined);
+    return percents.length > 0 ? Math.min(...percents) : undefined;
   }
 
   if (channel.quotaStatus.apiKeyQuotas.length > 0) {
@@ -1087,6 +1116,285 @@ function MistralQuotaList({
       <div id={detailId} hidden={!showKeys} className='space-y-2.5'>
         {showKeys && <MistralKeyDetails channelType={channelType} accounts={accounts} formatTimeToReset={formatTimeToReset} />}
       </div>
+    </div>
+  );
+}
+
+// VercelKeyDetails renders the per-key Token Pass windows, key scope, and AI Gateway Credits rows.
+function VercelKeyDetails({
+  accounts,
+  formatTimeToReset,
+  showKeyHeader = true,
+}: {
+  accounts: ProviderAPIKeyQuota[];
+  formatTimeToReset: (resetAt?: string) => string;
+  showKeyHeader?: boolean;
+}) {
+  const { t, i18n } = useTranslation();
+  const [showDisabledAccounts, setShowDisabledAccounts] = useState(false);
+
+  const formatUSD = (val: number) => formatVercelUSD(t, i18n.language, val);
+
+  const hiddenCount = showKeyHeader ? accounts.filter((account) => account.disabled && !account.quotaDisabled).length : 0;
+  const visibleAccounts = showKeyHeader
+    ? accounts.filter((account) => showDisabledAccounts || !(account.disabled && !account.quotaDisabled))
+    : accounts;
+  const preferredOrder = ['5h', 'monthly'];
+
+  return (
+    <div className='space-y-2.5'>
+      {visibleAccounts.map((account, accountIndex) => {
+        const state = quotaAccountState(t, account);
+        const keyLabel = `${t('quota.label.key_index', { index: account.index })}${account.suffix ? ` · ****${account.suffix}` : ''}`;
+        const caption = vercelKeyCaption(account.quotaData);
+        const creditsUSD = vercelAccountCreditsUSD(account);
+
+        const captionParts = [
+          caption.keyScope ? t(`quota.label.vercel.scope.${caption.keyScope}`) : '',
+          caption.hasTokenPass && !caption.creditsOnlyModels
+            ? caption.tokenPassTier === 'token_pass_plus'
+              ? t('quota.label.vercel.pool.token_pass_plus')
+              : t('quota.label.vercel.pool.token_pass')
+            : creditsUSD !== undefined
+              ? t('quota.label.vercel.pool.credits')
+              : '',
+          caption.creditsFallback ? t('quota.label.vercel.credits_fallback') : '',
+          caption.softBlocked ? t('quota.label.vercel.soft_blocked') : '',
+          caption.unavailableReason
+            ? t(`quota.label.vercel.reason.${caption.unavailableReason}`, { defaultValue: caption.unavailableReason })
+            : '',
+        ].filter(Boolean);
+
+        const windows = account.limits
+          .filter((limit) => (!limit.type || limit.type === 'token') && limit.window !== 'pay_as_you_go' && limit.window !== 'credits')
+          .sort((a, b) => {
+            const idxA = a.window ? preferredOrder.indexOf(a.window) : -1;
+            const idxB = b.window ? preferredOrder.indexOf(b.window) : -1;
+            return (idxA === -1 ? 99 : idxA) - (idxB === -1 ? 99 : idxB);
+          });
+
+        return (
+          <div
+            key={account.ref ?? `account-${accountIndex}`}
+            className={accountIndex > 0 ? 'border-border/60 space-y-2 border-t border-dashed pt-2.5' : 'space-y-2'}
+          >
+            {showKeyHeader && (
+              <div className='flex items-baseline justify-between gap-3'>
+                <span className='text-foreground truncate text-xs font-medium' title={keyLabel}>
+                  {keyLabel}
+                </span>
+                <span className={`shrink-0 text-[11px] ${state.className}`}>{state.label}</span>
+              </div>
+            )}
+            {captionParts.length > 0 && <div className='text-muted-foreground text-[11px]'>{captionParts.join(' · ')}</div>}
+
+            {windows.map((limit, idx) => {
+              const labelKey = vercelWindowLabelKey(limit.window);
+              const windowLabel = labelKey ? t(labelKey) : quotaWindowLabel(t, limit.window);
+              const percent = vercelBarPercent(limit.periodCost, limit.periodQuota, limit.usageRatio);
+              const hasMoney =
+                limit.periodCost != null &&
+                limit.periodQuota != null &&
+                Number.isFinite(limit.periodCost) &&
+                Number.isFinite(limit.periodQuota) &&
+                limit.periodQuota > 0;
+              const money = hasMoney ? `${formatUSD(limit.periodCost as number)} / ${formatUSD(limit.periodQuota as number)}` : '';
+              const isInactive5h = limit.window === '5h' && caption.windowInactive && !limit.nextResetAt;
+              const resetText = limit.nextResetAt
+                ? formatTimeToReset(limit.nextResetAt)
+                : isInactive5h
+                  ? t('quota.label.vercel.window_not_started')
+                  : '';
+
+              return (
+                <div key={`${limit.window ?? 'win'}-${idx}`} className='min-w-0 space-y-1'>
+                  <div className='flex items-baseline justify-between gap-2 text-xs'>
+                    <span className='text-muted-foreground truncate font-medium'>{windowLabel}</span>
+                    <span className={`shrink-0 font-normal tabular-nums ${quotaPercentClass(percent)}`}>{Math.round(percent)}%</span>
+                  </div>
+                  <UsageTimeBar
+                    usagePercent={Math.min(100, percent)}
+                    durationPercent={getLimitDurationPercent(limit)}
+                    ariaLabel={t('quota.label.key_usage', { window: windowLabel, key: keyLabel })}
+                    ariaValueText={money ? `${Math.round(percent)}% · ${money}` : `${Math.round(percent)}%`}
+                    tooltip={
+                      <div className='space-y-0.5'>
+                        <div className='font-medium'>{windowLabel}</div>
+                        {money && <div>{money}</div>}
+                        <div>{t('quota.label.percent_used', { percent: Math.round(percent) })}</div>
+                        {resetText && <div>{resetText}</div>}
+                      </div>
+                    }
+                  />
+                  {(money || resetText) && (
+                    <div className='text-muted-foreground flex flex-wrap items-baseline justify-between gap-x-2 text-[11px] tabular-nums'>
+                      <span>{money}</span>
+                      {resetText && <span>{resetText}</span>}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {creditsUSD !== undefined && (
+              <div className='flex items-center justify-between text-xs'>
+                <span className='text-muted-foreground font-medium'>{t('quota.label.vercel.credits_balance')}</span>
+                <span className='text-foreground font-medium tabular-nums'>{formatUSD(creditsUSD)}</span>
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      {hiddenCount > 0 && (
+        <button
+          type='button'
+          className='text-primary hover:text-primary/80 focus-visible:ring-ring/50 -my-1 rounded py-1 text-[11px] font-medium hover:underline focus-visible:ring-2 focus-visible:outline-none'
+          onClick={() => setShowDisabledAccounts((shown) => !shown)}
+        >
+          {showDisabledAccounts
+            ? t('quota.label.hide_disabled_accounts', { count: hiddenCount })
+            : t('quota.label.show_disabled_accounts', { count: hiddenCount })}
+        </button>
+      )}
+    </div>
+  );
+}
+
+// VercelQuotaList renders single-key or multi-key Vercel AI Gateway channels.
+// Multi-key channels deduplicate same-team keys via budget_group to display USD Token Pass
+// totals, reset times, and AI Gateway Credits, degrading gracefully when budget_group is absent.
+function VercelQuotaList({
+  accounts,
+  formatTimeToReset,
+}: {
+  accounts: ProviderAPIKeyQuota[];
+  formatTimeToReset: (resetAt?: string) => string;
+}) {
+  const { t, i18n } = useTranslation();
+  const [showKeys, setShowKeys] = useState(false);
+  const detailId = `${useId()}-vercel-key-detail`;
+
+  const formatUSD = (val: number) => formatVercelUSD(t, i18n.language, val);
+
+  if (accounts.length === 1) {
+    return (
+      <div className='@container mt-3 space-y-2'>
+        <VercelKeyDetails accounts={accounts} formatTimeToReset={formatTimeToReset} showKeyHeader={false} />
+      </div>
+    );
+  }
+
+  const usableCount = accounts.filter(
+    (account) => !account.disabled && !account.errorCode && (account.status === 'available' || account.status === 'warning')
+  ).length;
+  const exhaustedCount = accounts.filter((account) => account.status === 'exhausted').length;
+  const summary = summarizeVercelChannel(accounts);
+  const inlinePureCreditsFallback = summary.windows.length === 0 && summary.hasMultipleCreditKeysWithoutGroup;
+
+  return (
+    <div className='@container mt-3 space-y-2'>
+      <div className='flex flex-wrap items-baseline justify-between gap-x-2 text-[11px]'>
+        <span className='text-muted-foreground tabular-nums'>
+          {t('quota.label.accounts_summary', { usable: usableCount, total: accounts.length })}
+        </span>
+        {exhaustedCount > 0 && (
+          <span className='text-red-600 tabular-nums dark:text-red-400'>{t('quota.label.exhausted_count', { count: exhaustedCount })}</span>
+        )}
+      </div>
+
+      {summary.windows.length > 0 && (
+        <div className='space-y-1.5'>
+          {summary.windows.map((bar) => {
+            const labelKey = vercelWindowLabelKey(bar.window);
+            const label = labelKey ? t(labelKey) : quotaWindowLabel(t, bar.window);
+            const percent = Math.round(bar.percent);
+            const mixedMoney = bar.mixedTiers
+              ? `${formatUSD(bar.mixedTiers.pass.usedUSD)}/${formatUSD(bar.mixedTiers.pass.capUSD)} + ${formatUSD(bar.mixedTiers.plus.usedUSD)}/${formatUSD(bar.mixedTiers.plus.capUSD)}`
+              : '';
+            const money =
+              mixedMoney ||
+              (bar.usedUSD != null && bar.capUSD != null ? `${formatUSD(bar.usedUSD)} / ${formatUSD(bar.capUSD)}` : '');
+            const resetText = bar.nextResetAt
+              ? formatTimeToReset(bar.nextResetAt)
+              : bar.allInactive
+                ? t('quota.label.vercel.window_not_started')
+                : '';
+            const hasMoneySummary = Boolean(bar.mixedTiers || (bar.usedUSD != null && bar.capUSD != null));
+            const summaryLabelKey = hasMoneySummary ? 'quota.label.vercel.window_summary' : 'quota.label.channel_capacity';
+            const detail =
+              bar.keyCount < accounts.length
+                ? t(summaryLabelKey, { window: label, count: bar.keyCount })
+                : undefined;
+            const percentLine = bar.mixedTiers
+              ? `${t('quota.label.percent_used', { percent })} · ${t('quota.label.vercel.capacity_weighted')}`
+              : t('quota.label.percent_used', { percent });
+
+            return (
+              <div key={`vercel-capacity-${bar.window}`} className='space-y-1'>
+                <div className='flex items-baseline justify-between gap-2 text-xs'>
+                  <span className='text-muted-foreground truncate font-medium'>{label}</span>
+                  <span className={`shrink-0 font-normal tabular-nums ${quotaPercentClass(bar.percent)}`}>{percent}%</span>
+                </div>
+                <UsageTimeBar
+                  usagePercent={Math.min(100, bar.percent)}
+                  durationPercent={getDurationPercent(bar.periodStart, bar.nextResetAt)}
+                  ariaLabel={t(summaryLabelKey, { window: label, count: bar.keyCount })}
+                  ariaValueText={money ? `${percent}% · ${money}` : `${percent}%`}
+                  tooltip={
+                    <div className='space-y-0.5'>
+                      <div className='font-medium'>{label}</div>
+                      {bar.mixedTiers ? (
+                        <>
+                          <div>{`${t('quota.label.vercel.pool.token_pass')} · ${formatUSD(bar.mixedTiers.pass.usedUSD)} / ${formatUSD(bar.mixedTiers.pass.capUSD)}`}</div>
+                          <div>{`${t('quota.label.vercel.pool.token_pass_plus')} · ${formatUSD(bar.mixedTiers.plus.usedUSD)} / ${formatUSD(bar.mixedTiers.plus.capUSD)}`}</div>
+                        </>
+                      ) : (
+                        money && <div>{money}</div>
+                      )}
+                      <div>{percentLine}</div>
+                      {detail && <div>{detail}</div>}
+                      {resetText && <div>{resetText}</div>}
+                    </div>
+                  }
+                />
+                {(money || resetText) && (
+                  <div className='text-muted-foreground flex flex-wrap items-baseline justify-between gap-x-2 text-[11px] tabular-nums'>
+                    <span>{money}</span>
+                    {resetText && <span>{resetText}</span>}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {summary.creditsUSD !== undefined && (
+        <div className='flex items-center justify-between text-xs'>
+          <span className='text-muted-foreground font-medium'>{t('quota.label.vercel.credits_balance')}</span>
+          <span className='text-foreground font-medium tabular-nums'>{formatUSD(summary.creditsUSD)}</span>
+        </div>
+      )}
+
+      {inlinePureCreditsFallback ? (
+        <VercelKeyDetails accounts={accounts} formatTimeToReset={formatTimeToReset} />
+      ) : (
+        <>
+          <button
+            type='button'
+            aria-expanded={showKeys}
+            aria-controls={detailId}
+            onClick={() => setShowKeys((shown) => !shown)}
+            className='text-primary hover:text-primary/80 focus-visible:ring-ring/50 -my-1 rounded py-1 text-[11px] font-medium hover:underline focus-visible:ring-2 focus-visible:outline-none'
+          >
+            {showKeys ? t('quota.label.hide_key_details') : t('quota.label.show_key_details', { count: accounts.length })}
+          </button>
+          <div id={detailId} hidden={!showKeys} className='space-y-2.5'>
+            {showKeys && <VercelKeyDetails accounts={accounts} formatTimeToReset={formatTimeToReset} />}
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -2095,13 +2403,18 @@ function QuotaRow({
       )}
 
       {/* One key has nothing to compare: keep that channel's native window rows. */}
-      {quota.apiKeyQuotas.length > 1 && !isMistralChannelType(channel.type) && (
+      {quota.apiKeyQuotas.length > 1 && !isMistralChannelType(channel.type) && !isVercelChannelType(channel.type) && (
         <APIKeyQuotaList accounts={quota.apiKeyQuotas} formatTimeToReset={formatTimeToReset} />
       )}
 
       {/* Mistral keys are summed per currency even when there is only one key. */}
       {isMistralChannelType(channel.type) && quota.apiKeyQuotas.length !== 0 && (
         <MistralQuotaList channelType={channel.type} accounts={quota.apiKeyQuotas} formatTimeToReset={formatTimeToReset} />
+      )}
+
+      {/* Vercel keys display Token Pass windows, key scope, and AI Gateway Credits per key. */}
+      {isVercelChannelType(channel.type) && quota.apiKeyQuotas.length !== 0 && (
+        <VercelQuotaList accounts={quota.apiKeyQuotas} formatTimeToReset={formatTimeToReset} />
       )}
 
       {quota.apiKeyQuotas.length < 2 && (channel.type === 'opencode_go' || channel.type === 'opencode_go_anthropic') && (
@@ -3341,8 +3654,8 @@ function QuotaRow({
         </div>
       )}
 
-      {/* Mistral reports provider-side spend; the log-derived estimate would repeat it as an approximation. */}
-      {!isMistralChannelType(channel.type) && (
+      {/* Mistral and Vercel report provider-side spend; the log-derived estimate would repeat it as an approximation. */}
+      {!isMistralChannelType(channel.type) && !isVercelChannelType(channel.type) && (
         <PeriodQuotaEstimate limits={quota.limits} currency={channel.providerType === 'synthetic' ? 'USD' : undefined} />
       )}
     </div>
@@ -3476,6 +3789,9 @@ function getChannelCategory(channel: ProviderQuotaChannel, t: TranslateFn): Quot
   }
   if (isZenmuxType(channelType)) {
     return { key: 'zenmux', label: 'ZenMux' };
+  }
+  if (isVercelChannelType(channelType)) {
+    return { key: 'vercel', label: t('channels.providers.vercel') || 'Vercel' };
   }
   if (channelType === 'opencode_go' || channelType === 'opencode_go_anthropic') {
     return { key: 'opencode_go', label: t('channels.types.opencode_go') || 'OpenCode Go' };

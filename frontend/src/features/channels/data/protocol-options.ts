@@ -88,7 +88,11 @@ export function getConfigurableApiFormatsForChannelType(
     'nanogpt_responses', 'opencode_go', 'evolink', 'groq', 'commandcode', 'cloudflare', 'mistral_studio', 'mistral_vibe',
   ];
   const supportsSystemOne = systemOneCompatibleChannelTypes.includes(channelType);
-  const supportsDecisions = channelType === 'openai' || channelType === 'opencode_go' || channelType === 'opencode_go_anthropic';
+  const supportsDecisions =
+    channelType === 'openai' ||
+    channelType === 'opencode_go' ||
+    channelType === 'opencode_go_anthropic' ||
+    channelType === 'vercel';
   const filtered = configurableFormats
     .filter((format) => supportsSystemOne || format !== 'typesafe/systemone')
     .filter((format) => supportsDecisions || format !== 'openai/decisions')

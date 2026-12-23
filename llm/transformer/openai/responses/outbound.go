@@ -184,16 +184,10 @@ func (t *OutboundTransformer) TransformError(ctx context.Context, rawErr *httpcl
 		}
 	}
 
-	// Try to parse as OpenAI error format first
-	var openaiError struct {
-		Error llm.ErrorDetail `json:"error"`
-	}
-
-	err := json.Unmarshal(rawErr.Body, &openaiError)
-	if err == nil && openaiError.Error.Message != "" {
+	if detail, ok := shared.ParseOpenAIErrorDetail(rawErr.Body); ok {
 		return &llm.ResponseError{
 			StatusCode: rawErr.StatusCode,
-			Detail:     openaiError.Error,
+			Detail:     detail,
 		}
 	}
 
@@ -210,6 +204,9 @@ func (t *OutboundTransformer) TransformError(ctx context.Context, rawErr *httpcl
 func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.Request) (*httpclient.Request, error) {
 	if llmReq == nil {
 		return nil, fmt.Errorf("chat request is nil")
+	}
+	if llmReq.Model != "" {
+		ctx = auth.WithRequestModel(ctx, llmReq.Model)
 	}
 	if t.APIFormat() == llm.APIFormatOpenAIResponseWebSocket {
 		switch llmReq.RequestType {
@@ -237,6 +234,9 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 	}
 
 	apiKey := t.config.APIKeyProvider.Get(ctx)
+	if err := auth.CheckModelKeyExhausted(ctx); err != nil {
+		return nil, err
+	}
 
 	var tools []Tool
 	namespaceIndexes := make(map[string]int)

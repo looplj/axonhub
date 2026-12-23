@@ -393,3 +393,17 @@ func TestOutboundTransformer_TransformResponse_CloudflareEnvelopeMalformed(t *te
 		})
 	}
 }
+
+func TestOutboundTransformer_TransformError_StructuredParamAndNumericCode(t *testing.T) {
+	outbound, err := NewOutboundTransformer("https://ai-gateway.vercel.sh/typesafe/v1", "vck-test")
+	require.NoError(t, err)
+
+	respErr := outbound.TransformError(context.Background(), &httpclient.Error{
+		StatusCode: http.StatusBadRequest,
+		Body:       []byte(`{"error":{"message":"Invalid question criteria","type":"invalid_request_error","param":{"question":"department"},"code":400}}`),
+	})
+	require.Equal(t, http.StatusBadRequest, respErr.StatusCode)
+	require.Equal(t, "Invalid question criteria", respErr.Detail.Message)
+	require.Equal(t, `{"question":"department"}`, respErr.Detail.Param)
+	require.Equal(t, "400", respErr.Detail.Code)
+}

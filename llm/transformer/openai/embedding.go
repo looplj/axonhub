@@ -73,7 +73,10 @@ func (t *OutboundTransformer) transformEmbeddingRequest(
 	url := t.buildEmbeddingURL()
 
 	// Get API key from provider
-	apiKey := t.config.APIKeyProvider.Get(ctx)
+	apiKey, err := t.getAPIKey(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	// Build auth config
 	auth := &httpclient.AuthConfig{

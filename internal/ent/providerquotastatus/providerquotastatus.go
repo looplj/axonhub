@@ -127,6 +127,7 @@ const (
 	ProviderTypeDeepseek        ProviderType = "deepseek"
 	ProviderTypeOllama          ProviderType = "ollama"
 	ProviderTypeMistral         ProviderType = "mistral"
+	ProviderTypeVercel          ProviderType = "vercel"
 )
 
 func (pt ProviderType) String() string {
@@ -136,7 +137,7 @@ func (pt ProviderType) String() string {
 // ProviderTypeValidator is a validator for the "provider_type" field enum values. It is called by the builders before save.
 func ProviderTypeValidator(pt ProviderType) error {
 	switch pt {
-	case ProviderTypeClaudecode, ProviderTypeCodex, ProviderTypeAntigravity, ProviderTypeXaiSubscription, ProviderTypeGithubCopilot, ProviderTypeNanogpt, ProviderTypeCline, ProviderTypeSynthetic, ProviderTypeNeuralwatt, ProviderTypeApertis, ProviderTypeOpencodeGo, ProviderTypeKimiCode, ProviderTypeMinimax, ProviderTypeZhipu, ProviderTypeZai, ProviderTypeCharmHyper, ProviderTypeZenmux, ProviderTypeCommandcode, ProviderTypeDeepseek, ProviderTypeOllama, ProviderTypeMistral:
+	case ProviderTypeClaudecode, ProviderTypeCodex, ProviderTypeAntigravity, ProviderTypeXaiSubscription, ProviderTypeGithubCopilot, ProviderTypeNanogpt, ProviderTypeCline, ProviderTypeSynthetic, ProviderTypeNeuralwatt, ProviderTypeApertis, ProviderTypeOpencodeGo, ProviderTypeKimiCode, ProviderTypeMinimax, ProviderTypeZhipu, ProviderTypeZai, ProviderTypeCharmHyper, ProviderTypeZenmux, ProviderTypeCommandcode, ProviderTypeDeepseek, ProviderTypeOllama, ProviderTypeMistral, ProviderTypeVercel:
 		return nil
 	default:
 		return fmt.Errorf("providerquotastatus: invalid enum value for provider_type field: %q", pt)

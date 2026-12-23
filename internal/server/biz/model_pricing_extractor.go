@@ -1,6 +1,7 @@
 // 职责: 从 OpenAI 兼容服务商的模型列表响应中提取模型价格。
 // 关联文件:
 //   internal/server/biz/model_fetcher.go
+//   internal/server/biz/model_fetcher_vercel.go
 //   internal/server/biz/channel_model_sync.go
 // 注意事项:
 //   仅保留正价格，避免零成本字段覆盖已有价格。
@@ -64,12 +65,12 @@ func ExtractModelPricing(channelType channel.Type, body []byte) (map[string]*obj
 		models = append(models, ModelIdentify{ID: model.ID})
 	}
 
-	return extractModelPricingFromRawItems(items, models), nil
+	return extractModelPricingFromRawItems(channelType, items, models), nil
 }
 
 // extractModelPricingFromRawItems is shared with parseModelsResponse so that
 // attaching pricing does not decode the response body a second time.
-func extractModelPricingFromRawItems(items []json.RawMessage, models []ModelIdentify) map[string]*objects.ModelPrice {
+func extractModelPricingFromRawItems(channelType channel.Type, items []json.RawMessage, models []ModelIdentify) map[string]*objects.ModelPrice {
 	prices := make(map[string]*objects.ModelPrice)
 	for i, item := range items {
 		modelID := models[i].ID
@@ -77,7 +78,7 @@ func extractModelPricingFromRawItems(items []json.RawMessage, models []ModelIden
 			continue
 		}
 
-		priceItems, ok := extractModelPriceItems(item)
+		priceItems, ok := extractModelPriceItems(channelType, item)
 		// Match modelCardToChannelModelPrice: models without any positive cost are not priceable.
 		if !ok {
 			continue
@@ -105,13 +106,17 @@ func extractRawModelResponse(body []byte) ([]json.RawMessage, []GeminiModelRespo
 	return response.Data, response.Models, nil
 }
 
-func extractModelPriceItems(item json.RawMessage) ([]objects.ModelPriceItem, bool) {
+func extractModelPriceItems(channelType channel.Type, item json.RawMessage) ([]objects.ModelPriceItem, bool) {
 	var model struct {
 		Pricing struct {
 			Prompt           json.RawMessage `json:"prompt"`
 			Completion       json.RawMessage `json:"completion"`
 			InputCacheReads  json.RawMessage `json:"input_cache_reads"`
 			InputCacheWrites json.RawMessage `json:"input_cache_writes"`
+			Input            json.RawMessage `json:"input"`
+			Output           json.RawMessage `json:"output"`
+			InputCacheRead   json.RawMessage `json:"input_cache_read"`
+			InputCacheWrite  json.RawMessage `json:"input_cache_write"`
 		} `json:"pricing"`
 		Metadata struct {
 			Pricing struct {
@@ -140,7 +145,22 @@ func extractModelPriceItems(item json.RawMessage) ([]objects.ModelPriceItem, boo
 		return nil, false
 	}
 
-	if items, ok := extractSyntheticPricing(model.Pricing); ok {
+	choosePerTokenField := func(primary, vercelFallback json.RawMessage) json.RawMessage {
+		if _, ok := parseEndpointPrice(primary, true); ok {
+			return primary
+		}
+		if channelType == channel.TypeVercel {
+			return vercelFallback
+		}
+		return nil
+	}
+
+	if items, ok := extractPerTokenPricing(
+		choosePerTokenField(model.Pricing.Prompt, model.Pricing.Input),
+		choosePerTokenField(model.Pricing.Completion, model.Pricing.Output),
+		choosePerTokenField(model.Pricing.InputCacheReads, model.Pricing.InputCacheRead),
+		choosePerTokenField(model.Pricing.InputCacheWrites, model.Pricing.InputCacheWrite),
+	); ok {
 		return items, true
 	}
 	if items, ok := extractMetadataPricing(model.Metadata.Pricing); ok {
@@ -150,12 +170,11 @@ func extractModelPriceItems(item json.RawMessage) ([]objects.ModelPriceItem, boo
 	return extractCostPricing(model.Cost.Text)
 }
 
-func extractSyntheticPricing(raw struct {
-	Prompt           json.RawMessage `json:"prompt"`
-	Completion       json.RawMessage `json:"completion"`
-	InputCacheReads  json.RawMessage `json:"input_cache_reads"`
-	InputCacheWrites json.RawMessage `json:"input_cache_writes"`
-},
+func extractPerTokenPricing(
+	promptRaw json.RawMessage,
+	completionRaw json.RawMessage,
+	cacheReadRaw json.RawMessage,
+	cacheWriteRaw json.RawMessage,
 ) ([]objects.ModelPriceItem, bool) {
 	items := make([]objects.ModelPriceItem, 0, 4)
 	add := func(code objects.PriceItemCode, raw json.RawMessage) {
@@ -166,10 +185,10 @@ func extractSyntheticPricing(raw struct {
 		items = append(items, modelPriceItem(code, value.Mul(decimal.NewFromInt(1_000_000))))
 	}
 
-	add(objects.PriceItemCodeUsage, raw.Prompt)
-	add(objects.PriceItemCodeCompletion, raw.Completion)
-	add(objects.PriceItemCodePromptCachedToken, raw.InputCacheReads)
-	add(objects.PriceItemCodeWriteCachedTokens, raw.InputCacheWrites)
+	add(objects.PriceItemCodeUsage, promptRaw)
+	add(objects.PriceItemCodeCompletion, completionRaw)
+	add(objects.PriceItemCodePromptCachedToken, cacheReadRaw)
+	add(objects.PriceItemCodeWriteCachedTokens, cacheWriteRaw)
 
 	return items, len(items) > 0
 }

@@ -36,6 +36,39 @@ type ChannelQuotaKeyReconciler interface {
 	ReconcileQuotaKeys(ctx context.Context, snapshot *ent.Channel, accounts []provider_quota.APIKeyQuota) (*ent.Channel, error)
 }
 
+// quotaKeyPostCommitFunc executes in-memory cache updates, watcher broadcasts,
+// credential events, and channel auto-disable notifications strictly after the
+// database transaction persisting ProviderQuotaStatus and Channel commits.
+type quotaKeyPostCommitFunc func(ctx context.Context, commitIncludesQuotaStatus bool)
+
+// channelTransactionalQuotaKeyReconciler runs Channel key reconciliation and
+// ProviderQuotaStatus CAS persistence inside one atomic database transaction,
+// rolling back both tables and suppressing all events/webhooks on any CAS failure.
+type channelTransactionalQuotaKeyReconciler interface {
+	RunQuotaKeyReconcileTx(
+		ctx context.Context,
+		snapshot *ent.Channel,
+		baseline quotaCASBaseline,
+		accounts []provider_quota.APIKeyQuota,
+		persistQuotaFn func(txCtx context.Context, projected *ent.Channel) error,
+	) (quotaKeyPostCommitFunc, error)
+}
+
+// channelQuotaPostSaveNotifier is an optional hook notified by ProviderQuotaService
+// strictly after ProviderQuotaStatus has been persisted to the database, so
+// cross-instance channel cache reload broadcasts never race ahead of the DB write.
+type channelQuotaPostSaveNotifier interface {
+	OnQuotaStatusPersisted(ctx context.Context, channelID int)
+}
+
+// channelQuotaConflictNotifier is an optional hook notified when a conditional
+// ProviderQuotaStatus write loses an optimistic CAS race to a newer concurrent
+// writer, allowing ChannelService to discard unpersisted in-memory eligibility
+// and resynchronize its local serving cache from the authoritative database row.
+type channelQuotaConflictNotifier interface {
+	OnQuotaStatusConflict(ctx context.Context, channelID int)
+}
+
 // SetChannelProviderQuotaInvalidator wires the provider quota invalidator once
 // at startup. It is optional for tests that construct ChannelService directly.
 func (svc *ChannelService) SetChannelProviderQuotaInvalidator(invalidator ChannelProviderQuotaInvalidator) {
@@ -49,6 +82,8 @@ func (svc *ProviderQuotaService) SetQuotaKeyReconciler(reconciler ChannelQuotaKe
 }
 
 func (svc *ChannelService) invalidateProviderQuota(ctx context.Context, channelID int) {
+	svc.forgetQuotaKeyModelLimits(channelID)
+
 	if svc.providerQuotaInvalidator == nil {
 		return
 	}

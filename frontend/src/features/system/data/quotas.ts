@@ -997,6 +997,13 @@ export type ProviderQuotaChannel = {
         quotaData: ProviderQuotaDataCommon;
       };
     }
+  | {
+      // Vercel AI Gateway's Token Pass and Credits payload lives per key under apiKeyQuotas.
+      type: 'vercel';
+      quotaStatus: {
+        quotaData: ProviderQuotaDataCommon;
+      };
+    }
 );
 
 type ProviderQuotaStatusNode = {

@@ -574,6 +574,10 @@ func (f *ModelFetcher) fetchModels(ctx context.Context, input FetchModelsInput, 
 		}
 	}
 
+	if strings.TrimSpace(input.BaseURL) == "" && isVercelChannelType(channelType) {
+		input.BaseURL = vercelOpenAIBaseURL
+	}
+
 	modelsURL, authHeaders := f.prepareModelsEndpointWithVertexBinding(channelType, input.BaseURL, input.ProjectID, input.Region)
 
 	// GitHub Copilot uses cached provider conf instead of API endpoint
@@ -602,6 +606,9 @@ func (f *ModelFetcher) fetchModels(ctx context.Context, input FetchModelsInput, 
 	}
 	if isCommandCodeChannelType(channelType) || codexChannel != nil || thirdPartyCodexCatalog {
 		httpClient = httpClient.WithRejectHTTPSDowngrade()
+	}
+	if isVercelChannelType(channelType) {
+		httpClient = httpClient.WithRejectRedirects()
 	}
 
 	var catalogBaseURL string
@@ -647,8 +654,8 @@ func (f *ModelFetcher) fetchModels(ctx context.Context, input FetchModelsInput, 
 			return &FetchModelsResult{Models: []ModelIdentify{}, Error: lo.ToPtr(fmt.Sprintf("failed to prepare Codex models request: %v", err))}, nil
 		}
 		parse = parseThirdPartyCodexModels
-	} else if isCommandCodeChannelType(channelType) {
-		// Command Code authenticates with a Bearer API key, never X-Api-Key.
+	} else if isCommandCodeChannelType(channelType) || isVercelChannelType(channelType) {
+		// Command Code and Vercel AI Gateway authenticate with a Bearer API key (or OIDC token).
 		req.Headers.Set("Authorization", "Bearer "+apiKey)
 	} else if channelType.UsesAnthropicModelAPI() {
 		req.Headers.Set("X-Api-Key", apiKey)
@@ -685,6 +692,26 @@ func (f *ModelFetcher) fetchModels(ctx context.Context, input FetchModelsInput, 
 			Models: lo.Uniq(models),
 			Error:  nil,
 		}, nil
+	}
+
+	if isVercelChannelType(channelType) {
+		models, degraded, err := f.fetchVercelModels(ctx, httpClient, channelType, input.BaseURL, req)
+		if err != nil {
+			return &FetchModelsResult{
+				Models: []ModelIdentify{},
+				Error:  lo.ToPtr(fmt.Sprintf("failed to fetch models: %v", err)),
+			}, nil
+		}
+
+		res := &FetchModelsResult{
+			Models: models,
+			Error:  nil,
+		}
+		if degraded && mode != previewModels {
+			res.Fallback = true
+			res.FallbackReason = lo.ToPtr(catalogUnavailable)
+		}
+		return res, nil
 	}
 
 	execute := httpClient.Do
@@ -1059,7 +1086,7 @@ func (f *ModelFetcher) parseModelsResponse(channelType channel.Type, body []byte
 	}
 
 	if supportsEndpointPricing(channelType) {
-		prices := extractModelPricingFromRawItems(rawItems, models[:len(rawItems)])
+		prices := extractModelPricingFromRawItems(channelType, rawItems, models[:len(rawItems)])
 		for i := range models {
 			models[i].Pricing = prices[models[i].ID]
 		}

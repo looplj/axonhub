@@ -92,12 +92,7 @@ func shouldDecodeAnthropicSignature(config *Config) bool {
 		return true
 	}
 
-	switch config.Type {
-	case "", PlatformDirect, PlatformClaudeCode, PlatformVertex, PlatformBedrock, PlatformCommandCode:
-		return true
-	default:
-		return false
-	}
+	return config.Type.capabilities().decodeSignature
 }
 
 func prepareAnthropicReasoning(reasoningContent, reasoningSignature *string, config *Config) (*string, *string) {

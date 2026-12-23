@@ -71,8 +71,10 @@ type outboundStreamState struct {
 	itemToCallID  map[string]string        // item.id -> call_id mapping
 	toolCallIndex map[string]int           // callID -> index in the output
 
-	// Reasoning signature tracking
+	// Reasoning signature and streamed text tracking
 	pendingReasoningEncryptedContent map[string]*string
+	forwardedReasoningByPart         map[string]*strings.Builder
+	reasoningItemByOutputIndex       map[int]string
 
 	// Transformer metadata tracking
 	transformerMetadata        map[string]any
@@ -88,6 +90,8 @@ func newResponsesOutboundStream(stream streams.Stream[*httpclient.StreamEvent]) 
 			itemToCallID:                     make(map[string]string),
 			toolCallIndex:                    make(map[string]int),
 			pendingReasoningEncryptedContent: make(map[string]*string),
+			forwardedReasoningByPart:         make(map[string]*strings.Builder),
+			reasoningItemByOutputIndex:       make(map[int]string),
 			transformerMetadata:              make(map[string]any),
 		},
 	}
@@ -310,7 +314,11 @@ func (s *responsesOutboundStream) transformStreamChunk(event *httpclient.StreamE
 		item := streamEvent.Item
 		switch item.Type {
 		case "reasoning":
-			if item.ID == "" || item.EncryptedContent == nil || *item.EncryptedContent == "" {
+			if item.ID == "" {
+				return nil // Intentionally skip this event
+			}
+			s.state.reasoningItemByOutputIndex[streamEvent.OutputIndex] = item.ID
+			if item.EncryptedContent == nil || *item.EncryptedContent == "" {
 				return nil // Intentionally skip this event
 			}
 
@@ -579,13 +587,20 @@ func (s *responsesOutboundStream) transformStreamChunk(event *httpclient.StreamE
 			},
 		}
 
-	case StreamEventTypeReasoningSummaryTextDelta, StreamEventTypeReasoningTextDelta:
+	case StreamEventTypeReasoningSummaryTextDelta, StreamEventTypeReasoningDelta, StreamEventTypeReasoningTextDelta:
 		// Reasoning content delta
-		s.state.reasoningContent.WriteString(streamEvent.Delta)
-		itemID := lo.FromPtr(streamEvent.ItemID)
+		itemID := s.resolveReasoningItemID(&streamEvent)
 		if itemID == "" {
 			return nil // Intentionally skip an unassociated reasoning delta
 		}
+		s.state.reasoningContent.WriteString(streamEvent.Delta)
+		partKey := reasoningStreamPartKey(&streamEvent, itemID)
+		partBuf := s.state.forwardedReasoningByPart[partKey]
+		if partBuf == nil {
+			partBuf = &strings.Builder{}
+			s.state.forwardedReasoningByPart[partKey] = partBuf
+		}
+		partBuf.WriteString(streamEvent.Delta)
 		resp.TransformerMetadata = map[string]any{
 			responsesReasoningItemTransformerMetadataKey: map[string]any{
 				"id": itemID,
@@ -606,9 +621,50 @@ func (s *responsesOutboundStream) transformStreamChunk(event *httpclient.StreamE
 		// Text content completed - skip, content was already streamed via deltas
 		return nil // Intentionally skip this event
 
-	case StreamEventTypeReasoningSummaryTextDone, StreamEventTypeReasoningTextDone:
-		// Reasoning content completed - skip, content was already streamed via deltas
-		return nil // Intentionally skip this event
+	case StreamEventTypeReasoningSummaryTextDone, StreamEventTypeReasoningDone, StreamEventTypeReasoningTextDone:
+		itemID := s.resolveReasoningItemID(&streamEvent)
+		if itemID == "" || streamEvent.Text == "" {
+			return nil // Intentionally skip when no associated item or empty text
+		}
+		partKey := reasoningStreamPartKey(&streamEvent, itemID)
+		partBuf := s.state.forwardedReasoningByPart[partKey]
+		var forwarded string
+		if partBuf != nil {
+			forwarded = partBuf.String()
+		}
+		var missing string
+		if forwarded == "" {
+			missing = streamEvent.Text
+		} else {
+			var ok bool
+			missing, ok = strings.CutPrefix(streamEvent.Text, forwarded)
+			if !ok {
+				return nil
+			}
+		}
+		if missing == "" {
+			return nil
+		}
+		if partBuf == nil {
+			partBuf = &strings.Builder{}
+			s.state.forwardedReasoningByPart[partKey] = partBuf
+		}
+		partBuf.WriteString(missing)
+		s.state.reasoningContent.WriteString(missing)
+		resp.TransformerMetadata = map[string]any{
+			responsesReasoningItemTransformerMetadataKey: map[string]any{
+				"id": itemID,
+			},
+		}
+		resp.Choices = []llm.Choice{
+			{
+				Index: 0,
+				Delta: &llm.Message{
+					ID:               itemID,
+					ReasoningContent: &missing,
+				},
+			},
+		}
 
 	case StreamEventTypeOutputItemDone:
 		if streamEvent.Item == nil {
@@ -919,6 +975,22 @@ func failedResponseStatus(status int) int {
 	}
 
 	return http.StatusBadGateway
+}
+
+func (s *responsesOutboundStream) resolveReasoningItemID(streamEvent *StreamEvent) string {
+	if itemID := lo.FromPtr(streamEvent.ItemID); itemID != "" {
+		return itemID
+	}
+	return s.state.reasoningItemByOutputIndex[streamEvent.OutputIndex]
+}
+
+func reasoningStreamPartKey(streamEvent *StreamEvent, itemID string) string {
+	switch streamEvent.Type {
+	case StreamEventTypeReasoningSummaryTextDelta, StreamEventTypeReasoningSummaryTextDone:
+		return fmt.Sprintf("%s\x00summary\x00%d", itemID, lo.FromPtr(streamEvent.SummaryIndex))
+	default:
+		return fmt.Sprintf("%s\x00content\x00%d", itemID, lo.FromPtr(streamEvent.ContentIndex))
+	}
 }
 
 func (s *responsesOutboundStream) reconcileCustomToolCallInput(

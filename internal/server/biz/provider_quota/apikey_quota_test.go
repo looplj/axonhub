@@ -452,6 +452,112 @@ func TestAPIKeyQuota_BindingLimitKeepsPeriodStartForBackpressure(t *testing.T) {
 	require.Equal(t, "window_pressure", reason)
 }
 
+func TestAPIKeyQuota_MixedWindowedAndPureBalancePoolStaysAvailable(t *testing.T) {
+	now := time.Date(2099, 6, 25, 10, 0, 0, 0, time.UTC)
+	periodStart := now.Add(-30 * time.Minute)
+	resetAt := periodStart.Add(5 * time.Hour)
+
+	// Scenario 1: Key #1 has a high-pressure subscription window (80% used in 10% elapsed time),
+	// Key #2 is a pure balance-backed key ($50 USD, no windows).
+	pressuredPool := AggregateAPIKeyQuotas("mistral", []APIKeyQuota{
+		{
+			Index:  1,
+			Suffix: "1111",
+			Data: QuotaData{
+				ProviderType: "mistral",
+				Status:       "warning",
+				Ready:        true,
+				Limits: []QuotaLimitStatus{
+					{
+						Type:        QuotaLimitTypeToken,
+						Status:      "warning",
+						UsageRatio:  0.80,
+						Ready:       true,
+						Window:      "5h",
+						PeriodStart: &periodStart,
+						NextResetAt: &resetAt,
+					},
+				},
+			},
+		},
+		{
+			Index:  2,
+			Suffix: "2222",
+			Data: QuotaData{
+				ProviderType: "mistral",
+				Status:       "available",
+				Ready:        true,
+				Balances:     []QuotaBalance{{Currency: "USD", Total: 50}},
+			},
+		},
+	}, now)
+	require.Equal(t, "warning", pressuredPool.Status)
+	require.Len(t, pressuredPool.Limits, 2, "pure balance-backed sibling must join api_key_accounts OR group")
+	state, reason := EvaluateQuotaRouting(pressuredPool.Limits, pressuredPool.Status, QuotaLimitTypeToken, now)
+	require.Equal(t, RoutingOpen, state, "healthy balance-backed sibling must prevent channel-wide window_pressure throttling")
+	require.Empty(t, reason)
+
+	// Scenario 2: Key #1 has an exhausted subscription window, Key #2 is a healthy $50 balance-backed key.
+	exhaustedSiblingPool := AggregateAPIKeyQuotas("mistral", []APIKeyQuota{
+		{
+			Index:  1,
+			Suffix: "1111",
+			Data: QuotaData{
+				ProviderType: "mistral",
+				Status:       "exhausted",
+				Ready:        false,
+				Limits: []QuotaLimitStatus{
+					{
+						Type:        QuotaLimitTypeToken,
+						Status:      "exhausted",
+						UsageRatio:  1,
+						Ready:       false,
+						Window:      "5h",
+						NextResetAt: &resetAt,
+					},
+				},
+			},
+		},
+		{
+			Index:  2,
+			Suffix: "2222",
+			Data: QuotaData{
+				ProviderType: "mistral",
+				Status:       "available",
+				Ready:        true,
+				Balances:     []QuotaBalance{{Currency: "USD", Total: 50}},
+			},
+		},
+	}, now)
+	require.Equal(t, "available", exhaustedSiblingPool.Status)
+	state, _ = EvaluateQuotaRouting(exhaustedSiblingPool.Limits, exhaustedSiblingPool.Status, QuotaLimitTypeToken, now)
+	require.Equal(t, RoutingOpen, state, "healthy balance-backed sibling must keep channel routable when windowed sibling is exhausted")
+}
+
+func TestAPIKeyQuota_MixedInvalidCredentialsAndTransientFailurePrefersTransientError(t *testing.T) {
+	ch := &ent.Channel{
+		ID:          42,
+		Type:        channel.TypeOpencodeGo,
+		BaseURL:     "https://opencode.ai/zen/go/v1",
+		Credentials: objects.ChannelCredentials{APIKeys: []string{"revoked-key-1111", "transient-key-2222"}},
+	}
+	_, err := CollectAPIKeyQuotas(
+		context.Background(),
+		ch,
+		"opencode_go",
+		time.Date(2099, 6, 25, 10, 0, 0, 0, time.UTC),
+		func(_ context.Context, _ *ent.Channel, key string) (QuotaData, error) {
+			if key == "revoked-key-1111" {
+				return QuotaData{}, fmt.Errorf("401 unauthorized: %w", ErrInvalidCredentials)
+			}
+			return QuotaData{}, fmt.Errorf("upstream 503 service unavailable")
+		},
+	)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrInvalidCredentials, "a transient failure on any sibling key must prevent channel-wide ErrInvalidCredentials wipe")
+	require.Contains(t, err.Error(), "upstream 503")
+}
+
 func TestAPIKeyQuota_NoKeys(t *testing.T) {
 	quota, err := NewOpenCodeGoQuotaChecker(nil).CheckQuota(context.Background(), &ent.Channel{
 		Type: channel.TypeOpencodeGo,

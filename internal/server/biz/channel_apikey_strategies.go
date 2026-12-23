@@ -130,13 +130,13 @@ func NewRandomKeyProvider(channel *Channel) *RandomKeyProvider {
 }
 
 func (p *RandomKeyProvider) Get(ctx context.Context) string {
-	enabled := selectableKeys(p.channel)
-	if len(enabled) == 0 {
+	eligible, _, _ := selectableKeysForContext(ctx, p.channel)
+	if len(eligible) == 0 {
 		return ""
 	}
 
 	//nolint:gosec // not a security issue, just a random selection.
-	selectedKey := enabled[rand.IntN(len(enabled))]
+	selectedKey := eligible[rand.IntN(len(eligible))]
 
 	contexts.WithChannelAPIKey(ctx, selectedKey)
 
@@ -168,19 +168,20 @@ func (p *sharedStickyKeyProvider) Get(ctx context.Context) string {
 
 	ch := p.channel
 
-	enabled := ch.cachedEnabledAPIKeys
-	if len(enabled) == 0 {
+	eligible, model, narrowed := selectableKeysForContext(ctx, ch)
+	if len(eligible) == 0 {
 		return ""
 	}
 
-	if len(enabled) == 1 {
-		return enabled[0]
+	if len(eligible) == 1 {
+		contexts.WithChannelAPIKey(ctx, eligible[0])
+		return eligible[0]
 	}
 
 	var selectedKey string
 
 	if trace, ok := contexts.GetTrace(ctx); ok && trace != nil {
-		selectedKey = p.state.stickyKeyFor(ch, trace.TraceID)
+		selectedKey = p.state.stickyKeyForEligible(ch, eligible, trace.TraceID, model, narrowed)
 
 		if log.DebugEnabled(ctx) {
 			log.Debug(ctx, "Trace sticky key selected",
@@ -190,7 +191,7 @@ func (p *sharedStickyKeyProvider) Get(ctx context.Context) string {
 		}
 	} else {
 		//nolint:gosec // not a security issue, just a random selection.
-		selectedKey = enabled[rand.IntN(len(enabled))]
+		selectedKey = eligible[rand.IntN(len(eligible))]
 
 		if log.DebugEnabled(ctx) {
 			log.Debug(ctx, "Random key selected",
@@ -232,20 +233,19 @@ func NewRoundRobinKeyProvider(channel *Channel, per int) *RoundRobinKeyProvider 
 
 func (p *RoundRobinKeyProvider) Get(ctx context.Context) string {
 	ch := p.channel
+	eligible, _, _ := selectableKeysForContext(ctx, ch)
+	if len(eligible) == 0 {
+		return ""
+	}
 
 	var selectedKey string
 
 	if p.state != nil {
-		selectedKey = p.state.nextRoundRobinKey(ch, p.per)
+		selectedKey = p.state.nextRoundRobinKeyForEligible(eligible, p.per)
 	} else {
-		enabled := selectableKeys(ch)
-		if len(enabled) == 0 {
-			return ""
-		}
-
 		//nolint:gosec // G115 - per is normalized to >= 1 at construction.
-		index := (p.fallback.Add(1) - 1) / uint64(p.per) % uint64(len(enabled))
-		selectedKey = enabled[index]
+		index := (p.fallback.Add(1) - 1) / uint64(p.per) % uint64(len(eligible))
+		selectedKey = eligible[index]
 	}
 
 	contexts.WithChannelAPIKey(ctx, selectedKey)
@@ -271,21 +271,27 @@ func NewRoundRobinSuccessKeyProvider(channel *Channel) *RoundRobinSuccessKeyProv
 }
 
 func (p *RoundRobinSuccessKeyProvider) Get(ctx context.Context) string {
+	eligible, model, narrowed := selectableKeysForContext(ctx, p.channel)
+	if len(eligible) == 0 {
+		return ""
+	}
+
 	if p.state == nil {
 		// Defensive: without shared state there is nothing to advance, so behave
 		// like a static first-key selection.
-		enabled := selectableKeys(p.channel)
-		if len(enabled) == 0 {
-			return ""
-		}
-		contexts.WithChannelAPIKey(ctx, enabled[0])
+		contexts.WithChannelAPIKey(ctx, eligible[0])
+		contexts.WithChannelAPIKeyModelScope(ctx, "")
 
-		return enabled[0]
+		return eligible[0]
 	}
 
-	selectedKey := p.state.selectRoundRobinSuccessKey(p.channel)
+	selectedKey, modelScope := p.state.selectRoundRobinSuccessKeyForEligible(p.channel, eligible, model, narrowed)
+	if selectedKey == "" {
+		return ""
+	}
 
 	contexts.WithChannelAPIKey(ctx, selectedKey)
+	contexts.WithChannelAPIKeyModelScope(ctx, modelScope)
 
 	return selectedKey
 }
@@ -302,11 +308,11 @@ func NewPriorityKeyProvider(channel *Channel) *PriorityKeyProvider {
 }
 
 func (p *PriorityKeyProvider) Get(ctx context.Context) string {
-	enabled := selectableKeys(p.channel)
-	if len(enabled) == 0 {
+	eligible, _, _ := selectableKeysForContext(ctx, p.channel)
+	if len(eligible) == 0 {
 		return ""
 	}
-	selectedKey := enabled[0]
+	selectedKey := eligible[0]
 
 	contexts.WithChannelAPIKey(ctx, selectedKey)
 
@@ -332,19 +338,23 @@ func NewFixedKeyProvider(channel *Channel) *FixedKeyProvider {
 }
 
 func (p *FixedKeyProvider) Get(ctx context.Context) string {
+	eligible, _, narrowed := selectableKeysForContext(ctx, p.channel)
+	if len(eligible) == 0 {
+		return ""
+	}
+
 	if p.state == nil {
 		// Defensive: without shared state there is nothing to remember, so fall
 		// back to the first selectable key.
-		enabled := selectableKeys(p.channel)
-		if len(enabled) == 0 {
-			return ""
-		}
-		contexts.WithChannelAPIKey(ctx, enabled[0])
+		contexts.WithChannelAPIKey(ctx, eligible[0])
 
-		return enabled[0]
+		return eligible[0]
 	}
 
-	selectedKey := p.state.selectFixedKey(p.channel)
+	selectedKey := p.state.selectFixedKeyForEligible(p.channel, eligible, narrowed)
+	if selectedKey == "" {
+		return ""
+	}
 
 	contexts.WithChannelAPIKey(ctx, selectedKey)
 

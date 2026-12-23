@@ -1,4 +1,4 @@
-// 职责: 验证 Jina Rerank 出站响应转换对 Voyage AI data 数组的向后兼容。
+// 职责: 验证 Jina Rerank 出站转换对 Voyage AI data 数组、Cohere/Vercel 响应与结构化错误的兼容。
 // 关联文件:
 //
 //	llm/transformer/jina/model.go
@@ -285,4 +285,75 @@ func TestRerankTransformResponse_VoyageEndToEnd(t *testing.T) {
 	require.Equal(t, "beta", jinaResp.Results[1].Document.Text)
 	require.NotNil(t, jinaResp.Usage)
 	require.Equal(t, 18, jinaResp.Usage.TotalTokens)
+}
+
+func TestRerankTransformResponse_VercelCohereCompatibleAndErrors(t *testing.T) {
+	outbound, err := NewOutboundTransformerWithConfig(&Config{
+		BaseURL:        "https://ai-gateway.vercel.sh/v1",
+		APIKeyProvider: auth.NewStaticKeyProvider("vck-test"),
+	})
+	require.NoError(t, err)
+
+	topN := 2
+	retDocs := true
+	req, err := outbound.TransformRequest(context.Background(), &llm.Request{
+		Model:       "cohere/rerank-v3.5",
+		RequestType: llm.RequestTypeRerank,
+		APIFormat:   llm.APIFormatJinaRerank,
+		Rerank: &llm.RerankRequest{
+			Query:           "capital of the US",
+			Documents:       []string{"Carson City", "Washington, D.C."},
+			TopN:            &topN,
+			ReturnDocuments: &retDocs,
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "https://ai-gateway.vercel.sh/v1/rerank", req.URL)
+
+	cohereBody := `{
+		"id": "gen_01JXYZ",
+		"results": [
+			{"index": 1, "relevance_score": 0.999071, "document": {"text": "Washington, D.C."}},
+			{"index": 0, "relevance_score": 0.32713}
+		],
+		"meta": {
+			"api_version": {"version": "2"},
+			"billed_units": {"search_units": 1}
+		}
+	}`
+	resp, err := outbound.TransformResponse(context.Background(), newRerankHTTPResponseForTest(cohereBody))
+	require.NoError(t, err)
+	require.Len(t, resp.Rerank.Results, 2)
+	require.Equal(t, 1, resp.Rerank.Results[0].Index)
+	require.NotNil(t, resp.Rerank.Results[0].Document)
+	require.Equal(t, "Washington, D.C.", resp.Rerank.Results[0].Document.Text)
+	require.Nil(t, resp.Rerank.Results[1].Document)
+	require.Nil(t, resp.Usage)
+
+	structuredErr := outbound.TransformError(context.Background(), &httpclient.Error{
+		StatusCode: http.StatusBadRequest,
+		Body:       []byte(`{"error":{"message":"Invalid rerank parameter","type":"invalid_request_error","param":{"field":"top_n"},"code":400}}`),
+	})
+	require.Equal(t, "Invalid rerank parameter", structuredErr.Detail.Message)
+	require.Equal(t, `{"field":"top_n"}`, structuredErr.Detail.Param)
+	require.Equal(t, "400", structuredErr.Detail.Code)
+
+	cohereErr := outbound.TransformError(context.Background(), &httpclient.Error{
+		StatusCode: http.StatusUnauthorized,
+		Body:       []byte(`{"message":"invalid api token"}`),
+	})
+	require.Equal(t, "invalid api token", cohereErr.Detail.Message)
+
+	fastAPIWithError := outbound.TransformError(context.Background(), &httpclient.Error{
+		StatusCode: http.StatusUnprocessableEntity,
+		Body:       []byte(`{"error":{"message":"validation failed","type":"invalid_request_error"},"detail":[{"loc":["body","top_n"],"msg":"value is not a valid integer"}]}`),
+	})
+	require.Equal(t, "validation failed", fastAPIWithError.Detail.Message)
+	require.Equal(t, "invalid_request_error", fastAPIWithError.Detail.Type)
+
+	fastAPIArrayOnly := outbound.TransformError(context.Background(), &httpclient.Error{
+		StatusCode: http.StatusUnprocessableEntity,
+		Body:       []byte(`{"detail":[{"loc":["body","top_n"],"msg":"value is not a valid integer"}]}`),
+	})
+	require.Equal(t, "value is not a valid integer", fastAPIArrayOnly.Detail.Message)
 }

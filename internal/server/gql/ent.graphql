@@ -3782,6 +3782,7 @@ enum ProviderQuotaStatusProviderType @goModel(model: "github.com/looplj/axonhub/
   deepseek
   ollama
   mistral
+  vercel
 }
 """
 ProviderQuotaStatusStatus is enum for the field status

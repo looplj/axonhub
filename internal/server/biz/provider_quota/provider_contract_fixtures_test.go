@@ -122,6 +122,32 @@ func quotaCheckerFixture(checker string) (QuotaData, error) {
 			BaseURL:     "https://api.mistral.ai/v1",
 			Credentials: objects.ChannelCredentials{APIKey: "fixture-token"},
 		})
+	case "vercel":
+		client := httpclient.NewHttpClientWithClient(&http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			var body string
+			switch req.URL.String() {
+			case "https://ai-gateway.vercel.sh/v1/credits":
+				body = `{"balance":"4.95","total_used":"0.30","token_pass":{"granted":"5","remaining":"3.75","resets_at":"2099-02-01T00:00:00.000Z","window":{"limit":"1","used":"0.25","started_at":"2099-01-01T00:00:00.000Z","resets_at":"2099-01-01T05:00:00.000Z"}}}`
+			case "https://ai-gateway.vercel.sh/coding-agent/v1/models":
+				body = `{"data":[{"id":"zai/glm-5.3","token_pass":true},{"id":"openai/gpt-5.4","token_pass":false}]}`
+			case "https://ai-gateway.vercel.sh/v1/models?include_availability":
+				body = `{"request_context_availability":{"http":{"status":"available"}},"data":[{"id":"zai/glm-5.3","token_pass":true,"model_eligibility":{"status":"eligible"}}]}`
+			case "https://api.vercel.com/v1/user":
+				body = `{"user":{"uid":"usr_fixture","defaultTeamId":"team_fixture","softBlock":null,"limited":true}}`
+			case "https://api.vercel.com/v9/projects?limit=1&teamId=team_fixture":
+				body = `{"projects":[],"pagination":{"count":0}}`
+			default:
+				return nil, fmt.Errorf("unexpected Vercel fixture URL %q", req.URL.String())
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+		})})
+		checker := NewVercelQuotaChecker(client)
+		checker.now = func() time.Time { return time.Date(2099, 1, 1, 1, 0, 0, 0, time.UTC) }
+		return checker.CheckQuota(context.Background(), &ent.Channel{
+			Type:        channel.TypeVercel,
+			BaseURL:     "https://ai-gateway.vercel.sh/v1",
+			Credentials: objects.ChannelCredentials{APIKey: "fixture-token"},
+		})
 	default:
 		return QuotaData{}, fmt.Errorf("unknown quota checker fixture %q", checker)
 	}

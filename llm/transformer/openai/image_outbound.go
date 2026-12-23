@@ -32,12 +32,14 @@ func (t *OutboundTransformer) buildImageGenerationAPIRequest(ctx context.Context
 	}
 
 	// Get API key from provider
-	apiKey := t.config.APIKeyProvider.Get(ctx)
+	apiKey, err := t.getAPIKey(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	var (
 		rawReq  *httpclient.Request
 		fmtType llm.APIFormat
-		err     error
 	)
 
 	//nolint:exhaustive // Only image-related API formats are handled here

@@ -7,13 +7,7 @@ func supportsAdaptiveThinking(config *Config) bool {
 		return true
 	}
 
-	//nolint:exhaustive // Checked.
-	switch config.Type {
-	case PlatformDirect, PlatformClaudeCode, PlatformBedrock, PlatformVertex, PlatformCommandCode:
-		return true
-	default:
-		return false
-	}
+	return config.Type.capabilities().adaptiveThinking
 }
 
 // supportsOutputConfig returns true if the platform supports the output_config field
@@ -24,13 +18,7 @@ func supportsOutputConfig(config *Config) bool {
 		return true
 	}
 
-	//nolint:exhaustive // Checked.
-	switch config.Type {
-	case PlatformDirect, PlatformClaudeCode, PlatformBedrock, PlatformVertex, PlatformDeepSeek, PlatformCommandCode:
-		return true
-	default:
-		return false
-	}
+	return config.Type.capabilities().outputConfig
 }
 
 // thinkingBudgetToReasoningEffort converts thinking budget tokens to reasoning effort string.

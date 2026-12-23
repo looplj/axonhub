@@ -201,9 +201,10 @@ const helperConstNodes = badgesAst.statements.filter(
     node.declarationList.declarations.some((decl) => ts.isIdentifier(decl.name) && helperConstNames.includes(decl.name.text))
 );
 assert.equal(helperConstNodes.length, 1, 'the wide-popover threshold must stay a module constant');
-const modeHelpers = [...helperConstNodes, ...modeHelperNodes]
-  .map((node) => `export ${node.getText(badgesAst).replace(/^export\s+/, '')}`)
-  .join('\n');
+const modeHelpers = [
+  read('features/system/data/vercel-quota.ts'),
+  ...[...helperConstNodes, ...modeHelperNodes].map((node) => `export ${node.getText(badgesAst).replace(/^export\s+/, '')}`),
+].join('\n');
 
 function loadTsModule(sourceText) {
   const { outputText } = ts.transpileModule(sourceText, {
@@ -585,6 +586,7 @@ test('channel categories order alphabetically and sort stably by name within gro
   assert.equal(getChannelCategory({ type: 'openai_responses' }, t).key, 'openai');
   assert.equal(getChannelCategory({ type: 'opencode_go' }, t).key, 'opencode_go');
   assert.equal(getChannelCategory({ type: 'opencode_go_anthropic' }, t).key, 'opencode_go');
+  assert.equal(getChannelCategory({ type: 'vercel' }, t).key, 'vercel');
 
   // Active category falls back to all when category disappears
   const activeCategories = [{ key: 'antigravity' }];
@@ -844,8 +846,9 @@ const syntheticModuleSource = [
   // i18n shim: formatTimeToReset branches and rounds through t(); the shim emits
   // key:params so the branch choice and the rounded percent are asserted for real.
   'const t = (key, params) => (params ? key + ":" + JSON.stringify(params) : key);',
-  // getChannelPercentage calls the Mistral summing helper; use the real module.
+  // getChannelPercentage calls the Mistral and Vercel helpers; use the real modules.
   read('features/system/data/mistral-quota.ts'),
+  read('features/system/data/vercel-quota.ts'),
   ...syntheticFuncNodes.map((node) => `export ${node.getText(badgesAst)}`),
   ...syntheticConstNodes.map((node) => `export ${node.getText(badgesAst)}`),
   `export const getSyntheticWeeklyRegenTick = (planWeekly) => ${regenTickDecl.initializer.getText(badgesAst)};`,
@@ -1220,6 +1223,8 @@ const apiKeyFunctionNames = [
   'APIKeyQuotaList',
   'MistralQuotaList',
   'MistralKeyDetails',
+  'VercelQuotaList',
+  'VercelKeyDetails',
   'APIKeyQuotaDetails',
   'APIKeyBalanceRows',
   'UsageTimeBar',
@@ -1261,10 +1266,11 @@ const affectedQuotaBranches = quotaJsx.children.filter((node) => {
       "channel.type === 'zhipu'",
       "channel.type === 'deepseek'",
       'isMistralChannelType(channel.type)',
+      'isVercelChannelType(channel.type)',
     ].some((provider) => condition.includes(provider))
   );
 });
-assert.equal(affectedQuotaBranches.length, 7);
+assert.equal(affectedQuotaBranches.length, 8);
 const apiKeyRenderModule = [
   'const table = ' + JSON.stringify(enPeriodQuota) + ';',
   'function t(key, params) {',
@@ -1281,6 +1287,7 @@ const apiKeyRenderModule = [
   'function Zap() { return null; }',
   'const isResetting = false, handleResetCodexQuota = () => {};',
   read('features/system/data/mistral-quota.ts'),
+  read('features/system/data/vercel-quota.ts'),
   'function Tooltip({ children }) { return children; }',
   'function TooltipTrigger({ children }) { return children; }',
   'function TooltipContent({ children }) { return <div data-tooltip="true">{children}</div>; }',
@@ -1299,7 +1306,7 @@ const apiKeyRenderModule = [
   '  const status = quota.status;',
   '  return <>' + affectedQuotaBranches.map((node) => node.getText(badgesAst)).join('\n') + '</>;',
   '}',
-  'export { APIKeyQuotaDetails, APIKeyBalanceRows, MistralQuotaList, MistralKeyDetails, quotaAccountState };',
+  'export { APIKeyQuotaDetails, APIKeyBalanceRows, MistralQuotaList, MistralKeyDetails, VercelQuotaList, VercelKeyDetails, quotaAccountState };',
 ].join('\n');
 const { outputText: apiKeyRenderJs } = ts.transpileModule(apiKeyRenderModule, {
   compilerOptions: { jsx: ts.JsxEmit.React, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2023 },
@@ -1310,6 +1317,8 @@ const {
   APIKeyBalanceRows,
   MistralQuotaList,
   MistralKeyDetails,
+  VercelQuotaList,
+  VercelKeyDetails,
   quotaAccountState,
 } = await import(`data:text/javascript;base64,${Buffer.from(apiKeyRenderJs).toString('base64')}`);
 const API_KEY_NOW = Date.UTC(2026, 10, 12, 12);
@@ -2039,4 +2048,164 @@ test('recovered or ignore-quota snapshots show available keys without stale owne
   assert.match(html, /Available/);
   assert.doesNotMatch(html, /Quota exhausted|Show disabled|>Disabled</);
   assert.equal(badgePercent(channel), 10);
+});
+
+test('Vercel QuotaRow renders single-key and multi-key Token Pass windows, key scopes, and AI Gateway Credits', () => {
+  const passLimits = [
+    { ...keyWindow('5h', 0.25), periodCost: 0.25, periodQuota: 1, periodStart: API_KEY_START },
+    { ...keyWindow('monthly', 0.25), periodCost: 1.25, periodQuota: 5, periodStart: API_KEY_START },
+  ];
+
+  const singleStd = perKeyChannel(
+    [
+      keyAccount(1, {
+        limits: passLimits,
+        balances: [{ currency: 'USD', total: 4.95 }],
+        quotaData: { key_scope: 'standard', has_token_pass: true, credits_balance: '4.95' },
+      }),
+    ],
+    { type: 'vercel', providerType: 'vercel', limits: passLimits }
+  );
+  assert.equal(badgePercent(singleStd), 25);
+  const singleHtml = renderKeyDetails(singleStd);
+  assert.match(singleHtml, /Standard key · Token Pass/);
+  assert.match(singleHtml, /5-hour window/);
+  assert.match(singleHtml, /Monthly allowance/);
+  assert.match(singleHtml, /\$0\.25 \/ \$1\.00/);
+  assert.match(singleHtml, /\$1\.25 \/ \$5\.00/);
+  assert.match(singleHtml, /AI Gateway Credits balance/);
+  assert.match(singleHtml, /\$4\.95/);
+  assert.doesNotMatch(singleHtml, /Estimated/, 'Vercel reports authoritative USD spend and suppresses PeriodQuotaEstimate');
+
+  // An unknown channel combining an exhausted key with a check_failed key must report unknown battery, not 100%.
+  const unknownPool = perKeyChannel(
+    [
+      keyAccount(1, {
+        status: 'exhausted',
+        limits: [{ ...keyWindow('5h', 1), status: 'exhausted', periodCost: 1, periodQuota: 1 }],
+        quotaData: { key_scope: 'token_pass_only', has_token_pass: true },
+      }),
+      keyAccount(2, {
+        status: 'unknown',
+        errorCode: 'check_failed',
+        limits: [],
+      }),
+    ],
+    { type: 'vercel', providerType: 'vercel', status: 'unknown', limits: [] }
+  );
+  assert.equal(badgePercent(unknownPool), undefined);
+
+  const expandedHtml = renderToStaticMarkup(
+    React.createElement(VercelKeyDetails, {
+      accounts: [
+        keyAccount(1, {
+          suffix: '1111',
+          limits: passLimits,
+          balances: [{ currency: 'USD', total: 4.95 }],
+          quotaData: { key_scope: 'standard', has_token_pass: true },
+        }),
+        keyAccount(2, {
+          suffix: '2222',
+          limits: passLimits,
+          balances: [],
+          quotaData: { key_scope: 'token_pass_only', has_token_pass: true, credits_balance: '4.95' },
+        }),
+        keyAccount(3, {
+          suffix: '3333',
+          status: 'exhausted',
+          ready: false,
+          limits: [],
+          balances: [{ currency: 'USD', total: 0 }],
+          quotaData: {
+            key_scope: 'standard',
+            has_token_pass: false,
+            availability_status: 'unavailable',
+            availability_reason: 'customer_verification_required',
+          },
+        }),
+      ],
+      formatTimeToReset: badgeFormatTimeToReset,
+    })
+  );
+  assert.match(expandedHtml, /Standard key · Token Pass/);
+  assert.match(expandedHtml, /Token Pass-scoped key · Token Pass/);
+  assert.match(expandedHtml, /Payment method required/);
+  const key2Slice = expandedHtml.slice(expandedHtml.indexOf('****2222'), expandedHtml.indexOf('****3333'));
+  assert.doesNotMatch(key2Slice, /AI Gateway Credits|\$4\.95/, 'Token Pass-scoped key must not render spendable Credits row');
+
+  // Collapsed multi-key channel deduplicates same-team keys via budget_group to display USD totals, reset countdown, and Credits balance
+  const multiChannel = perKeyChannel(
+    [
+      keyAccount(1, {
+        suffix: '1111',
+        limits: passLimits,
+        balances: [{ currency: 'USD', total: 4.95 }],
+        quotaData: { key_scope: 'standard', budget_group: 'vteam_same', has_token_pass: true },
+      }),
+      keyAccount(2, {
+        suffix: '2222',
+        limits: passLimits,
+        balances: [],
+        quotaData: { key_scope: 'token_pass_only', budget_group: 'vteam_same', has_token_pass: true, credits_balance: '4.95' },
+      }),
+      keyAccount(3, {
+        suffix: '3333',
+        status: 'exhausted',
+        ready: false,
+        limits: [],
+        balances: [{ currency: 'USD', total: 0 }],
+        quotaData: {
+          key_scope: 'standard',
+          budget_group: 'vteam_other',
+          has_token_pass: false,
+          soft_blocked: true,
+          availability_status: 'unavailable',
+          availability_reason: 'customer_verification_required',
+        },
+      }),
+    ],
+    { type: 'vercel', providerType: 'vercel', limits: passLimits }
+  );
+  const collapsedMultiHtml = renderKeyDetails(multiChannel);
+  assert.match(collapsedMultiHtml, /\$0\.25 \/ \$1\.00/, 'same-team 5h USD total counted once in collapsed summary');
+  assert.match(collapsedMultiHtml, /\$1\.25 \/ \$5\.00/, 'same-team monthly USD total counted once in collapsed summary');
+  assert.doesNotMatch(collapsedMultiHtml, /\$2\.00|\$10\.00|\$9\.90/, 'same-team USD totals and credits must never double');
+  assert.match(collapsedMultiHtml, /AI Gateway Credits balance/);
+  assert.match(collapsedMultiHtml, /\$4\.95/);
+  assert.match(collapsedMultiHtml, /in \d+|Resets in/i);
+
+  // Mixed Token Pass (2 teams x $5) + Token Pass Plus (2 teams x $20) renders 1:2 capacity-weighted 33% and "$10.00/$10.00 + $0.00/$40.00" without parentheses
+  const fullPassMonthly = { ...keyWindow('monthly', 1), periodCost: 5, periodQuota: 5, periodStart: API_KEY_START };
+  const emptyPlusMonthly = { ...keyWindow('monthly', 0), periodCost: 0, periodQuota: 20, periodStart: API_KEY_START };
+  const mixedTierChannel = perKeyChannel(
+    [
+      keyAccount(1, {
+        status: 'exhausted',
+        limits: [fullPassMonthly],
+        quotaData: { key_scope: 'token_pass_only', budget_group: 'vteam_p1', has_token_pass: true, token_pass: { tier: 'token_pass' } },
+      }),
+      keyAccount(2, {
+        status: 'exhausted',
+        limits: [fullPassMonthly],
+        quotaData: { key_scope: 'token_pass_only', budget_group: 'vteam_p2', has_token_pass: true, token_pass: { tier: 'token_pass' } },
+      }),
+      keyAccount(3, {
+        limits: [emptyPlusMonthly],
+        quotaData: { key_scope: 'standard', budget_group: 'vteam_plus1', has_token_pass: true, token_pass: { tier: 'token_pass_plus' } },
+      }),
+      keyAccount(4, {
+        limits: [emptyPlusMonthly],
+        quotaData: { key_scope: 'standard', budget_group: 'vteam_plus2', has_token_pass: true, token_pass: { tier: 'token_pass_plus' } },
+      }),
+    ],
+    { type: 'vercel', providerType: 'vercel', limits: [emptyPlusMonthly] }
+  );
+  const mixedTierHtml = renderKeyDetails(mixedTierChannel);
+  assert.match(mixedTierHtml, /33%/);
+  assert.match(mixedTierHtml, /\$10\.00\/\$10\.00 \+ \$0\.00\/\$40\.00/);
+  assert.match(mixedTierHtml, /Token Pass · \$10\.00 \/ \$10\.00/);
+  assert.match(mixedTierHtml, /Token Pass Plus · \$0\.00 \/ \$40\.00/);
+  assert.match(mixedTierHtml, /33% used · 1:2 capacity-weighted/);
+  const summaryTextBeforeButton = mixedTierHtml.split('<button')[0].replace(/<[^>]+>/g, ' ');
+  assert.doesNotMatch(summaryTextBeforeButton, /[()（）]/, 'mixed-tier summary text must not render parenthetical labels');
 });

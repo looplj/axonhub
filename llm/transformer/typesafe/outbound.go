@@ -13,6 +13,7 @@ import (
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/streams"
 	"github.com/looplj/axonhub/llm/transformer"
+	"github.com/looplj/axonhub/llm/transformer/shared"
 )
 
 type Config struct {
@@ -74,6 +75,7 @@ func (t *OutboundTransformer) TransformRequest(
 	if llmReq.Model == "" {
 		return nil, fmt.Errorf("model is required")
 	}
+	ctx = auth.WithRequestModel(ctx, llmReq.Model)
 
 	wireReq := systemOneWireRequest{
 		Model:     llmReq.Model,
@@ -87,6 +89,9 @@ func (t *OutboundTransformer) TransformRequest(
 	}
 
 	apiKey := t.config.APIKeyProvider.Get(ctx)
+	if err := auth.CheckModelKeyExhausted(ctx); err != nil {
+		return nil, err
+	}
 
 	headers := make(http.Header)
 	headers.Set("Content-Type", "application/json")
@@ -328,23 +333,11 @@ func (t *OutboundTransformer) TransformError(
 		}
 	}
 
-	var wireErr struct {
-		Error struct {
-			Message string `json:"message"`
-			Type    string `json:"type"`
-			Code    string `json:"code"`
-		} `json:"error"`
-	}
-
-	if err := json.Unmarshal(httpErr.Body, &wireErr); err == nil && wireErr.Error.Message != "" {
+	if detail, ok := shared.ParseOpenAIErrorDetail(httpErr.Body); ok {
 		return &llm.ResponseError{
 			StatusCode: httpErr.StatusCode,
 			Cause:      httpErr,
-			Detail: llm.ErrorDetail{
-				Message: wireErr.Error.Message,
-				Type:    wireErr.Error.Type,
-				Code:    wireErr.Error.Code,
-			},
+			Detail:     detail,
 		}
 	}
 

@@ -20,7 +20,10 @@ func (t *OutboundTransformer) transformAlphaSearchRequest(ctx context.Context, l
 	if err != nil {
 		return nil, fmt.Errorf("failed to patch alpha search model: %w", err)
 	}
-	apiKey := t.config.APIKeyProvider.Get(ctx)
+	apiKey, err := t.getAPIKey(ctx)
+	if err != nil {
+		return nil, err
+	}
 	return &httpclient.Request{
 		Method:      http.MethodPost,
 		URL:         t.buildAlphaSearchURL(),

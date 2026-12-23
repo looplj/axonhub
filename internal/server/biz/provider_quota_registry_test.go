@@ -23,7 +23,7 @@ func TestProviderQuotaService_RegistryCoverageMatrix(t *testing.T) {
 	expectedCheckers := []string{
 		"apertis", "antigravity", "charm_hyper", "claudecode", "cline", "codex",
 		"commandcode", "deepseek", "github_copilot", "kimi_code", "minimax", "nanogpt",
-		"mistral", "neuralwatt", "opencode_go", "synthetic", "xai_subscription",
+		"mistral", "neuralwatt", "opencode_go", "synthetic", "vercel", "xai_subscription",
 		"ollama", "zenmux", "zhipu", "zai",
 	}
 	require.ElementsMatch(t, expectedCheckers, mapKeys(svc.checkers))
@@ -73,6 +73,7 @@ func TestProviderQuotaService_RegistryCoverageMatrix(t *testing.T) {
 		{"ollama", channel.TypeOllamaAnthropic, ""},
 		{"mistral", channel.TypeMistralStudio, ""},
 		{"mistral", channel.TypeMistralVibe, ""},
+		{"vercel", channel.TypeVercel, ""},
 	}
 
 	for _, relation := range expectedRelations {

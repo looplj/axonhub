@@ -17,8 +17,10 @@ import (
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/pkg/xcontext"
+	"github.com/looplj/axonhub/internal/pkg/xerrors"
 	"github.com/looplj/axonhub/internal/server/biz"
 	"github.com/looplj/axonhub/llm"
+	"github.com/looplj/axonhub/llm/auth"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/modelname"
 	"github.com/looplj/axonhub/llm/pipeline"
@@ -750,10 +752,19 @@ func (p *PersistentOutboundTransformer) TransformRequest(ctx context.Context, ll
 		}
 	}
 
+	ctx = contexts.ClearChannelAPIKey(ctx)
+	ctx = auth.WithRequestModel(ctx, llmRequest.Model)
+	if candidate.Channel != nil && !candidate.Channel.HasEligibleAPIKeyForModel(llmRequest.Model) {
+		return nil, newLocalModelQuotaExhaustedError(candidate.Channel, llmRequest.Model)
+	}
+
 	transformStarted := time.Now()
 	httpRequest, err := p.wrapped.TransformRequest(ctx, llmRequest)
 	if err != nil {
-		if credentialErr, ok := errors.AsType[*biz.VertexCredentialError](err); ok {
+		if errors.Is(err, auth.ErrNoEligibleAPIKey) && candidate.Channel != nil {
+			return nil, newLocalModelQuotaExhaustedError(candidate.Channel, llmRequest.Model)
+		}
+		if credentialErr, ok := xerrors.As[*biz.VertexCredentialError](err); ok {
 			p.state.Perf = &biz.PerformanceRecord{
 				ChannelID: candidate.Channel.ID,
 				APIKey:    credentialErr.CredentialRef,
@@ -1029,6 +1040,9 @@ func (p *PersistentOutboundTransformer) CanRetry(err error) bool {
 	// Plugin overload also disables failover through state.PluginOverloaded;
 	// queue/RPM rejections can still move to the next channel.
 	if isLocalAdmissionError(err) {
+		if isLocalModelQuotaExhaustedError(err) && p.state.CurrentModelIndex+1 < len(p.state.CurrentCandidate.Models) {
+			return true
+		}
 		return false
 	}
 

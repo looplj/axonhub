@@ -6,5 +6,5 @@ package orchestrator
 // plugin overload stops failover and precedes creation of this attempt's record;
 // channel queue/RPM rejection may fail over and has a record to finish.
 func isLocalAdmissionError(err error) bool {
-	return isChannelQueueError(err) || isLocalRPMExhaustedError(err) || isPluginOverloaded(err)
+	return isChannelQueueError(err) || isLocalRPMExhaustedError(err) || isLocalModelQuotaExhaustedError(err) || isPluginOverloaded(err)
 }

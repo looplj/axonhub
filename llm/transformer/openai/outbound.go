@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/spf13/cast"
 	"github.com/tidwall/gjson"
 
 	"github.com/looplj/axonhub/llm"
@@ -149,6 +148,7 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 	if llmReq.Model == "" {
 		return nil, fmt.Errorf("model is required")
 	}
+	ctx = auth.WithRequestModel(ctx, llmReq.Model)
 
 	//nolint:exhaustive // Checked.
 	switch llmReq.RequestType {
@@ -207,7 +207,10 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 	}
 
 	// Get API key from provider
-	apiKey := t.config.APIKeyProvider.Get(ctx)
+	apiKey, err := t.getAPIKey(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	// Prepare headers
 	headers := make(http.Header)
@@ -522,61 +525,13 @@ func (t *OutboundTransformer) AggregateStreamChunks(
 
 // TransformError transforms HTTP error response to unified error response.
 func (t *OutboundTransformer) TransformError(ctx context.Context, rawErr *httpclient.Error) *llm.ResponseError {
-	if rawErr == nil {
-		return &llm.ResponseError{
-			StatusCode: http.StatusInternalServerError,
-			Detail: llm.ErrorDetail{
-				Message: http.StatusText(http.StatusInternalServerError),
-				Type:    "api_error",
-			},
-		}
-	}
+	return TransformOpenAIError(ctx, rawErr)
+}
 
-	// Try to parse as OpenAI error format first
-	// Use flexible types for code field to handle both string and number formats
-	// (e.g., NVIDIA returns {"error":{"code":400}} while OpenAI returns {"error":{"code":"invalid_model"}})
-	var openaiError struct {
-		Error struct {
-			Message   string `json:"message"`
-			Type      string `json:"type"`
-			Param     string `json:"param,omitempty"`
-			Code      any    `json:"code"` // Accept both string and number
-			RequestID string `json:"request_id,omitempty"`
-		} `json:"error"`
-		Errors struct {
-			Message   string `json:"message"`
-			Type      string `json:"type"`
-			Param     string `json:"param,omitempty"`
-			Code      any    `json:"code"` // Accept both string and number
-			RequestID string `json:"request_id,omitempty"`
-		} `json:"errors"`
+func (t *OutboundTransformer) getAPIKey(ctx context.Context) (string, error) {
+	apiKey := t.config.APIKeyProvider.Get(ctx)
+	if err := auth.CheckModelKeyExhausted(ctx); err != nil {
+		return "", err
 	}
-
-	err := json.Unmarshal(rawErr.Body, &openaiError)
-	if err == nil && (openaiError.Error.Message != "" || openaiError.Errors.Message != "") {
-		errDetail := openaiError.Error
-		if errDetail.Message == "" {
-			errDetail = openaiError.Errors
-		}
-
-		return &llm.ResponseError{
-			StatusCode: rawErr.StatusCode,
-			Detail: llm.ErrorDetail{
-				Message:   errDetail.Message,
-				Type:      errDetail.Type,
-				Param:     errDetail.Param,
-				Code:      cast.ToString(errDetail.Code),
-				RequestID: errDetail.RequestID,
-			},
-		}
-	}
-
-	// If JSON parsing fails, use the upstream status text
-	return &llm.ResponseError{
-		StatusCode: rawErr.StatusCode,
-		Detail: llm.ErrorDetail{
-			Message: http.StatusText(rawErr.StatusCode),
-			Type:    "api_error",
-		},
-	}
+	return apiKey, nil
 }

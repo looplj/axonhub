@@ -3,6 +3,8 @@ package responses
 import (
 	"bytes"
 	"encoding/json"
+
+	"github.com/looplj/axonhub/llm/transformer/shared"
 )
 
 const responseMetadataTransformerMetadataKey = "openai_responses_raw_metadata_event"
@@ -56,6 +58,8 @@ const (
 	StreamEventTypeReasoningSummaryPartDone  StreamEventType = "response.reasoning_summary_part.done"
 	StreamEventTypeReasoningSummaryTextDelta StreamEventType = "response.reasoning_summary_text.delta"
 	StreamEventTypeReasoningSummaryTextDone  StreamEventType = "response.reasoning_summary_text.done"
+	StreamEventTypeReasoningDelta            StreamEventType = "response.reasoning.delta"
+	StreamEventTypeReasoningDone             StreamEventType = "response.reasoning.done"
 	StreamEventTypeReasoningTextDelta        StreamEventType = "response.reasoning_text.delta"
 	StreamEventTypeReasoningTextDone         StreamEventType = "response.reasoning_text.done"
 
@@ -126,9 +130,18 @@ func (e *StreamEvent) UnmarshalJSON(data []byte) error {
 	wire := struct {
 		*streamEvent
 		Status json.RawMessage `json:"status"`
+		Code   json.RawMessage `json:"code"`
+		Param  json.RawMessage `json:"param"`
 	}{streamEvent: (*streamEvent)(e)}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
+	}
+	e.Code = shared.StringifyErrorValue(wire.Code)
+	if len(bytes.TrimSpace(wire.Param)) > 0 && !bytes.Equal(bytes.TrimSpace(wire.Param), []byte("null")) {
+		param := shared.StringifyErrorValue(wire.Param)
+		e.Param = &param
+	} else {
+		e.Param = nil
 	}
 	if len(wire.Status) == 0 || bytes.Equal(wire.Status, []byte("null")) {
 		return nil
