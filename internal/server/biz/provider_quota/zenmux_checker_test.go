@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -172,6 +173,33 @@ func TestZenmuxQuotaChecker_RequiresManagementKey(t *testing.T) {
 	_, err := checker.CheckQuota(context.Background(), &ent.Channel{})
 
 	require.ErrorContains(t, err, "management API key")
+}
+
+func TestZenmuxQuotaChecker_BlockedAccountStaysExhaustedAfterWindowReset(t *testing.T) {
+	for _, accountStatus := range []string{"banned", "suspended"} {
+		t.Run(accountStatus, func(t *testing.T) {
+			now := time.Now().Truncate(time.Second)
+			reset := now.Add(time.Hour).Format(time.RFC3339)
+			body := []byte(zenmuxQuotaFixture(accountStatus, 0.2, `"`+reset+`"`))
+
+			quota, err := parseZenmuxQuotaResponse(body)
+			require.NoError(t, err)
+			require.Equal(t, "exhausted", quota.Status)
+			require.NotNil(t, quota.NextResetAt)
+
+			// Advance past the overall reset while both windows stay healthy:
+			// the account-level block does not clear when a window resets.
+			state, _ := EvaluateQuotaRoutingWithReset(
+				quota.Limits,
+				quota.Status,
+				quota.NextResetAt,
+				quota.ProviderType,
+				QuotaLimitTypeToken,
+				now.Add(2*time.Hour),
+			)
+			require.Equal(t, RoutingExhausted, state)
+		})
+	}
 }
 
 func zenmuxQuotaFixture(accountStatus string, fiveHourUsage float64, fiveHourReset string) string {

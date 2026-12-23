@@ -156,6 +156,7 @@ func (g *QuotaRoutingGate) evaluate(
 				limits,
 				string(status.Status),
 				status.NextResetAt,
+				status.ProviderType,
 				limitType,
 				now,
 			)
@@ -186,6 +187,7 @@ func (g *QuotaRoutingGate) evaluate(
 			status.Limits,
 			string(status.Status),
 			status.NextResetAt,
+			status.ProviderType,
 			limitType,
 			now,
 		)

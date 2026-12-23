@@ -122,6 +122,7 @@ func TestProviderQuotaService_LoadQuotaCachePreservesNextResetAt(t *testing.T) {
 		cached.Limits,
 		string(cached.Status),
 		cached.NextResetAt,
+		cached.ProviderType,
 		provider_quota.QuotaLimitTypeToken,
 		time.Now(),
 	)
@@ -266,6 +267,33 @@ func TestCheckChannelQuota_CodexTransientFailureKeepsExhausted(t *testing.T) {
 	require.Equal(t, persisted.Status.String(), cached.Status.String(), "database and cache must agree")
 	require.NotNil(t, cached.NextResetAt)
 	require.True(t, cached.NextResetAt.Equal(oldResetAt))
+
+	// Time passes beyond the preserved reset time: routing admits the channel,
+	// and the same decision holds after the cache is reloaded from the DB.
+	afterReset := oldResetAt.Add(time.Minute)
+	state, _ := provider_quota.EvaluateQuotaRoutingWithReset(
+		cached.Limits,
+		string(cached.Status),
+		cached.NextResetAt,
+		cached.ProviderType,
+		provider_quota.QuotaLimitTypeToken,
+		afterReset,
+	)
+	require.Equal(t, provider_quota.RoutingOpen, state)
+
+	svc.quotaCache.Delete(ch.ID)
+	svc.loadQuotaCache(ctx)
+	reloaded := svc.GetQuotaStatus(ctx, ch.ID)
+	require.NotNil(t, reloaded)
+	state, _ = provider_quota.EvaluateQuotaRoutingWithReset(
+		reloaded.Limits,
+		string(reloaded.Status),
+		reloaded.NextResetAt,
+		reloaded.ProviderType,
+		provider_quota.QuotaLimitTypeToken,
+		afterReset,
+	)
+	require.Equal(t, provider_quota.RoutingOpen, state)
 
 	expectNoQuotaWebhook(t, notifications)
 }

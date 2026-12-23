@@ -501,18 +501,36 @@ func TestQuotaRoutingGate_uses_reset_times_for_stale_exhaustion(t *testing.T) {
 		wantDrop int
 	}{
 		{
-			name: "expired overall reset",
+			name: "expired overall reset alone cannot clear exhaustion",
 			status: &biz.QuotaChannelStatus{
-				Status:      providerquotastatus.StatusExhausted,
-				NextResetAt: &pastReset,
+				ProviderType: "codex",
+				Status:       providerquotastatus.StatusExhausted,
+				NextResetAt:  &pastReset,
+			},
+			wantDrop: 1,
+		},
+		{
+			name: "codex exhausted window reset elapsed",
+			status: &biz.QuotaChannelStatus{
+				ProviderType: "codex",
+				Status:       providerquotastatus.StatusExhausted,
+				NextResetAt:  &pastReset,
+				Limits: []provider_quota.QuotaLimitStatus{{
+					Type:        provider_quota.QuotaLimitTypeToken,
+					Status:      "exhausted",
+					UsageRatio:  1,
+					Window:      provider_quota.QuotaWindow5h,
+					NextResetAt: &pastReset,
+				}},
 			},
 			wantIDs: []int{1},
 		},
 		{
 			name: "exhausted window reset remains in future",
 			status: &biz.QuotaChannelStatus{
-				Status:      providerquotastatus.StatusExhausted,
-				NextResetAt: &pastReset,
+				ProviderType: "codex",
+				Status:       providerquotastatus.StatusExhausted,
+				NextResetAt:  &pastReset,
 				Limits: []provider_quota.QuotaLimitStatus{{
 					Type:        provider_quota.QuotaLimitTypeToken,
 					Status:      "exhausted",
@@ -526,7 +544,24 @@ func TestQuotaRoutingGate_uses_reset_times_for_stale_exhaustion(t *testing.T) {
 		{
 			name: "missing overall reset keeps exhausted channel dropped",
 			status: &biz.QuotaChannelStatus{
-				Status: providerquotastatus.StatusExhausted,
+				ProviderType: "codex",
+				Status:       providerquotastatus.StatusExhausted,
+			},
+			wantDrop: 1,
+		},
+		{
+			name: "untrusted provider exhausted window reset elapsed stays dropped",
+			status: &biz.QuotaChannelStatus{
+				ProviderType: "zenmux",
+				Status:       providerquotastatus.StatusExhausted,
+				NextResetAt:  &pastReset,
+				Limits: []provider_quota.QuotaLimitStatus{{
+					Type:        provider_quota.QuotaLimitTypeToken,
+					Status:      "exhausted",
+					UsageRatio:  1,
+					Window:      provider_quota.QuotaWindow5h,
+					NextResetAt: &pastReset,
+				}},
 			},
 			wantDrop: 1,
 		},
@@ -552,6 +587,208 @@ func TestQuotaRoutingGate_uses_reset_times_for_stale_exhaustion(t *testing.T) {
 				require.Equal(t, tt.wantIDs, quotaRoutingIDs(got))
 			}
 			require.Empty(t, lastResort)
+			require.Equal(t, tt.wantDrop, gate.DroppedCount())
+		})
+	}
+}
+
+func TestQuotaRoutingGate_uses_reset_times_for_models_branch(t *testing.T) {
+	now := time.Now()
+	pastReset := now.Add(-time.Minute)
+	futureReset := now.Add(time.Hour)
+	tokenLimit := func(window string, reset *time.Time) provider_quota.QuotaLimitStatus {
+		return provider_quota.QuotaLimitStatus{
+			Type:        provider_quota.QuotaLimitTypeToken,
+			Status:      "exhausted",
+			UsageRatio:  1,
+			Window:      window,
+			NextResetAt: reset,
+		}
+	}
+	modelCandidate := func() *ChannelModelsCandidate {
+		candidate := quotaRoutingCandidate(1, "")
+		candidate.Models = []biz.ChannelModelEntry{{
+			RequestModel: "gpt-5",
+			ActualModel:  "gpt-5",
+		}}
+		return candidate
+	}
+
+	tests := []struct {
+		name     string
+		status   *biz.QuotaChannelStatus
+		wantIDs  []int
+		wantDrop int
+	}{
+		{
+			name: "model branch exhausted window reset elapsed",
+			status: &biz.QuotaChannelStatus{
+				ProviderType: "codex",
+				Status:       providerquotastatus.StatusExhausted,
+				NextResetAt:  &pastReset,
+				Limits:       []provider_quota.QuotaLimitStatus{tokenLimit(provider_quota.QuotaWindow5h, &pastReset)},
+			},
+			wantIDs: []int{1},
+		},
+		{
+			name: "model branch exhausted window reset remains in future",
+			status: &biz.QuotaChannelStatus{
+				ProviderType: "codex",
+				Status:       providerquotastatus.StatusExhausted,
+				NextResetAt:  &pastReset,
+				Limits:       []provider_quota.QuotaLimitStatus{tokenLimit(provider_quota.QuotaWindow7d, &futureReset)},
+			},
+			wantDrop: 1,
+		},
+		{
+			name: "model branch both windows reset elapsed",
+			status: &biz.QuotaChannelStatus{
+				ProviderType: "codex",
+				Status:       providerquotastatus.StatusExhausted,
+				NextResetAt:  &pastReset,
+				Limits: []provider_quota.QuotaLimitStatus{
+					tokenLimit(provider_quota.QuotaWindow5h, &pastReset),
+					tokenLimit(provider_quota.QuotaWindow7d, &pastReset),
+				},
+			},
+			wantIDs: []int{1},
+		},
+		{
+			name: "model branch untrusted provider stays dropped",
+			status: &biz.QuotaChannelStatus{
+				ProviderType: "zenmux",
+				Status:       providerquotastatus.StatusExhausted,
+				NextResetAt:  &pastReset,
+				Limits:       []provider_quota.QuotaLimitStatus{tokenLimit(provider_quota.QuotaWindow5h, &pastReset)},
+			},
+			wantDrop: 1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gate := NewQuotaRoutingGate(
+				&mockQuotaStatusProvider{statuses: map[int]*biz.QuotaChannelStatus{1: tt.status}},
+				biz.QuotaRoutingSettings{DefaultMode: objects.QuotaRoutingModeRemoveOnExhausted},
+			)
+
+			got, lastResort := gate.Filter(
+				context.Background(),
+				[]*ChannelModelsCandidate{modelCandidate()},
+				&llm.Request{},
+				0,
+			)
+
+			if len(tt.wantIDs) == 0 {
+				require.Empty(t, quotaRoutingIDs(got))
+			} else {
+				require.Equal(t, tt.wantIDs, quotaRoutingIDs(got))
+			}
+			require.Empty(t, lastResort)
+			require.Equal(t, tt.wantDrop, gate.DroppedCount())
+		})
+	}
+}
+
+func TestQuotaRoutingGate_ollama_multiwindow_credits_backpressure(t *testing.T) {
+	now := time.Now()
+	pastReset := now.Add(-time.Minute)
+	futureReset := now.Add(time.Hour)
+	windowLimit := func(window string, status string, ratio float64, reset *time.Time) provider_quota.QuotaLimitStatus {
+		return provider_quota.QuotaLimitStatus{
+			Type:        provider_quota.QuotaLimitTypeToken,
+			Status:      status,
+			UsageRatio:  ratio,
+			Window:      window,
+			NextResetAt: reset,
+		}
+	}
+	creditsAvailable := provider_quota.QuotaLimitStatus{
+		Type:   provider_quota.QuotaLimitTypeToken,
+		Status: "available",
+		Window: provider_quota.QuotaWindowCredits,
+	}
+	creditsExhausted := provider_quota.QuotaLimitStatus{
+		Type:       provider_quota.QuotaLimitTypeToken,
+		Status:     "exhausted",
+		UsageRatio: 1,
+		Window:     provider_quota.QuotaWindowCredits,
+	}
+
+	tests := []struct {
+		name           string
+		status         *biz.QuotaChannelStatus
+		wantPreferred  []int
+		wantLastResort []int
+		wantDrop       int
+	}{
+		{
+			name: "five hour elapsed weekly exhausted with credits stays sticky only",
+			status: &biz.QuotaChannelStatus{
+				ProviderType: "ollama",
+				Status:       providerquotastatus.StatusAvailable,
+				Limits: []provider_quota.QuotaLimitStatus{
+					windowLimit(provider_quota.QuotaWindow5h, "exhausted", 1, &pastReset),
+					windowLimit(provider_quota.QuotaWindowWeekly, "exhausted", 1, &futureReset),
+					creditsAvailable,
+				},
+			},
+			wantPreferred:  []int{2},
+			wantLastResort: []int{1},
+			wantDrop:       1,
+		},
+		{
+			name: "both windows elapsed with credits becomes open",
+			status: &biz.QuotaChannelStatus{
+				ProviderType: "ollama",
+				Status:       providerquotastatus.StatusAvailable,
+				Limits: []provider_quota.QuotaLimitStatus{
+					windowLimit(provider_quota.QuotaWindow5h, "exhausted", 1, &pastReset),
+					windowLimit(provider_quota.QuotaWindowWeekly, "exhausted", 1, &pastReset),
+					creditsAvailable,
+				},
+			},
+			wantPreferred: []int{1, 2},
+		},
+		{
+			name: "five hour elapsed weekly exhausted without credits stays exhausted",
+			status: &biz.QuotaChannelStatus{
+				ProviderType: "ollama",
+				Status:       providerquotastatus.StatusExhausted,
+				Limits: []provider_quota.QuotaLimitStatus{
+					windowLimit(provider_quota.QuotaWindow5h, "exhausted", 1, &pastReset),
+					windowLimit(provider_quota.QuotaWindowWeekly, "exhausted", 1, &futureReset),
+					creditsExhausted,
+				},
+			},
+			wantPreferred: []int{2},
+			wantDrop:      1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gate := NewQuotaRoutingGate(
+				&mockQuotaStatusProvider{statuses: map[int]*biz.QuotaChannelStatus{
+					1: tt.status,
+					2: quotaRoutingStatus(providerquotastatus.StatusAvailable),
+				}},
+				biz.QuotaRoutingSettings{DefaultMode: objects.QuotaRoutingModeBackpressure},
+			)
+
+			preferred, lastResort := gate.Filter(
+				context.Background(),
+				[]*ChannelModelsCandidate{quotaRoutingCandidate(1, ""), quotaRoutingCandidate(2, "")},
+				&llm.Request{},
+				0,
+			)
+
+			require.Equal(t, tt.wantPreferred, quotaRoutingIDs(preferred))
+			if len(tt.wantLastResort) == 0 {
+				require.Empty(t, lastResort)
+			} else {
+				require.Equal(t, tt.wantLastResort, quotaRoutingIDs(lastResort))
+			}
 			require.Equal(t, tt.wantDrop, gate.DroppedCount())
 		})
 	}

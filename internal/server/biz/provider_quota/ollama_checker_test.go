@@ -2,6 +2,7 @@ package provider_quota
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -637,4 +638,51 @@ func TestOllamaAPIKey_HonorsDisableRecordsStoredWithConfiguredWhitespace(t *test
 	}
 
 	require.Equal(t, "next-key", ollamaAPIKey(ch))
+}
+
+func TestOllama_CheckQuota_BalanceMultiWindowCreditsBackpressure(t *testing.T) {
+	base := time.Date(2026, 10, 8, 0, 0, 0, 0, time.UTC)
+	sessionReset := base.Add(time.Hour)
+	weeklyReset := base.Add(48 * time.Hour)
+	body := fmt.Sprintf(`{
+  "included": {
+    "session": {"remaining_percent": 0, "resets_at": %q},
+    "weekly": {"remaining_percent": 0, "resets_at": %q}
+  },
+  "purchased": {"balance_usd": 5}
+}`, sessionReset.Format(time.RFC3339), weeklyReset.Format(time.RFC3339))
+
+	checker := ollamaBalanceChecker(t, func(req *http.Request) (*http.Response, error) {
+		return ollamaJSONResponse(http.StatusOK, body), nil
+	})
+	quota, err := checker.CheckQuota(context.Background(), ollamaAPIKeyChannel("ollama-key", ""))
+	require.NoError(t, err)
+	require.Equal(t, "available", quota.Status)
+	require.Equal(t, ollamaProviderType, quota.ProviderType)
+	require.Equal(t, "available", ollamaLimitByWindow(t, quota.Limits, QuotaWindowCredits).Status)
+
+	// Only the 5h window elapsed; the weekly window still gates subscription
+	// capacity, so credits remain a fallback rather than normal capacity.
+	state, reason := EvaluateQuotaRoutingWithReset(
+		quota.Limits,
+		quota.Status,
+		quota.NextResetAt,
+		quota.ProviderType,
+		QuotaLimitTypeToken,
+		base.Add(2*time.Hour),
+	)
+	require.Equal(t, RoutingStickyOnly, state)
+	require.Equal(t, "window_exhausted_balance_fallback", reason)
+
+	// Both windows elapsed: subscription capacity is usable again.
+	state, reason = EvaluateQuotaRoutingWithReset(
+		quota.Limits,
+		quota.Status,
+		quota.NextResetAt,
+		quota.ProviderType,
+		QuotaLimitTypeToken,
+		base.Add(72*time.Hour),
+	)
+	require.Equal(t, RoutingOpen, state)
+	require.Empty(t, reason)
 }

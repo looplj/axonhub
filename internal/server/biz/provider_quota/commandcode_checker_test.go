@@ -605,3 +605,40 @@ func TestCommandCodeQuotaChecker_APIKey(t *testing.T) {
 		require.Contains(t, err.Error(), "invalid API key")
 	})
 }
+
+func TestCommandCodeQuotaChecker_MonthlyExhaustionNotClearedByShortWindowReset(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	fiveHourReset := now.Add(time.Hour)
+	weeklyReset := now.Add(5 * 24 * time.Hour)
+	credits := fmt.Sprintf(`{"credits":{"monthlyCredits":0,"purchasedCredits":0},"windowLimits":{"fiveHour":{"used":0.5,"cap":14,"resetAt":%d},"weekly":{"used":1,"cap":35,"resetAt":%d}}}`, fiveHourReset.UnixMilli(), weeklyReset.UnixMilli())
+	subs := `{"success":true,"data":{"planId":"individual-goat","status":"active"}}`
+
+	quota, err := parseCommandCodeCredits([]byte(credits), []byte(subs))
+	require.NoError(t, err)
+	require.Equal(t, "exhausted", quota.Status)
+	require.NotNil(t, quota.NextResetAt)
+	require.True(t, quota.NextResetAt.Equal(fiveHourReset))
+
+	var monthly *QuotaLimitStatus
+	for i := range quota.Limits {
+		if quota.Limits[i].Window == QuotaWindowMonthly {
+			monthly = &quota.Limits[i]
+		}
+	}
+	require.NotNil(t, monthly)
+	require.Equal(t, "exhausted", monthly.Status)
+	require.NotNil(t, monthly.NextResetAt)
+	require.True(t, monthly.NextResetAt.Equal(fiveHourReset),
+		"the monthly window borrows the earlier short-window reset time")
+
+	// The 5h reset passed, but it does not replenish the monthly allowance.
+	state, _ := EvaluateQuotaRoutingWithReset(
+		quota.Limits,
+		quota.Status,
+		quota.NextResetAt,
+		quota.ProviderType,
+		QuotaLimitTypeToken,
+		now.Add(2*time.Hour),
+	)
+	require.Equal(t, RoutingExhausted, state)
+}
