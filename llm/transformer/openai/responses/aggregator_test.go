@@ -1178,3 +1178,255 @@ func TestAggregateStreamChunks_TerminalSnapshotWebSearchKeepsPublishedOrder(t *t
 	require.NotNil(t, resp.Output[2].Action.WebSearch)
 	require.Equal(t, "late", resp.Output[2].Action.WebSearch.Query)
 }
+
+func TestAggregateStreamChunks_TerminalSnapshotWebSearchPreservesPublishedIndexes(t *testing.T) {
+	t.Run("late search at snapshot head does not move published items", func(t *testing.T) {
+		body, _, err := AggregateStreamChunks(t.Context(), []*httpclient.StreamEvent{
+			{Type: "response.created", Data: []byte(`{"type":"response.created","response":{"id":"resp_ws_head","object":"response","status":"in_progress","output":[]}}`)},
+			{Type: "response.output_item.added", Data: []byte(`{"type":"response.output_item.added","output_index":0,"item":{"id":"msg_1","type":"message","role":"assistant","status":"in_progress"}}`)},
+			{Type: "response.output_item.done", Data: []byte(`{"type":"response.output_item.done","output_index":0,"item":{"id":"msg_1","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"first"}]}}`)},
+			{Type: "response.output_item.added", Data: []byte(`{"type":"response.output_item.added","output_index":1,"item":{"id":"msg_2","type":"message","role":"assistant","status":"in_progress"}}`)},
+			{Type: "response.output_item.done", Data: []byte(`{"type":"response.output_item.done","output_index":1,"item":{"id":"msg_2","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"second"}]}}`)},
+			{Type: "response.completed", Data: []byte(`{"type":"response.completed","response":{"id":"resp_ws_head","object":"response","status":"completed","output":[{"id":"ws_head","type":"web_search_call","status":"completed","action":{"type":"search","query":"head search"}},{"id":"msg_1","type":"message","role":"assistant","status":"completed"},{"id":"msg_2","type":"message","role":"assistant","status":"completed"}]}}`)},
+		})
+		require.NoError(t, err)
+
+		var resp Response
+		require.NoError(t, json.Unmarshal(body, &resp))
+		require.Len(t, resp.Output, 3)
+		require.Equal(t, "msg_1", resp.Output[0].ID)
+		require.Equal(t, "first", *resp.Output[0].Content.Items[0].Text)
+		require.Equal(t, "msg_2", resp.Output[1].ID)
+		require.Equal(t, "second", *resp.Output[1].Content.Items[0].Text)
+		require.Equal(t, "ws_head", resp.Output[2].ID)
+		require.NotNil(t, resp.Output[2].Action)
+		require.NotNil(t, resp.Output[2].Action.WebSearch)
+		require.Equal(t, "head search", resp.Output[2].Action.WebSearch.Query)
+	})
+
+	t.Run("late search in snapshot middle does not move published items", func(t *testing.T) {
+		body, _, err := AggregateStreamChunks(t.Context(), []*httpclient.StreamEvent{
+			{Type: "response.created", Data: []byte(`{"type":"response.created","response":{"id":"resp_ws_middle","object":"response","status":"in_progress","output":[]}}`)},
+			{Type: "response.output_item.added", Data: []byte(`{"type":"response.output_item.added","output_index":0,"item":{"id":"msg_1","type":"message","role":"assistant","status":"in_progress"}}`)},
+			{Type: "response.output_item.added", Data: []byte(`{"type":"response.output_item.added","output_index":1,"item":{"id":"msg_2","type":"message","role":"assistant","status":"in_progress"}}`)},
+			{Type: "response.completed", Data: []byte(`{"type":"response.completed","response":{"id":"resp_ws_middle","object":"response","status":"completed","output":[{"id":"msg_1","type":"message","role":"assistant","status":"completed"},{"id":"ws_middle","type":"web_search_call","status":"completed","action":{"type":"search","query":"middle search"}},{"id":"msg_2","type":"message","role":"assistant","status":"completed"}]}}`)},
+		})
+		require.NoError(t, err)
+
+		var resp Response
+		require.NoError(t, json.Unmarshal(body, &resp))
+		require.Len(t, resp.Output, 3)
+		require.Equal(t, "msg_1", resp.Output[0].ID)
+		require.Equal(t, "msg_2", resp.Output[1].ID)
+		require.Equal(t, "ws_middle", resp.Output[2].ID)
+		require.NotNil(t, resp.Output[2].Action)
+		require.NotNil(t, resp.Output[2].Action.WebSearch)
+		require.Equal(t, "middle search", resp.Output[2].Action.WebSearch.Query)
+	})
+
+	t.Run("second snapshot search does not move later published message", func(t *testing.T) {
+		body, _, err := AggregateStreamChunks(t.Context(), []*httpclient.StreamEvent{
+			{Type: "response.created", Data: []byte(`{"type":"response.created","response":{"id":"resp_ws_two_searches","object":"response","status":"in_progress","output":[]}}`)},
+			{Type: "response.output_item.added", Data: []byte(`{"type":"response.output_item.added","output_index":0,"item":{"id":"msg_1","type":"message","role":"assistant","status":"in_progress"}}`)},
+			{Type: "response.output_item.added", Data: []byte(`{"type":"response.output_item.added","output_index":1,"item":{"id":"ws_1","type":"web_search_call","status":"in_progress"}}`)},
+			{Type: "response.output_item.done", Data: []byte(`{"type":"response.output_item.done","output_index":1,"item":{"id":"ws_1","type":"web_search_call","status":"completed","action":{"type":"search","query":"first query"}}}`)},
+			{Type: "response.output_item.added", Data: []byte(`{"type":"response.output_item.added","output_index":2,"item":{"id":"msg_2","type":"message","role":"assistant","status":"in_progress"}}`)},
+			{Type: "response.completed", Data: []byte(`{"type":"response.completed","response":{"id":"resp_ws_two_searches","object":"response","status":"completed","output":[{"id":"ws_1","type":"web_search_call","status":"completed","action":{"type":"search","sources":[{"type":"url","url":"https://example.com/first","title":"First"}]}},{"id":"ws_2","type":"web_search_call","status":"completed","action":{"type":"search","query":"second query"}}]}}`)},
+		})
+		require.NoError(t, err)
+
+		var resp Response
+		require.NoError(t, json.Unmarshal(body, &resp))
+		require.Len(t, resp.Output, 4)
+		require.Equal(t, "msg_1", resp.Output[0].ID)
+		require.Equal(t, "ws_1", resp.Output[1].ID)
+		require.Equal(t, "msg_2", resp.Output[2].ID)
+		require.Equal(t, "ws_2", resp.Output[3].ID)
+		require.NotNil(t, resp.Output[1].Action)
+		require.NotNil(t, resp.Output[1].Action.WebSearch)
+		require.Equal(t, "first query", resp.Output[1].Action.WebSearch.Query)
+		require.Len(t, resp.Output[1].Action.WebSearch.Sources, 1)
+		require.NotNil(t, resp.Output[3].Action)
+		require.NotNil(t, resp.Output[3].Action.WebSearch)
+		require.Equal(t, "second query", resp.Output[3].Action.WebSearch.Query)
+	})
+
+	t.Run("done-only search index conflict appends after published items", func(t *testing.T) {
+		body, _, err := AggregateStreamChunks(t.Context(), []*httpclient.StreamEvent{
+			{Type: "response.created", Data: []byte(`{"type":"response.created","response":{"id":"resp_ws_done_conflict","object":"response","status":"in_progress","output":[]}}`)},
+			{Type: "response.output_item.added", Data: []byte(`{"type":"response.output_item.added","output_index":0,"item":{"id":"msg_1","type":"message","role":"assistant","status":"in_progress"}}`)},
+			{Type: "response.output_item.added", Data: []byte(`{"type":"response.output_item.added","output_index":1,"item":{"id":"msg_2","type":"message","role":"assistant","status":"in_progress"}}`)},
+			{Type: "response.output_item.done", Data: []byte(`{"type":"response.output_item.done","output_index":0,"item":{"id":"ws_done","type":"web_search_call","status":"completed","action":{"type":"search","query":"conflict query"}}}`)},
+			{Type: "response.completed", Data: []byte(`{"type":"response.completed","response":{"id":"resp_ws_done_conflict","object":"response","status":"completed","output":[]}}`)},
+		})
+		require.NoError(t, err)
+
+		var resp Response
+		require.NoError(t, json.Unmarshal(body, &resp))
+		require.Len(t, resp.Output, 3)
+		require.Equal(t, "msg_1", resp.Output[0].ID)
+		require.Equal(t, "msg_2", resp.Output[1].ID)
+		require.Equal(t, "ws_done", resp.Output[2].ID)
+		require.NotNil(t, resp.Output[2].Action)
+		require.NotNil(t, resp.Output[2].Action.WebSearch)
+		require.Equal(t, "conflict query", resp.Output[2].Action.WebSearch.Query)
+	})
+}
+
+func TestAggregateStreamChunks_LateWebSearchDoesNotCaptureNoIDNonSearchEvents(t *testing.T) {
+	t.Run("no-ID message done keeps message text and status", func(t *testing.T) {
+		body, _, err := AggregateStreamChunks(t.Context(), []*httpclient.StreamEvent{
+			{Type: "response.created", Data: []byte(`{"type":"response.created","response":{"id":"resp_ws_no_id_message","object":"response","status":"in_progress","output":[]}}`)},
+			{Type: "response.output_item.added", Data: []byte(`{"type":"response.output_item.added","output_index":0,"item":{"id":"msg_1","type":"message","role":"assistant","status":"in_progress"}}`)},
+			{Type: "response.output_item.done", Data: []byte(`{"type":"response.output_item.done","item":{"id":"ws_late","type":"web_search_call","status":"completed","action":{"type":"search","query":"late query"}}}`)},
+			{Type: "response.content_part.added", Data: []byte(`{"type":"response.content_part.added","output_index":0,"content_index":0,"part":{"type":"output_text","text":""}}`)},
+			{Type: "response.output_text.delta", Data: []byte(`{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"Ans"}`)},
+			{Type: "response.output_text.delta", Data: []byte(`{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"wer"}`)},
+			{Type: "response.output_item.done", Data: []byte(`{"type":"response.output_item.done","output_index":0,"item":{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Answer"}]}}`)},
+			{Type: "response.completed", Data: []byte(`{"type":"response.completed","response":{"id":"resp_ws_no_id_message","object":"response","status":"completed","output":[]}}`)},
+		})
+		require.NoError(t, err)
+
+		var resp Response
+		require.NoError(t, json.Unmarshal(body, &resp))
+		require.Len(t, resp.Output, 2)
+
+		msg := resp.Output[0]
+		require.Equal(t, "msg_1", msg.ID)
+		require.Equal(t, "message", msg.Type)
+		require.NotNil(t, msg.Status)
+		require.Equal(t, "completed", *msg.Status)
+		require.NotNil(t, msg.Content)
+		require.Len(t, msg.Content.Items, 1)
+		require.NotNil(t, msg.Content.Items[0].Text)
+		require.Equal(t, "Answer", *msg.Content.Items[0].Text)
+
+		search := resp.Output[1]
+		require.Equal(t, "ws_late", search.ID)
+		require.Equal(t, "web_search_call", search.Type)
+		require.NotNil(t, search.Status)
+		require.Equal(t, "completed", *search.Status)
+		require.NotNil(t, search.Action)
+		require.NotNil(t, search.Action.WebSearch)
+		require.Equal(t, "late query", search.Action.WebSearch.Query)
+	})
+
+	t.Run("no-ID custom tool done still matches after late search", func(t *testing.T) {
+		body, _, err := AggregateStreamChunks(t.Context(), []*httpclient.StreamEvent{
+			{Type: "response.created", Data: []byte(`{"type":"response.created","response":{"id":"resp_ws_no_id_custom","object":"response","status":"in_progress","output":[]}}`)},
+			{Type: "response.output_item.added", Data: []byte(`{"type":"response.output_item.added","output_index":0,"item":{"type":"custom_tool_call","status":"in_progress","call_id":"call_patch","name":"apply_patch","input":""}}`)},
+			{Type: "response.output_item.done", Data: []byte(`{"type":"response.output_item.done","item":{"id":"ws_late","type":"web_search_call","status":"completed","action":{"type":"search","query":"late query"}}}`)},
+			{Type: "response.custom_tool_call_input.done", Data: []byte(`{"type":"response.custom_tool_call_input.done","item_id":"call_patch","output_index":0,"input":"complete input"}`)},
+			{Type: "response.output_item.done", Data: []byte(`{"type":"response.output_item.done","output_index":0,"item":{"type":"custom_tool_call","status":"completed","call_id":"call_patch","name":"apply_patch","input":"complete input"}}`)},
+			{Type: "response.completed", Data: []byte(`{"type":"response.completed","response":{"id":"resp_ws_no_id_custom","object":"response","status":"completed","output":[]}}`)},
+		})
+		require.NoError(t, err)
+
+		var resp Response
+		require.NoError(t, json.Unmarshal(body, &resp))
+		require.Len(t, resp.Output, 2)
+
+		call := resp.Output[0]
+		require.Equal(t, "custom_tool_call", call.Type)
+		require.Equal(t, "call_patch", call.CallID)
+		require.Equal(t, "apply_patch", call.Name)
+		require.NotNil(t, call.Status)
+		require.Equal(t, "completed", *call.Status)
+		require.NotNil(t, call.Input)
+		require.Equal(t, "complete input", *call.Input)
+
+		search := resp.Output[1]
+		require.Equal(t, "ws_late", search.ID)
+		require.Equal(t, "web_search_call", search.Type)
+		require.NotNil(t, search.Action)
+		require.NotNil(t, search.Action.WebSearch)
+		require.Equal(t, "late query", search.Action.WebSearch.Query)
+	})
+}
+
+func TestAggregateStreamChunks_WebSearchSameSlotDifferentIDsKeepBoth(t *testing.T) {
+	body, _, err := AggregateStreamChunks(t.Context(), []*httpclient.StreamEvent{
+		{Type: "response.created", Data: []byte(`{"type":"response.created","response":{"id":"resp_ws_same_slot","object":"response","status":"in_progress","output":[]}}`)},
+		{Type: "response.output_item.added", Data: []byte(`{"type":"response.output_item.added","output_index":0,"item":{"id":"msg_1","type":"message","role":"assistant","status":"in_progress"}}`)},
+		{Type: "response.output_item.added", Data: []byte(`{"type":"response.output_item.added","output_index":1,"item":{"id":"ws_1","type":"web_search_call","status":"in_progress"}}`)},
+		{Type: "response.output_item.added", Data: []byte(`{"type":"response.output_item.added","output_index":2,"item":{"id":"msg_2","type":"message","role":"assistant","status":"in_progress"}}`)},
+		{Type: "response.output_item.done", Data: []byte(`{"type":"response.output_item.done","output_index":1,"item":{"id":"ws_1","type":"web_search_call","status":"completed","action":{"type":"search","query":"first query"}}}`)},
+		{Type: "response.output_item.done", Data: []byte(`{"type":"response.output_item.done","output_index":1,"item":{"id":"ws_2","type":"web_search_call","status":"completed","action":{"type":"search","query":"second query"}}}`)},
+		{Type: "response.completed", Data: []byte(`{"type":"response.completed","response":{"id":"resp_ws_same_slot","object":"response","status":"completed","output":[]}}`)},
+	})
+	require.NoError(t, err)
+
+	var resp Response
+	require.NoError(t, json.Unmarshal(body, &resp))
+	require.Len(t, resp.Output, 4)
+	require.Equal(t, "msg_1", resp.Output[0].ID)
+	require.Equal(t, "ws_1", resp.Output[1].ID)
+	require.Equal(t, "msg_2", resp.Output[2].ID)
+	require.Equal(t, "ws_2", resp.Output[3].ID)
+	require.NotNil(t, resp.Output[1].Action)
+	require.NotNil(t, resp.Output[1].Action.WebSearch)
+	require.Equal(t, "first query", resp.Output[1].Action.WebSearch.Query)
+	require.NotNil(t, resp.Output[3].Action)
+	require.NotNil(t, resp.Output[3].Action.WebSearch)
+	require.Equal(t, "second query", resp.Output[3].Action.WebSearch.Query)
+}
+
+func TestAggregateStreamChunks_WebSearchTerminalSnapshotBackfillsID(t *testing.T) {
+	t.Run("with terminal action", func(t *testing.T) {
+		body, _, err := AggregateStreamChunks(t.Context(), []*httpclient.StreamEvent{
+			{Type: "response.created", Data: []byte(`{"type":"response.created","response":{"id":"resp_ws_backfill_action","object":"response","status":"in_progress","output":[]}}`)},
+			{Type: "response.output_item.done", Data: []byte(`{"type":"response.output_item.done","output_index":0,"item":{"type":"web_search_call","status":"completed","action":{"type":"search","query":"done query"}}}`)},
+			{Type: "response.completed", Data: []byte(`{"type":"response.completed","response":{"id":"resp_ws_backfill_action","object":"response","status":"completed","output":[{"id":"ws_1","type":"web_search_call","status":"completed","action":{"type":"search","sources":[{"type":"url","url":"https://example.com/source","title":"Source"}]}}]}}`)},
+		})
+		require.NoError(t, err)
+
+		var resp Response
+		require.NoError(t, json.Unmarshal(body, &resp))
+		require.Len(t, resp.Output, 1)
+		require.Equal(t, "ws_1", resp.Output[0].ID)
+		require.NotNil(t, resp.Output[0].Action)
+		require.NotNil(t, resp.Output[0].Action.WebSearch)
+		require.Equal(t, "done query", resp.Output[0].Action.WebSearch.Query)
+		require.Len(t, resp.Output[0].Action.WebSearch.Sources, 1)
+		require.Equal(t, "https://example.com/source", resp.Output[0].Action.WebSearch.Sources[0].URL)
+	})
+
+	t.Run("without terminal action", func(t *testing.T) {
+		body, _, err := AggregateStreamChunks(t.Context(), []*httpclient.StreamEvent{
+			{Type: "response.created", Data: []byte(`{"type":"response.created","response":{"id":"resp_ws_backfill_no_action","object":"response","status":"in_progress","output":[]}}`)},
+			{Type: "response.output_item.done", Data: []byte(`{"type":"response.output_item.done","output_index":0,"item":{"type":"web_search_call","status":"completed","action":{"type":"search","query":"keep query"}}}`)},
+			{Type: "response.completed", Data: []byte(`{"type":"response.completed","response":{"id":"resp_ws_backfill_no_action","object":"response","status":"completed","output":[{"id":"ws_1","type":"web_search_call","status":"completed"}]}}`)},
+		})
+		require.NoError(t, err)
+
+		var resp Response
+		require.NoError(t, json.Unmarshal(body, &resp))
+		require.Len(t, resp.Output, 1)
+		require.Equal(t, "ws_1", resp.Output[0].ID)
+		require.NotNil(t, resp.Output[0].Status)
+		require.Equal(t, "completed", *resp.Output[0].Status)
+		require.NotNil(t, resp.Output[0].Action)
+		require.NotNil(t, resp.Output[0].Action.WebSearch)
+		require.Equal(t, "keep query", resp.Output[0].Action.WebSearch.Query)
+	})
+}
+
+func TestStreamAggregator_WebSearchTerminalSnapshotBackfillsIDMapping(t *testing.T) {
+	agg := newStreamAggregator()
+
+	var done StreamEvent
+	require.NoError(t, json.Unmarshal([]byte(`{"type":"response.output_item.done","output_index":0,"item":{"type":"web_search_call","status":"completed","action":{"type":"search","query":"mapped query"}}}`), &done))
+	agg.processEvent(&done)
+	require.Len(t, agg.outputItems[0], 1)
+	item := agg.outputItems[0][0]
+	require.Empty(t, item.ID)
+
+	var completed StreamEvent
+	require.NoError(t, json.Unmarshal([]byte(`{"type":"response.completed","response":{"id":"resp_map","status":"completed","output":[{"id":"ws_mapped","type":"web_search_call","status":"completed"}]}}`), &completed))
+	agg.processEvent(&completed)
+	require.Equal(t, "ws_mapped", item.ID)
+	require.Same(t, item, agg.outputItemsByID["ws_mapped"])
+	require.NotNil(t, item.Action)
+	require.NotNil(t, item.Action.WebSearch)
+	require.Equal(t, "mapped query", item.Action.WebSearch.Query)
+}

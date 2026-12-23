@@ -154,13 +154,45 @@ func newStreamAggregator() *streamAggregator {
 	}
 }
 
-func (a *streamAggregator) lastItemByOutputIndex(outputIndex int) *aggregatedItem {
+// lastMatchingItemByOutputIndex returns the most recently added item in an
+// output slot that satisfies match. Scanning backwards lets fallback lookups
+// skip items of another type, such as a late web_search_call sharing a slot.
+func (a *streamAggregator) lastMatchingItemByOutputIndex(outputIndex int, match func(*aggregatedItem) bool) *aggregatedItem {
 	items := a.outputItems[outputIndex]
-	if len(items) == 0 {
-		return nil
+	for i := len(items) - 1; i >= 0; i-- {
+		if items[i] != nil && match(items[i]) {
+			return items[i]
+		}
 	}
 
-	return items[len(items)-1]
+	return nil
+}
+
+// nextOutputIndexAfterPublished returns an index after every occupied output
+// slot so inserting a newly discovered item cannot shift published positions.
+func (a *streamAggregator) nextOutputIndexAfterPublished() int {
+	next := 0
+	for idx, items := range a.outputItems {
+		if len(items) > 0 && idx >= next {
+			next = idx + 1
+		}
+	}
+
+	return next
+}
+
+// appendNewItemInSlot stores a newly discovered item without moving items that
+// were already published. The preferred index is only used when it is free and
+// no occupied slot follows it; otherwise the item takes a new trailing slot.
+func (a *streamAggregator) appendNewItemInSlot(preferredIndex int, item *aggregatedItem) {
+	if preferredIndex >= 0 && len(a.outputItems[preferredIndex]) == 0 && preferredIndex >= a.nextOutputIndexAfterPublished() {
+		a.outputItems[preferredIndex] = append(a.outputItems[preferredIndex], item)
+
+		return
+	}
+
+	idx := a.nextOutputIndexAfterPublished()
+	a.outputItems[idx] = append(a.outputItems[idx], item)
 }
 
 func (a *streamAggregator) getItemForEvent(outputIndex int, itemID *string) *aggregatedItem {
@@ -179,42 +211,45 @@ func (a *streamAggregator) getItemForEvent(outputIndex int, itemID *string) *agg
 		}
 	}
 
-	return a.lastItemByOutputIndex(outputIndex)
+	// These events never target web_search_call items, so the fallback must not
+	// attach them to a search that was inserted into the same output slot.
+	return a.lastMatchingItemByOutputIndex(outputIndex, func(item *aggregatedItem) bool {
+		return item.Type != "web_search_call"
+	})
 }
 
 // matchItemForOutputItemDone returns the pending item for a done event whose
-// ID lookup missed. Non-search items keep the historical output-index fallback;
-// web_search_call only reuses a slot when the pending item has the same type
-// and does not carry a different item ID.
+// ID lookup missed. Non-search items keep the historical output-index fallback
+// but never attach to a web_search_call. web_search_call only reuses an item
+// of the same type that does not carry a different item ID.
 func (a *streamAggregator) matchItemForOutputItemDone(ev *StreamEvent) *aggregatedItem {
-	item := a.lastItemByOutputIndex(ev.OutputIndex)
-	if item == nil {
+	if ev.Item == nil {
 		return nil
 	}
 
-	if ev.Item.Type != "web_search_call" {
-		return item
-	}
-	if item.Type != ev.Item.Type {
-		return nil
-	}
-	if ev.Item.ID != "" && item.ID != "" && ev.Item.ID != item.ID {
-		return nil
+	if ev.Item.Type == "web_search_call" {
+		return a.lastMatchingItemByOutputIndex(ev.OutputIndex, func(item *aggregatedItem) bool {
+			if item.Type != ev.Item.Type {
+				return false
+			}
+
+			return ev.Item.ID == "" || item.ID == "" || ev.Item.ID == item.ID
+		})
 	}
 
-	return item
+	return a.lastMatchingItemByOutputIndex(ev.OutputIndex, func(item *aggregatedItem) bool {
+		return item.Type != "web_search_call"
+	})
 }
 
 func (a *streamAggregator) matchSnapshotWebSearchItem(outputIndex int, final Item) *aggregatedItem {
-	item := a.lastItemByOutputIndex(outputIndex)
-	if item == nil || item.Type != final.Type {
-		return nil
-	}
-	if final.ID != "" && item.ID != "" && final.ID != item.ID {
-		return nil
-	}
+	return a.lastMatchingItemByOutputIndex(outputIndex, func(item *aggregatedItem) bool {
+		if item.Type != final.Type {
+			return false
+		}
 
-	return item
+		return final.ID == "" || item.ID == "" || final.ID == item.ID
+	})
 }
 
 func applyDoneText(dst *strings.Builder, doneText string) {
@@ -574,7 +609,7 @@ func (a *streamAggregator) processEvent(ev *StreamEvent) {
 				item = newAggregatedItem()
 				item.ID = ev.Item.ID
 				item.Type = ev.Item.Type
-				a.outputItems[ev.OutputIndex] = append(a.outputItems[ev.OutputIndex], item)
+				a.appendNewItemInSlot(ev.OutputIndex, item)
 				if item.ID != "" {
 					a.outputItemsByID[item.ID] = item
 				}
@@ -715,13 +750,17 @@ func (a *streamAggregator) applyResponseSnapshot(response *Response) {
 				item.Status = "completed"
 			}
 			item.Action = mergeWebSearchAction(nil, final.Action)
-			a.outputItems[idx] = append(a.outputItems[idx], item)
+			a.appendNewItemInSlot(idx, item)
 			if item.ID != "" {
 				a.outputItemsByID[item.ID] = item
 			}
 			continue
 		}
 
+		if item.ID == "" && final.ID != "" {
+			item.ID = final.ID
+			a.outputItemsByID[item.ID] = item
+		}
 		if item.Type == final.Type && final.Action != nil {
 			item.Action = mergeWebSearchAction(item.Action, final.Action)
 		}
