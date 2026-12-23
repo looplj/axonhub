@@ -9,13 +9,16 @@ package anthropic
 
 import (
 	"bytes"
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
+	"github.com/looplj/axonhub/llm/transformer"
 )
 
 func TestCommandCodeCompatibilityFinalizerScopesByFinalModel(t *testing.T) {
@@ -251,4 +254,109 @@ func TestCommandCodeCompatibilityFinalizerLeavesUnchangedBodyBytes(t *testing.T)
 
 	require.Same(t, request, finalized)
 	require.True(t, bytes.Equal(body, finalized.Body))
+}
+
+func TestCommandCodeCompatibilityConvertedToolReferences(t *testing.T) {
+	t.Parallel()
+
+	raw := `{"model":"client-alias","max_tokens":4096,"messages":[
+		{"role":"user","content":"Find the tool"},
+		{"role":"assistant","content":[{"type":"tool_use","id":"search","name":"ToolSearch","input":{}}]},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"search","content":[
+			{"type":"tool_reference","tool_name":"Echo"}
+		]}]},
+		{"role":"assistant","content":[{"type":"tool_use","id":"search2","name":"ToolSearch","input":{}}]},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"search2","content":[
+			{"type":"text","text":"Before"},{"type":"tool_reference","tool_name":"Read"},{"type":"text","text":"After"}
+		]}]}
+	]}`
+	request, finalizer := convertCommandCodeCompatibilityRequest(t, raw)
+	const first = "messages.2.content.0.content"
+	const second = "messages.4.content.0.content"
+	require.Equal(t, `""`, gjson.GetBytes(request.Body, first).Raw)
+	require.Same(t, request, finalizer.FinalizeTransportRequest(request))
+
+	// Model overrides run after conversion. The final model decides whether the
+	// original references are used, even if the converted model was unselected.
+	body, err := sjson.SetBytes(request.Body, "model", "provider/selected")
+	require.NoError(t, err)
+	selected := *request
+	selected.Body = body
+
+	got := finalizer.FinalizeTransportRequest(&selected)
+	require.Equal(t, "Tool reference: Echo", gjson.GetBytes(got.Body, first+".0.text").String())
+	require.Equal(t, "Before", gjson.GetBytes(got.Body, second+".0.text").String())
+	require.Equal(t, "Tool reference: Read", gjson.GetBytes(got.Body, second+".1.text").String())
+	require.Equal(t, "After", gjson.GetBytes(got.Body, second+".2.text").String())
+	require.Same(t, got, finalizer.FinalizeTransportRequest(got))
+	require.Equal(t, `""`, gjson.GetBytes(selected.Body, first).Raw)
+
+	selected.Body, err = sjson.SetBytes(body, first, "override result")
+	require.NoError(t, err)
+	got = finalizer.FinalizeTransportRequest(&selected)
+	require.Equal(t, "override result", gjson.GetBytes(got.Body, first).String())
+	require.Equal(t, "Tool reference: Read", gjson.GetBytes(got.Body, second+".1.text").String())
+}
+
+func TestCommandCodeCompatibilityConvertedThinkingBudget(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		field     string
+		converted string
+		want      string
+	}{
+		{"missing", "", "15000", ""},
+		{"null", `,"budget_tokens":null`, "15000", ""},
+		{"zero", `,"budget_tokens":0`, "15000", ""},
+		{"explicit budget equal to default", `,"budget_tokens":15000`, "15000", "15000"},
+		{"explicit positive budget", `,"budget_tokens":2048`, "2048", "2048"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := `{"model":"client-alias","max_tokens":32000,"messages":[{"role":"user","content":"Hello"}],
+			"thinking":{"type":"enabled"` + tc.field + `}}`
+			request, finalizer := convertCommandCodeCompatibilityRequest(t, raw)
+			require.Equal(t, tc.converted, gjson.GetBytes(request.Body, "thinking.budget_tokens").Raw)
+			require.Same(t, request, finalizer.FinalizeTransportRequest(request))
+
+			var err error
+			request.Body, err = sjson.SetBytes(request.Body, "model", "provider/selected")
+			require.NoError(t, err)
+			got := finalizer.FinalizeTransportRequest(request)
+			require.Equal(t, tc.want, gjson.GetBytes(got.Body, "thinking.budget_tokens").Raw)
+			wantType := "enabled"
+			if tc.want == "" {
+				wantType = "adaptive"
+			}
+			require.Equal(t, wantType, gjson.GetBytes(got.Body, "thinking.type").String())
+
+			request.Body, err = sjson.SetBytes(request.Body, "thinking.budget_tokens", 4096)
+			require.NoError(t, err)
+			got = finalizer.FinalizeTransportRequest(request)
+			require.Equal(t, int64(4096), gjson.GetBytes(got.Body, "thinking.budget_tokens").Int())
+		})
+	}
+}
+
+func convertCommandCodeCompatibilityRequest(t *testing.T, raw string) (*httpclient.Request, transformer.TransportRequestFinalizer) {
+	t.Helper()
+
+	inbound := NewInboundTransformer()
+	input, err := inbound.TransformRequest(t.Context(), &httpclient.Request{
+		Headers: http.Header{"Content-Type": {"application/json"}},
+		Body:    []byte(raw),
+	})
+	require.NoError(t, err)
+	input.Model = "provider/unselected"
+
+	outbound, err := NewOutboundTransformerWithConfig(&Config{
+		Type:                           PlatformCommandCode,
+		BaseURL:                        "https://example.invalid",
+		CommandCodeCompatibilityModels: []string{"provider/selected"},
+	})
+	require.NoError(t, err)
+	request, err := outbound.TransformRequest(t.Context(), input)
+	require.NoError(t, err)
+	return request, outbound.(transformer.TransportRequestFinalizer)
 }

@@ -909,19 +909,8 @@ func convertToAnthropicTrivialContent(content llm.MessageContent) *MessageConten
 		blocks := make([]MessageContentBlock, 0, len(content.MultipleContent))
 
 		for _, part := range content.MultipleContent {
-			switch part.Type {
-			case "text":
-				if part.Text != nil && *part.Text != "" {
-					blocks = append(blocks, MessageContentBlock{
-						Type:         "text",
-						Text:         part.Text,
-						CacheControl: convertToAnthropicCacheControl(part.CacheControl),
-					})
-				}
-			case "image_url":
-				if block, ok := convertImageURLToAnthropicBlock(part); ok {
-					blocks = append(blocks, block)
-				}
+			if block, ok := convertAnthropicToolResultPart(part); ok {
+				blocks = append(blocks, block)
 			}
 		}
 
@@ -931,6 +920,22 @@ func convertToAnthropicTrivialContent(content llm.MessageContent) *MessageConten
 	}
 
 	return nil
+}
+
+func convertAnthropicToolResultPart(part llm.MessageContentPart) (MessageContentBlock, bool) {
+	switch part.Type {
+	case "text":
+		if part.Text != nil && *part.Text != "" {
+			return MessageContentBlock{
+				Type:         "text",
+				Text:         part.Text,
+				CacheControl: convertToAnthropicCacheControl(part.CacheControl),
+			}, true
+		}
+	case "image_url":
+		return convertImageURLToAnthropicBlock(part)
+	}
+	return MessageContentBlock{}, false
 }
 
 func systemMessageToParts(msg llm.Message) []SystemPromptPart {

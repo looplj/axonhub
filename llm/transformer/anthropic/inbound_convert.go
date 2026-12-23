@@ -2,6 +2,7 @@ package anthropic
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/samber/lo"
 
@@ -179,8 +180,15 @@ func convertToLLMRequest(anthropicReq *MessageRequest) (*llm.Request, error) {
 							// Handle multiple content blocks in tool_result
 							// Keep as MultipleContent to preserve the original format
 							toolContentParts := make([]llm.MessageContentPart, 0, len(block.Content.MultipleContent))
-							for _, contentBlock := range block.Content.MultipleContent {
+							hasReferences := slices.ContainsFunc(block.Content.MultipleContent, func(block MessageContentBlock) bool {
+								return block.Type == "tool_reference"
+							})
+							for index, contentBlock := range block.Content.MultipleContent {
+								count := len(toolContentParts)
 								switch contentBlock.Type {
+								case "tool_reference":
+									rememberCommandCodeToolReference(chatReq, toolMsg.ToolCallID, index, contentBlock.ToolName)
+									continue
 								case "text":
 									toolContentParts = append(toolContentParts, llm.MessageContentPart{
 										Type:         "text",
@@ -191,6 +199,10 @@ func convertToLLMRequest(anthropicReq *MessageRequest) (*llm.Request, error) {
 									if part, ok := convertImageSourceToLLMImageURLPart(contentBlock.Source, contentBlock.CacheControl); ok {
 										toolContentParts = append(toolContentParts, part)
 									}
+								}
+								if hasReferences && len(toolContentParts) > count {
+									part := &toolContentParts[len(toolContentParts)-1]
+									setAnthropicBlockIndex(&part.TransformerMetadata, index)
 								}
 							}
 

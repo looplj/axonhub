@@ -292,7 +292,7 @@ func (t *OutboundTransformer) TransformRequest(
 		}
 	}
 
-	return &httpclient.Request{
+	request := &httpclient.Request{
 		Method:    http.MethodPost,
 		URL:       url,
 		Headers:   headers,
@@ -300,7 +300,12 @@ func (t *OutboundTransformer) TransformRequest(
 		Auth:      authConfig,
 		APIFormat: string(llm.APIFormatAnthropicMessage),
 		Metadata:  nil,
-	}, nil
+	}
+	if t.config.Type == PlatformCommandCode && len(t.config.CommandCodeCompatibilityModels) > 0 {
+		preserveCommandCodeConversion(request, llmReq, anthropicReq)
+	}
+
+	return request, nil
 }
 
 func shouldEnableAutomaticCacheControl(req *llm.Request) bool {

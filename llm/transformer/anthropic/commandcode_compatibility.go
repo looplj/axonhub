@@ -40,8 +40,10 @@ func (t *OutboundTransformer) FinalizeTransportRequest(request *httpclient.Reque
 		return request
 	}
 
-	body, changed := finalizeCommandCodeCompatibilityBody(request.Body)
-	if !changed {
+	conversion, _ := request.TransformerMetadata[commandCodeConversionKey].(commandCodeConversion)
+	body := normalizeCommandCodeMessages(request.Body, conversion.toolResults)
+	body = normalizeCommandCodeThinking(body, conversion.defaultBudget)
+	if bytes.Equal(body, request.Body) {
 		return request
 	}
 
@@ -51,15 +53,7 @@ func (t *OutboundTransformer) FinalizeTransportRequest(request *httpclient.Reque
 	return &finalized
 }
 
-func finalizeCommandCodeCompatibilityBody(body []byte) ([]byte, bool) {
-	original := body
-	body = normalizeCommandCodeMessages(body)
-	body = normalizeCommandCodeThinking(body)
-
-	return body, !bytes.Equal(original, body)
-}
-
-func normalizeCommandCodeMessages(body []byte) []byte {
+func normalizeCommandCodeMessages(body []byte, toolResults map[string]commandCodeToolResult) []byte {
 	messages := gjson.GetBytes(body, "messages")
 	if !messages.IsArray() {
 		return body
@@ -98,7 +92,7 @@ func normalizeCommandCodeMessages(body []byte) []byte {
 			continue
 		}
 
-		updatedContent, contentChanged := normalizeCommandCodeToolResultContent([]byte(content.Raw))
+		updatedContent, contentChanged := normalizeCommandCodeToolResultContent([]byte(content.Raw), toolResults)
 		if !contentChanged {
 			normalizedMessages = append(normalizedMessages, messageBody)
 			continue
@@ -124,7 +118,7 @@ func normalizeCommandCodeMessages(body []byte) []byte {
 	return updated
 }
 
-func normalizeCommandCodeToolResultContent(content []byte) ([]byte, bool) {
+func normalizeCommandCodeToolResultContent(content []byte, toolResults map[string]commandCodeToolResult) ([]byte, bool) {
 	var blocks []json.RawMessage
 	if err := json.Unmarshal(content, &blocks); err != nil {
 		return content, false
@@ -142,13 +136,18 @@ func normalizeCommandCodeToolResultContent(content []byte) ([]byte, bool) {
 		}
 
 		innerContent := gjson.GetBytes(block, "content")
-		if !innerContent.IsArray() {
-			result = append(result, block)
-			continue
-		}
-
+		converted, hasReferences := toolResults[gjson.GetBytes(block, "tool_use_id").String()]
+		restoredReferences := hasReferences && innerContent.Raw == converted.content
 		var innerBlocks []json.RawMessage
-		if err := json.Unmarshal([]byte(innerContent.Raw), &innerBlocks); err != nil {
+		switch {
+		case restoredReferences:
+			innerBlocks = converted.withReferences
+		case innerContent.IsArray():
+			if err := json.Unmarshal([]byte(innerContent.Raw), &innerBlocks); err != nil {
+				result = append(result, block)
+				continue
+			}
+		default:
 			result = append(result, block)
 			continue
 		}
@@ -216,7 +215,7 @@ func normalizeCommandCodeToolResultContent(content []byte) ([]byte, bool) {
 	return encodeJSONArray(result), true
 }
 
-func normalizeCommandCodeThinking(body []byte) []byte {
+func normalizeCommandCodeThinking(body []byte, defaultBudget int64) []byte {
 	if gjson.GetBytes(body, "output_config.effort").String() == "off" {
 		updated, err := sjson.DeleteBytes(body, "output_config.effort")
 		if err != nil {
@@ -248,7 +247,8 @@ func normalizeCommandCodeThinking(body []byte) []byte {
 	}
 
 	budget := thinking.Get("budget_tokens")
-	if budget.Exists() && budget.Type != gjson.Null && !(budget.Type == gjson.Number && budget.Float() == 0) {
+	if budget.Exists() && budget.Type != gjson.Null &&
+		!(budget.Type == gjson.Number && (budget.Float() == 0 || defaultBudget > 0 && budget.Float() == float64(defaultBudget))) {
 		return body
 	}
 
