@@ -254,6 +254,8 @@ function fetchJSON(url) {
 	});
 }
 
+module.exports = { fetchJSON };
+
 function extractDeveloperIds(constantsPath) {
 	const content = fs.readFileSync(constantsPath, "utf8");
 	const match = content.match(/export const DEVELOPER_IDS = \[([\s\S]*?)\]/);
@@ -641,4 +643,6 @@ async function main() {
 	}
 }
 
-main();
+if (require.main === module) {
+	main();
+}
