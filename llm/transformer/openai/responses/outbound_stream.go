@@ -314,16 +314,17 @@ func (s *responsesOutboundStream) transformStreamChunk(event *httpclient.StreamE
 		item := streamEvent.Item
 		switch item.Type {
 		case "reasoning":
-			if item.ID == "" || item.EncryptedContent == nil || *item.EncryptedContent == "" {
+			if item.ID == "" {
+				return nil // Intentionally skip this event
+			}
+			s.state.reasoningItemByOutputIndex[streamEvent.OutputIndex] = item.ID
+			if item.EncryptedContent == nil || *item.EncryptedContent == "" {
 				return nil // Intentionally skip this event
 			}
 
 			// Responses streams may send a provisional encrypted_content on item.added
 			// and the final blob on item.done. Hold the value until item.done so the
 			// final blob replaces the provisional one instead of being concatenated.
-			if item.ID != "" {
-				s.state.reasoningItemByOutputIndex[streamEvent.OutputIndex] = item.ID
-			}
 			s.state.pendingReasoningEncryptedContent[item.ID] = shared.EncodeOpenAIEncryptedContent(item.EncryptedContent)
 			return nil
 

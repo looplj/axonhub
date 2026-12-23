@@ -27,6 +27,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/channel"
 	"github.com/looplj/axonhub/internal/pkg/xerrors"
@@ -141,11 +143,13 @@ func (c *VercelQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (Q
 	if persistedAdmissionCapable {
 		c.recordAdmissionCapableGateway(gatewayRoot)
 	}
+	persistedPassModelsByRef := extractPersistedVercelTokenPassModelsByRef(ch)
 	configuredModels := collectVercelConfiguredActualModels(ch)
 
 	return CollectAPIKeyQuotas(ctx, ch, vercelProviderType, now, func(ctx context.Context, _ *ent.Channel, apiKey string) (QuotaData, error) {
-		prevAdmissionBlocked := quotaAdmissionBlockedKeys[apiKey] || admissionBlockedRefs[apiKeyQuotaRef(apiKey)]
-		return c.fetchAccountQuota(ctx, hc, gatewayRoot, configuredModels, apiKey, quotaDisabledKeys[apiKey], prevAdmissionBlocked, now)
+		keyRef := apiKeyQuotaRef(apiKey)
+		prevAdmissionBlocked := quotaAdmissionBlockedKeys[apiKey] || admissionBlockedRefs[keyRef]
+		return c.fetchAccountQuota(ctx, hc, gatewayRoot, configuredModels, persistedPassModelsByRef[keyRef], apiKey, quotaDisabledKeys[apiKey], prevAdmissionBlocked, now)
 	})
 }
 
@@ -227,11 +231,119 @@ func extractPersistedVercelAdmissionState(ch *ent.Channel) (map[string]bool, boo
 	return out, gatewayCapable
 }
 
+func extractPersistedVercelTokenPassModelsByRef(ch *ent.Channel) map[string][]string {
+	if ch == nil || ch.Edges.ProviderQuotaStatus == nil || len(ch.Edges.ProviderQuotaStatus.QuotaData) == 0 {
+		return nil
+	}
+	collectFromAccountMap := func(data map[string]any, dst map[string]struct{}) {
+		if len(data) == 0 {
+			return
+		}
+		collectVercelStringListIntoSet(data["token_pass_models"], dst)
+		for _, limitMap := range coerceVercelMapSlice(data["_limits"]) {
+			collectVercelStringListIntoSet(limitMap["models"], dst)
+		}
+	}
+
+	topData := ch.Edges.ProviderQuotaStatus.QuotaData
+	rows := coerceVercelMapSlice(topData["_api_key_quotas"])
+	if len(rows) > 0 {
+		out := make(map[string][]string, len(rows)*2)
+		for _, row := range rows {
+			ref, _ := row["ref"].(string)
+			if ref == "" {
+				continue
+			}
+			seen := make(map[string]struct{})
+			if nested, ok := row["quotaData"].(map[string]any); ok {
+				collectFromAccountMap(nested, seen)
+			}
+			if carried, ok := row["carriedModelEligibility"].(map[string]any); ok {
+				for _, limitMap := range coerceVercelMapSlice(carried["limits"]) {
+					collectVercelStringListIntoSet(limitMap["models"], seen)
+				}
+			}
+			if sorted := sortedVercelModelSet(seen); len(sorted) > 0 {
+				out[ref] = sorted
+			}
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		for _, target := range apiKeyQuotaTargets(ch) {
+			rawRef := apiKeyQuotaRef(target.Key)
+			trimmedRef := apiKeyQuotaRef(strings.TrimSpace(target.Key))
+			if trimmedRef != rawRef {
+				if models, exists := out[rawRef]; exists {
+					out[trimmedRef] = models
+				}
+			}
+		}
+		return out
+	}
+
+	// Legacy single-key fallback only when _api_key_quotas is absent and the
+	// channel has a single configured credential.
+	targets := apiKeyQuotaTargets(ch)
+	if len(targets) != 1 {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	collectFromAccountMap(topData, seen)
+	sorted := sortedVercelModelSet(seen)
+	if len(sorted) == 0 {
+		return nil
+	}
+	rawRef := apiKeyQuotaRef(targets[0].Key)
+	trimmedRef := apiKeyQuotaRef(strings.TrimSpace(targets[0].Key))
+	return map[string][]string{
+		rawRef:     sorted,
+		trimmedRef: sorted,
+	}
+}
+
+func coerceVercelMapSlice(raw any) []map[string]any {
+	switch typed := raw.(type) {
+	case []map[string]any:
+		return typed
+	case []any:
+		out := make([]map[string]any, 0, len(typed))
+		for _, item := range typed {
+			if m, ok := item.(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func collectVercelStringListIntoSet(raw any, dst map[string]struct{}) {
+	switch typed := raw.(type) {
+	case []string:
+		for _, s := range typed {
+			if norm := strings.ToLower(strings.TrimSpace(s)); norm != "" {
+				dst[norm] = struct{}{}
+			}
+		}
+	case []any:
+		for _, item := range typed {
+			if s, ok := item.(string); ok {
+				if norm := strings.ToLower(strings.TrimSpace(s)); norm != "" {
+					dst[norm] = struct{}{}
+				}
+			}
+		}
+	}
+}
+
 func (c *VercelQuotaChecker) fetchAccountQuota(
 	ctx context.Context,
 	hc *httpclient.HttpClient,
 	gatewayRoot string,
 	supportedModels []string,
+	persistedPassModels []string,
 	apiKey string,
 	currentlyQuotaDisabled bool,
 	previouslyAdmissionBlocked bool,
@@ -254,7 +366,7 @@ func (c *VercelQuotaChecker) fetchAccountQuota(
 	}
 
 	ownership := c.inspectKeyOwnership(ctx, hc, gatewayRoot, apiKey, now)
-	catalog := c.inspectKeyCatalog(ctx, hc, gatewayRoot, apiKey, ownership.budgetGroup, now)
+	catalog := c.inspectKeyCatalog(ctx, hc, gatewayRoot, apiKey, ownership.budgetGroup, persistedPassModels, now)
 
 	return buildVercelAccountQuotaWithState(credits, catalog, ownership, supportedModels, currentlyQuotaDisabled, previouslyAdmissionBlocked, now)
 }
@@ -283,11 +395,6 @@ func buildVercelAccountQuotaWithState(
 	}
 
 	balanceDec, hasBalance := parseVercelDecimal(credits.Balance)
-	totalUsedStr, hasTotalUsed := parseVercelDecimalString(credits.TotalUsed)
-	if !hasTotalUsed {
-		totalUsedStr, hasTotalUsed = parseVercelDecimalString(credits.Used)
-	}
-
 	hasTokenPass, tpWire, err := decodeOptionalObject[vercelTokenPassWire](credits.TokenPass)
 	if err != nil {
 		return QuotaData{}, fmt.Errorf("failed to parse vercel token_pass: %w", err)
@@ -299,6 +406,112 @@ func buildVercelAccountQuotaWithState(
 			Currency: "USD",
 			Total:    balanceDec.InexactFloat64(),
 		}}
+	}
+
+	rawData := initVercelAccountRawData(credits, catalog, ownership, balanceDec, hasBalance)
+	accountUnavailable, admissionUnverified := evaluateVercelAccountAdmission(
+		catalog,
+		ownership,
+		currentlyQuotaDisabled,
+		previouslyAdmissionBlocked,
+		rawData,
+	)
+
+	if !hasTokenPass {
+		rawData["pool"] = "credits"
+		rawData["has_token_pass"] = false
+		return buildVercelCreditsOnlyAccountQuota(
+			catalog,
+			ownership,
+			balanceDec,
+			hasBalance,
+			balances,
+			rawData,
+			accountUnavailable,
+			currentlyQuotaDisabled,
+			admissionUnverified,
+			"credits_balance",
+			now,
+		), nil
+	}
+
+	rawData["has_token_pass"] = true
+	passModels := sortedVercelModelSet(catalog.tokenPassModels)
+	if catalog.tokenPassModelsKnown && len(passModels) > 0 {
+		rawData["token_pass_models"] = passModels
+	}
+	modelScope := classifyVercelModelScope(catalog.keyScope, supportedModels, catalog.tokenPassModels, catalog.tokenPassModelsKnown)
+	rawData["model_scope"] = string(modelScope)
+
+	canFallbackToCredits := catalog.keyScope == vercelKeyScopeStandard &&
+		hasBalance && balanceDec.IsPositive() && !accountUnavailable
+
+	eval, err := evaluateVercelTokenPass(tpWire, catalog.keyScope, modelScope, canFallbackToCredits, now)
+	if err != nil {
+		return QuotaData{}, err
+	}
+	rawData["token_pass"] = eval.summary
+
+	if modelScope == vercelModelScopeCreditsOnly {
+		return buildVercelPassKeyOnCreditsOnlyModels(
+			catalog,
+			ownership,
+			balanceDec,
+			hasBalance,
+			balances,
+			rawData,
+			accountUnavailable,
+			currentlyQuotaDisabled,
+			admissionUnverified,
+			now,
+		), nil
+	}
+
+	if catalog.keyScope != vercelKeyScopeStandard {
+		balances = nil
+	}
+	if catalog.keyScope == vercelKeyScopeTokenPassOnly {
+		rawData["pool"] = "token_pass_only"
+	} else {
+		rawData["pool"] = "token_pass"
+	}
+
+	status, statusBasis, limits := resolveVercelTokenPassAccountOutcome(
+		eval,
+		catalog,
+		ownership,
+		modelScope,
+		passModels,
+		supportedModels,
+		balanceDec,
+		hasBalance,
+		canFallbackToCredits,
+		accountUnavailable,
+		currentlyQuotaDisabled,
+		admissionUnverified,
+	)
+	rawData["status_basis"] = statusBasis
+
+	return normalizeQuotaDataAt(QuotaData{
+		Status:       status,
+		ProviderType: vercelProviderType,
+		RawData:      rawData,
+		Ready:        IsReadyStatus(status),
+		Limits:       limits,
+		Balances:     balances,
+	}, now), nil
+}
+
+func initVercelAccountRawData(
+	credits vercelCreditsWire,
+	catalog vercelCatalogInspection,
+	ownership vercelOwnershipInspection,
+	balanceDec decimal.Decimal,
+	hasBalance bool,
+) map[string]any {
+	totalUsedStr, hasTotalUsed := parseVercelDecimalString(credits.TotalUsed)
+	if !hasTotalUsed {
+		totalUsedStr, hasTotalUsed = parseVercelDecimalString(credits.Used)
 	}
 
 	rawData := map[string]any{
@@ -331,7 +544,16 @@ func buildVercelAccountQuotaWithState(
 			rawData["soft_block_reason"] = ownership.softBlockReason
 		}
 	}
+	return rawData
+}
 
+func evaluateVercelAccountAdmission(
+	catalog vercelCatalogInspection,
+	ownership vercelOwnershipInspection,
+	currentlyQuotaDisabled bool,
+	previouslyAdmissionBlocked bool,
+	rawData map[string]any,
+) (bool, bool) {
 	accountUnavailable := strings.EqualFold(catalog.availabilityStatus, "unavailable") || ownership.softBlocked
 	admissionConfirmed := strings.EqualFold(catalog.availabilityStatus, "available")
 	if catalog.gatewayAdmissionCapable || catalog.hasRequestContextAvailability {
@@ -355,176 +577,48 @@ func buildVercelAccountQuotaWithState(
 		// valid HTTP 200 catalog containing at least one callable model.
 		admissionConfirmed = true
 	}
-	admissionUnverified := !admissionConfirmed
+	return accountUnavailable, !admissionConfirmed
+}
 
-	if !hasTokenPass {
-		rawData["pool"] = "credits"
-		rawData["has_token_pass"] = false
-
-		status := "unknown"
-		statusBasis := "balance_unreadable"
-		switch {
-		case catalog.keyScope == vercelKeyScopeTokenPassOnly:
-			status = "exhausted"
-			statusBasis = "token_pass_missing_on_scoped_key"
-		case accountUnavailable:
-			status = "exhausted"
-			statusBasis = "account_unavailable"
-			if ownership.softBlocked && !strings.EqualFold(catalog.availabilityStatus, "unavailable") {
-				statusBasis = "account_soft_blocked"
-			}
-		case currentlyQuotaDisabled && admissionUnverified:
-			status = "unknown"
-			statusBasis = "admission_unverified_while_disabled"
-		case hasBalance && balanceDec.IsPositive():
-			status = "available"
-			statusBasis = "credits_balance"
-		case hasBalance:
-			status = "exhausted"
-			statusBasis = "credits_balance"
-		}
-		rawData["status_basis"] = statusBasis
-
-		return normalizeQuotaDataAt(QuotaData{
-			Status:       status,
-			ProviderType: vercelProviderType,
-			RawData:      rawData,
-			Ready:        IsReadyStatus(status),
-			Balances:     balances,
-		}, now), nil
+func vercelAccountBlockStatusBasis(catalog vercelCatalogInspection, ownership vercelOwnershipInspection) string {
+	if ownership.softBlocked && !strings.EqualFold(catalog.availabilityStatus, "unavailable") {
+		return "account_soft_blocked"
 	}
+	return "account_unavailable"
+}
 
-	rawData["has_token_pass"] = true
-	modelScope := classifyVercelModelScope(catalog.keyScope, supportedModels, catalog.tokenPassModels, catalog.tokenPassModelsKnown)
-	rawData["model_scope"] = string(modelScope)
-
-	canFallbackToCredits := catalog.keyScope == vercelKeyScopeStandard &&
-		hasBalance && balanceDec.IsPositive() && !accountUnavailable
-
-	eval, err := evaluateVercelTokenPass(
-		tpWire,
-		catalog.keyScope,
-		modelScope,
-		canFallbackToCredits,
-		now,
-	)
-	if err != nil {
-		return QuotaData{}, err
-	}
-	rawData["token_pass"] = eval.summary
-
-	if modelScope == vercelModelScopeCreditsOnly {
-		if catalog.keyScope == vercelKeyScopeTokenPassOnly {
-			rawData["pool"] = "token_pass_only"
-			rawData["status_basis"] = "credits_only_models_on_scoped_key"
-			return normalizeQuotaDataAt(QuotaData{
-				Status:       "exhausted",
-				ProviderType: vercelProviderType,
-				RawData:      rawData,
-				Ready:        false,
-			}, now), nil
-		}
-		if catalog.keyScope == vercelKeyScopeStandard {
-			rawData["pool"] = "credits"
-			status := "unknown"
-			statusBasis := "credits_only_models"
-			switch {
-			case accountUnavailable:
-				status = "exhausted"
-				statusBasis = "account_unavailable"
-				if ownership.softBlocked && !strings.EqualFold(catalog.availabilityStatus, "unavailable") {
-					statusBasis = "account_soft_blocked"
-				}
-			case currentlyQuotaDisabled && admissionUnverified:
-				status = "unknown"
-				statusBasis = "admission_unverified_while_disabled"
-			case hasBalance && balanceDec.IsPositive():
-				status = "available"
-			case hasBalance:
-				status = "exhausted"
-			default:
-				statusBasis = "balance_unreadable"
-			}
-			rawData["status_basis"] = statusBasis
-
-			return normalizeQuotaDataAt(QuotaData{
-				Status:       status,
-				ProviderType: vercelProviderType,
-				RawData:      rawData,
-				Ready:        IsReadyStatus(status),
-				Balances:     balances,
-			}, now), nil
-		}
-	}
-
-	if catalog.keyScope != vercelKeyScopeStandard {
-		balances = nil
-	}
-	if catalog.keyScope == vercelKeyScopeTokenPassOnly {
-		rawData["pool"] = "token_pass_only"
-	} else {
-		rawData["pool"] = "token_pass"
-	}
-
-	limits := eval.limits
-	status := eval.status
-	statusBasis := "token_pass_windows"
+func buildVercelCreditsOnlyAccountQuota(
+	catalog vercelCatalogInspection,
+	ownership vercelOwnershipInspection,
+	balanceDec decimal.Decimal,
+	hasBalance bool,
+	balances []QuotaBalance,
+	rawData map[string]any,
+	accountUnavailable bool,
+	currentlyQuotaDisabled bool,
+	admissionUnverified bool,
+	balanceBasis string,
+	now time.Time,
+) QuotaData {
+	status := "unknown"
+	statusBasis := "balance_unreadable"
 	switch {
+	case catalog.keyScope == vercelKeyScopeTokenPassOnly:
+		status = "exhausted"
+		statusBasis = "token_pass_missing_on_scoped_key"
 	case accountUnavailable:
 		status = "exhausted"
-		statusBasis = "account_unavailable"
-		if ownership.softBlocked && !strings.EqualFold(catalog.availabilityStatus, "unavailable") {
-			statusBasis = "account_soft_blocked"
-		}
-		for i := range limits {
-			limits[i].Status = "exhausted"
-			limits[i].Ready = false
-		}
-	case eval.exhausted && !canFallbackToCredits:
-		status = "exhausted"
-		statusBasis = "token_pass_windows"
+		statusBasis = vercelAccountBlockStatusBasis(catalog, ownership)
 	case currentlyQuotaDisabled && admissionUnverified:
 		status = "unknown"
 		statusBasis = "admission_unverified_while_disabled"
-		limits = nil
-	case eval.exhausted && canFallbackToCredits:
-		status = "warning"
-		statusBasis = "mixed_pool_pass_exhausted"
-	case eval.unreadable:
-		status = "unknown"
-		statusBasis = "token_pass_unreadable"
-		limits = nil
+	case hasBalance && balanceDec.IsPositive():
+		status = "available"
+		statusBasis = balanceBasis
+	case hasBalance:
+		status = "exhausted"
+		statusBasis = balanceBasis
 	}
-
-	// On mixed-model (or unenumerated-model) channels with a ready Token Pass pool,
-	// bind Token Pass windows to Token Pass-eligible models and express paid Credits-only
-	// exhaustion per model so neither routing nor key selection sends paid models to a
-	// zero-Credits or Token Pass-scoped key.
-	if IsReadyStatus(status) && catalog.tokenPassModelsKnown &&
-		(modelScope == vercelModelScopeMixed || len(supportedModels) == 0) {
-		passModels := sortedVercelModelSet(catalog.tokenPassModels)
-		if len(passModels) > 0 {
-			paidExhausted := !canFallbackToCredits && (catalog.keyScope == vercelKeyScopeTokenPassOnly || hasBalance)
-			for i := range limits {
-				limits[i].Models = passModels
-				if paidExhausted {
-					limits[i].AvailabilityGroup = ModelPoolsAvailabilityGroup
-				}
-			}
-			if paidExhausted {
-				limits = append(limits, QuotaLimitStatus{
-					Type:              QuotaLimitTypeToken,
-					Status:            "exhausted",
-					UsageRatio:        1,
-					Ready:             false,
-					Window:            QuotaWindowCredits,
-					AvailabilityGroup: ModelPoolsAvailabilityGroup,
-					ExcludeModels:     passModels,
-				})
-			}
-		}
-	}
-
 	rawData["status_basis"] = statusBasis
 
 	return normalizeQuotaDataAt(QuotaData{
@@ -532,9 +626,147 @@ func buildVercelAccountQuotaWithState(
 		ProviderType: vercelProviderType,
 		RawData:      rawData,
 		Ready:        IsReadyStatus(status),
-		Limits:       limits,
 		Balances:     balances,
-	}, now), nil
+	}, now)
+}
+
+func buildVercelPassKeyOnCreditsOnlyModels(
+	catalog vercelCatalogInspection,
+	ownership vercelOwnershipInspection,
+	balanceDec decimal.Decimal,
+	hasBalance bool,
+	balances []QuotaBalance,
+	rawData map[string]any,
+	accountUnavailable bool,
+	currentlyQuotaDisabled bool,
+	admissionUnverified bool,
+	now time.Time,
+) QuotaData {
+	if catalog.keyScope == vercelKeyScopeTokenPassOnly {
+		rawData["pool"] = "token_pass_only"
+		rawData["status_basis"] = "credits_only_models_on_scoped_key"
+		return normalizeQuotaDataAt(QuotaData{
+			Status:       "exhausted",
+			ProviderType: vercelProviderType,
+			RawData:      rawData,
+			Ready:        false,
+		}, now)
+	}
+	if catalog.keyScope == vercelKeyScopeUnknown && hasBalance && balanceDec.IsPositive() && !accountUnavailable {
+		rawData["pool"] = "credits"
+		rawData["status_basis"] = "model_eligibility_unverified"
+		return normalizeQuotaDataAt(QuotaData{
+			Status:       "unknown",
+			ProviderType: vercelProviderType,
+			RawData:      rawData,
+			Ready:        false,
+		}, now)
+	}
+	rawData["pool"] = "credits"
+	if catalog.keyScope != vercelKeyScopeStandard {
+		balances = nil
+	}
+	return buildVercelCreditsOnlyAccountQuota(
+		catalog,
+		ownership,
+		balanceDec,
+		hasBalance,
+		balances,
+		rawData,
+		accountUnavailable,
+		currentlyQuotaDisabled,
+		admissionUnverified,
+		"credits_only_models",
+		now,
+	)
+}
+
+func resolveVercelTokenPassAccountOutcome(
+	eval vercelTokenPassEval,
+	catalog vercelCatalogInspection,
+	ownership vercelOwnershipInspection,
+	modelScope vercelModelScope,
+	passModels []string,
+	supportedModels []string,
+	balanceDec decimal.Decimal,
+	hasBalance bool,
+	canFallbackToCredits bool,
+	accountUnavailable bool,
+	currentlyQuotaDisabled bool,
+	admissionUnverified bool,
+) (string, string, []QuotaLimitStatus) {
+	limits := eval.limits
+	status := eval.status
+	statusBasis := "token_pass_windows"
+
+	switch {
+	case accountUnavailable:
+		status = "exhausted"
+		statusBasis = vercelAccountBlockStatusBasis(catalog, ownership)
+		for i := range limits {
+			limits[i].Status = "exhausted"
+			limits[i].Ready = false
+		}
+		return status, statusBasis, limits
+	case eval.exhausted && !canFallbackToCredits:
+		return "exhausted", "token_pass_windows", limits
+	case currentlyQuotaDisabled && admissionUnverified:
+		return "unknown", "admission_unverified_while_disabled", nil
+	case eval.exhausted && canFallbackToCredits:
+		status = "warning"
+		statusBasis = "mixed_pool_pass_exhausted"
+	case eval.unreadable:
+		return "unknown", "token_pass_unreadable", nil
+	}
+
+	if !IsReadyStatus(status) {
+		return status, statusBasis, limits
+	}
+
+	if !catalog.tokenPassModelsKnown {
+		if !canFallbackToCredits && (len(supportedModels) > 0 || catalog.availabilityFetch != "") {
+			return "unknown", "model_eligibility_unverified", nil
+		}
+		return status, statusBasis, limits
+	}
+
+	if (modelScope == vercelModelScopeMixed || len(supportedModels) == 0) && len(passModels) > 0 {
+		if catalog.keyScope == vercelKeyScopeUnknown && hasBalance && balanceDec.IsPositive() {
+			return "unknown", "model_eligibility_unverified", nil
+		}
+		if catalog.keyScope == vercelKeyScopeStandard && !hasBalance {
+			return "unknown", "balance_unreadable", nil
+		}
+		limits = applyVercelMixedModelPoolLimits(limits, passModels, canFallbackToCredits)
+	}
+
+	return status, statusBasis, limits
+}
+
+func applyVercelMixedModelPoolLimits(
+	limits []QuotaLimitStatus,
+	passModels []string,
+	canFallbackToCredits bool,
+) []QuotaLimitStatus {
+	paidExhausted := !canFallbackToCredits
+	for i := range limits {
+		limits[i].Models = passModels
+		if paidExhausted {
+			limits[i].AvailabilityGroup = ModelPoolsAvailabilityGroup
+		}
+	}
+	if paidExhausted {
+		limits = append(limits, QuotaLimitStatus{
+			Type:              QuotaLimitTypeToken,
+			Status:            "exhausted",
+			UsageRatio:        1,
+			Ready:             false,
+			Window:            QuotaWindowCredits,
+			AvailabilityGroup: ModelPoolsAvailabilityGroup,
+			ExcludeModels:     passModels,
+		})
+	}
+	return limits
 }
 
 var vercelGatewaySurfaceSuffixes = []string{

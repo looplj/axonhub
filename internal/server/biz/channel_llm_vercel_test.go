@@ -30,6 +30,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/enttest"
 	"github.com/looplj/axonhub/internal/ent/providerquotastatus"
 	"github.com/looplj/axonhub/internal/objects"
+	"github.com/looplj/axonhub/internal/pkg/xcache"
 	"github.com/looplj/axonhub/internal/server/biz/provider_quota"
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/auth"
@@ -1186,4 +1187,485 @@ func TestVercelChannel_AdmissionBlockSurvivesConsecutiveUnknownPollsAndRestart(t
 	require.NoError(t, err)
 	recP3 := reconcileQuotaKeyDisables(pureProxyCh, qp3.APIKeyQuotas, true, fixedNow)
 	require.Empty(t, recP3.keys, "non-admission proxy recovers once balance is positive and catalog is valid")
+}
+
+func TestVercelChannel_DegradedCatalogRefreshNeverSendsPaidModelToZeroCreditsKey(t *testing.T) {
+	client := enttest.NewEntClient(t, "sqlite3", "file:vercel_degraded_catalog_refresh?mode=memory&_fk=0")
+	t.Cleanup(func() { _ = client.Close() })
+
+	ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+	fixedNow := time.Date(2026, 4, 17, 12, 0, 0, 0, time.UTC)
+
+	const (
+		keyZeroCredits = "vck_zero_credits_primary"
+		keyFunded      = "vck_funded_backup"
+		modelPass      = "zai/glm-5.3"
+		modelPaid      = "openai/gpt-5.4"
+	)
+
+	var degradeCatalog atomic.Bool
+	gatewayHC := httpclient.NewHttpClientWithClient(&http.Client{
+		Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+			key := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+			if req.URL.Host == "api.vercel.com" {
+				return &http.Response{
+					StatusCode: http.StatusForbidden,
+					Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"forbidden"}}`)),
+				}, nil
+			}
+			switch req.URL.Path {
+			case "/v1/credits":
+				bal := "0"
+				if key == keyFunded {
+					bal = "15.00"
+				}
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body: io.NopCloser(strings.NewReader(fmt.Sprintf(
+						`{"balance":%q,"token_pass":{"granted":"5","remaining":"4.5","resets_at":"2099-02-01T00:00:00Z","window":{"limit":"1","used":"0.1","started_at":"2099-01-01T00:00:00Z","resets_at":"2099-01-01T05:00:00Z"}}}`,
+						bal,
+					))),
+				}, nil
+			case "/coding-agent/v1/models":
+				if degradeCatalog.Load() {
+					return &http.Response{
+						StatusCode: http.StatusBadGateway,
+						Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"bad gateway"}}`)),
+					}, nil
+				}
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(strings.NewReader(`{"data":[{"id":"zai/glm-5.3","token_pass":true},{"id":"openai/gpt-5.4","token_pass":false}]}`)),
+				}, nil
+			case "/v1/models":
+				if degradeCatalog.Load() {
+					return &http.Response{
+						StatusCode: http.StatusTooManyRequests,
+						Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"rate limited"}}`)),
+					}, nil
+				}
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body: io.NopCloser(strings.NewReader(
+						`{"request_context_availability":{"http":{"status":"available"}},"data":[{"id":"zai/glm-5.3","token_pass":true,"model_eligibility":{"status":"eligible"}},{"id":"openai/gpt-5.4","model_eligibility":{"status":"eligible"}}]}`,
+					)),
+				}, nil
+			default:
+				t.Fatalf("unexpected URL: %s", req.URL.String())
+				return nil, nil
+			}
+		}),
+	})
+
+	mockSysSvc := &SystemService{
+		AbstractService: &AbstractService{db: client},
+		Cache:           xcache.NewFromConfig[ent.System](xcache.Config{Mode: xcache.ModeMemory}),
+	}
+	modelCache := NewModelCacheService(ModelCacheServiceParams{Ent: client})
+	t.Cleanup(modelCache.Stop)
+	svc := NewChannelService(ChannelServiceParams{
+		ModelCache:      modelCache,
+		CacheConfig:     xcache.Config{Mode: xcache.ModeMemory},
+		Ent:             client,
+		SystemService:   mockSysSvc,
+		WebhookNotifier: NewWebhookNotifier(mockSysSvc, gatewayHC),
+		HttpClient:      gatewayHC,
+	})
+	t.Cleanup(svc.Stop)
+
+	checker1 := provider_quota.NewVercelQuotaChecker(gatewayHC)
+	quotaSvc := &ProviderQuotaService{
+		AbstractService:    &AbstractService{db: client},
+		WebhookNotifier:    NewWebhookNotifier(mockSysSvc, gatewayHC),
+		quotaKeyReconciler: svc,
+		checkers:           map[string]provider_quota.QuotaChecker{"vercel": checker1},
+	}
+
+	entCh := client.Channel.Create().
+		SetName("Vercel Degraded Refresh Priority").
+		SetType(channel.TypeVercel).
+		SetStatus(channel.StatusEnabled).
+		SetBaseURL("https://ai-gateway.vercel.sh/v1").
+		SetSupportedModels([]string{modelPass, modelPaid}).
+		SetDefaultTestModel(modelPass).
+		SetCredentials(objects.ChannelCredentials{APIKeys: []string{keyZeroCredits, keyFunded}}).
+		SetSettings(&objects.ChannelSettings{APIKeyStrategy: lo.ToPtr(objects.APIKeyStrategyPriority)}).
+		SaveX(ctx)
+
+	pollAndSave := func(checker provider_quota.QuotaChecker, at time.Time) {
+		t.Helper()
+		snap := client.Channel.Query().Where(channel.IDEQ(entCh.ID)).WithProviderQuotaStatus().OnlyX(ctx)
+		q, qErr := checker.CheckQuota(ctx, snap)
+		require.NoError(t, qErr)
+		quotaSvc.reconcileAndSaveQuotaStatus(ctx, snap, "vercel", "", q, at, false, resolveQuotaCASBaseline(snap, nil))
+		require.NoError(t, svc.enabledChannelsCache.Load(ctx, true))
+	}
+	selectedKeyFor := func(model string) string {
+		t.Helper()
+		serving := svc.GetEnabledChannel(entCh.ID)
+		require.NotNil(t, serving)
+		req, rErr := serving.Outbound.TransformRequest(contexts.EnsureContainer(ctx), &llm.Request{
+			Model:    model,
+			Messages: []llm.Message{{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("hi")}}},
+		})
+		require.NoError(t, rErr)
+		return req.Auth.APIKey
+	}
+
+	// 1. Healthy poll: Pass model uses primary zero-Credits key; paid model fails over to funded backup key.
+	pollAndSave(checker1, fixedNow)
+	require.Equal(t, keyZeroCredits, selectedKeyFor(modelPass))
+	require.Equal(t, keyFunded, selectedKeyFor(modelPaid))
+
+	// 2. Degraded poll (/coding-agent 502 + include_availability 429) on warm checker:
+	// paid model MUST STILL select keyFunded!
+	degradeCatalog.Store(true)
+	pollAndSave(checker1, fixedNow.Add(time.Minute))
+	require.Equal(t, keyZeroCredits, selectedKeyFor(modelPass))
+	require.Equal(t, keyFunded, selectedKeyFor(modelPaid))
+
+	// 3. Degraded poll on a brand-new cold checker after simulated restart:
+	// persisted ProviderQuotaStatus model list + carriedModelEligibility MUST STILL keep paid model on keyFunded!
+	checker2 := provider_quota.NewVercelQuotaChecker(gatewayHC)
+	pollAndSave(checker2, fixedNow.Add(2*time.Minute))
+	require.Equal(t, keyZeroCredits, selectedKeyFor(modelPass))
+	require.Equal(t, keyFunded, selectedKeyFor(modelPaid))
+}
+
+func TestVercelChannel_DegradedCatalogPerKeyIsolationAndColdStartUnknownPriority(t *testing.T) {
+	t.Run("distinct_per_key_catalogs_never_cross_contaminate_in_memory_or_after_restart", func(t *testing.T) {
+		client := enttest.NewEntClient(t, "sqlite3", "file:vercel_per_key_catalog_isolation?mode=memory&_fk=0")
+		t.Cleanup(func() { _ = client.Close() })
+
+		ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+		fixedNow := time.Date(2026, 4, 17, 12, 0, 0, 0, time.UTC)
+
+		const (
+			keyZero   = "vck_zero_narrow_pass"
+			keyFunded = "vck_funded_wide_pass"
+			modelPass = "pass"
+			modelPaid = "paid"
+		)
+
+		var degradeZeroCatalog atomic.Bool
+		gatewayHC := httpclient.NewHttpClientWithClient(&http.Client{
+			Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+				key := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+				switch req.URL.Path {
+				case "/v1/credits":
+					bal := "0"
+					if key == keyFunded {
+						bal = "12.00"
+					}
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Body: io.NopCloser(strings.NewReader(fmt.Sprintf(
+							`{"balance":%q,"token_pass":{"granted":"5","remaining":"4.5","resets_at":"2099-02-01T00:00:00Z","window":{"limit":"1","used":"0.1","started_at":"2099-01-01T00:00:00Z","resets_at":"2099-01-01T05:00:00Z"}}}`,
+							bal,
+						))),
+					}, nil
+				case "/coding-agent/v1/models":
+					if key == keyZero && degradeZeroCatalog.Load() {
+						return &http.Response{StatusCode: http.StatusBadGateway, Body: io.NopCloser(strings.NewReader(`{"error":"bad gateway"}`))}, nil
+					}
+					if key == keyFunded {
+						return &http.Response{
+							StatusCode: http.StatusOK,
+							Body:       io.NopCloser(strings.NewReader(`{"data":[{"id":"pass","token_pass":true},{"id":"paid","token_pass":true}]}`)),
+						}, nil
+					}
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Body:       io.NopCloser(strings.NewReader(`{"data":[{"id":"pass","token_pass":true},{"id":"paid","token_pass":false}]}`)),
+					}, nil
+				case "/v1/models":
+					if key == keyZero && degradeZeroCatalog.Load() {
+						return &http.Response{StatusCode: http.StatusTooManyRequests, Body: io.NopCloser(strings.NewReader(`{"error":"rate limited"}`))}, nil
+					}
+					if key == keyFunded {
+						return &http.Response{
+							StatusCode: http.StatusOK,
+							Body: io.NopCloser(strings.NewReader(
+								`{"request_context_availability":{"http":{"status":"available"}},"data":[{"id":"pass","token_pass":true,"model_eligibility":{"status":"eligible"}},{"id":"paid","token_pass":true,"model_eligibility":{"status":"eligible"}}]}`,
+							)),
+						}, nil
+					}
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Body: io.NopCloser(strings.NewReader(
+							`{"request_context_availability":{"http":{"status":"available"}},"data":[{"id":"pass","token_pass":true,"model_eligibility":{"status":"eligible"}},{"id":"paid","token_pass":false,"model_eligibility":{"status":"eligible"}}]}`,
+						)),
+					}, nil
+				default:
+					t.Fatalf("unexpected URL: %s", req.URL.String())
+					return nil, nil
+				}
+			}),
+		})
+
+		mockSysSvc := &SystemService{
+			AbstractService: &AbstractService{db: client},
+			Cache:           xcache.NewFromConfig[ent.System](xcache.Config{Mode: xcache.ModeMemory}),
+		}
+		modelCache := NewModelCacheService(ModelCacheServiceParams{Ent: client})
+		t.Cleanup(modelCache.Stop)
+		svc := NewChannelService(ChannelServiceParams{
+			ModelCache:      modelCache,
+			CacheConfig:     xcache.Config{Mode: xcache.ModeMemory},
+			Ent:             client,
+			SystemService:   mockSysSvc,
+			WebhookNotifier: NewWebhookNotifier(mockSysSvc, gatewayHC),
+			HttpClient:      gatewayHC,
+		})
+		t.Cleanup(svc.Stop)
+
+		checker1 := provider_quota.NewVercelQuotaChecker(gatewayHC)
+		quotaSvc := &ProviderQuotaService{
+			AbstractService:    &AbstractService{db: client},
+			WebhookNotifier:    NewWebhookNotifier(mockSysSvc, gatewayHC),
+			quotaKeyReconciler: svc,
+			checkers:           map[string]provider_quota.QuotaChecker{"vercel": checker1},
+		}
+
+		entCh := client.Channel.Create().
+			SetName("Compatible Gateway Distinct Per-Key Catalogs").
+			SetType(channel.TypeVercel).
+			SetStatus(channel.StatusEnabled).
+			SetBaseURL("https://compat-gateway.example/v1").
+			SetSupportedModels([]string{modelPass, modelPaid}).
+			SetDefaultTestModel(modelPass).
+			SetCredentials(objects.ChannelCredentials{APIKeys: []string{keyZero, keyFunded}}).
+			SetSettings(&objects.ChannelSettings{APIKeyStrategy: lo.ToPtr(objects.APIKeyStrategyPriority)}).
+			SaveX(ctx)
+
+		poll := func(checker provider_quota.QuotaChecker, at time.Time) provider_quota.QuotaData {
+			t.Helper()
+			snap := client.Channel.Query().Where(channel.IDEQ(entCh.ID)).WithProviderQuotaStatus().OnlyX(ctx)
+			q, qErr := checker.CheckQuota(ctx, snap)
+			require.NoError(t, qErr)
+			quotaSvc.reconcileAndSaveQuotaStatus(ctx, snap, "vercel", "", q, at, false, resolveQuotaCASBaseline(snap, nil))
+			require.NoError(t, svc.enabledChannelsCache.Load(ctx, true))
+			return q
+		}
+		pick := func(model string) string {
+			t.Helper()
+			serving := svc.GetEnabledChannel(entCh.ID)
+			require.NotNil(t, serving)
+			req, rErr := serving.Outbound.TransformRequest(contexts.EnsureContainer(ctx), &llm.Request{
+				Model:    model,
+				Messages: []llm.Message{{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("hi")}}},
+			})
+			require.NoError(t, rErr)
+			return req.Auth.APIKey
+		}
+
+		// 1. Healthy poll: keyZero only covers [pass]; keyFunded covers [pass, paid].
+		q1 := poll(checker1, fixedNow)
+		require.Equal(t, []string{modelPass}, q1.APIKeyQuotas[0].Data.RawData["token_pass_models"])
+		require.Equal(t, []string{modelPaid, modelPass}, q1.APIKeyQuotas[1].Data.RawData["token_pass_models"])
+		require.Equal(t, keyZero, pick(modelPass))
+		require.Equal(t, keyFunded, pick(modelPaid))
+
+		// 2. Degraded poll on keyZero (in-memory cache): keyZero must NOT inherit keyFunded's [paid, pass]!
+		degradeZeroCatalog.Store(true)
+		q2 := poll(checker1, fixedNow.Add(time.Minute))
+		require.Equal(t, []string{modelPass}, q2.APIKeyQuotas[0].Data.RawData["token_pass_models"])
+		require.Equal(t, keyZero, pick(modelPass))
+		require.Equal(t, keyFunded, pick(modelPaid), "in-memory cache recovery must not widen keyZero's Token Pass models from sibling keyFunded")
+
+		// 3. Simulated restart (cold checker reading persisted DB): keyZero must STILL only cover [pass]!
+		checker2 := provider_quota.NewVercelQuotaChecker(gatewayHC)
+		q3 := poll(checker2, fixedNow.Add(2*time.Minute))
+		require.Equal(t, []string{modelPass}, q3.APIKeyQuotas[0].Data.RawData["token_pass_models"])
+		require.Equal(t, keyZero, pick(modelPass))
+		require.Equal(t, keyFunded, pick(modelPaid), "persisted DB recovery must not merge sibling keyFunded's Token Pass models into keyZero")
+	})
+
+	t.Run("cold_start_unknown_key_does_not_preempt_confirmed_sibling_and_falls_back_when_no_confirmed_key_exists", func(t *testing.T) {
+		provider_quota.ClearObservedAccountModelLimitsForTest()
+		client := enttest.NewEntClient(t, "sqlite3", "file:vercel_cold_start_unknown_priority?mode=memory&_fk=0")
+		t.Cleanup(func() { _ = client.Close() })
+
+		ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+		fixedNow := time.Date(2026, 4, 17, 12, 0, 0, 0, time.UTC)
+
+		const (
+			keyZero   = "vck_cold_zero_primary"
+			keyFunded = "vck_cold_funded_backup"
+			modelPass = "pass"
+			modelPaid = "paid"
+		)
+
+		var (
+			degradeZeroCatalog atomic.Bool
+			fundedBalance      atomic.Value
+		)
+		degradeZeroCatalog.Store(true)
+		fundedBalance.Store("12.00")
+
+		gatewayHC := httpclient.NewHttpClientWithClient(&http.Client{
+			Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+				key := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+				switch req.URL.Path {
+				case "/v1/credits":
+					bal := "0"
+					if key == keyFunded {
+						bal = fundedBalance.Load().(string)
+					}
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Body: io.NopCloser(strings.NewReader(fmt.Sprintf(
+							`{"balance":%q,"token_pass":{"granted":"5","remaining":"4.5","resets_at":"2099-02-01T00:00:00Z","window":{"limit":"1","used":"0.1","started_at":"2099-01-01T00:00:00Z","resets_at":"2099-01-01T05:00:00Z"}}}`,
+							bal,
+						))),
+					}, nil
+				case "/coding-agent/v1/models":
+					if key == keyZero && degradeZeroCatalog.Load() {
+						return &http.Response{StatusCode: http.StatusBadGateway, Body: io.NopCloser(strings.NewReader(`{"error":"bad gateway"}`))}, nil
+					}
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Body:       io.NopCloser(strings.NewReader(`{"data":[{"id":"pass","token_pass":true},{"id":"paid","token_pass":false}]}`)),
+					}, nil
+				case "/v1/models":
+					if key == keyZero && degradeZeroCatalog.Load() {
+						return &http.Response{StatusCode: http.StatusTooManyRequests, Body: io.NopCloser(strings.NewReader(`{"error":"rate limited"}`))}, nil
+					}
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Body: io.NopCloser(strings.NewReader(
+							`{"request_context_availability":{"http":{"status":"available"}},"data":[{"id":"pass","token_pass":true,"model_eligibility":{"status":"eligible"}},{"id":"paid","token_pass":false,"model_eligibility":{"status":"eligible"}}]}`,
+						)),
+					}, nil
+				default:
+					t.Fatalf("unexpected URL: %s", req.URL.String())
+					return nil, nil
+				}
+			}),
+		})
+
+		mockSysSvc := &SystemService{
+			AbstractService: &AbstractService{db: client},
+			Cache:           xcache.NewFromConfig[ent.System](xcache.Config{Mode: xcache.ModeMemory}),
+		}
+		modelCache := NewModelCacheService(ModelCacheServiceParams{Ent: client})
+		t.Cleanup(modelCache.Stop)
+		svc := NewChannelService(ChannelServiceParams{
+			ModelCache:      modelCache,
+			CacheConfig:     xcache.Config{Mode: xcache.ModeMemory},
+			Ent:             client,
+			SystemService:   mockSysSvc,
+			WebhookNotifier: NewWebhookNotifier(mockSysSvc, gatewayHC),
+			HttpClient:      gatewayHC,
+		})
+		t.Cleanup(svc.Stop)
+
+		checker := provider_quota.NewVercelQuotaChecker(gatewayHC)
+		quotaSvc := &ProviderQuotaService{
+			AbstractService:    &AbstractService{db: client},
+			WebhookNotifier:    NewWebhookNotifier(mockSysSvc, gatewayHC),
+			quotaKeyReconciler: svc,
+			checkers:           map[string]provider_quota.QuotaChecker{"vercel": checker},
+		}
+
+		entCh := client.Channel.Create().
+			SetName("Cold Start Unknown Priority").
+			SetType(channel.TypeVercel).
+			SetStatus(channel.StatusEnabled).
+			SetBaseURL("https://cold-start-priority.example/v1").
+			SetSupportedModels([]string{modelPass, modelPaid}).
+			SetDefaultTestModel(modelPass).
+			SetCredentials(objects.ChannelCredentials{APIKeys: []string{keyZero, keyFunded}}).
+			SetSettings(&objects.ChannelSettings{APIKeyStrategy: lo.ToPtr(objects.APIKeyStrategyPriority)}).
+			SaveX(ctx)
+
+		// 1. Cold start: keyZero returns unknown (both catalogs failed, zero cache, zero DB), keyFunded is confirmed available ($12).
+		snap1 := client.Channel.Query().Where(channel.IDEQ(entCh.ID)).WithProviderQuotaStatus().OnlyX(ctx)
+		qCold, err := checker.CheckQuota(ctx, snap1)
+		require.NoError(t, err)
+		require.Equal(t, "unknown", qCold.APIKeyQuotas[0].Data.Status)
+		require.Equal(t, "available", qCold.APIKeyQuotas[1].Data.Status)
+
+		// Tier 3 (direct unreconciled build right after CheckQuota) MUST prefer confirmed keyFunded over unknown keyZero!
+		directBuilt, err := svc.buildChannelWithOutbounds(snap1)
+		require.NoError(t, err)
+		t.Cleanup(func() { stopChannelOutbounds(directBuilt) })
+		directPaidReq, err := directBuilt.Outbound.TransformRequest(contexts.EnsureContainer(ctx), &llm.Request{
+			Model:    modelPaid,
+			Messages: []llm.Message{{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("hi")}}},
+		})
+		require.NoError(t, err)
+		require.Equal(t, keyFunded, directPaidReq.Auth.APIKey, "Tier 3 direct build must prefer confirmed keyFunded over cold-start unknown keyZero")
+
+		// Tier 1 (reconciled serving cache) MUST also prefer confirmed keyFunded!
+		quotaSvc.reconcileAndSaveQuotaStatus(ctx, snap1, "vercel", "", qCold, fixedNow, false, resolveQuotaCASBaseline(snap1, nil))
+		require.NoError(t, svc.enabledChannelsCache.Load(ctx, true))
+		serving1 := svc.GetEnabledChannel(entCh.ID)
+		require.NotNil(t, serving1)
+		tier1PaidReq, err := serving1.Outbound.TransformRequest(contexts.EnsureContainer(ctx), &llm.Request{
+			Model:    modelPaid,
+			Messages: []llm.Message{{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("hi")}}},
+		})
+		require.NoError(t, err)
+		require.Equal(t, keyFunded, tier1PaidReq.Auth.APIKey, "Tier 1 serving cache must prefer confirmed keyFunded over cold-start unknown keyZero")
+
+		// Tier 2 (brand-new ChannelService reading persisted DB edge) MUST also prefer confirmed keyFunded!
+		provider_quota.ClearObservedAccountModelLimitsForTest()
+		restartedSvc := NewChannelServiceForTest(client)
+		t.Cleanup(restartedSvc.Stop)
+		dbBuilt, err := restartedSvc.GetChannel(ctx, entCh.ID)
+		require.NoError(t, err)
+		t.Cleanup(func() { stopChannelOutbounds(dbBuilt) })
+		tier2PaidReq, err := dbBuilt.Outbound.TransformRequest(contexts.EnsureContainer(ctx), &llm.Request{
+			Model:    modelPaid,
+			Messages: []llm.Message{{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("hi")}}},
+		})
+		require.NoError(t, err)
+		require.Equal(t, keyFunded, tier2PaidReq.Auth.APIKey, "Tier 2 persisted DB edge must prefer confirmed keyFunded over cold-start unknown keyZero")
+
+		// 2. Fallback check: if keyFunded ALSO exhausts Credits ($0, confirmed ineligible for paid)
+		// while keyZero is still cold-start unknown, zero confirmed-eligible keys exist for paid,
+		// so selection must fall back to keyZero rather than globally disabling unknown keys!
+		fundedBalance.Store("0")
+		snap2 := client.Channel.Query().Where(channel.IDEQ(entCh.ID)).WithProviderQuotaStatus().OnlyX(ctx)
+		qNoConfirmedPaid, err := checker.CheckQuota(ctx, snap2)
+		require.NoError(t, err)
+		quotaSvc.reconcileAndSaveQuotaStatus(ctx, snap2, "vercel", "", qNoConfirmedPaid, fixedNow.Add(time.Minute), false, resolveQuotaCASBaseline(snap2, nil))
+		require.NoError(t, svc.enabledChannelsCache.Load(ctx, true))
+
+		serving2 := svc.GetEnabledChannel(entCh.ID)
+		require.NotNil(t, serving2)
+		fallbackPaidReq, err := serving2.Outbound.TransformRequest(contexts.EnsureContainer(ctx), &llm.Request{
+			Model:    modelPaid,
+			Messages: []llm.Message{{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("hi")}}},
+		})
+		require.NoError(t, err)
+		require.Equal(t, keyZero, fallbackPaidReq.Auth.APIKey, "when no confirmed-eligible key exists for paid, unknown keyZero must remain available as fallback")
+
+		// 3. Recovery check: once keyFunded is replenished ($12) and keyZero's catalog recovers,
+		// keyZero becomes confirmed eligible for pass (Priority #1) while paid stays on keyFunded!
+		fundedBalance.Store("12.00")
+		degradeZeroCatalog.Store(false)
+		snap3 := client.Channel.Query().Where(channel.IDEQ(entCh.ID)).WithProviderQuotaStatus().OnlyX(ctx)
+		qRecovered, err := checker.CheckQuota(ctx, snap3)
+		require.NoError(t, err)
+		quotaSvc.reconcileAndSaveQuotaStatus(ctx, snap3, "vercel", "", qRecovered, fixedNow.Add(2*time.Minute), false, resolveQuotaCASBaseline(snap3, nil))
+		require.NoError(t, svc.enabledChannelsCache.Load(ctx, true))
+
+		serving3 := svc.GetEnabledChannel(entCh.ID)
+		require.NotNil(t, serving3)
+		recPassReq, err := serving3.Outbound.TransformRequest(contexts.EnsureContainer(ctx), &llm.Request{
+			Model:    modelPass,
+			Messages: []llm.Message{{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("hi")}}},
+		})
+		require.NoError(t, err)
+		require.Equal(t, keyZero, recPassReq.Auth.APIKey, "recovered keyZero must reclaim Priority #1 for Token Pass model")
+
+		recPaidReq, err := serving3.Outbound.TransformRequest(contexts.EnsureContainer(ctx), &llm.Request{
+			Model:    modelPaid,
+			Messages: []llm.Message{{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("hi")}}},
+		})
+		require.NoError(t, err)
+		require.Equal(t, keyFunded, recPaidReq.Auth.APIKey, "paid model must still route to funded keyFunded")
+	})
 }

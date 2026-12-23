@@ -265,3 +265,58 @@ func TestOutboundTransformer_TransformResponse_OpenResponsesReasoningPart(t *tes
 	require.NotNil(t, resp.Choices[0].Message.ReasoningContent)
 	require.Equal(t, "OpenResponses non-stream thought.", *resp.Choices[0].Message.ReasoningContent)
 }
+
+func TestOutboundStreamAndAggregator_UnencryptedReasoningWithoutItemID(t *testing.T) {
+	rawEvents := []*httpclient.StreamEvent{
+		{
+			Type: "response.created",
+			Data: []byte(`{"type":"response.created","sequence_number":0,"response":{"id":"resp_unenc","object":"response","created_at":1700000000,"status":"in_progress","model":"zai/glm-5.3","output":[]}}`),
+		},
+		{
+			Type: "response.output_item.added",
+			Data: []byte(`{"type":"response.output_item.added","sequence_number":1,"output_index":0,"item":{"id":"rs_unenc_1","type":"reasoning","summary":[]}}`),
+		},
+		{
+			Type: "response.reasoning_text.delta",
+			Data: []byte(`{"type":"response.reasoning_text.delta","sequence_number":2,"output_index":0,"content_index":0,"delta":"Step 1. "}`),
+		},
+		{
+			Type: "response.reasoning_text.done",
+			Data: []byte(`{"type":"response.reasoning_text.done","sequence_number":3,"output_index":0,"content_index":0,"text":"Step 1. Step 2."}`),
+		},
+		{
+			Type: "response.reasoning_summary_text.done",
+			Data: []byte(`{"type":"response.reasoning_summary_text.done","sequence_number":4,"output_index":0,"summary_index":0,"text":"Summary."}`),
+		},
+		{
+			Type: "response.completed",
+			Data: []byte(`{"type":"response.completed","sequence_number":5,"response":{"id":"resp_unenc","object":"response","created_at":1700000000,"status":"completed","model":"zai/glm-5.3","output":[]}}`),
+		},
+	}
+
+	outbound, err := NewOutboundTransformer("https://ai-gateway.vercel.sh/v1", "test-key")
+	require.NoError(t, err)
+
+	stream, err := outbound.TransformStream(context.Background(), nil, streams.SliceStream(rawEvents))
+	require.NoError(t, err)
+
+	var (
+		gotReasoning string
+		gotItemIDs   []string
+	)
+	for stream.Next() {
+		chunk := stream.Current()
+		if chunk == nil || chunk == llm.DoneResponse {
+			continue
+		}
+		for _, choice := range chunk.Choices {
+			if choice.Delta != nil && choice.Delta.ReasoningContent != nil {
+				gotReasoning += *choice.Delta.ReasoningContent
+				gotItemIDs = append(gotItemIDs, choice.Delta.ID)
+			}
+		}
+	}
+	require.NoError(t, stream.Err())
+	require.Equal(t, "Step 1. Step 2.Summary.", gotReasoning)
+	require.Equal(t, []string{"rs_unenc_1", "rs_unenc_1", "rs_unenc_1"}, gotItemIDs)
+}

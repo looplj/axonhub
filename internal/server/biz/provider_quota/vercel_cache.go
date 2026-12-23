@@ -15,6 +15,7 @@ package provider_quota
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"time"
 )
 
@@ -22,6 +23,7 @@ const (
 	vercelMaxKeyScopeCacheEntries  = 4096
 	vercelTeamAvailabilityCacheTTL = 10 * time.Minute
 	vercelKeyScopeCacheTTL         = 30 * time.Minute
+	vercelTokenPassModelsCacheTTL  = 30 * time.Minute
 	vercelTeamAuthPositiveTTL      = 30 * time.Minute
 	vercelTeamAuthNegativeTTL      = 5 * time.Minute
 )
@@ -47,6 +49,8 @@ type vercelKeyCacheEntry struct {
 	scope              vercelKeyScope
 	scopeAuthoritative bool
 	scopeAt            time.Time
+	tokenPassModels    []string
+	tokenPassModelsAt  time.Time
 	teamAuth           *vercelTeamAuthEntry
 	budgetGroup        string
 	availabilityStatus string
@@ -261,4 +265,36 @@ func (c *VercelQuotaChecker) restoreCachedAvailability(
 		out.availabilityStatus = bestStatus
 		out.availabilityReason = bestReason
 	}
+}
+
+func (c *VercelQuotaChecker) updateKeyTokenPassModelsCache(cacheKey string, models map[string]struct{}, now time.Time) {
+	sorted := sortedVercelModelSet(models)
+	if cacheKey == "" || len(sorted) == 0 {
+		return
+	}
+	c.mutateKeyCacheEntry(cacheKey, now, func(entry *vercelKeyCacheEntry) {
+		entry.tokenPassModels = sorted
+		entry.tokenPassModelsAt = now
+	})
+}
+
+func (c *VercelQuotaChecker) restoreCachedKeyTokenPassModels(cacheKey string, now time.Time, out *vercelCatalogInspection) {
+	if cacheKey == "" || out == nil {
+		return
+	}
+	entry := c.getKeyCacheEntry(cacheKey)
+	if len(entry.tokenPassModels) == 0 {
+		return
+	}
+	if !now.IsZero() && !entry.tokenPassModelsAt.IsZero() && now.Sub(entry.tokenPassModelsAt) > vercelTokenPassModelsCacheTTL {
+		return
+	}
+	cached := slices.Clone(entry.tokenPassModels)
+	if out.tokenPassModels == nil {
+		out.tokenPassModels = make(map[string]struct{}, len(cached))
+	}
+	for _, id := range cached {
+		out.tokenPassModels[id] = struct{}{}
+	}
+	out.tokenPassModelsKnown = true
 }

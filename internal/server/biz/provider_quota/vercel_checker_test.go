@@ -762,6 +762,108 @@ func TestVercelQuotaChecker_StandardAndScopedTokenPassScenarios(t *testing.T) {
 		require.Equal(t, RoutingOpen, paidWithSibling)
 	})
 
+	t.Run("degraded catalog refresh preserves paid-model restrictions and returns unknown on unseeded cold start", func(t *testing.T) {
+		var degradeCatalog atomic.Bool
+		currentTime := fixedNow
+
+		hc := httpclient.NewHttpClientWithClient(&http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			key := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+			if req.URL.Host == "api.vercel.com" {
+				return jsonHTTPResponse(http.StatusForbidden, `{"error":{"code":"forbidden"}}`), nil
+			}
+			switch req.URL.Path {
+			case "/v1/credits":
+				if key == "vck_with_credits" {
+					return jsonHTTPResponse(http.StatusOK, `{"balance":"12.00","token_pass":{"granted":"5","remaining":"5","resets_at":"2099-02-01T00:00:00Z","window":{"limit":"1","used":"0","started_at":null,"resets_at":null}}}`), nil
+				}
+				return jsonHTTPResponse(http.StatusOK, `{"balance":"0","token_pass":{"granted":"5","remaining":"5","resets_at":"2099-02-01T00:00:00Z","window":{"limit":"1","used":"0","started_at":null,"resets_at":null}}}`), nil
+			case "/coding-agent/v1/models":
+				if degradeCatalog.Load() {
+					return jsonHTTPResponse(http.StatusServiceUnavailable, `{"error":{"message":"coding-agent catalog unavailable"}}`), nil
+				}
+				return jsonHTTPResponse(http.StatusOK, `{"data":[{"id":"zai/glm-5.3","token_pass":true},{"id":"openai/gpt-5.4","token_pass":false}]}`), nil
+			case "/v1/models":
+				if degradeCatalog.Load() {
+					return jsonHTTPResponse(http.StatusTooManyRequests, `{"error":{"message":"rate limited"}}`), nil
+				}
+				return jsonHTTPResponse(http.StatusOK, `{"request_context_availability":{"http":{"status":"available"}},"data":[{"id":"zai/glm-5.3","token_pass":true,"model_eligibility":{"status":"eligible"}},{"id":"openai/gpt-5.4","model_eligibility":{"status":"eligible"}}]}`), nil
+			default:
+				t.Fatalf("unexpected URL %s", req.URL.String())
+				return nil, nil
+			}
+		})})
+
+		checker := NewVercelQuotaChecker(hc)
+		checker.now = func() time.Time { return currentTime }
+
+		mixedCh := &ent.Channel{
+			Type:            channel.TypeVercel,
+			SupportedModels: []string{"zai/glm-5.3", "openai/gpt-5.4"},
+			Credentials:     objects.ChannelCredentials{APIKeys: []string{"vck_zero_credits", "vck_with_credits"}},
+		}
+
+		// 1. Initial healthy poll establishes Token Pass model list and paid-model restriction on vck_zero_credits.
+		qHealthy, err := checker.CheckQuota(context.Background(), mixedCh)
+		require.NoError(t, err)
+		zeroAcc1 := qHealthy.APIKeyQuotas[0].Data
+		require.Equal(t, "available", zeroAcc1.Status)
+		paidOnZero1, _ := EvaluateQuotaRouting(FilterLimitsForModel(zeroAcc1.Limits, "openai/gpt-5.4"), zeroAcc1.Status, QuotaLimitTypeToken, currentTime)
+		require.Equal(t, RoutingExhausted, paidOnZero1)
+
+		// 2. Degraded poll (/coding-agent 503 + include_availability 429) must keep paid-model restriction via in-memory cache!
+		degradeCatalog.Store(true)
+		currentTime = fixedNow.Add(2 * time.Minute)
+		qDegradedCached, err := checker.CheckQuota(context.Background(), mixedCh)
+		require.NoError(t, err)
+		zeroAcc2 := qDegradedCached.APIKeyQuotas[0].Data
+		require.Equal(t, "available", zeroAcc2.Status)
+		paidOnZero2, _ := EvaluateQuotaRouting(FilterLimitsForModel(zeroAcc2.Limits, "openai/gpt-5.4"), zeroAcc2.Status, QuotaLimitTypeToken, currentTime)
+		require.Equal(t, RoutingExhausted, paidOnZero2, "degraded refresh must not clear paid-model restriction on zero-Credits key")
+		passOnZero2, _ := EvaluateQuotaRouting(FilterLimitsForModel(zeroAcc2.Limits, "zai/glm-5.3"), zeroAcc2.Status, QuotaLimitTypeToken, currentTime)
+		require.Equal(t, RoutingOpen, passOnZero2)
+
+		// 3. Cold checker after restart with per-key persisted _api_key_quotas preserves each key's own model list
+		// without cross-key merging even when sibling keys carry wider Token Pass coverage!
+		seededCh := *mixedCh
+		seededCh.Edges.ProviderQuotaStatus = &ent.ProviderQuotaStatus{
+			QuotaData: map[string]any{
+				"token_pass_models": []string{"zai/glm-5.3", "openai/gpt-5.4"},
+				"_api_key_quotas": []map[string]any{
+					{
+						"ref": apiKeyQuotaRef("vck_zero_credits"),
+						"quotaData": map[string]any{
+							"token_pass_models": zeroAcc1.RawData["token_pass_models"],
+						},
+					},
+					{
+						"ref": apiKeyQuotaRef("vck_with_credits"),
+						"quotaData": map[string]any{
+							"token_pass_models": []string{"zai/glm-5.3", "openai/gpt-5.4"},
+						},
+					},
+				},
+			},
+		}
+		restartedChecker := NewVercelQuotaChecker(hc)
+		restartedChecker.now = func() time.Time { return currentTime }
+		qDegradedPersisted, err := restartedChecker.CheckQuota(context.Background(), &seededCh)
+		require.NoError(t, err)
+		zeroAcc3 := qDegradedPersisted.APIKeyQuotas[0].Data
+		require.Equal(t, "available", zeroAcc3.Status)
+		require.Equal(t, []string{"zai/glm-5.3"}, zeroAcc3.RawData["token_pass_models"], "per-key persisted recovery must not merge sibling key's wider Token Pass list")
+		paidOnZero3, _ := EvaluateQuotaRouting(FilterLimitsForModel(zeroAcc3.Limits, "openai/gpt-5.4"), zeroAcc3.Status, QuotaLimitTypeToken, currentTime)
+		require.Equal(t, RoutingExhausted, paidOnZero3, "persisted Token Pass model list must preserve paid-model restriction after restart")
+
+		// 4. Completely unseeded cold start with both catalogs failing must return unknown (never unscoped available).
+		coldChecker := NewVercelQuotaChecker(hc)
+		coldChecker.now = func() time.Time { return currentTime }
+		qColdUnseeded, err := coldChecker.CheckQuota(context.Background(), mixedCh)
+		require.NoError(t, err)
+		require.Equal(t, "unknown", qColdUnseeded.APIKeyQuotas[0].Data.Status)
+		require.Equal(t, "model_eligibility_unverified", qColdUnseeded.APIKeyQuotas[0].Data.RawData["status_basis"])
+		require.Empty(t, qColdUnseeded.APIKeyQuotas[0].Data.Limits)
+	})
+
 	t.Run("401 maps to ErrInvalidCredentials while mixed 401 and 503 multi-key failures stay order-independent transient errors", func(t *testing.T) {
 		hc := httpclient.NewHttpClientWithClient(&http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			key := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")

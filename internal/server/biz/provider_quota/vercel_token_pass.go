@@ -63,192 +63,40 @@ func evaluateVercelTokenPass(
 		modelScope != vercelModelScopeCreditsOnly &&
 		creditsAvailable
 
-	grantedDec, hasGranted := parseVercelDecimal(tp.Granted)
-	remainingDec, hasRemaining := parseVercelDecimal(tp.Remaining)
-	monthlyResetAt := parseVercelTimestamp(tp.ResetsAt)
-
-	summary := map[string]any{}
-	if hasGranted {
-		summary["granted"] = grantedDec.String()
-	}
-	if hasRemaining {
-		summary["remaining"] = remainingDec.String()
-	} else {
-		summary["remaining"] = nil
-	}
-	if monthlyResetAt != nil {
-		summary["resets_at"] = monthlyResetAt.UTC().Format(time.RFC3339)
-	}
-
 	hasWindow, winWire, err := decodeOptionalObject[vercelTokenPassWindowWire](tp.Window)
 	if err != nil {
 		return vercelTokenPassEval{}, fmt.Errorf("failed to parse vercel token_pass.window: %w", err)
 	}
-	// Vercel /v1/credits reports nominal monthly subscription fee as granted ($5 with
-	// non-null 5h window on Token Pass, $20 with window == null on Token Pass Plus),
-	// whereas real token capacity across featured models is 1:2; emit tier explicitly.
-	if hasWindow {
-		summary["tier"] = vercelTierTokenPass
-	} else {
-		summary["tier"] = vercelTierTokenPassPlus
-	}
 
-	var (
-		limits         []QuotaLimitStatus
-		passExhausted  bool
-		passUnreadable bool
-		worstReady     = "available"
+	summary := initVercelTokenPassSummary(tp, hasWindow)
+	monthlyLimit, monthlyExhausted, passExhausted, passUnreadable, worstReady := evaluateVercelMonthlyPassWindow(
+		tp,
+		allowCreditsFallback,
+		now,
+		summary,
 	)
 
-	monthlyExhausted := hasRemaining && remainingDec.LessThanOrEqual(decimal.Zero)
-	if !hasRemaining {
-		passUnreadable = true
-		summary["monthly_state"] = vercelWindowStateUnavailable
-	} else {
-		summary["monthly_state"] = vercelWindowStateActive
-		monthlyRatio := 0.0
-		var periodQuota *float64
-		var periodCost *float64
-
-		if hasGranted && grantedDec.IsPositive() {
-			usedDec := grantedDec.Sub(remainingDec)
-			if usedDec.IsNegative() {
-				usedDec = decimal.Zero
-			}
-			summary["used"] = usedDec.String()
-			periodQuota = lo.ToPtr(grantedDec.InexactFloat64())
-			periodCost = lo.ToPtr(usedDec.InexactFloat64())
-			monthlyRatio = clampUnitRatio(usedDec.Div(grantedDec).InexactFloat64())
-		}
-
-		monthlyStatus := "available"
-		if monthlyExhausted {
-			passExhausted = true
-			if allowCreditsFallback {
-				monthlyRatio = vercelCreditsFallbackUsageCap
-				monthlyStatus = "warning"
-				worstReady = "warning"
-			} else {
-				monthlyRatio = 1.0
-				monthlyStatus = "exhausted"
-			}
-		} else if monthlyRatio >= WarningThresholdRatio {
-			monthlyStatus = "warning"
-			worstReady = "warning"
-		}
-
-		var periodStart *time.Time
-		if monthlyResetAt != nil && monthlyResetAt.After(now) {
-			candidateStart := PeriodStartFromMonthlyReset(monthlyResetAt)
-			if candidateStart != nil && candidateStart.Before(*monthlyResetAt) {
-				periodStart = candidateStart
-			}
-		}
-
-		limits = append(limits, QuotaLimitStatus{
-			Type:        QuotaLimitTypeToken,
-			Status:      monthlyStatus,
-			UsageRatio:  monthlyRatio,
-			Ready:       IsReadyStatus(monthlyStatus),
-			NextResetAt: monthlyResetAt,
-			Window:      QuotaWindowMonthly,
-			PeriodStart: periodStart,
-			PeriodCost:  periodCost,
-			PeriodQuota: periodQuota,
-		})
+	var limits []QuotaLimitStatus
+	if monthlyLimit != nil {
+		limits = append(limits, *monthlyLimit)
 	}
 
 	if hasWindow {
-		winSummary := map[string]any{}
-		limitDec, hasLimit := parseVercelDecimal(winWire.Limit)
-		usedDec, hasUsed := parseVercelDecimal(winWire.Used)
-		winStartAt := parseVercelTimestamp(winWire.StartedAt)
-		winResetAt := parseVercelTimestamp(winWire.ResetsAt)
-
-		if hasLimit {
-			winSummary["limit"] = limitDec.String()
-		}
-		if hasUsed {
-			winSummary["used"] = usedDec.String()
-		} else {
-			winSummary["used"] = nil
-		}
-		if winStartAt != nil {
-			winSummary["started_at"] = winStartAt.UTC().Format(time.RFC3339)
-		}
-		if winResetAt != nil {
-			winSummary["resets_at"] = winResetAt.UTC().Format(time.RFC3339)
-		}
-
-		notStarted := winStartAt == nil && winResetAt == nil && (!hasUsed || usedDec.IsZero())
-		switch {
-		case monthlyExhausted:
-			winSummary["state"] = "suppressed_by_monthly_exhaustion"
-		case notStarted && hasLimit && limitDec.IsPositive():
-			winSummary["state"] = vercelWindowStateInactive
-			periodQuota := lo.ToPtr(limitDec.InexactFloat64())
-			periodCost := lo.ToPtr(0.0)
-			limits = append([]QuotaLimitStatus{{
-				Type:        QuotaLimitTypeToken,
-				Status:      "available",
-				UsageRatio:  0,
-				Ready:       true,
-				Window:      QuotaWindow5h,
-				PeriodCost:  periodCost,
-				PeriodQuota: periodQuota,
-			}}, limits...)
-		case !hasLimit || !limitDec.IsPositive() || !hasUsed:
-			winSummary["state"] = vercelWindowStateUnavailable
-			passUnreadable = true
-		default:
-			winSummary["state"] = vercelWindowStateActive
-			winExhausted := usedDec.GreaterThanOrEqual(limitDec)
-			rawRatio := usedDec.Div(limitDec).InexactFloat64()
-			winRatio := clampUnitRatio(rawRatio)
-			winStatus := "available"
-
-			if winExhausted {
-				passExhausted = true
-				if allowCreditsFallback {
-					winRatio = vercelCreditsFallbackUsageCap
-					winStatus = "warning"
-					worstReady = "warning"
-				} else {
-					winRatio = 1.0
-					winStatus = "exhausted"
-				}
-			} else if winRatio >= WarningThresholdRatio {
-				winStatus = "warning"
-				worstReady = "warning"
-			}
-
-			var periodStart *time.Time
-			if winResetAt != nil && winResetAt.After(now) {
-				if winStartAt != nil && winStartAt.Before(*winResetAt) {
-					periodStart = winStartAt
-				} else if derived := PeriodStartFromReset(winResetAt, 5*time.Hour); derived != nil && derived.Before(*winResetAt) {
-					periodStart = derived
-				}
-			}
-
-			usedFloat := usedDec.InexactFloat64()
-			if usedFloat < 0 {
-				usedFloat = 0
-			}
-			limits = append([]QuotaLimitStatus{{
-				Type:        QuotaLimitTypeToken,
-				Status:      winStatus,
-				UsageRatio:  winRatio,
-				Ready:       IsReadyStatus(winStatus),
-				NextResetAt: winResetAt,
-				Window:      QuotaWindow5h,
-				PeriodStart: periodStart,
-				PeriodCost:  lo.ToPtr(usedFloat),
-				PeriodQuota: lo.ToPtr(limitDec.InexactFloat64()),
-			}}, limits...)
-		}
-
+		winSummary, winLimit, winExhausted, winUnreadable, winWarn := evaluateVercelRolling5hWindow(
+			winWire,
+			monthlyExhausted,
+			allowCreditsFallback,
+			now,
+		)
 		summary["window"] = winSummary
+		if winLimit != nil {
+			limits = append([]QuotaLimitStatus{*winLimit}, limits...)
+		}
+		passExhausted = passExhausted || winExhausted
+		passUnreadable = passUnreadable || winUnreadable
+		if winWarn {
+			worstReady = "warning"
+		}
 	}
 
 	overall := worstReady
@@ -265,6 +113,207 @@ func evaluateVercelTokenPass(
 		exhausted:  passExhausted,
 		unreadable: passUnreadable,
 	}, nil
+}
+
+func initVercelTokenPassSummary(tp vercelTokenPassWire, hasWindow bool) map[string]any {
+	grantedDec, hasGranted := parseVercelDecimal(tp.Granted)
+	remainingDec, hasRemaining := parseVercelDecimal(tp.Remaining)
+	monthlyResetAt := parseVercelTimestamp(tp.ResetsAt)
+
+	summary := map[string]any{}
+	if hasGranted {
+		summary["granted"] = grantedDec.String()
+	}
+	if hasRemaining {
+		summary["remaining"] = remainingDec.String()
+	} else {
+		summary["remaining"] = nil
+	}
+	if monthlyResetAt != nil {
+		summary["resets_at"] = monthlyResetAt.UTC().Format(time.RFC3339)
+	}
+	// Vercel /v1/credits reports nominal monthly subscription fee as granted ($5 with
+	// non-null 5h window on Token Pass, $20 with window == null on Token Pass Plus),
+	// whereas real token capacity across featured models is 1:2; emit tier explicitly.
+	if hasWindow {
+		summary["tier"] = vercelTierTokenPass
+	} else {
+		summary["tier"] = vercelTierTokenPassPlus
+	}
+	return summary
+}
+
+func evaluateVercelMonthlyPassWindow(
+	tp vercelTokenPassWire,
+	allowCreditsFallback bool,
+	now time.Time,
+	summary map[string]any,
+) (*QuotaLimitStatus, bool, bool, bool, string) {
+	grantedDec, hasGranted := parseVercelDecimal(tp.Granted)
+	remainingDec, hasRemaining := parseVercelDecimal(tp.Remaining)
+	monthlyResetAt := parseVercelTimestamp(tp.ResetsAt)
+	monthlyExhausted := hasRemaining && remainingDec.LessThanOrEqual(decimal.Zero)
+
+	if !hasRemaining {
+		summary["monthly_state"] = vercelWindowStateUnavailable
+		return nil, false, false, true, "available"
+	}
+
+	summary["monthly_state"] = vercelWindowStateActive
+	monthlyRatio := 0.0
+	var periodQuota, periodCost *float64
+
+	if hasGranted && grantedDec.IsPositive() {
+		usedDec := grantedDec.Sub(remainingDec)
+		if usedDec.IsNegative() {
+			usedDec = decimal.Zero
+		}
+		summary["used"] = usedDec.String()
+		periodQuota = lo.ToPtr(grantedDec.InexactFloat64())
+		periodCost = lo.ToPtr(usedDec.InexactFloat64())
+		monthlyRatio = clampUnitRatio(usedDec.Div(grantedDec).InexactFloat64())
+	}
+
+	monthlyStatus := "available"
+	worstReady := "available"
+	passExhausted := false
+	if monthlyExhausted {
+		passExhausted = true
+		if allowCreditsFallback {
+			monthlyRatio = vercelCreditsFallbackUsageCap
+			monthlyStatus = "warning"
+			worstReady = "warning"
+		} else {
+			monthlyRatio = 1.0
+			monthlyStatus = "exhausted"
+		}
+	} else if monthlyRatio >= WarningThresholdRatio {
+		monthlyStatus = "warning"
+		worstReady = "warning"
+	}
+
+	var periodStart *time.Time
+	if monthlyResetAt != nil && monthlyResetAt.After(now) {
+		if candidateStart := PeriodStartFromMonthlyReset(monthlyResetAt); candidateStart != nil && candidateStart.Before(*monthlyResetAt) {
+			periodStart = candidateStart
+		}
+	}
+
+	limit := &QuotaLimitStatus{
+		Type:        QuotaLimitTypeToken,
+		Status:      monthlyStatus,
+		UsageRatio:  monthlyRatio,
+		Ready:       IsReadyStatus(monthlyStatus),
+		NextResetAt: monthlyResetAt,
+		Window:      QuotaWindowMonthly,
+		PeriodStart: periodStart,
+		PeriodCost:  periodCost,
+		PeriodQuota: periodQuota,
+	}
+	return limit, monthlyExhausted, passExhausted, false, worstReady
+}
+
+func evaluateVercelRolling5hWindow(
+	winWire vercelTokenPassWindowWire,
+	monthlyExhausted bool,
+	allowCreditsFallback bool,
+	now time.Time,
+) (map[string]any, *QuotaLimitStatus, bool, bool, bool) {
+	winSummary := map[string]any{}
+	limitDec, hasLimit := parseVercelDecimal(winWire.Limit)
+	usedDec, hasUsed := parseVercelDecimal(winWire.Used)
+	winStartAt := parseVercelTimestamp(winWire.StartedAt)
+	winResetAt := parseVercelTimestamp(winWire.ResetsAt)
+
+	if hasLimit {
+		winSummary["limit"] = limitDec.String()
+	}
+	if hasUsed {
+		winSummary["used"] = usedDec.String()
+	} else {
+		winSummary["used"] = nil
+	}
+	if winStartAt != nil {
+		winSummary["started_at"] = winStartAt.UTC().Format(time.RFC3339)
+	}
+	if winResetAt != nil {
+		winSummary["resets_at"] = winResetAt.UTC().Format(time.RFC3339)
+	}
+
+	notStarted := winStartAt == nil && winResetAt == nil && (!hasUsed || usedDec.IsZero())
+	switch {
+	case monthlyExhausted:
+		winSummary["state"] = "suppressed_by_monthly_exhaustion"
+		return winSummary, nil, false, false, false
+	case notStarted && hasLimit && limitDec.IsPositive():
+		winSummary["state"] = vercelWindowStateInactive
+		return winSummary, &QuotaLimitStatus{
+			Type:        QuotaLimitTypeToken,
+			Status:      "available",
+			UsageRatio:  0,
+			Ready:       true,
+			Window:      QuotaWindow5h,
+			PeriodCost:  lo.ToPtr(0.0),
+			PeriodQuota: lo.ToPtr(limitDec.InexactFloat64()),
+		}, false, false, false
+	case !hasLimit || !limitDec.IsPositive() || !hasUsed:
+		winSummary["state"] = vercelWindowStateUnavailable
+		return winSummary, nil, false, true, false
+	default:
+		winSummary["state"] = vercelWindowStateActive
+		limit, exhausted, warn := buildActiveVercel5hLimit(limitDec, usedDec, winStartAt, winResetAt, allowCreditsFallback, now)
+		return winSummary, limit, exhausted, false, warn
+	}
+}
+
+func buildActiveVercel5hLimit(
+	limitDec decimal.Decimal,
+	usedDec decimal.Decimal,
+	winStartAt *time.Time,
+	winResetAt *time.Time,
+	allowCreditsFallback bool,
+	now time.Time,
+) (*QuotaLimitStatus, bool, bool) {
+	winExhausted := usedDec.GreaterThanOrEqual(limitDec)
+	winRatio := clampUnitRatio(usedDec.Div(limitDec).InexactFloat64())
+	winStatus := "available"
+	warn := false
+
+	if winExhausted {
+		if allowCreditsFallback {
+			winRatio = vercelCreditsFallbackUsageCap
+			winStatus = "warning"
+			warn = true
+		} else {
+			winRatio = 1.0
+			winStatus = "exhausted"
+		}
+	} else if winRatio >= WarningThresholdRatio {
+		winStatus = "warning"
+		warn = true
+	}
+
+	var periodStart *time.Time
+	if winResetAt != nil && winResetAt.After(now) {
+		if winStartAt != nil && winStartAt.Before(*winResetAt) {
+			periodStart = winStartAt
+		} else if derived := PeriodStartFromReset(winResetAt, 5*time.Hour); derived != nil && derived.Before(*winResetAt) {
+			periodStart = derived
+		}
+	}
+
+	usedFloat := max(usedDec.InexactFloat64(), 0.0)
+	return &QuotaLimitStatus{
+		Type:        QuotaLimitTypeToken,
+		Status:      winStatus,
+		UsageRatio:  winRatio,
+		Ready:       IsReadyStatus(winStatus),
+		NextResetAt: winResetAt,
+		Window:      QuotaWindow5h,
+		PeriodStart: periodStart,
+		PeriodCost:  lo.ToPtr(usedFloat),
+		PeriodQuota: lo.ToPtr(limitDec.InexactFloat64()),
+	}, winExhausted, warn
 }
 
 func decodeOptionalObject[T any](raw json.RawMessage) (bool, T, error) {

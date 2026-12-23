@@ -30,6 +30,7 @@ type vercelCatalogInspection struct {
 	availabilityReason            string
 	availabilityFetch             string
 	hasRequestContextAvailability bool
+	codingAgentCatalogValid       bool
 	availabilityCatalogValid      bool
 	eligibleModelCount            int
 	gatewayAdmissionCapable       bool
@@ -43,6 +44,7 @@ func (c *VercelQuotaChecker) inspectKeyCatalog(
 	gatewayRoot string,
 	apiKey string,
 	budgetGroup string,
+	persistedPassModels []string,
 	now time.Time,
 ) vercelCatalogInspection {
 	cacheKey := vercelScopeCacheKey(gatewayRoot, apiKey)
@@ -95,6 +97,23 @@ func (c *VercelQuotaChecker) inspectKeyCatalog(
 		}
 	}
 
+	if result.tokenPassModelsKnown && len(result.tokenPassModels) > 0 {
+		c.updateKeyTokenPassModelsCache(cacheKey, result.tokenPassModels, now)
+	} else if !result.codingAgentCatalogValid && !result.availabilityCatalogValid {
+		c.restoreCachedKeyTokenPassModels(cacheKey, now, &result)
+		if !result.tokenPassModelsKnown && len(persistedPassModels) > 0 {
+			for _, id := range persistedPassModels {
+				normalized := strings.ToLower(strings.TrimSpace(id))
+				if normalized != "" {
+					result.tokenPassModels[normalized] = struct{}{}
+				}
+			}
+			if len(result.tokenPassModels) > 0 {
+				result.tokenPassModelsKnown = true
+			}
+		}
+	}
+
 	if result.keyScope == "" {
 		result.keyScope = vercelKeyScopeUnknown
 	}
@@ -115,6 +134,7 @@ func parseVercelCodingAgentModels(body []byte, officialGateway bool, out *vercel
 	}
 	rawItems := *payload.Data
 	if len(rawItems) == 0 {
+		out.codingAgentCatalogValid = true
 		// On official ai-gateway.vercel.sh, Standard keys always receive 120+ language
 		// models on /coding-agent/v1/models even without Token Pass or verification;
 		// an explicit empty `data: []` only occurs on a Token Pass-scoped key whose
@@ -150,6 +170,7 @@ func parseVercelCodingAgentModels(body []byte, officialGateway bool, out *vercel
 		}
 	}
 
+	out.codingAgentCatalogValid = true
 	for id := range passModels {
 		out.tokenPassModels[id] = struct{}{}
 	}
