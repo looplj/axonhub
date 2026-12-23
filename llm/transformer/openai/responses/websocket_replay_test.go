@@ -1,4 +1,4 @@
-// 职责: 验证 WebSocket 历史匹配仅允许回放时省略指定的服务端元数据。
+// 职责: 验证 WebSocket 回放时对服务端元数据和函数参数格式的匹配规则。
 // 关联文件:
 //
 //	llm/transformer/openai/responses/websocket_retention.go
@@ -27,7 +27,7 @@ func TestWebSocketReplayMatchesOnlyLatestOutput(t *testing.T) {
 	const call = `{"type":"function_call","call_id":"c","name":"check","arguments":"{}"}`
 	const result = `{"type":"function_call_output","call_id":"c","output":"done"}`
 	first, _ := prepare(question, false)
-	require.True(t, first.rememberTurn("r1", json.RawMessage(`[{"id":"fc","status":"completed","type":"function_call","call_id":"c","name":"check","arguments":"{}"}]`)))
+	require.True(t, first.rememberTurn("r1", json.RawMessage(`[{"id":"fc","status":"completed","type":"function_call","call_id":"c","name":"check","arguments":"{ }"}]`)))
 	history := question + "," + call + "," + result
 	second, delta := prepare(history, true)
 	require.Equal(t, "r1", delta["previous_response_id"])
@@ -41,6 +41,11 @@ func TestWebSocketReplayMatchesOnlyLatestOutput(t *testing.T) {
 	_, delta = prepare(history, true)
 	require.Equal(t, "r2", delta["previous_response_id"])
 	require.Len(t, delta["input"], 1)
+	// Formatting differences are only allowed on the latest output.
+	_, reformatted := prepare(strings.Replace(history, `"arguments":"{}"`, `"arguments":"{ }"`, 1), true)
+	require.NotContains(t, reformatted, "previous_response_id")
+	require.Len(t, reformatted["input"], 5)
+
 	// Reintroducing the ID in older history is an edit, even though that ID
 	// was optional when the function call was the newest output.
 	_, full := prepare(strings.Replace(history, `"name":"check"`, `"id":"fc","name":"check"`, 1), true)
@@ -50,6 +55,11 @@ func TestWebSocketReplayMatchesOnlyLatestOutput(t *testing.T) {
 
 func TestWebSocketReplayOutputDifferences(t *testing.T) {
 	const tool = `{"type":"function_call","id":"fc","status":"completed","call_id":"c","name":"run","arguments":"{}"}`
+	withArgs := func(args string) string {
+		encoded, err := json.Marshal(args)
+		require.NoError(t, err)
+		return strings.Replace(tool, `"{}"`, string(encoded), 1)
+	}
 	const message = `{"type":"message","role":"assistant","id":"m","content":[{"type":"output_text","text":"ok","annotations":[]}]}`
 	const reasoning = `{"type":"reasoning","id":"r","summary":[],"encrypted_content":"opaque"}`
 	const custom = `{"type":"custom_tool_call","id":"tc","name":"edit","call_id":"c","input":"code"}`
@@ -64,6 +74,15 @@ func TestWebSocketReplayOutputDifferences(t *testing.T) {
 		{"status changed", tool, strings.Replace(tool, "completed", "incomplete", 1), false},
 		{"incomplete omitted", strings.Replace(tool, "completed", "incomplete", 1), strings.Replace(tool, `"status":"completed",`, "", 1), false},
 		{"call changed", tool, strings.Replace(noID(tool, "fc"), `"c"`, `"d"`, 1), false},
+		{"argument whitespace", withArgs(" \n{ \"a\": [1,\t2] }\r\n"), withArgs(`{"a":[1,2]}`), true},
+		{"string whitespace", withArgs(`{"s":"a b"}`), withArgs(`{"s":"ab"}`), false},
+		{"key order", withArgs(`{"a":1,"b":2}`), withArgs(`{"b":2,"a":1}`), false},
+		{"duplicate key", withArgs(`{"a":1,"a":2}`), withArgs(`{"a":2}`), false},
+		{"number spelling", withArgs(`{"n":1.0}`), withArgs(`{"n":1}`), false},
+		{"escape spelling", withArgs(`{"s":"\u0061"}`), withArgs(`{"s":"a"}`), false},
+		{"malformed arguments", withArgs(`{"n":1 2}`), withArgs(`{"n":12}`), false},
+		{"trailing value", withArgs(`{} {}`), withArgs(`{}{}`), false},
+		{"custom tool whitespace", strings.Replace(custom, "code", "{ }", 1), strings.Replace(custom, "code", "{}", 1), false},
 		{"arguments changed", tool, strings.Replace(noID(tool, "fc"), "{}", "[]", 1), false},
 		{"custom input", custom, strings.Replace(noID(custom, "tc"), "code", "edit", 1), false},
 		{"text changed", message, strings.Replace(noID(message, "m"), "ok", "no", 1), false},

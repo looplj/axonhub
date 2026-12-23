@@ -72,8 +72,8 @@ func (turn webSocketTurn) suffix(input []any) ([]any, bool) {
 	return tail[len(output):], true
 }
 
-// The server item is freshly decoded from the terminal event. Only strip
-// metadata on that copy, never on the request that may need full replay.
+// Normalize only the freshly decoded server item. The original client input
+// must remain intact if a later item requires a full replay.
 func matchesReplayedOutput(item, replay any) bool {
 	server, ok := item.(map[string]any)
 	client, clientOK := replay.(map[string]any)
@@ -91,7 +91,14 @@ func matchesReplayedOutput(item, replay any) bool {
 		if encrypted, _ := server["encrypted_content"].(string); encrypted == "" {
 			return reflect.DeepEqual(server, client)
 		}
-	case "function_call", "custom_tool_call":
+	case "function_call":
+		args, hasArgs := server["arguments"].(string)
+		replayed, hasReplay := client["arguments"].(string)
+		if hasArgs && hasReplay && args != replayed && equalJSONExceptWhitespace(args, replayed) {
+			server["arguments"] = replayed
+		}
+	case "custom_tool_call":
+		// Custom tool input is opaque.
 	default:
 		return reflect.DeepEqual(server, client)
 	}
@@ -104,6 +111,15 @@ func matchesReplayedOutput(item, replay any) bool {
 		delete(server, "status")
 	}
 	return reflect.DeepEqual(server, client)
+}
+
+// Compact preserves key order, duplicate keys, escapes and number spelling.
+// Decoding into maps would accept more than whitespace changes.
+func equalJSONExceptWhitespace(a, b string) bool {
+	var left, right bytes.Buffer
+	return json.Compact(&left, []byte(a)) == nil &&
+		json.Compact(&right, []byte(b)) == nil &&
+		bytes.Equal(left.Bytes(), right.Bytes())
 }
 
 func omitEmptyTextMetadata(server, client map[string]any) {
