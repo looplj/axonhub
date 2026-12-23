@@ -204,8 +204,14 @@ func (w *Worker) processOne(ctx context.Context, ds *ent.DataStorage, req *ent.R
 
 	_, n, err := w.dataStorageService.SaveDataFromReader(ctx, ds, storageKey, resp)
 	if err != nil {
-		if cleanupErr := w.dataStorageService.DeleteData(ctx, ds, storageKey); cleanupErr != nil {
-			log.Warn(ctx, "Failed to clean up partial video", log.Cause(cleanupErr), log.String("key", storageKey))
+		// TypeFs writes atomically: on failure the writer keeps any existing
+		// complete file untouched and cleans up its own temp file, so deleting
+		// the formal key here would destroy a valid video. Other backends write
+		// directly to the target key and still need cleanup of partial data.
+		if ds.Type != datastorage.TypeFs {
+			if cleanupErr := w.dataStorageService.DeleteData(ctx, ds, storageKey); cleanupErr != nil {
+				log.Warn(ctx, "Failed to clean up partial video", log.Cause(cleanupErr), log.String("key", storageKey))
+			}
 		}
 
 		return fmt.Errorf("failed to save video to storage: %w", err)

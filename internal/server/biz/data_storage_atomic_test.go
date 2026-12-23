@@ -20,6 +20,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -148,7 +149,7 @@ func atomicTestFileSystems(t *testing.T) map[string]func(t *testing.T) (afero.Fs
 		"osfs": func(t *testing.T) (afero.Fs, string) {
 			t.Helper()
 
-			return afero.NewOsFs(), t.TempDir()
+			return afero.NewBasePathFs(afero.NewOsFs(), t.TempDir()), ""
 		},
 	}
 }
@@ -212,7 +213,7 @@ func TestDataStorageSaveDataAtomicWriteAndOverwrite(t *testing.T) {
 	require.True(t, strings.HasPrefix(filepath.Base(openedName), atomicWriteTempPrefix))
 	require.Equal(t, os.O_WRONLY|os.O_CREATE|os.O_EXCL, openedFlag)
 	require.Equal(t, openedName, renamedFrom)
-	require.Equal(t, key, renamedTo)
+	require.Equal(t, filepath.FromSlash(key), renamedTo)
 
 	require.NoError(t, service.SaveData(context.Background(), ds, key, []byte("second")))
 	requireAtomicTarget(t, baseFS, key, "second")
@@ -231,7 +232,7 @@ func TestDataStorageSaveDataFromReaderAtomicWriteAndOverwrite(t *testing.T) {
 		strings.NewReader("first stream"),
 	)
 	require.NoError(t, err)
-	require.Equal(t, key, savedKey)
+	require.Equal(t, filepath.FromSlash(key), savedKey)
 	require.Equal(t, int64(len("first stream")), written)
 	requireAtomicTarget(t, fs, key, "first stream")
 	requireNoAtomicTempFiles(t, fs)
@@ -243,7 +244,7 @@ func TestDataStorageSaveDataFromReaderAtomicWriteAndOverwrite(t *testing.T) {
 		strings.NewReader("replacement"),
 	)
 	require.NoError(t, err)
-	require.Equal(t, key, savedKey)
+	require.Equal(t, filepath.FromSlash(key), savedKey)
 	require.Equal(t, int64(len("replacement")), written)
 	requireAtomicTarget(t, fs, key, "replacement")
 	requireNoAtomicTempFiles(t, fs)
@@ -289,6 +290,10 @@ func TestDataStorageSaveDataAtomicOverwritePreservesPermissions(t *testing.T) {
 	perms := []os.FileMode{0o600, 0o640, 0o664}
 
 	for fsName, newFS := range atomicTestFileSystems(t) {
+		// Windows os.Chmod only toggles the read-only bit, so a writable file
+		// is commonly reported as 0666 there. Compare exact Unix permission
+		// bits only for non-Windows OsFs; MemMap always preserves them.
+		exactPerms := !(fsName == "osfs" && runtime.GOOS == "windows")
 		for _, perm := range perms {
 			t.Run(fmt.Sprintf("%s/%o", fsName, perm), func(t *testing.T) {
 				fs, root := newFS(t)
@@ -301,7 +306,9 @@ func TestDataStorageSaveDataAtomicOverwritePreservesPermissions(t *testing.T) {
 				requireAtomicTarget(t, fs, key, "new content")
 				info, err := fs.Stat(key)
 				require.NoError(t, err)
-				require.Equal(t, perm, info.Mode().Perm())
+				if exactPerms {
+					require.Equal(t, perm, info.Mode().Perm())
+				}
 				requireNoAtomicTempFiles(t, fs)
 
 				_, _, err = service.SaveDataFromReader(
@@ -314,7 +321,9 @@ func TestDataStorageSaveDataAtomicOverwritePreservesPermissions(t *testing.T) {
 				requireAtomicTarget(t, fs, key, "streamed content")
 				info, err = fs.Stat(key)
 				require.NoError(t, err)
-				require.Equal(t, perm, info.Mode().Perm())
+				if exactPerms {
+					require.Equal(t, perm, info.Mode().Perm())
+				}
 				requireNoAtomicTempFiles(t, fs)
 			})
 		}
