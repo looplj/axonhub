@@ -41,6 +41,16 @@ func (svc *ChannelService) publishChannelAutoEnabled(ctx context.Context, channe
 	}, nil))
 }
 
+func (svc *ChannelService) publishOAuthRefreshRejected(ctx context.Context, ch *ent.Channel, code string) {
+	if svc.EventBus == nil || !svc.EventBus.HasSubscribers(events.TypeChannelOAuthRefreshRejected) {
+		return
+	}
+
+	svc.EventBus.Publish(ctx, newPluginEvent(ctx, events.TypeChannelOAuthRefreshRejected, events.SeverityWarning, events.Subject{
+		Channel: entChannelRef(ch, ch.Status),
+	}, map[string]any{"oauthError": code}))
+}
+
 func (svc *ChannelService) publishCredentialDisabled(
 	ctx context.Context,
 	ch *ent.Channel,

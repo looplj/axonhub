@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +18,54 @@ import (
 	"github.com/looplj/axonhub/internal/ent/enttest"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/server/events"
+	"github.com/looplj/axonhub/llm/httpclient"
 )
+
+func TestChannelOAuthRefreshRejectedEvent(t *testing.T) {
+	bus := events.NewBus()
+	t.Cleanup(func() { require.NoError(t, bus.Close(context.Background())) })
+	svc := &ChannelService{EventBus: bus}
+	received := subscribeEvent(t, bus, events.TypeChannelOAuthRefreshRejected)
+
+	ch := &Channel{Channel: &ent.Channel{
+		ID:      42,
+		Name:    "codex",
+		Type:    channel.TypeCodex,
+		Status:  channel.StatusEnabled,
+		BaseURL: "https://upstream.example",
+		Credentials: objects.ChannelCredentials{
+			OAuth: &objects.OAuthCredentials{
+				ClientID:     "client",
+				AccessToken:  "secret-access",
+				RefreshToken: "secret-refresh",
+				ExpiresAt:    time.Now().Add(-time.Hour),
+			},
+		},
+	}}
+	client := httpclient.NewHttpClientWithClient(&http.Client{
+		Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusBadRequest,
+				Header:     http.Header{"Content-Type": {"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"error":"invalid_grant","error_description":"sensitive detail"}`)),
+			}, nil
+		}),
+	})
+	_, err := svc.buildCodexOutbound(ch.Channel, ch, ch.BaseURL, "", "", client)
+	require.NoError(t, err)
+	ch.startTokenProvider()
+	t.Cleanup(ch.stopTokenProvider)
+
+	event := requireEvent(t, received)
+	require.Equal(t, events.TypeChannelOAuthRefreshRejected, event.Type)
+	require.Equal(t, events.SeverityWarning, event.Severity)
+	require.Equal(t, events.Subject{Channel: entChannelRef(ch.Channel, channel.StatusEnabled)}, event.Subject)
+	require.Equal(t, map[string]any{"oauthError": "invalid_grant"}, event.Data)
+	require.Equal(t, channel.StatusEnabled, ch.Status)
+	requireNoSecret(t, event, "secret-access")
+	requireNoSecret(t, event, "secret-refresh")
+	requireNoSecret(t, event, "sensitive detail")
+}
 
 func TestChannelCredentialDisabledEvent_NilBusAndNoSubscriber(t *testing.T) {
 	secret := "sk-nil-bus-credential-secret"
