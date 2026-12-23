@@ -664,6 +664,7 @@
   "channels.dialogs.proxy.fields.type.placeholder": "Select proxy type",
   "channels.dialogs.proxy.fields.url.label": "Proxy URL",
   "channels.dialogs.proxy.fields.url.placeholder": "http://proxy.example.com:8080",
+  "channels.dialogs.proxy.fields.url.required": "Enter a proxy URL or choose another proxy type",
   "channels.dialogs.proxy.fields.username.label": "Username (Optional)",
   "channels.dialogs.proxy.fields.username.placeholder": "Enter proxy username",
   "channels.dialogs.proxy.fields.password.label": "Password (Optional)",

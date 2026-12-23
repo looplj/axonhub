@@ -20,6 +20,7 @@ import (
 	"github.com/looplj/axonhub/internal/pkg/xerrors"
 	"github.com/looplj/axonhub/internal/scopes"
 	"github.com/looplj/axonhub/internal/server/biz"
+	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/samber/lo"
 )
 
@@ -164,6 +165,33 @@ func (r *queryResolver) PreviewChannelModelEntries(ctx context.Context, input Ch
 	return lo.ToSlicePtr(sortChannelModelEntries(lo.Values(ch.GetModelEntries()))), nil
 }
 
+// normalizeFetchModelsProxy maps the GraphQL ProxyType enum onto the lowercase
+// values the HTTP client understands. gqlgen preserves the caller's casing
+// (and gqlparser validates enum values case-insensitively), while the HTTP
+// client falls back to the environment proxy for unknown types.
+func normalizeFetchModelsProxy(proxy *httpclient.ProxyConfig) (*httpclient.ProxyConfig, error) {
+	if proxy == nil {
+		return nil, nil
+	}
+
+	normalized := *proxy
+	switch {
+	case strings.EqualFold(strings.TrimSpace(string(proxy.Type)), string(httpclient.ProxyTypeDisabled)):
+		normalized.Type = httpclient.ProxyTypeDisabled
+	case strings.EqualFold(strings.TrimSpace(string(proxy.Type)), string(httpclient.ProxyTypeEnvironment)):
+		normalized.Type = httpclient.ProxyTypeEnvironment
+	case strings.EqualFold(strings.TrimSpace(string(proxy.Type)), string(httpclient.ProxyTypeURL)):
+		normalized.Type = httpclient.ProxyTypeURL
+	default:
+		return nil, xerrors.NewCodedError(
+			xerrors.ErrCodeInvalidInput,
+			fmt.Sprintf("invalid proxy type %q: must be disabled, environment, or url", proxy.Type),
+		)
+	}
+
+	return &normalized, nil
+}
+
 // FetchModels is the resolver for the fetchModels field.
 func (r *queryResolver) FetchModels(ctx context.Context, input biz.FetchModelsInput) (*FetchModelsPayload, error) {
 	// ModelFetcher uses the admin HTTP client. Plugins use their own authorized transport.
@@ -179,6 +207,11 @@ func (r *queryResolver) FetchModels(ctx context.Context, input biz.FetchModelsIn
 			return nil, err
 		}
 	}
+	proxy, err := normalizeFetchModelsProxy(input.Proxy)
+	if err != nil {
+		return nil, err
+	}
+	input.Proxy = proxy
 
 	// Call the model fetcher service
 	result, err := r.modelFetcher.FetchModels(ctx, input)
