@@ -630,6 +630,72 @@ func TestInboundTransformer_TransformStream_KeepsCitationOnlyChunks(t *testing.T
 	require.Contains(t, string(aggregated), "https://example.com/a")
 }
 
+func TestInboundTransformer_TransformStream_KeepsFinishReasonOnlyChunk(t *testing.T) {
+	transformer := NewInboundTransformer()
+
+	responses := []*llm.Response{
+		{
+			ID:     "chatcmpl-finish-only-1",
+			Model:  "gemini-2.5-flash",
+			Object: "chat.completion.chunk",
+			Choices: []llm.Choice{
+				{
+					Index: 0,
+					Delta: &llm.Message{
+						Role:    "assistant",
+						Content: llm.MessageContent{Content: lo.ToPtr("Answer")},
+					},
+				},
+			},
+		},
+		// Empty candidate without content, grounding, or finishReason must still be dropped.
+		convertGeminiToLLMResponse(&GenerateContentResponse{
+			ResponseID:   "chatcmpl-finish-only-1",
+			ModelVersion: "gemini-2.5-flash",
+			Candidates:   []*Candidate{{Index: 0}},
+		}, true),
+		// Trailing finishReason-only frame without content leaves Delta and Message nil.
+		convertGeminiToLLMResponse(&GenerateContentResponse{
+			ResponseID:   "chatcmpl-finish-only-1",
+			ModelVersion: "gemini-2.5-flash",
+			Candidates:   []*Candidate{{Index: 0, FinishReason: "STOP"}},
+		}, true),
+	}
+
+	outputStream, err := transformer.TransformStream(context.Background(), streams.SliceStream(responses))
+	require.NoError(t, err)
+
+	var results []GenerateContentResponse
+	var events []*httpclient.StreamEvent
+	for outputStream.Next() {
+		event := outputStream.Current()
+		events = append(events, event)
+		var resp GenerateContentResponse
+		require.NoError(t, json.Unmarshal(event.Data, &resp))
+		results = append(results, resp)
+	}
+
+	require.NoError(t, outputStream.Err())
+	require.Len(t, results, 2)
+
+	finishResp := results[1]
+	require.Len(t, finishResp.Candidates, 1)
+	require.Equal(t, "STOP", finishResp.Candidates[0].FinishReason)
+	require.Nil(t, finishResp.Candidates[0].Content)
+
+	aggregated, meta, err := transformer.AggregateStreamChunks(context.Background(), events)
+	require.NoError(t, err)
+	require.True(t, meta.Completed)
+
+	var finalResp GenerateContentResponse
+	require.NoError(t, json.Unmarshal(aggregated, &finalResp))
+	require.Len(t, finalResp.Candidates, 1)
+	require.Equal(t, "STOP", finalResp.Candidates[0].FinishReason)
+	require.NotNil(t, finalResp.Candidates[0].Content)
+	require.Len(t, finalResp.Candidates[0].Content.Parts, 1)
+	require.Equal(t, "Answer", finalResp.Candidates[0].Content.Parts[0].Text)
+}
+
 func TestInboundTransformer_AggregateStreamChunks(t *testing.T) {
 	transformer := NewInboundTransformer()
 
