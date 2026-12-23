@@ -19292,70 +19292,6 @@
       "models": [
         {
           "attachment": true,
-          "description": "Multimodal MoE reasoning model (276B total, 12B active) for text, image, and audio",
-          "display_name": "Inkling Small",
-          "family": "ling",
-          "id": "thinkingmachines/inkling-small",
-          "last_updated": "2026-07-30",
-          "limit": {
-            "context": 1048576,
-            "output": 1048576
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image",
-              "audio"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "name": "Inkling Small",
-          "open_weights": true,
-          "reasoning": {
-            "default": true,
-            "supported": true
-          },
-          "release_date": "2026-07-30",
-          "temperature": true,
-          "tool_call": true,
-          "type": "chat"
-        },
-        {
-          "attachment": true,
-          "description": "Multimodal MoE reasoning model (975B total, 41B active) for text, image, and audio",
-          "display_name": "Inkling",
-          "family": "ling",
-          "id": "thinkingmachines/inkling",
-          "last_updated": "2026-07-15",
-          "limit": {
-            "context": 1048576,
-            "output": 1048576
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image",
-              "audio"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "name": "Inkling",
-          "open_weights": true,
-          "reasoning": {
-            "default": true,
-            "supported": true
-          },
-          "release_date": "2026-07-15",
-          "temperature": true,
-          "tool_call": true,
-          "type": "chat"
-        },
-        {
-          "attachment": true,
           "canonical_model_id": "thinkingmachines/inkling-2-mini",
           "cost": {
             "cache_read": 0.015,
@@ -19452,6 +19388,70 @@
             }
           ],
           "release_date": "2026-11-05",
+          "temperature": true,
+          "tool_call": true,
+          "type": "chat"
+        },
+        {
+          "attachment": true,
+          "description": "Multimodal MoE reasoning model (276B total, 12B active) for text, image, and audio",
+          "display_name": "Inkling Small",
+          "family": "ling",
+          "id": "thinkingmachines/inkling-small",
+          "last_updated": "2026-07-30",
+          "limit": {
+            "context": 1048576,
+            "output": 1048576
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "audio"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "name": "Inkling Small",
+          "open_weights": true,
+          "reasoning": {
+            "default": true,
+            "supported": true
+          },
+          "release_date": "2026-07-30",
+          "temperature": true,
+          "tool_call": true,
+          "type": "chat"
+        },
+        {
+          "attachment": true,
+          "description": "Multimodal MoE reasoning model (975B total, 41B active) for text, image, and audio",
+          "display_name": "Inkling",
+          "family": "ling",
+          "id": "thinkingmachines/inkling",
+          "last_updated": "2026-07-15",
+          "limit": {
+            "context": 1048576,
+            "output": 1048576
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "audio"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "name": "Inkling",
+          "open_weights": true,
+          "reasoning": {
+            "default": true,
+            "supported": true
+          },
+          "release_date": "2026-07-15",
           "temperature": true,
           "tool_call": true,
           "type": "chat"

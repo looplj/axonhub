@@ -587,17 +587,18 @@ function syncThinkingMachinesModels(modelsJsonPath, modelsDevData) {
 		}
 	}
 
-	fs.writeFileSync(modelsJsonPath, `${JSON.stringify(modelsJson, null, 2)}\n`);
+	return modelsJson;
 }
 
-function mergeWithModelsJson(data, modelsJsonPath) {
+function mergeWithModelsJson(data, modelsJsonPath, updatedModelsJson) {
 	if (!fs.existsSync(modelsJsonPath)) {
 		console.log("models.json does not exist, skipping merge");
 		return data;
 	}
 
 	console.log("Merging with models.json...");
-	const modelsJson = JSON.parse(fs.readFileSync(modelsJsonPath, "utf8"));
+	const modelsJson =
+		updatedModelsJson || JSON.parse(fs.readFileSync(modelsJsonPath, "utf8"));
 
 	for (const [providerKey, models] of Object.entries(modelsJson)) {
 		if (data.providers[providerKey]) {
@@ -638,7 +639,6 @@ async function main() {
 		const data = await fetchJSON(SOURCE_URL);
 		console.log("Fetching curated Thinking Machines models from:", MODELS_DEV_URL);
 		const modelsDevData = await fetchJSON(MODELS_DEV_URL);
-		syncThinkingMachinesModels(MODELS_JSON_PATH, modelsDevData);
 
 		console.log("Extracting allowed developer IDs from:", CONSTANTS_PATH);
 		const allowedIds = extractDeveloperIds(CONSTANTS_PATH);
@@ -651,7 +651,11 @@ async function main() {
 		console.log(`Filtered to ${providerCount} providers`);
 
 		console.log("Merging with models.json...");
-		mergeWithModelsJson(filtered, MODELS_JSON_PATH);
+		const updatedModelsJson = syncThinkingMachinesModels(
+			MODELS_JSON_PATH,
+			modelsDevData,
+		);
+		mergeWithModelsJson(filtered, MODELS_JSON_PATH, updatedModelsJson);
 
 		console.log("Sorting models by release date...");
 		sortModelsByDate(filtered);
@@ -675,9 +679,11 @@ async function main() {
 			__dirname,
 			"../../internal/server/biz/catalogdata/models.json",
 		);
-		if (fs.existsSync(MODELS_JSON_PATH)) {
-			fs.copyFileSync(MODELS_JSON_PATH, backendModelsPath);
-		}
+		fs.writeFileSync(
+			MODELS_JSON_PATH,
+			`${JSON.stringify(updatedModelsJson, null, 2)}\n`,
+		);
+		fs.copyFileSync(MODELS_JSON_PATH, backendModelsPath);
 
 		console.log("Sync completed successfully!");
 	} catch (error) {
