@@ -10,6 +10,35 @@ import (
 	"github.com/looplj/axonhub/internal/objects"
 )
 
+func TestMatchChannelModel_Inkling2Mapping(t *testing.T) {
+	const requestID = "thinkingmachines/inkling-2-mini"
+	const actualID = "thinkingmachines/Inkling-2-Mini"
+	ch := &Channel{Channel: &ent.Channel{
+		ID:              42,
+		SupportedModels: []string{actualID},
+		Settings: &objects.ChannelSettings{ModelMappings: []objects.ModelMapping{
+			{From: requestID, To: actualID},
+		}},
+	}}
+	entries := ch.GetModelEntries()
+	require.Equal(t, ChannelModelEntry{
+		RequestModel: requestID,
+		ActualModel:  actualID,
+		Source:       "mapping",
+	}, entries[requestID])
+
+	connections := MatchConnections([]*objects.ModelAssociation{{
+		Type: "channel_model",
+		ChannelModel: &objects.ChannelModelAssociation{
+			ChannelID: 42,
+			ModelID:   requestID,
+		},
+	}}, []*Channel{ch})
+	require.Len(t, connections, 1)
+	require.Len(t, connections[0].Models, 1)
+	require.Equal(t, actualID, connections[0].Models[0].ActualModel)
+}
+
 func TestDuplicateKeyTracker(t *testing.T) {
 	tracker := NewDuplicateKeyTracker()
 

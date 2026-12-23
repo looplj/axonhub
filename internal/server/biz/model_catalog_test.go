@@ -116,6 +116,24 @@ func selection(t *testing.T, preview *CatalogImportPreview, id string) CatalogIm
 	return sel
 }
 
+func TestCatalogImportInkling2(t *testing.T) {
+	f := catalogFixture(t)
+	f.changeCatalog(`{"providers":{"thinkingmachines":{"id":"thinkingmachines","models":[
+		{"id":"thinkingmachines/Inkling-2-Mini","name":"Inkling 2 Mini","canonical_model_id":"thinkingmachines/inkling-2-mini","type":"chat"},
+		{"id":"thinkingmachines/Inkling-2-Small","name":"Inkling 2 Small","canonical_model_id":"thinkingmachines/inkling-2-small","type":"chat"}
+	]}}}`)
+
+	preview := f.preview(t, CatalogImportScope{Providers: []string{"thinkingmachines"}})
+	require.Len(t, preview.Rows, 2)
+	for _, row := range preview.Rows {
+		require.Len(t, row.Offers, 1)
+		offer := row.Offers[0]
+		require.Equal(t, "thinkingmachines", offer.Provider)
+		require.Contains(t, []string{"thinkingmachines/Inkling-2-Mini", "thinkingmachines/Inkling-2-Small"}, offer.ModelID)
+		require.Equal(t, strings.ToLower(offer.ModelID), offer.Canonical)
+	}
+}
+
 func TestCatalogImportScopesAndConflicts(t *testing.T) {
 	f := catalogFixture(t)
 	f.channel(t, channel.StatusEnabled, "kimi-k3", "a/shared", "b/shared", "a/variant")

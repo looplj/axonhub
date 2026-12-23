@@ -19,6 +19,11 @@ const OUTPUT_PATH = path.join(
 const MODELS_JSON_PATH = path.join(__dirname, "./models.json");
 
 const KWAIPILOT_DEVELOPER_ID = "kwaipilot";
+const MODELS_DEV_URL = "https://models.dev/api.json?type=all";
+const THINKING_MACHINES_MODEL_IDS = [
+	"thinkingmachines/Inkling-2-Mini",
+	"thinkingmachines/Inkling-2-Small",
+];
 
 function deepClone(value) {
 	return JSON.parse(JSON.stringify(value));
@@ -548,6 +553,43 @@ function sortObjectKeys(value) {
 	return value;
 }
 
+function syncThinkingMachinesModels(modelsJsonPath, modelsDevData) {
+	const selected = THINKING_MACHINES_MODEL_IDS.map((modelID) => {
+		const model = modelsDevData?.thinkingmachines?.models?.[modelID];
+		if (!model) {
+			throw new Error(`Models.dev is missing required model: ${modelID}`);
+		}
+
+		return {
+			...deepClone(model),
+			id: model.canonical_model_id,
+			canonical_model_id: model.canonical_model_id,
+			display_name: model.name,
+			reasoning: { supported: true, default: true },
+			type: "chat",
+		};
+	});
+
+	const modelsJson = JSON.parse(fs.readFileSync(modelsJsonPath, "utf8"));
+	const provider = modelsJson.thinkingmachines;
+	if (!provider || !Array.isArray(provider.models)) {
+		throw new Error("models.json is missing thinkingmachines.models");
+	}
+
+	for (const model of selected) {
+		const index = provider.models.findIndex(
+			(existing) => existing.id === model.id,
+		);
+		if (index >= 0) {
+			provider.models[index] = model;
+		} else {
+			provider.models.push(model);
+		}
+	}
+
+	fs.writeFileSync(modelsJsonPath, `${JSON.stringify(modelsJson, null, 2)}\n`);
+}
+
 function mergeWithModelsJson(data, modelsJsonPath) {
 	if (!fs.existsSync(modelsJsonPath)) {
 		console.log("models.json does not exist, skipping merge");
@@ -594,6 +636,9 @@ async function main() {
 	try {
 		console.log("Fetching model developers data from:", SOURCE_URL);
 		const data = await fetchJSON(SOURCE_URL);
+		console.log("Fetching curated Thinking Machines models from:", MODELS_DEV_URL);
+		const modelsDevData = await fetchJSON(MODELS_DEV_URL);
+		syncThinkingMachinesModels(MODELS_JSON_PATH, modelsDevData);
 
 		console.log("Extracting allowed developer IDs from:", CONSTANTS_PATH);
 		const allowedIds = extractDeveloperIds(CONSTANTS_PATH);

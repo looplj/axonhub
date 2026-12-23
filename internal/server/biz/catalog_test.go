@@ -45,6 +45,20 @@ func useCatalogUpstream(t *testing.T, ctx context.Context, system *SystemService
 	svc.httpClient = httpclient.NewHttpClientWithClient(server.Client())
 }
 
+func TestCatalogService_UnfilteredCatalogRemainsRaw(t *testing.T) {
+	ctx, system, svc := newCatalogTestService(t)
+	upstream := []byte(`{"providers":{"thinkingmachines":{"id":"thinkingmachines","models":[{"id":"thinkingmachines/Inkling-2-Mini","canonical_model_id":"thinkingmachines/inkling-2-mini"}]}},"updated_at":"2026-11-20"}`)
+	useCatalogUpstream(t, ctx, system, svc, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(upstream)
+	})
+
+	snapshot, err := svc.Snapshot(ctx, false)
+	require.NoError(t, err)
+	require.False(t, snapshot.Filtered)
+	require.JSONEq(t, string(upstream), string(snapshot.Data))
+}
+
 func TestCatalogService_FallsBackThenFetchesAfterInvalidate(t *testing.T) {
 	ctx, system, svc := newCatalogTestService(t)
 

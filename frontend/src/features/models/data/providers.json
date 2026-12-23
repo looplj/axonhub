@@ -19353,6 +19353,108 @@
           "temperature": true,
           "tool_call": true,
           "type": "chat"
+        },
+        {
+          "attachment": true,
+          "canonical_model_id": "thinkingmachines/inkling-2-mini",
+          "cost": {
+            "cache_read": 0.015,
+            "input": 0.15,
+            "output": 0.5
+          },
+          "description": "Looped MoE reasoning model (26.4B total, 5.4B active with looping) for agentic coding, vision, and knowledge work",
+          "display_name": "Inkling 2 Mini",
+          "family": "inkling-mini",
+          "id": "thinkingmachines/inkling-2-mini",
+          "knowledge": "2026-09",
+          "last_updated": "2026-11-20",
+          "limit": {
+            "context": 1048576,
+            "output": 65536
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "name": "Inkling 2 Mini",
+          "open_weights": true,
+          "reasoning": {
+            "default": true,
+            "supported": true
+          },
+          "reasoning_options": [
+            {
+              "type": "effort",
+              "values": [
+                "none",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            }
+          ],
+          "release_date": "2026-11-20",
+          "temperature": true,
+          "tool_call": true,
+          "type": "chat"
+        },
+        {
+          "attachment": true,
+          "canonical_model_id": "thinkingmachines/inkling-2-small",
+          "cost": {
+            "cache_read": 0.03,
+            "input": 0.3,
+            "output": 1
+          },
+          "description": "Multimodal MoE reasoning model (594B total, 17B active) for agentic coding, vision, and knowledge work",
+          "display_name": "Inkling 2 Small",
+          "family": "inkling-small",
+          "id": "thinkingmachines/inkling-2-small",
+          "knowledge": "2026-09",
+          "last_updated": "2026-11-12",
+          "limit": {
+            "context": 1048576,
+            "output": 262144
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "name": "Inkling 2 Small",
+          "open_weights": true,
+          "reasoning": {
+            "default": true,
+            "supported": true
+          },
+          "reasoning_options": [
+            {
+              "type": "effort",
+              "values": [
+                "none",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            }
+          ],
+          "release_date": "2026-11-05",
+          "temperature": true,
+          "tool_call": true,
+          "type": "chat"
         }
       ],
       "name": "Thinking Machines"
