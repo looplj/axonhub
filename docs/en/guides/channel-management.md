@@ -291,8 +291,10 @@ same live upstream socket, AxonHub checks the input fingerprint and the last
 response's output. A matching replay sends only new items with
 `previous_response_id`. The client may omit generated item IDs, completed
 status, and empty text annotations or log probabilities on supported output
-items. If history changes or the socket loses its state, a full-history request
-continues to send the full input.
+items. AxonHub sends full input on a fresh socket, when history or model
+changes, or when a conversation, stored prompt, or context management setting
+supplies server-side state. If the provider rejects a continuation, the
+recovery rules below apply.
 
 The fingerprint has a fixed size even when input exceeds 16 MiB. The previous
 output still shares the existing retention budget. Official Codex WebSocket

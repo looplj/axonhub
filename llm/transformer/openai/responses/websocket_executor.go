@@ -1091,7 +1091,9 @@ func prepareWebSocketPayloadForLease(payload map[string]any, lease *webSocketLea
 	if lease == nil || lease.pooled == nil {
 		return nil
 	}
-	if lease.native {
+	// Server-managed history cannot be verified from the client input alone.
+	// Skip both lookup and retention so the next turn cannot inherit it.
+	if lease.native || payload["conversation"] != nil || payload["prompt"] != nil || payload["context_management"] != nil {
 		return nil
 	}
 
@@ -1101,7 +1103,7 @@ func prepareWebSocketPayloadForLease(payload map[string]any, lease *webSocketLea
 	}
 
 	previous, id := lease.pooled.previousTurn()
-	next, matches, err := fingerprintWebSocketInput(input, previous.input)
+	next, matches, err := fingerprintWebSocketInput(payload["model"], input, previous.input)
 	if err != nil {
 		return err
 	}

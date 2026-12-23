@@ -33,9 +33,14 @@ type webSocketInput struct {
 // Hash the previous prefix and the entire new input in one pass. The encoder
 // sorts object keys and separates items with newlines. UseNumber at decode time
 // preserves numeric lexemes even for integers beyond float64 precision.
-func fingerprintWebSocketInput(input []any, previous webSocketInput) (webSocketInput, bool, error) {
+func fingerprintWebSocketInput(model any, input []any, previous webSocketInput) (webSocketInput, bool, error) {
 	h := sha256.New()
 	encoder := json.NewEncoder(h)
+	// Converted requests can share a session without a ResponsesAttempt
+	// supplying a model to the connection pool key.
+	if err := encoder.Encode(model); err != nil {
+		return webSocketInput{}, false, fmt.Errorf("encode websocket model: %w", err)
+	}
 	matches := false
 	for i, item := range input {
 		if err := encoder.Encode(item); err != nil {

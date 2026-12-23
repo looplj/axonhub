@@ -91,3 +91,28 @@ func TestWebSocketReplayOutputDifferences(t *testing.T) {
 		})
 	}
 }
+
+func TestWebSocketReplayRequiresSelfContainedHistory(t *testing.T) {
+	for _, tc := range []struct{ name, first, second string }{
+		{"different model", `"model":"a"`, `"model":"b"`},
+		{"past conversation", `"conversation":"conv"`, `"store":false`},
+		{"new conversation", `"store":false`, `"conversation":"conv"`},
+		{"past prompt", `"prompt":{"id":"p"}`, `"store":false`},
+		{"new prompt", `"store":false`, `"prompt":{"id":"p"}`},
+		{"managed context", `"context_management":[]`, `"context_management":[]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pc := &pooledWebSocketConn{}
+			first, err := buildWebSocketCreatePayload([]byte(`{"input":[{"role":"user","content":"a"}],` + tc.first + `}`))
+			require.NoError(t, err)
+			lease := &webSocketLease{pooled: pc}
+			require.NoError(t, prepareWebSocketPayloadForLease(first, lease))
+			require.True(t, lease.rememberTurn("resp", json.RawMessage("[]")))
+			second, err := buildWebSocketCreatePayload([]byte(`{"input":[{"role":"user","content":"a"},{"role":"user","content":"b"}],` + tc.second + `}`))
+			require.NoError(t, err)
+			require.NoError(t, prepareWebSocketPayloadForLease(second, &webSocketLease{pooled: pc, reused: true}))
+			require.NotContains(t, second, "previous_response_id")
+			require.Len(t, second["input"], 2)
+		})
+	}
+}
