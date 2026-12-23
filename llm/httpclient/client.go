@@ -355,6 +355,77 @@ func (hc *HttpClient) Do(ctx context.Context, request *Request) (*Response, erro
 	return response, nil
 }
 
+// DoRaw executes the HTTP request and returns the raw *http.Response on non-error
+// status codes (< 400) without buffering the response body into memory.
+// Callers are responsible for closing the returned response body.
+// On error responses (status >= 400), the body is read up to MaxErrorBodySize,
+// closed, and returned as *Error.
+func (hc *HttpClient) DoRaw(ctx context.Context, request *Request) (*http.Response, error) {
+	rawReq, err := hc.BuildHttpRequest(ctx, request)
+	if err != nil {
+		return nil, fmt.Errorf("failed to build HTTP request: %w", err)
+	}
+
+	slog.DebugContext(ctx, "execute raw http request",
+		slog.String("method", rawReq.Method),
+		slog.String("url", urlForLog(rawReq.URL)),
+		slog.Int("body_size", len(request.Body)))
+
+	if rawReq.Header.Get("Accept") == "" {
+		rawReq.Header.Set("Accept", "application/json")
+	}
+
+	rawResp, err := hc.client.Do(rawReq)
+	if rawResp != nil {
+		request.ObserveResponseHeaders(ctx, rawResp.Header)
+	}
+
+	if err != nil {
+		if rawResp != nil && rawResp.Body != nil {
+			_ = rawResp.Body.Close()
+		}
+
+		return nil, fmt.Errorf("HTTP request failed: %w", err)
+	}
+
+	if rawResp.StatusCode >= http.StatusBadRequest {
+		body, readErr := io.ReadAll(io.LimitReader(rawResp.Body, MaxErrorBodySize))
+		if closeErr := rawResp.Body.Close(); closeErr != nil {
+			slog.WarnContext(ctx, "failed to close HTTP response body", slog.Any("error", closeErr))
+		}
+
+		if readErr != nil {
+			return nil, fmt.Errorf("failed to read error response body: %w", readErr)
+		}
+
+		if slog.Default().Enabled(ctx, slog.LevelDebug) {
+			slog.DebugContext(ctx, "raw HTTP request failed",
+				slog.String("method", rawReq.Method),
+				slog.String("url", urlForLog(rawReq.URL)),
+				slog.Int("status_code", rawResp.StatusCode),
+				slog.Int("body_size", len(body)))
+		}
+
+		return nil, &Error{
+			Method:     rawReq.Method,
+			URL:        rawReq.URL.String(),
+			StatusCode: rawResp.StatusCode,
+			Status:     rawResp.Status,
+			Body:       body,
+			Headers:    rawResp.Header,
+		}
+	}
+
+	if slog.Default().Enabled(ctx, slog.LevelDebug) {
+		slog.DebugContext(ctx, "raw HTTP request success",
+			slog.String("method", rawReq.Method),
+			slog.String("url", urlForLog(rawReq.URL)),
+			slog.Int("status_code", rawResp.StatusCode))
+	}
+
+	return rawResp, nil
+}
+
 // DoStream executes a streaming HTTP request using Server-Sent Events.
 func (hc *HttpClient) DoStream(ctx context.Context, request *Request) (streams.Stream[*StreamEvent], error) {
 	rawReq, err := hc.BuildHttpRequest(ctx, request)

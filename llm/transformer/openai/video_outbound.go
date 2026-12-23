@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -336,4 +337,35 @@ func (t *OutboundTransformer) BuildDeleteVideoTaskRequest(ctx context.Context, p
 	}, nil
 }
 
-var _ transformer.VideoTaskOutbound = (*OutboundTransformer)(nil)
+func (t *OutboundTransformer) BuildGetVideoContentRequest(ctx context.Context, providerTaskID string, variant string) (*httpclient.Request, error) {
+	providerTaskID = strings.TrimSpace(providerTaskID)
+	if providerTaskID == "" {
+		return nil, fmt.Errorf("%w: providerTaskID is required", transformer.ErrInvalidRequest)
+	}
+
+	apiKey := t.config.APIKeyProvider.Get(ctx)
+	authConfig := &httpclient.AuthConfig{
+		Type:   httpclient.AuthTypeBearer,
+		APIKey: apiKey,
+	}
+
+	req := &httpclient.Request{
+		Method:      http.MethodGet,
+		URL:         t.config.BaseURL + "/videos/" + url.PathEscape(providerTaskID) + "/content",
+		Headers:     http.Header{"Accept": []string{"*/*"}},
+		Auth:        authConfig,
+		RequestType: llm.RequestTypeVideo.String(),
+		APIFormat:   llm.APIFormatOpenAIVideo.String(),
+	}
+
+	if v := strings.TrimSpace(variant); v != "" {
+		req.Query = url.Values{"variant": []string{v}}
+	}
+
+	return req, nil
+}
+
+var (
+	_ transformer.VideoTaskOutbound    = (*OutboundTransformer)(nil)
+	_ transformer.VideoContentOutbound = (*OutboundTransformer)(nil)
+)

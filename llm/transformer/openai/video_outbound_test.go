@@ -100,3 +100,31 @@ func TestOutbound_BuildGetVideoTaskRequest(t *testing.T) {
 	assert.Equal(t, string(llm.RequestTypeVideo), req.RequestType)
 	assert.Equal(t, string(llm.APIFormatOpenAIVideo), req.APIFormat)
 }
+
+func TestOutbound_BuildGetVideoContentRequest(t *testing.T) {
+	out := newVideoOutbound(t)
+
+	t.Run("default variant", func(t *testing.T) {
+		req, err := out.BuildGetVideoContentRequest(t.Context(), "video_123", "")
+		require.NoError(t, err)
+		assert.Equal(t, http.MethodGet, req.Method)
+		assert.Equal(t, "https://apihub.agnes-ai.com/v1/videos/video_123/content", req.URL)
+		assert.Equal(t, "*/*", req.Headers.Get("Accept"))
+		assert.Nil(t, req.Query)
+		assert.Equal(t, string(llm.RequestTypeVideo), req.RequestType)
+		assert.Equal(t, string(llm.APIFormatOpenAIVideo), req.APIFormat)
+	})
+
+	t.Run("with variant query and escaped task id", func(t *testing.T) {
+		req, err := out.BuildGetVideoContentRequest(t.Context(), "video/123", "thumbnail")
+		require.NoError(t, err)
+		assert.Equal(t, "https://apihub.agnes-ai.com/v1/videos/video%2F123/content", req.URL)
+		require.NotNil(t, req.Query)
+		assert.Equal(t, "thumbnail", req.Query.Get("variant"))
+	})
+
+	t.Run("empty task id rejected", func(t *testing.T) {
+		_, err := out.BuildGetVideoContentRequest(t.Context(), "  ", "")
+		require.Error(t, err)
+	})
+}
