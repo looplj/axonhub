@@ -265,6 +265,7 @@
   "models.developers.anthropic": "Anthropic",
   "models.developers.tencent": "腾讯",
   "models.developers.deepseek": "深度求索",
+  "models.developers.amazon": "Amazon",
   "models.developers.google": "Google",
   "models.developers.kwaipilot": "快手",
   "models.developers.meta": "Meta",
