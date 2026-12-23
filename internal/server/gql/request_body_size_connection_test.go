@@ -366,7 +366,6 @@ func TestGraphQLRequestConnectionRequestBodySizes_AllEntryPoints(t *testing.T) {
 	}
 
 	for _, parentField := range []string{"projects", "apiKeys", "channels", "dataStorages", "traces"} {
-		parentField := parentField
 		cases = append(cases, entryCase{
 			name:  parentField,
 			query: fmt.Sprintf(`{ %s(first:10) { edges { node { id requests(first:10) { requestBodySizes { requestID requestBodySize } } } } } }`, parentField),
@@ -433,7 +432,6 @@ func TestGraphQLRequestConnectionRequestBodySizes_ConsistentWithEdges(t *testing
 
 	t.Run("nested totalCount and requestBodySizes without edges", func(t *testing.T) {
 		for _, parentField := range []string{"projects", "apiKeys", "channels", "dataStorages", "traces"} {
-			parentField := parentField
 			t.Run(parentField, func(t *testing.T) {
 				query := fmt.Sprintf(`{ %s(first:10) { edges { node { id requests(first:10) { totalCount requestBodySizes { requestID requestBodySize } } } } } }`, parentField)
 				connection := nestedRequestConnection(t, env.runGraphQL(t, query), parentField)
