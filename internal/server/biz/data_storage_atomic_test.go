@@ -16,6 +16,7 @@ package biz
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -135,6 +136,23 @@ func seedAtomicTarget(t *testing.T, fs afero.Fs, key, content string) {
 	require.NoError(t, afero.WriteFile(fs, key, []byte(content), 0o777))
 }
 
+func atomicTestFileSystems(t *testing.T) map[string]func(t *testing.T) (afero.Fs, string) {
+	t.Helper()
+
+	return map[string]func(t *testing.T) (afero.Fs, string){
+		"memmap": func(t *testing.T) (afero.Fs, string) {
+			t.Helper()
+
+			return afero.NewMemMapFs(), ""
+		},
+		"osfs": func(t *testing.T) (afero.Fs, string) {
+			t.Helper()
+
+			return afero.NewOsFs(), t.TempDir()
+		},
+	}
+}
+
 func requireAtomicTarget(t *testing.T, fs afero.Fs, key, content string) {
 	t.Helper()
 
@@ -229,6 +247,78 @@ func TestDataStorageSaveDataFromReaderAtomicWriteAndOverwrite(t *testing.T) {
 	require.Equal(t, int64(len("replacement")), written)
 	requireAtomicTarget(t, fs, key, "replacement")
 	requireNoAtomicTempFiles(t, fs)
+}
+
+func TestDataStorageSaveDataAtomicLongFilename(t *testing.T) {
+	longName := strings.Repeat("a", 240)
+
+	for fsName, newFS := range atomicTestFileSystems(t) {
+		t.Run(fsName, func(t *testing.T) {
+			baseFS, root := newFS(t)
+			var openedName string
+			fs := &atomicTestFS{
+				Fs: baseFS,
+				openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+					openedName = name
+
+					return baseFS.OpenFile(name, flag, perm)
+				},
+			}
+			service, ds := newAtomicDataStorage(fs)
+			key := filepath.Join(root, "nested", longName)
+
+			require.NoError(t, service.SaveData(context.Background(), ds, key, []byte("first")))
+			requireAtomicTarget(t, baseFS, key, "first")
+			requireNoAtomicTempFiles(t, baseFS)
+
+			require.Equal(t, filepath.Dir(key), filepath.Dir(openedName))
+			tempBase := filepath.Base(openedName)
+			require.True(t, strings.HasPrefix(tempBase, atomicWriteTempPrefix))
+			require.GreaterOrEqual(t, len(tempBase), len(atomicWriteTempPrefix)+16)
+			require.LessOrEqual(t, len(tempBase), len(atomicWriteTempPrefix)+32)
+			require.NotContains(t, tempBase, longName)
+
+			require.NoError(t, service.SaveData(context.Background(), ds, key, []byte("second")))
+			requireAtomicTarget(t, baseFS, key, "second")
+			requireNoAtomicTempFiles(t, baseFS)
+		})
+	}
+}
+
+func TestDataStorageSaveDataAtomicOverwritePreservesPermissions(t *testing.T) {
+	perms := []os.FileMode{0o600, 0o640, 0o664}
+
+	for fsName, newFS := range atomicTestFileSystems(t) {
+		for _, perm := range perms {
+			t.Run(fmt.Sprintf("%s/%o", fsName, perm), func(t *testing.T) {
+				fs, root := newFS(t)
+				service, ds := newAtomicDataStorage(fs)
+				key := filepath.Join(root, "nested", "result.bin")
+				seedAtomicTarget(t, fs, key, "old content")
+				require.NoError(t, fs.Chmod(key, perm))
+
+				require.NoError(t, service.SaveData(context.Background(), ds, key, []byte("new content")))
+				requireAtomicTarget(t, fs, key, "new content")
+				info, err := fs.Stat(key)
+				require.NoError(t, err)
+				require.Equal(t, perm, info.Mode().Perm())
+				requireNoAtomicTempFiles(t, fs)
+
+				_, _, err = service.SaveDataFromReader(
+					context.Background(),
+					ds,
+					key,
+					strings.NewReader("streamed content"),
+				)
+				require.NoError(t, err)
+				requireAtomicTarget(t, fs, key, "streamed content")
+				info, err = fs.Stat(key)
+				require.NoError(t, err)
+				require.Equal(t, perm, info.Mode().Perm())
+				requireNoAtomicTempFiles(t, fs)
+			})
+		}
+	}
 }
 
 func TestDataStorageSaveDataAtomicFailuresPreserveTarget(t *testing.T) {

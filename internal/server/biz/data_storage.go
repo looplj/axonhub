@@ -750,14 +750,31 @@ func createAtomicTempFile(fs afero.Fs, key string) (string, afero.File, error) {
 		return "", nil, err
 	}
 
+	perm := os.FileMode(0o777)
+	preservePerm := false
+	if info, err := fs.Stat(key); err == nil {
+		perm = info.Mode().Perm()
+		preservePerm = true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", nil, err
+	}
+
 	tempKey := filepath.Join(
 		filepath.Dir(key),
-		fmt.Sprintf("%s%s-%x", atomicWriteTempPrefix, filepath.Base(key), suffix),
+		fmt.Sprintf("%s%x", atomicWriteTempPrefix, suffix),
 	)
 
-	f, err := fs.OpenFile(tempKey, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o777)
+	f, err := fs.OpenFile(tempKey, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
 		return tempKey, nil, err
+	}
+
+	if preservePerm {
+		if err := fs.Chmod(tempKey, perm); err != nil {
+			_ = f.Close()
+			_ = fs.Remove(tempKey)
+			return "", nil, err
+		}
 	}
 
 	return tempKey, f, nil
