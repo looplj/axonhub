@@ -68,6 +68,11 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, request *llm
 	if strings.TrimSpace(request.Model) == "" {
 		return nil, fmt.Errorf("model is required")
 	}
+	ctx = auth.WithRequestModel(ctx, request.Model)
+	apiKey := t.config.APIKeyProvider.Get(ctx)
+	if err := auth.CheckModelKeyExhausted(ctx); err != nil {
+		return nil, err
+	}
 	body, err := sjson.SetBytes(request.Decisions.Body, "model", request.Model)
 	if err != nil {
 		return nil, fmt.Errorf("failed to patch decisions model: %w", err)
@@ -80,7 +85,7 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, request *llm
 		URL:         t.buildURL(),
 		Headers:     headers,
 		Body:        body,
-		Auth:        &httpclient.AuthConfig{Type: httpclient.AuthTypeBearer, APIKey: t.config.APIKeyProvider.Get(ctx)},
+		Auth:        &httpclient.AuthConfig{Type: httpclient.AuthTypeBearer, APIKey: apiKey},
 		RequestType: llm.RequestTypeDecisions.String(),
 		APIFormat:   llm.APIFormatOpenAIDecisions.String(),
 	}, nil

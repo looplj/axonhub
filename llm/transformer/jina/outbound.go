@@ -95,6 +95,9 @@ func (t *OutboundTransformer) TransformRequest(
 	if llmReq == nil {
 		return nil, fmt.Errorf("llm request is nil")
 	}
+	if llmReq.Model != "" {
+		ctx = auth.WithRequestModel(ctx, llmReq.Model)
+	}
 
 	//nolint:exhaustive // Checked.
 	switch llmReq.RequestType {
@@ -151,6 +154,9 @@ func (t *OutboundTransformer) transformRerankRequest(
 
 	// Get API key from provider
 	apiKey := t.config.APIKeyProvider.Get(ctx)
+	if err := auth.CheckModelKeyExhausted(ctx); err != nil {
+		return nil, err
+	}
 
 	// Prepare headers
 	headers := make(http.Header)
@@ -211,6 +217,9 @@ func (t *OutboundTransformer) transformEmbeddingRequest(
 
 	// Get API key from provider
 	apiKey := t.config.APIKeyProvider.Get(ctx)
+	if err := auth.CheckModelKeyExhausted(ctx); err != nil {
+		return nil, err
+	}
 
 	headers := make(http.Header)
 	headers.Set("Content-Type", "application/json")

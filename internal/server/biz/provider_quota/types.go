@@ -129,6 +129,14 @@ type QuotaLimitStatus struct {
 	// PeriodCost and UsageRatio (see EstimatePeriodQuota) or reported directly
 	// by providers that bill in money (Synthetic's maxCredits).
 	PeriodQuota *float64 `json:"period_quota,omitempty"`
+
+	// Models restricts this limit to an explicit case-insensitive set of actual
+	// model IDs when non-empty (e.g. Token Pass-eligible models on a mixed channel).
+	Models []string `json:"models,omitempty"`
+
+	// ExcludeModels restricts this limit to models NOT in the case-insensitive
+	// set when non-empty (e.g. non-Token-Pass paid models gated by Credits).
+	ExcludeModels []string `json:"exclude_models,omitempty"`
 }
 
 // QuotaData is the unified quota data structure.
@@ -165,6 +173,8 @@ type APIKeyQuota struct {
 	Disabled      bool      `json:"-"`
 	QuotaDisabled bool      `json:"-"`
 	ErrorCode     string    `json:"-"` // "check_failed" when fetch fails; empty otherwise
+	ObservationID string    `json:"-"` // unique identifier assigned once when the upstream observation arrives
+	ObservedAt    time.Time `json:"-"` // wall-clock instant assigned once when the upstream observation arrives
 	Data          QuotaData `json:"-"` // one key's normalized result; no nested APIKeyQuotas
 }
 

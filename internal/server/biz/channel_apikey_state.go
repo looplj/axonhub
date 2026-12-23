@@ -135,6 +135,8 @@ func (svc *ChannelService) apiKeySelectionState(channelID int) *apiKeySelectionS
 // forgetAPIKeySelectionState drops the shared state of a channel, so a deleted
 // channel does not leave state behind for the lifetime of the process.
 func (svc *ChannelService) forgetAPIKeySelectionState(channelID int) {
+	svc.forgetQuotaKeyModelLimits(channelID)
+
 	svc.apiKeyStatesLock.Lock()
 	defer svc.apiKeyStatesLock.Unlock()
 
@@ -144,8 +146,11 @@ func (svc *ChannelService) forgetAPIKeySelectionState(channelID int) {
 // nextRoundRobinKey advances the shared round-robin counter and returns the key
 // for this request. Every request counts, whatever its outcome.
 func (st *apiKeySelectionState) nextRoundRobinKey(ch *Channel, per int) string {
-	enabled := selectableKeys(ch)
-	if len(enabled) == 0 {
+	return st.nextRoundRobinKeyForEligible(selectableKeys(ch), per)
+}
+
+func (st *apiKeySelectionState) nextRoundRobinKeyForEligible(eligible []string, per int) string {
+	if len(eligible) == 0 {
 		return ""
 	}
 
@@ -156,10 +161,10 @@ func (st *apiKeySelectionState) nextRoundRobinKey(ch *Channel, per int) string {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
-	index := st.rrCounter / uint64(per) % uint64(len(enabled))
+	index := st.rrCounter / uint64(per) % uint64(len(eligible))
 	st.rrCounter++
 
-	return enabled[index]
+	return eligible[index]
 }
 
 // stickyKeyFor returns the sticky key of a trace, remembering the choice on the
@@ -168,13 +173,22 @@ func (st *apiKeySelectionState) nextRoundRobinKey(ch *Channel, per int) string {
 // still in the enabled set: once it is disabled or removed, the trace moves to a
 // key that can actually serve.
 func (st *apiKeySelectionState) stickyKeyFor(ch *Channel, traceID string) string {
-	enabled := ch.cachedEnabledAPIKeys
-	if len(enabled) == 0 {
+	return st.stickyKeyForEligible(ch, ch.cachedEnabledAPIKeys, traceID, "", false)
+}
+
+func (st *apiKeySelectionState) stickyKeyForEligible(
+	ch *Channel,
+	eligible []string,
+	traceID string,
+	model string,
+	narrowed bool,
+) string {
+	if len(eligible) == 0 {
 		return ""
 	}
 
-	if len(enabled) == 1 {
-		return enabled[0]
+	if len(eligible) == 1 {
+		return eligible[0]
 	}
 
 	st.mu.Lock()
@@ -184,11 +198,24 @@ func (st *apiKeySelectionState) stickyKeyFor(ch *Channel, traceID string) string
 		st.stickyCache, _ = lru.New[string, string](traceStickyLRUSize)
 	}
 
-	if cached, ok := st.stickyCache.Get(traceID); ok && slices.Contains(enabled, cached) {
+	if cached, ok := st.stickyCache.Get(traceID); ok && slices.Contains(eligible, cached) {
 		return cached
 	}
 
-	selected := rendezvousSelect(enabled, traceID)
+	if narrowed {
+		scopedTraceKey := traceID + "\x00" + ch.resolveActualModelForQuota(model)
+		if cachedScoped, ok := st.stickyCache.Get(scopedTraceKey); ok && slices.Contains(eligible, cachedScoped) {
+			return cachedScoped
+		}
+		selected := rendezvousSelect(eligible, traceID)
+		st.stickyCache.Add(scopedTraceKey, selected)
+		if _, hadTrace := st.stickyCache.Peek(traceID); !hadTrace {
+			st.stickyCache.Add(traceID, selected)
+		}
+		return selected
+	}
+
+	selected := rendezvousSelect(eligible, traceID)
 	st.stickyCache.Add(traceID, selected)
 
 	return selected
@@ -222,8 +249,12 @@ func (st *apiKeySelectionState) isServing(ch *Channel) bool {
 // key has been removed from the channel, and moves forward through the full key
 // array (wrapping around) skipping disabled keys.
 func (st *apiKeySelectionState) selectFixedKey(ch *Channel) string {
+	return st.selectFixedKeyForEligible(ch, ch.cachedEnabledAPIKeys, false)
+}
+
+func (st *apiKeySelectionState) selectFixedKeyForEligible(ch *Channel, eligible []string, narrowed bool) string {
 	all := ch.Credentials.GetAllCredentialRefs()
-	if len(all) == 0 {
+	if len(all) == 0 || len(eligible) == 0 {
 		return ""
 	}
 
@@ -232,24 +263,63 @@ func (st *apiKeySelectionState) selectFixedKey(ch *Channel) string {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
+	wasUnset := st.fixedCursorKey == ""
+	var (
+		globalKey string
+		globalIdx int
+	)
+
 	if idx := slices.Index(all, st.fixedCursorKey); idx >= 0 {
 		if _, isDisabled := disabled[st.fixedCursorKey]; !isDisabled {
 			if st.isServing(ch) {
 				st.fixedCursorIdx = idx
 			}
-
-			return st.fixedCursorKey
+			globalKey = st.fixedCursorKey
+			globalIdx = idx
 		}
 	}
 
-	selectedKey, idx := firstSelectableFrom(all, disabled, positionOf(all, st.fixedCursorKey, st.fixedCursorIdx))
-
-	if st.isServing(ch) {
-		st.fixedCursorKey = selectedKey
-		st.fixedCursorIdx = idx
+	if globalKey == "" {
+		globalKey, globalIdx = firstSelectableFrom(all, disabled, positionOf(all, st.fixedCursorKey, st.fixedCursorIdx))
+		if globalKey == "" {
+			return ""
+		}
+		if st.isServing(ch) {
+			st.fixedCursorKey = globalKey
+			st.fixedCursorIdx = globalIdx
+		}
 	}
 
-	return selectedKey
+	if !narrowed || slices.Contains(eligible, globalKey) {
+		return globalKey
+	}
+
+	eligibleKey, eligibleIdx := firstEligibleFrom(all, eligible, globalIdx)
+	if eligibleKey == "" {
+		return ""
+	}
+	if wasUnset && st.isServing(ch) {
+		st.fixedCursorKey = eligibleKey
+		st.fixedCursorIdx = eligibleIdx
+	}
+	return eligibleKey
+}
+
+func firstEligibleFrom(all []string, eligible []string, start int) (string, int) {
+	n := len(all)
+	if n == 0 || len(eligible) == 0 {
+		return "", -1
+	}
+	if start < 0 || start >= n {
+		start = 0
+	}
+	for i := range n {
+		idx := (start + i) % n
+		if slices.Contains(eligible, all[idx]) {
+			return all[idx], idx
+		}
+	}
+	return eligible[0], slices.Index(all, eligible[0])
 }
 
 // selectRoundRobinSuccessKey returns the key the round_robin_success strategy
@@ -263,8 +333,12 @@ func (st *apiKeySelectionState) selectFixedKey(ch *Channel) string {
 // Only the provider built from the currently served snapshot moves the cursor;
 // see isServing.
 func (st *apiKeySelectionState) selectRoundRobinSuccessKey(ch *Channel) string {
+	return st.selectRoundRobinSuccessKeyForEligible(ch, ch.cachedEnabledAPIKeys, false)
+}
+
+func (st *apiKeySelectionState) selectRoundRobinSuccessKeyForEligible(ch *Channel, eligible []string, narrowed bool) string {
 	all := ch.Credentials.GetAllCredentialRefs()
-	if len(all) == 0 {
+	if len(all) == 0 || len(eligible) == 0 {
 		return ""
 	}
 
@@ -273,25 +347,48 @@ func (st *apiKeySelectionState) selectRoundRobinSuccessKey(ch *Channel) string {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
+	wasUnset := st.rrSuccessCursor == ""
+	var (
+		globalKey string
+		globalIdx int
+	)
+
 	if idx := slices.Index(all, st.rrSuccessCursor); idx >= 0 {
 		if _, isDisabled := disabled[st.rrSuccessCursor]; !isDisabled {
 			if st.isServing(ch) {
 				st.rrSuccessIdx = idx
 			}
-
-			return st.rrSuccessCursor
+			globalKey = st.rrSuccessCursor
+			globalIdx = idx
 		}
 	}
 
-	selectedKey, idx := firstSelectableFrom(all, disabled, positionOf(all, st.rrSuccessCursor, st.rrSuccessIdx))
-
-	if st.isServing(ch) {
-		st.rrSuccessCursor = selectedKey
-		st.rrSuccessIdx = idx
-		st.rrSuccessCount = 0
+	if globalKey == "" {
+		globalKey, globalIdx = firstSelectableFrom(all, disabled, positionOf(all, st.rrSuccessCursor, st.rrSuccessIdx))
+		if globalKey == "" {
+			return ""
+		}
+		if st.isServing(ch) {
+			st.rrSuccessCursor = globalKey
+			st.rrSuccessIdx = globalIdx
+			st.rrSuccessCount = 0
+		}
 	}
 
-	return selectedKey
+	if !narrowed || slices.Contains(eligible, globalKey) {
+		return globalKey
+	}
+
+	eligibleKey, eligibleIdx := firstEligibleFrom(all, eligible, globalIdx)
+	if eligibleKey == "" {
+		return ""
+	}
+	if wasUnset && st.isServing(ch) {
+		st.rrSuccessCursor = eligibleKey
+		st.rrSuccessIdx = eligibleIdx
+		st.rrSuccessCount = 0
+	}
+	return eligibleKey
 }
 
 // onAPIKeySuccess advances the round_robin_success cursor after a successful

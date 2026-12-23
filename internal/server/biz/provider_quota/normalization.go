@@ -2,6 +2,7 @@ package provider_quota
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"time"
 )
@@ -50,7 +51,7 @@ func normalizeQuotaDataAt(data QuotaData, now time.Time) QuotaData {
 // unless they share an AvailabilityGroup with a routable limit — hence the
 // group guard below.
 var displayOnlyLimitTypes = map[QuotaLimitType]struct{}{
-	QuotaLimitTypeSearch: {},
+	QuotaLimitTypeSearch:     {},
 	QuotaLimitTypeFreeEnergy: {},
 }
 
@@ -132,12 +133,18 @@ func normalizeQuotaLimits(limits []QuotaLimitStatus, now time.Time) []QuotaLimit
 			limit.PeriodStart = nil
 		}
 
-		// Limits of different accounts of one channel share a window, so the
-		// account identity stays part of the key. Without it two keys would
-		// collapse into a single limit and the capacity of the healthier
-		// account would be lost.
+		limit.Models = normalizeLimitModelList(limit.Models)
+		limit.ExcludeModels = normalizeLimitModelList(limit.ExcludeModels)
+
+		// Limits of different accounts or model scopes of one channel may share a
+		// window, so account and model-scope identities stay part of the key.
 		identity := strings.Join([]string{
-			string(limit.Type), limit.Window, limit.AvailabilityGroup, limit.Account,
+			string(limit.Type),
+			limit.Window,
+			limit.AvailabilityGroup,
+			limit.Account,
+			strings.Join(limit.Models, ","),
+			strings.Join(limit.ExcludeModels, ","),
 		}, "\x00")
 		if index, ok := indexes[identity]; ok {
 			mergeQuotaLimit(&normalized[index], limit)
@@ -172,6 +179,24 @@ func mergeQuotaLimit(existing *QuotaLimitStatus, incoming QuotaLimitStatus) {
 		existing.PeriodStart = nil
 	}
 	existing.Ready = IsReadyStatus(existing.Status)
+}
+
+func normalizeLimitModelList(models []string) []string {
+	if len(models) == 0 {
+		return nil
+	}
+	cleaned := make([]string, 0, len(models))
+	for _, m := range models {
+		trimmed := strings.ToLower(strings.TrimSpace(m))
+		if trimmed != "" {
+			cleaned = append(cleaned, trimmed)
+		}
+	}
+	if len(cleaned) == 0 {
+		return nil
+	}
+	slices.Sort(cleaned)
+	return slices.Compact(cleaned)
 }
 
 func isFiniteRatio(ratio float64) bool {

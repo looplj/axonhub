@@ -4,6 +4,7 @@ import (
 	"context"
 	"hash/fnv"
 	"math/rand/v2"
+	"slices"
 
 	lru "github.com/hashicorp/golang-lru/v2"
 
@@ -55,22 +56,34 @@ func NewTraceStickyKeyProvider(channel *Channel) *TraceStickyKeyProvider {
 }
 
 func (p *TraceStickyKeyProvider) Get(ctx context.Context) string {
-	enabled := p.channel.cachedEnabledAPIKeys
-	if len(enabled) == 0 {
+	eligible, model, narrowed := selectableKeysForContext(ctx, p.channel)
+	if len(eligible) == 0 {
 		return ""
 	}
 
-	if len(enabled) == 1 {
-		return enabled[0]
+	if len(eligible) == 1 {
+		contexts.WithChannelAPIKey(ctx, eligible[0])
+		return eligible[0]
 	}
 
 	var selectedKey string
 
 	if trace, ok := contexts.GetTrace(ctx); ok && trace != nil {
-		if cached, ok := p.cache.Get(trace.TraceID); ok {
+		if cached, ok := p.cache.Get(trace.TraceID); ok && slices.Contains(eligible, cached) {
 			selectedKey = cached
+		} else if narrowed {
+			scopedKey := trace.TraceID + "\x00" + p.channel.resolveActualModelForQuota(model)
+			if cachedScoped, ok := p.cache.Get(scopedKey); ok && slices.Contains(eligible, cachedScoped) {
+				selectedKey = cachedScoped
+			} else {
+				selectedKey = rendezvousSelect(eligible, trace.TraceID)
+				p.cache.Add(scopedKey, selectedKey)
+				if _, hadTrace := p.cache.Peek(trace.TraceID); !hadTrace {
+					p.cache.Add(trace.TraceID, selectedKey)
+				}
+			}
 		} else {
-			selectedKey = rendezvousSelect(enabled, trace.TraceID)
+			selectedKey = rendezvousSelect(eligible, trace.TraceID)
 			p.cache.Add(trace.TraceID, selectedKey)
 		}
 
@@ -82,7 +95,7 @@ func (p *TraceStickyKeyProvider) Get(ctx context.Context) string {
 		}
 	} else {
 		//nolint:gosec // not a security issue, just a random selection.
-		selectedKey = enabled[rand.IntN(len(enabled))]
+		selectedKey = eligible[rand.IntN(len(eligible))]
 		if log.DebugEnabled(ctx) {
 			log.Debug(ctx, "Random key selected",
 				log.String("key_prefix", safeAPIKeyPrefix(selectedKey)),

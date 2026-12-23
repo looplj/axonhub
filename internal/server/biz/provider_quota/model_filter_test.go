@@ -49,4 +49,37 @@ func TestFilterLimitsForModel(t *testing.T) {
 	// Claude requests should see Claude pool (exhausted -> RoutingExhausted)
 	claudeState, _ := EvaluateQuotaRouting(claudeFiltered, "available", QuotaLimitTypeToken, now)
 	require.Equal(t, RoutingExhausted, claudeState)
+
+	// Mixed subscription + pay-as-you-go model pool: included models open, excluded paid models exhausted at $0 balance.
+	mixedPoolLimits := []QuotaLimitStatus{
+		{
+			Type:              QuotaLimitTypeToken,
+			Status:            "available",
+			UsageRatio:        0.2,
+			Ready:             true,
+			Window:            QuotaWindowMonthly,
+			AvailabilityGroup: ModelPoolsAvailabilityGroup,
+			Models:            []string{"zai/glm-5.3"},
+		},
+		{
+			Type:              QuotaLimitTypeToken,
+			Status:            "exhausted",
+			UsageRatio:        1.0,
+			Ready:             false,
+			Window:            QuotaWindowCredits,
+			AvailabilityGroup: ModelPoolsAvailabilityGroup,
+			ExcludeModels:     []string{"zai/glm-5.3"},
+		},
+	}
+	passFiltered := FilterLimitsForModel(mixedPoolLimits, "zai/glm-5.3")
+	require.Len(t, passFiltered, 1)
+	require.Empty(t, passFiltered[0].AvailabilityGroup)
+	passState, _ := EvaluateQuotaRouting(passFiltered, "available", QuotaLimitTypeToken, now)
+	require.Equal(t, RoutingOpen, passState)
+
+	paidFiltered := FilterLimitsForModel(mixedPoolLimits, "openai/gpt-5.4")
+	require.Len(t, paidFiltered, 1)
+	require.Empty(t, paidFiltered[0].AvailabilityGroup)
+	paidState, _ := EvaluateQuotaRouting(paidFiltered, "available", QuotaLimitTypeToken, now)
+	require.Equal(t, RoutingExhausted, paidState)
 }

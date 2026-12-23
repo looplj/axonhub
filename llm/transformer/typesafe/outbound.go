@@ -74,6 +74,7 @@ func (t *OutboundTransformer) TransformRequest(
 	if llmReq.Model == "" {
 		return nil, fmt.Errorf("model is required")
 	}
+	ctx = auth.WithRequestModel(ctx, llmReq.Model)
 
 	wireReq := systemOneWireRequest{
 		Model:     llmReq.Model,
@@ -87,6 +88,9 @@ func (t *OutboundTransformer) TransformRequest(
 	}
 
 	apiKey := t.config.APIKeyProvider.Get(ctx)
+	if err := auth.CheckModelKeyExhausted(ctx); err != nil {
+		return nil, err
+	}
 
 	headers := make(http.Header)
 	headers.Set("Content-Type", "application/json")

@@ -132,11 +132,17 @@ func (t *OutboundTransformer) TransformRequest(
 	if llmReq == nil {
 		return nil, fmt.Errorf("chat completion request is nil")
 	}
+	if llmReq.Model != "" {
+		ctx = auth.WithRequestModel(ctx, llmReq.Model)
+	}
 
 	// Get API key from provider (Vertex/ClaudeCode use OAuth, not API keys)
 	var apiKey string
 	if t.config.APIKeyProvider != nil {
 		apiKey = t.config.APIKeyProvider.Get(ctx)
+		if err := auth.CheckModelKeyExhausted(ctx); err != nil {
+			return nil, err
+		}
 	}
 
 	//nolint:exhaustive // Checked.

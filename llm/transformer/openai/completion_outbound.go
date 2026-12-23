@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/looplj/axonhub/llm"
+	"github.com/looplj/axonhub/llm/auth"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/streams"
 	"github.com/looplj/axonhub/llm/transformer"
@@ -66,6 +67,7 @@ func (t *CompletionOutboundTransformer) TransformRequest(
 	if llmReq.Model == "" {
 		return nil, fmt.Errorf("model is required")
 	}
+	ctx = auth.WithRequestModel(ctx, llmReq.Model)
 
 	compReq := CompletionRequest{
 		Model:            llmReq.Model,
@@ -104,6 +106,9 @@ func (t *CompletionOutboundTransformer) TransformRequest(
 	headers.Set("Accept", "application/json")
 
 	apiKey := t.config.APIKeyProvider.Get(ctx)
+	if err := auth.CheckModelKeyExhausted(ctx); err != nil {
+		return nil, err
+	}
 
 	url := t.buildURL()
 
