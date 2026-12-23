@@ -973,12 +973,12 @@ func (s *responsesOutboundStream) reconcileCustomToolCallInput(
 }
 
 func equalJSONValues(left, right string) bool {
-	leftValue, err := decodeJSONValue(left)
+	leftValue, err := decodeJSONValue(strings.NewReader(left))
 	if err != nil {
 		return false
 	}
 
-	rightValue, err := decodeJSONValue(right)
+	rightValue, err := decodeJSONValue(strings.NewReader(right))
 	if err != nil {
 		return false
 	}
@@ -988,8 +988,8 @@ func equalJSONValues(left, right string) bool {
 
 // decodeJSONValue preserves numeric lexemes so semantic comparisons do not
 // lose precision for integers that cannot be represented exactly as float64.
-func decodeJSONValue(value string) (any, error) {
-	decoder := json.NewDecoder(strings.NewReader(value))
+func decodeJSONValue(value io.Reader) (any, error) {
+	decoder := json.NewDecoder(value)
 	decoder.UseNumber()
 
 	var decoded any

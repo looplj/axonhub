@@ -285,6 +285,26 @@ than sent with incomplete history.
 
 ### Responses continuation and bounded recovery
 
+For HTTP clients that resend full history, enable **Prefer Responses WebSocket**
+on a channel with both Responses transports to reduce repeated uploads. On the
+same live upstream socket, AxonHub checks the input fingerprint and the last
+response's output. A matching replay sends only new items with
+`previous_response_id`. The client may omit generated item IDs, completed
+status, and empty text annotations or log probabilities on supported output
+items. When comparing the last response's function calls, AxonHub ignores
+whitespace between JSON tokens in `arguments`. Whitespace inside strings, key
+order, and number spelling must still match. AxonHub sends full input on a fresh
+socket, when history or model changes, or when a conversation, stored prompt,
+or context management setting supplies server-side state. If the provider
+rejects a continuation, the recovery rules below apply.
+
+The fingerprint has a fixed size even when input exceeds 16 MiB. The previous
+output still shares the existing retention budget. Official Codex WebSocket
+connections also offer `permessage-deflate` without context takeover. If the
+server declines, the connection continues uncompressed. These optimizations
+apply to upstream transfers only. Client uploads and token usage limits remain
+unchanged.
+
 `previous_response_id` is bound to the channel, endpoint origin, model,
 authentication identity, and WebSocket connection generation that produced it.
 Native WebSocket continuation sends the next delta on its matching live

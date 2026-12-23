@@ -428,8 +428,12 @@ func (t *OutboundTransformer) CustomizeExecutor(executor pipeline.Executor) pipe
 }
 
 func (t *OutboundTransformer) customizeWebSocketExecutor(executor pipeline.Executor) pipeline.Executor {
+	newExecutor := responses.NewWebSocketExecutor
+	if t.isOfficialCodex() {
+		newExecutor = responses.NewWebSocketExecutorWithCompression
+	}
 	if !responses.ExecutorComparable(executor) {
-		return responses.NewWebSocketExecutor(executor)
+		return newExecutor(executor)
 	}
 
 	t.executorMu.Lock()
@@ -442,7 +446,7 @@ func (t *OutboundTransformer) customizeWebSocketExecutor(executor pipeline.Execu
 		return cached
 	}
 
-	webSocketExecutor := responses.NewWebSocketExecutor(executor)
+	webSocketExecutor := newExecutor(executor)
 	t.webSocketExecutors[executor] = webSocketExecutor
 
 	return webSocketExecutor

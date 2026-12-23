@@ -1,6 +1,7 @@
 package responses
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -45,16 +46,17 @@ const (
 	// prompt-cache hits appear only when the same WebSocket is reused. Keep
 	// useful idle connections close to the upstream cap, but leave enough
 	// headroom for a new turn to finish before that cap is reached.
-	defaultWebSocketIdleTTL       = 50 * time.Minute
-	defaultWebSocketMaxLifetime   = 50 * time.Minute
-	defaultWebSocketMaxPoolSize   = 128
-	defaultWebSocketMaxRetainedIn = 16 << 20
-	minWebSocketCleanupDelay      = 10 * time.Millisecond
+	defaultWebSocketIdleTTL         = 50 * time.Minute
+	defaultWebSocketMaxLifetime     = 50 * time.Minute
+	defaultWebSocketMaxPoolSize     = 128
+	defaultWebSocketMaxRetainedTurn = 16 << 20
+	minWebSocketCleanupDelay        = 10 * time.Millisecond
 )
 
 type WebSocketExecutor struct {
-	inner     pipeline.Executor
-	transport *http.Transport
+	inner       pipeline.Executor
+	transport   *http.Transport
+	compression websocket.CompressionMode
 
 	mu               sync.Mutex
 	pool             map[webSocketPoolKey]*pooledWebSocketConn
@@ -64,9 +66,18 @@ type WebSocketExecutor struct {
 	idleTTL          time.Duration
 	maxLifetime      time.Duration
 	maxPoolSize      int
-	maxRetainedInput int
+	maxRetainedTurn  int
 	retainedBudget   *shared.ResponsesBudget
 	generation       uint64
+}
+
+// NewWebSocketExecutorWithCompression offers permessage-deflate without
+// sharing a compression dictionary across turns. A peer that declines the
+// extension uses ordinary frames on the same connection.
+func NewWebSocketExecutorWithCompression(inner pipeline.Executor) *WebSocketExecutor {
+	executor := NewWebSocketExecutor(inner)
+	executor.compression = websocket.CompressionNoContextTakeover
+	return executor
 }
 
 func NewWebSocketExecutor(inner pipeline.Executor) *WebSocketExecutor {
@@ -89,14 +100,14 @@ func NewWebSocketExecutor(inner pipeline.Executor) *WebSocketExecutor {
 	}
 
 	return &WebSocketExecutor{
-		inner:            inner,
-		transport:        transport,
-		pool:             map[webSocketPoolKey]*pooledWebSocketConn{},
-		idleTTL:          defaultWebSocketIdleTTL,
-		maxLifetime:      defaultWebSocketMaxLifetime,
-		maxPoolSize:      defaultWebSocketMaxPoolSize,
-		maxRetainedInput: defaultWebSocketMaxRetainedIn,
-		retainedBudget:   shared.NewResponsesBudget(64 << 20),
+		inner:           inner,
+		transport:       transport,
+		pool:            map[webSocketPoolKey]*pooledWebSocketConn{},
+		idleTTL:         defaultWebSocketIdleTTL,
+		maxLifetime:     defaultWebSocketMaxLifetime,
+		maxPoolSize:     defaultWebSocketMaxPoolSize,
+		maxRetainedTurn: defaultWebSocketMaxRetainedTurn,
+		retainedBudget:  shared.NewResponsesBudget(64 << 20),
 	}
 }
 
@@ -526,7 +537,7 @@ type pooledWebSocketConn struct {
 
 	mu             sync.Mutex
 	closed         bool
-	lastInput      []json.RawMessage
+	lastTurn       webSocketTurn
 	lastResponseID string
 	generation     uint64
 	retainedBytes  int
@@ -536,17 +547,17 @@ type pooledWebSocketConn struct {
 }
 
 type webSocketLease struct {
-	receiver      *webSocketReceiver
-	readTarget    *webSocketReadTarget
-	conn          *websocket.Conn
-	activityConn  *webSocketActivityConn
-	owner         *WebSocketExecutor
-	pooled        *pooledWebSocketConn
-	reused        bool
-	nextFullInput []json.RawMessage
-	once          sync.Once
-	generation    uint64
-	native        bool
+	receiver     *webSocketReceiver
+	readTarget   *webSocketReadTarget
+	conn         *websocket.Conn
+	activityConn *webSocketActivityConn
+	owner        *WebSocketExecutor
+	pooled       *pooledWebSocketConn
+	reused       bool
+	nextInput    webSocketInput
+	once         sync.Once
+	generation   uint64
+	native       bool
 }
 
 func (e *WebSocketExecutor) acquirePreparedLease(ctx context.Context, request *httpclient.Request, wsURL string, headers http.Header, payload map[string]any) (*webSocketLease, error) {
@@ -990,16 +1001,16 @@ func (pc *pooledWebSocketConn) close() {
 		pc.budget.Replace(pc.retainedBytes, 0)
 	}
 	pc.retainedBytes = 0
-	pc.lastInput = nil
+	pc.lastTurn = webSocketTurn{}
 	pc.lastResponseID = ""
 	pc.mu.Unlock()
 	pc.receiver.close()
 }
 
-func (pc *pooledWebSocketConn) previousTurn() ([]json.RawMessage, string) {
+func (pc *pooledWebSocketConn) previousTurn() (webSocketTurn, string) {
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
-	return cloneRawMessages(pc.lastInput), pc.lastResponseID
+	return pc.lastTurn, pc.lastResponseID
 }
 
 func (l *webSocketLease) release(evict bool) {
@@ -1080,39 +1091,33 @@ func prepareWebSocketPayloadForLease(payload map[string]any, lease *webSocketLea
 	if lease == nil || lease.pooled == nil {
 		return nil
 	}
-	if lease.native {
+	// Server-managed history cannot be verified from the client input alone.
+	// Skip both lookup and retention so the next turn cannot inherit it.
+	if lease.native || payload["conversation"] != nil || payload["prompt"] != nil || payload["context_management"] != nil {
 		return nil
 	}
 
-	fullInput, ok, err := payloadInputItems(payload)
+	input, ok := payload["input"].([]any)
+	if !ok || len(input) == 0 {
+		return nil
+	}
+
+	previous, id := lease.pooled.previousTurn()
+	next, matches, err := fingerprintWebSocketInput(payload["model"], input, previous.input)
 	if err != nil {
 		return err
 	}
-	if !ok {
-		return nil
-	}
-	if lease.owner == nil || rawMessagesSize(fullInput) <= lease.owner.maxRetainedInput {
-		lease.nextFullInput = fullInput
-	}
-
-	previousInput, previousResponseID := lease.pooled.previousTurn()
-	if !lease.reused || previousResponseID == "" {
-		return nil
-	}
-	if len(previousInput) == 0 {
+	lease.nextInput = next
+	if !lease.reused || id == "" || !matches {
 		return nil
 	}
 
-	suffix, ok := inputSuffix(previousInput, fullInput)
+	suffix, ok := previous.suffix(input)
 	if !ok || suffixStartsWithResponseOutput(suffix) {
-		// This is independent of the retained turn. Use the full input on
-		// the existing socket without adding a previous_response_id.
 		return nil
 	}
-
 	payload["input"] = suffix
-	payload["previous_response_id"] = previousResponseID
-
+	payload["previous_response_id"] = id
 	return nil
 }
 
@@ -1128,86 +1133,29 @@ func explicitPreviousResponseID(payload map[string]any) string {
 	return strings.TrimSpace(previousResponseID)
 }
 
-func suffixStartsWithResponseOutput(suffix []json.RawMessage) bool {
-	if len(suffix) == 0 {
+func suffixStartsWithResponseOutput(suffix []any) bool {
+	item, ok := suffix[0].(map[string]any)
+	if !ok {
 		return false
 	}
-
-	var item struct {
-		Type string `json:"type"`
-		Role string `json:"role"`
-	}
-	if err := json.Unmarshal(suffix[0], &item); err != nil {
-		return false
-	}
-
-	switch item.Type {
+	switch item["type"] {
 	case "reasoning", "function_call", "custom_tool_call":
 		return true
 	}
-	return item.Role == "assistant"
-}
-
-func payloadInputItems(payload map[string]any) ([]json.RawMessage, bool, error) {
-	inputValue, ok := payload["input"]
-	if !ok || inputValue == nil {
-		return nil, false, nil
-	}
-
-	inputRaw, err := json.Marshal(inputValue)
-	if err != nil {
-		return nil, false, fmt.Errorf("failed to encode websocket input payload: %w", err)
-	}
-
-	var items []json.RawMessage
-	if err := json.Unmarshal(inputRaw, &items); err != nil {
-		return nil, false, nil
-	}
-
-	return items, true, nil
-}
-
-func inputSuffix(previous, current []json.RawMessage) ([]json.RawMessage, bool) {
-	if len(previous) >= len(current) {
-		return nil, false
-	}
-	for i := range previous {
-		if !jsonRawEqual(previous[i], current[i]) {
-			return nil, false
-		}
-	}
-
-	return cloneRawMessages(current[len(previous):]), true
-}
-
-func jsonRawEqual(a, b json.RawMessage) bool {
-	return equalJSONValues(string(a), string(b))
-}
-
-func cloneRawMessages(src []json.RawMessage) []json.RawMessage {
-	if len(src) == 0 {
-		return nil
-	}
-	out := make([]json.RawMessage, len(src))
-	for i := range src {
-		out[i] = append(json.RawMessage(nil), src[i]...)
-	}
-	return out
-}
-
-func rawMessagesSize(messages []json.RawMessage) int {
-	total := 0
-	for _, msg := range messages {
-		total += len(msg)
-	}
-	return total
+	return item["role"] == "assistant"
 }
 
 func buildWebSocketCreatePayload(body []byte) (map[string]any, error) {
 	payload := map[string]any{}
 	if len(body) > 0 {
-		if err := json.Unmarshal(body, &payload); err != nil {
+		decoded, err := decodeJSONValue(bytes.NewReader(body))
+		if err != nil {
 			return nil, fmt.Errorf("failed to decode responses request body: %w", err)
+		}
+		var ok bool
+		payload, ok = decoded.(map[string]any)
+		if !ok {
+			return nil, errors.New("expected a Responses request object")
 		}
 	}
 
@@ -1236,9 +1184,10 @@ func applyWebSocketAuth(headers http.Header, auth *httpclient.AuthConfig) error 
 
 func managedWebSocketHeaders() map[string]struct{} {
 	return map[string]struct{}{
-		"Content-Length": {},
-		"Content-Type":   {},
-		"Host":           {},
+		"Sec-Websocket-Extensions": {},
+		"Content-Length":           {},
+		"Content-Type":             {},
+		"Host":                     {},
 	}
 }
 
@@ -1329,12 +1278,12 @@ func (s *webSocketStream) Next() bool {
 			if responseID == "" {
 				evict = true
 			} else {
-				// Retaining the full input is a local cache optimization for
-				// future incremental sends. If the input exceeds the memory
+				// Retaining the input fingerprint and output enables
+				// future incremental sends. If the output exceeds the memory
 				// budget, keep the healthy WebSocket connection and let the
 				// next turn send full context instead of evicting the session.
-				if s.lease.native || (s.lease.owner != nil && len(msg) > s.lease.owner.maxRetainedInput) {
-					s.lease.nextFullInput = nil
+				if s.lease.native || (s.lease.owner != nil && len(msg) > s.lease.owner.maxRetainedTurn) {
+					s.lease.nextInput = webSocketInput{}
 					s.lease.rememberTurn(responseID, nil)
 				} else {
 					s.lease.rememberTurn(responseID, responseOutputFromWebSocketEvent(msg))
@@ -1461,14 +1410,14 @@ func responseIDFromWebSocketEvent(raw []byte) string {
 	return payload.Response.ID
 }
 
-func responseOutputFromWebSocketEvent(raw []byte) []json.RawMessage {
+func responseOutputFromWebSocketEvent(raw []byte) json.RawMessage {
 	var payload struct {
 		Response struct {
-			Output []json.RawMessage `json:"output"`
+			Output json.RawMessage `json:"output"`
 		} `json:"response"`
 	}
 	_ = json.Unmarshal(raw, &payload)
-	return cloneRawMessages(payload.Response.Output)
+	return payload.Response.Output
 }
 
 func streamEventType(raw []byte) string {
