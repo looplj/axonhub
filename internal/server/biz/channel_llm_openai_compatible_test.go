@@ -17,9 +17,13 @@ import (
 	"github.com/looplj/axonhub/llm/pipeline"
 	"github.com/looplj/axonhub/llm/streams"
 	"github.com/looplj/axonhub/llm/transformer"
+	"github.com/looplj/axonhub/llm/transformer/anthropic"
+	"github.com/looplj/axonhub/llm/transformer/jina"
 	"github.com/looplj/axonhub/llm/transformer/openai"
 	"github.com/looplj/axonhub/llm/transformer/openai/codex"
+	"github.com/looplj/axonhub/llm/transformer/openai/decisions"
 	"github.com/looplj/axonhub/llm/transformer/openai/responses"
+	verceltransformer "github.com/looplj/axonhub/llm/transformer/vercel"
 )
 
 func TestOpenAICompatibleChannel_BuildChannelWithOutbounds(t *testing.T) {
@@ -43,32 +47,58 @@ func TestOpenAICompatibleChannel_BuildChannelWithOutbounds(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, built)
 	require.NotNil(t, built.Outbound)
-	require.Len(t, built.Outbounds, 7)
+	require.Len(t, built.Outbounds, 10)
 
 	require.Equal(t, llm.APIFormatOpenAIChatCompletion, built.Outbound.APIFormat())
+	_, ok := built.Outbound.(*verceltransformer.OutboundTransformer)
+	require.True(t, ok)
+
+	responsesOutbound, err := BuildOutboundByAPIFormat(built, llm.APIFormatOpenAIResponse.String())
+	require.NoError(t, err)
+	require.NotNil(t, responsesOutbound)
+	_, ok = responsesOutbound.(*responses.OutboundTransformer)
+	require.True(t, ok)
+
+	compactOutbound, err := BuildOutboundByAPIFormat(built, llm.APIFormatOpenAIResponseCompact.String())
+	require.NoError(t, err)
+	require.NotNil(t, compactOutbound)
+	_, ok = compactOutbound.(*responses.OutboundTransformer)
+	require.True(t, ok)
 
 	embeddingOutbound, err := BuildOutboundByAPIFormat(built, llm.APIFormatOpenAIEmbedding.String())
 	require.NoError(t, err)
 	require.NotNil(t, embeddingOutbound)
-	_, ok := embeddingOutbound.(*openai.OutboundTransformer)
+	_, ok = embeddingOutbound.(*verceltransformer.OutboundTransformer)
 	require.True(t, ok)
 
 	moderationOutbound, err := BuildOutboundByAPIFormat(built, llm.APIFormatOpenAIModeration.String())
 	require.NoError(t, err)
 	require.NotNil(t, moderationOutbound)
-	_, ok = moderationOutbound.(*openai.OutboundTransformer)
+	_, ok = moderationOutbound.(*verceltransformer.OutboundTransformer)
 	require.True(t, ok)
 
 	imageOutbound, err := BuildOutboundByAPIFormat(built, llm.APIFormatOpenAIImageGeneration.String())
 	require.NoError(t, err)
 	require.NotNil(t, imageOutbound)
-	_, ok = imageOutbound.(*openai.OutboundTransformer)
+	_, ok = imageOutbound.(*verceltransformer.OutboundTransformer)
 	require.True(t, ok)
 
-	videoOutbound, err := BuildOutboundByAPIFormat(built, llm.APIFormatOpenAIVideo.String())
+	decisionsOutbound, err := BuildOutboundByAPIFormat(built, llm.APIFormatOpenAIDecisions.String())
 	require.NoError(t, err)
-	require.NotNil(t, videoOutbound)
-	_, ok = videoOutbound.(*openai.OutboundTransformer)
+	require.NotNil(t, decisionsOutbound)
+	_, ok = decisionsOutbound.(*decisions.OutboundTransformer)
+	require.True(t, ok)
+
+	anthropicOutbound, err := BuildOutboundByAPIFormat(built, llm.APIFormatAnthropicMessage.String())
+	require.NoError(t, err)
+	require.NotNil(t, anthropicOutbound)
+	_, ok = anthropicOutbound.(*anthropic.OutboundTransformer)
+	require.True(t, ok)
+
+	rerankOutbound, err := BuildOutboundByAPIFormat(built, llm.APIFormatJinaRerank.String())
+	require.NoError(t, err)
+	require.NotNil(t, rerankOutbound)
+	_, ok = rerankOutbound.(*jina.OutboundTransformer)
 	require.True(t, ok)
 }
 

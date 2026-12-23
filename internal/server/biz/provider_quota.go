@@ -88,6 +88,7 @@ var providerQuotaChannelTypes = []channel.Type{
 	channel.TypeOllamaAnthropic,
 	channel.TypeMistralStudio,
 	channel.TypeMistralVibe,
+	channel.TypeVercel,
 }
 
 // quotaErrorBackoff returns the next-check delay after `failures` consecutive
@@ -440,6 +441,7 @@ func (svc *ProviderQuotaService) registerProviderQuotaSupport() {
 	svc.registerCommandCodeSupport()
 	svc.registerOllamaSupport()
 	svc.registerMistralSupport()
+	svc.registerVercelSupport()
 }
 
 func (svc *ProviderQuotaService) RegisterScheduledTasks(ctx context.Context, s *scheduler.Scheduler) error {
@@ -466,6 +468,10 @@ func (svc *ProviderQuotaService) registerOllamaSupport() {
 
 func (svc *ProviderQuotaService) registerMistralSupport() {
 	svc.checkers["mistral"] = provider_quota.NewMistralQuotaChecker(svc.httpClient)
+}
+
+func (svc *ProviderQuotaService) registerVercelSupport() {
+	svc.checkers["vercel"] = provider_quota.NewVercelQuotaChecker(svc.httpClient)
 }
 
 func (svc *ProviderQuotaService) registerCodexSupport() {
@@ -1978,6 +1984,8 @@ func (svc *ProviderQuotaService) getProviderType(ch *ent.Channel) string {
 		return "ollama"
 	case channel.TypeMistralStudio, channel.TypeMistralVibe:
 		return "mistral"
+	case channel.TypeVercel:
+		return "vercel"
 	default:
 		return ""
 	}

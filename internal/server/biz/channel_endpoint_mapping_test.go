@@ -61,16 +61,19 @@ func TestDefaultEndpointsForChannelType_UseLLMAPIFormatValues(t *testing.T) {
 			},
 		},
 		{
-			name: "vercel keeps openai-compatible built-in endpoints for compatibility",
+			name: "vercel exposes verified multi-protocol endpoints",
 			typ:  channel.TypeVercel,
 			expected: []string{
 				llm.APIFormatOpenAIChatCompletion.String(),
+				llm.APIFormatOpenAIResponse.String(),
+				llm.APIFormatOpenAIResponseCompact.String(),
+				llm.APIFormatAnthropicMessage.String(),
 				llm.APIFormatOpenAIEmbedding.String(),
 				llm.APIFormatOpenAIImageGeneration.String(),
 				llm.APIFormatOpenAIImageEdit.String(),
-				llm.APIFormatOpenAIImageVariation.String(),
-				llm.APIFormatOpenAIVideo.String(),
 				llm.APIFormatOpenAIModeration.String(),
+				llm.APIFormatOpenAIDecisions.String(),
+				llm.APIFormatJinaRerank.String(),
 			},
 		},
 		{

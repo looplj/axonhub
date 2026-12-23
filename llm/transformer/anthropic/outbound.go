@@ -39,7 +39,80 @@ const (
 	PlatformClaudeCode  PlatformType = "claudecode"  // Claude Code CLI
 	PlatformOllama      PlatformType = "ollama"      // Ollama with Anthropic format (Bearer auth)
 	PlatformCommandCode PlatformType = "commandcode" // Command Code provider (Bearer auth)
+	PlatformVercel      PlatformType = "vercel"      // Vercel AI Gateway Anthropic Messages API (Bearer auth)
 )
+
+type platformCapabilities struct {
+	bearerAuth                bool
+	decodeSignature           bool
+	adaptiveThinking          bool
+	outputConfig              bool
+	nativeTools               bool
+	webSearchBetaHeader       bool
+	preserveUpstreamErrorType bool
+}
+
+func (p PlatformType) capabilities() platformCapabilities {
+	switch p {
+	case "":
+		return platformCapabilities{decodeSignature: true}
+	case PlatformDirect:
+		return platformCapabilities{
+			decodeSignature:     true,
+			adaptiveThinking:    true,
+			outputConfig:        true,
+			nativeTools:         true,
+			webSearchBetaHeader: true,
+		}
+	case PlatformBedrock:
+		return platformCapabilities{
+			bearerAuth:       true,
+			decodeSignature:  true,
+			adaptiveThinking: true,
+			outputConfig:     true,
+			nativeTools:      true,
+		}
+	case PlatformVertex:
+		return platformCapabilities{
+			decodeSignature:  true,
+			adaptiveThinking: true,
+			outputConfig:     true,
+		}
+	case PlatformClaudeCode:
+		return platformCapabilities{
+			decodeSignature:  true,
+			adaptiveThinking: true,
+			outputConfig:     true,
+			nativeTools:      true,
+		}
+	case PlatformDeepSeek:
+		return platformCapabilities{
+			outputConfig: true,
+			nativeTools:  true,
+		}
+	case PlatformCommandCode:
+		return platformCapabilities{
+			bearerAuth:       true,
+			decodeSignature:  true,
+			adaptiveThinking: true,
+			outputConfig:     true,
+		}
+	case PlatformLongCat, PlatformOllama:
+		return platformCapabilities{bearerAuth: true}
+	case PlatformVercel:
+		return platformCapabilities{
+			bearerAuth:                true,
+			decodeSignature:           true,
+			adaptiveThinking:          true,
+			outputConfig:              true,
+			nativeTools:               true,
+			webSearchBetaHeader:       true,
+			preserveUpstreamErrorType: true,
+		}
+	default:
+		return platformCapabilities{}
+	}
+}
 
 // Config holds all configuration for the Anthropic outbound transformer.
 type Config struct {
@@ -266,11 +339,9 @@ func (t *OutboundTransformer) TransformRequest(
 	//    without it, and
 	// 2. Platform is direct Anthropic API or Bedrock (not Vertex which may not support this beta)
 	if containsLegacyNativeWebSearchTool(anthropicReq.Tools) {
-		//nolint:exhaustive // Checked.
-		switch t.config.Type {
-		case PlatformDirect:
+		if t.config.Type.capabilities().webSearchBetaHeader {
 			headers.Add("Anthropic-Beta", "web-search-2025-03-05")
-		case PlatformBedrock:
+		} else if t.config.Type == PlatformBedrock {
 			anthropicReq.AnthropicBeta = append(anthropicReq.AnthropicBeta, "web-search-2025-03-05")
 		}
 	}
@@ -279,8 +350,8 @@ func (t *OutboundTransformer) TransformRequest(
 	var authConfig *httpclient.AuthConfig
 
 	if apiKey != "" {
-		// LongCat and Ollama use Bearer token authentication instead of X-API-Key
-		if t.config.Type == PlatformLongCat || t.config.Type == PlatformOllama || t.config.Type == PlatformBedrock || t.config.Type == PlatformCommandCode {
+		// Platforms using Bearer token authentication instead of X-API-Key
+		if t.config.Type.capabilities().bearerAuth {
 			authConfig = &httpclient.AuthConfig{
 				Type:   httpclient.AuthTypeBearer,
 				APIKey: apiKey,
@@ -444,11 +515,15 @@ func (t *OutboundTransformer) TransformError(ctx context.Context, rawErr *httpcl
 
 	aErr, err := xjson.To[AnthropicError](rawErr.Body)
 	if err == nil && aErr.Error.Message != "" {
+		errType := "api_error"
+		if t.config != nil && t.config.Type.capabilities().preserveUpstreamErrorType && aErr.Error.Type != "" {
+			errType = aErr.Error.Type
+		}
 		// Successfully parsed as Anthropic error format
 		return &llm.ResponseError{
 			StatusCode: rawErr.StatusCode,
 			Detail: llm.ErrorDetail{
-				Type:      "api_error",
+				Type:      errType,
 				Message:   aErr.Error.Message,
 				RequestID: aErr.RequestID,
 			},

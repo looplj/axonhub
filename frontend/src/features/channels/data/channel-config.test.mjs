@@ -592,3 +592,35 @@ test('Image pruning transform options are wired across schema, GraphQL queries, 
     assert.ok(typeof zh[key] === 'string' && zh[key].trim().length > 0, `zh-CN missing ${key}`);
   }
 });
+
+test('Vercel AI Gateway uses a single multi-protocol channel type with live models and valid Tailwind colors', () => {
+  const schema = read('features/channels/data/schema.ts');
+  const channelsConfig = read('features/channels/data/config_channels.ts');
+  const providersConfig = read('features/channels/data/config_providers.ts');
+  const en = parseLocale('en');
+  const zh = parseLocale('zh-CN');
+
+  assert.match(schema, /'vercel'/);
+  assert.doesNotMatch(schema, /'vercel_responses'|'vercel_anthropic'/);
+  assert.match(channelsConfig, /vercel:\s*'vercel'/);
+  assert.doesNotMatch(channelsConfig, /vercel_responses|vercel_anthropic/);
+
+  assert.match(
+    providersConfig,
+    /vercel:\s*\{[\s\S]*?channelTypes:\s*\[\s*'vercel'\s*\]/
+  );
+  const vercelProviderBlock = providersConfig.match(/vercel:\s*\{[\s\S]*?\n  \},/)?.[0] ?? '';
+  const vercelChannelBlock = channelsConfig.match(/vercel:\s*\{[\s\S]*?\n  \},/)?.[0] ?? '';
+  assert.ok(vercelProviderBlock.length > 0 && vercelChannelBlock.length > 0);
+  assert.doesNotMatch(vercelChannelBlock, /bg-black-100|text-black-800|border-black-200/);
+  assert.doesNotMatch(vercelProviderBlock, /bg-black-100|text-black-800|border-black-200/);
+  assert.doesNotMatch(vercelChannelBlock, /deepseek-v3\.2-exp/);
+  assert.match(vercelChannelBlock, /baseURL:\s*'https:\/\/ai-gateway\.vercel\.sh\/v1'/);
+
+  assert.equal(en['channels.providers.vercel'], 'Vercel');
+  assert.equal(zh['channels.providers.vercel'], 'Vercel');
+  assert.equal(en['channels.types.vercel'], 'Vercel');
+  assert.equal(zh['channels.types.vercel'], 'Vercel');
+  assert.equal(en['channels.types.vercel_responses'], undefined);
+  assert.equal(en['channels.types.vercel_anthropic'], undefined);
+});

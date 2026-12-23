@@ -59,6 +59,7 @@ var apiKeyQuotaUnknownBindingProviders = map[string]struct{}{
 	"zhipu":       {},
 	"zai":         {},
 	"mistral":     {},
+	"vercel":      {},
 }
 
 // apiKeyQuotaTarget is one configured API key with its stable display ordinal.

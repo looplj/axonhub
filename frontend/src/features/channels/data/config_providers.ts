@@ -267,7 +267,7 @@ export const PROVIDER_CONFIGS: Record<string, ProviderConfig> = {
   vercel: {
     provider: 'vercel',
     icon: Vercel,
-    color: 'bg-black-100 text-black-800 border-black-200',
+    color: 'bg-slate-100 text-slate-800 border-slate-200',
     channelTypes: ['vercel'],
   },
   deepinfra: {

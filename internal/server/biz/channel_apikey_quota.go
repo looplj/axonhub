@@ -60,6 +60,8 @@ func quotaKeyProviderType(ch *ent.Channel) (string, bool) {
 		return "deepseek", true
 	case channel.TypeMistralStudio, channel.TypeMistralVibe:
 		return "mistral", true
+	case channel.TypeVercel:
+		return "vercel", true
 	case channel.TypeOpenai, channel.TypeOpenaiResponses:
 		if provider_quota.DetectProviderFromURL(ch.BaseURL) == "deepseek" {
 			return "deepseek", true

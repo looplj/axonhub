@@ -9,12 +9,14 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/tidwall/sjson"
+
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/auth"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/streams"
 	"github.com/looplj/axonhub/llm/transformer"
-	"github.com/tidwall/sjson"
+	"github.com/looplj/axonhub/llm/transformer/shared"
 )
 
 type Config struct {
@@ -164,17 +166,14 @@ func (t *OutboundTransformer) TransformError(_ context.Context, httpErr *httpcli
 	if httpErr == nil {
 		return &llm.ResponseError{StatusCode: http.StatusInternalServerError, Detail: llm.ErrorDetail{Message: http.StatusText(http.StatusInternalServerError), Type: "api_error"}}
 	}
-	var wire struct {
-		Error llm.ErrorDetail `json:"error"`
+	detail, _ := shared.ParseOpenAIErrorDetail(httpErr.Body)
+	if detail.Message == "" {
+		detail.Message = string(bytes.TrimSpace(httpErr.Body))
 	}
-	_ = json.Unmarshal(httpErr.Body, &wire)
-	if wire.Error.Message == "" {
-		wire.Error.Message = string(bytes.TrimSpace(httpErr.Body))
+	if detail.Type == "" {
+		detail.Type = "api_error"
 	}
-	if wire.Error.Type == "" {
-		wire.Error.Type = "api_error"
-	}
-	return &llm.ResponseError{StatusCode: httpErr.StatusCode, Detail: wire.Error, Cause: httpErr}
+	return &llm.ResponseError{StatusCode: httpErr.StatusCode, Detail: detail, Cause: httpErr}
 }
 
 var _ transformer.Outbound = (*OutboundTransformer)(nil)

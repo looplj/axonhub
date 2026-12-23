@@ -2,16 +2,16 @@ package openai
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
-
-	"github.com/spf13/cast"
 
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
+	"github.com/looplj/axonhub/llm/transformer/shared"
 )
 
 func TransformOpenAIError(ctx context.Context, rawErr *httpclient.Error) *llm.ResponseError {
+	_ = ctx
+
 	if rawErr == nil {
 		return &llm.ResponseError{
 			StatusCode: http.StatusInternalServerError,
@@ -22,39 +22,10 @@ func TransformOpenAIError(ctx context.Context, rawErr *httpclient.Error) *llm.Re
 		}
 	}
 
-	var openaiError struct {
-		Error struct {
-			Message   string `json:"message"`
-			Type      string `json:"type"`
-			Param     string `json:"param,omitempty"`
-			Code      any    `json:"code"`
-			RequestID string `json:"request_id,omitempty"`
-		} `json:"error"`
-		Errors struct {
-			Message   string `json:"message"`
-			Type      string `json:"type"`
-			Param     string `json:"param,omitempty"`
-			Code      any    `json:"code"`
-			RequestID string `json:"request_id,omitempty"`
-		} `json:"errors"`
-	}
-
-	err := json.Unmarshal(rawErr.Body, &openaiError)
-	if err == nil && (openaiError.Error.Message != "" || openaiError.Errors.Message != "") {
-		errDetail := openaiError.Error
-		if errDetail.Message == "" {
-			errDetail = openaiError.Errors
-		}
-
+	if detail, ok := shared.ParseOpenAIErrorDetail(rawErr.Body); ok {
 		return &llm.ResponseError{
 			StatusCode: rawErr.StatusCode,
-			Detail: llm.ErrorDetail{
-				Message:   errDetail.Message,
-				Type:      errDetail.Type,
-				Param:     errDetail.Param,
-				Code:      cast.ToString(errDetail.Code),
-				RequestID: errDetail.RequestID,
-			},
+			Detail:     detail,
 		}
 	}
 

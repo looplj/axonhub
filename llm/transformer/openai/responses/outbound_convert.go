@@ -949,7 +949,7 @@ func convertOutputToMessage(output []Item, transformerMetadata map[string]any) l
 					itemReasoning.WriteString(*outputItem.Content.Text)
 				}
 				for _, part := range outputItem.Content.Items {
-					if part.Text != nil && (part.Type == "" || part.Type == "reasoning_text" || part.Type == "summary_text" || part.Type == "text") {
+					if part.Text != nil && (part.Type == "" || part.Type == "reasoning" || part.Type == "reasoning_text" || part.Type == "summary_text" || part.Type == "text") {
 						reasoningContent.WriteString(*part.Text)
 						itemReasoning.WriteString(*part.Text)
 					}

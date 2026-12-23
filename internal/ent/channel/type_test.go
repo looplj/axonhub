@@ -127,6 +127,10 @@ func TestType_SupportsAnthropicNativeTools(t *testing.T) {
 			want: true,
 		},
 		{
+			name: "vercel",
+			want: true,
+		},
+		{
 			name: "moonshot_anthropic",
 			want: false,
 		},

@@ -478,7 +478,7 @@ func (a *streamAggregator) processEvent(ev *StreamEvent) {
 		applyDoneText(part.Text, ev.Text)
 		part.Final = true
 
-	case StreamEventTypeReasoningTextDelta:
+	case StreamEventTypeReasoningDelta, StreamEventTypeReasoningTextDelta:
 		contentIndex := lo.FromPtr(ev.ContentIndex)
 		if !validAggregatedContentIndex(contentIndex) {
 			return
@@ -503,7 +503,7 @@ func (a *streamAggregator) processEvent(ev *StreamEvent) {
 		part.Type = "reasoning_text"
 		part.Text.WriteString(ev.Delta)
 
-	case StreamEventTypeReasoningTextDone:
+	case StreamEventTypeReasoningDone, StreamEventTypeReasoningTextDone:
 		contentIndex := lo.FromPtr(ev.ContentIndex)
 		if !validAggregatedContentIndex(contentIndex) {
 			return

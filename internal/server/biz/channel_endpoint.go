@@ -236,6 +236,19 @@ var mistralStudioDefaultEndpoints = []objects.ChannelEndpoint{
 	{APIFormat: llm.APIFormatOpenAISpeech.String()},
 }
 
+var vercelDefaultEndpoints = []objects.ChannelEndpoint{
+	{APIFormat: llm.APIFormatOpenAIChatCompletion.String()},
+	{APIFormat: llm.APIFormatOpenAIResponse.String()},
+	{APIFormat: llm.APIFormatOpenAIResponseCompact.String()},
+	{APIFormat: llm.APIFormatAnthropicMessage.String()},
+	{APIFormat: llm.APIFormatOpenAIEmbedding.String()},
+	{APIFormat: llm.APIFormatOpenAIImageGeneration.String()},
+	{APIFormat: llm.APIFormatOpenAIImageEdit.String()},
+	{APIFormat: llm.APIFormatOpenAIModeration.String()},
+	{APIFormat: llm.APIFormatOpenAIDecisions.String()},
+	{APIFormat: llm.APIFormatJinaRerank.String()},
+}
+
 var minimaxDefaultEndpoints = []objects.ChannelEndpoint{
 	{APIFormat: llm.APIFormatOpenAIChatCompletion.String()},
 	{APIFormat: llm.APIFormatOpenAIImageGeneration.String()},
@@ -274,7 +287,7 @@ var defaultEndpointsForChannelType = map[channel.Type][]objects.ChannelEndpoint{
 	channel.TypeFenno: {
 		{APIFormat: llm.APIFormatOpenAIResponse.String()},
 	},
-	channel.TypeVercel:          openAICompatibleDefaultEndpoints,
+	channel.TypeVercel:          vercelDefaultEndpoints,
 	channel.TypeAnthropic:       {{APIFormat: llm.APIFormatAnthropicMessage.String()}},
 	channel.TypeZenmuxAnthropic: {{APIFormat: llm.APIFormatAnthropicMessage.String()}},
 	channel.TypeAnthropicAWS:    {{APIFormat: llm.APIFormatAnthropicMessage.String()}},

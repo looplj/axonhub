@@ -79,6 +79,26 @@ func TestExtractModelPricingProviderShapes(t *testing.T) {
 				objects.PriceItemCodeWriteCachedTokens: "",
 			},
 		},
+		{
+			name:    "Vercel AI Gateway per-token strings",
+			channel: channel.TypeVercel,
+			body: `{"data":[{
+				"id":"zai/glm-5.3",
+				"pricing":{
+					"input":"0.0000014",
+					"output":"0.0000044",
+					"input_cache_read":"0.00000014",
+					"input_cache_write":"0.000000625"
+				}
+			}]}`,
+			modelID: "zai/glm-5.3",
+			wantPrices: map[objects.PriceItemCode]string{
+				objects.PriceItemCodeUsage:             "1.4",
+				objects.PriceItemCodeCompletion:        "4.4",
+				objects.PriceItemCodePromptCachedToken: "0.14",
+				objects.PriceItemCodeWriteCachedTokens: "0.625",
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -180,10 +200,25 @@ func TestExtractModelPricingGeminiWrapperAndUnsupportedType(t *testing.T) {
 	prices, err = ExtractModelPricing(channel.TypeCodex, []byte(`[{"id":"codex-model","pricing":{"prompt":"0.000001"}}]`))
 	require.NoError(t, err)
 	require.Empty(t, prices)
+
+	// Top-level pricing.{input,output} is scoped to TypeVercel so generic OpenAI-compatible
+	// channels reporting per-million rates under those keys are never multiplied by 1,000,000.
+	prices, err = ExtractModelPricing(channel.TypeOpenai, []byte(`[{"id":"generic-model","pricing":{"input":"0.50","output":"1.50"}}]`))
+	require.NoError(t, err)
+	require.Empty(t, prices)
+
+	// TypeVercel merges synonym fields per price item rather than all-or-nothing group selection.
+	vercelMixed, err := ExtractModelPricing(channel.TypeVercel, []byte(`{"data":[{"id":"anthropic/claude-sonnet-5","pricing":{"input":"0.000003","output":"0.000005","input_cache_reads":"0.000001"}}]}`))
+	require.NoError(t, err)
+	mixedPrice := vercelMixed["anthropic/claude-sonnet-5"]
+	require.NotNil(t, mixedPrice)
+	require.Equal(t, "3", findModelPriceItem(t, mixedPrice, objects.PriceItemCodeUsage).Pricing.UsagePerUnit.String())
+	require.Equal(t, "5", findModelPriceItem(t, mixedPrice, objects.PriceItemCodeCompletion).Pricing.UsagePerUnit.String())
+	require.Equal(t, "1", findModelPriceItem(t, mixedPrice, objects.PriceItemCodePromptCachedToken).Pricing.UsagePerUnit.String())
 }
 
 func TestExtractModelPricingSupportsEndpointTypes(t *testing.T) {
-	for _, typ := range []channel.Type{channel.TypeOpenrouter, channel.TypeNanogpt, channel.TypeNanogptResponses, channel.TypeOpencodeGo} {
+	for _, typ := range []channel.Type{channel.TypeOpenrouter, channel.TypeNanogpt, channel.TypeNanogptResponses, channel.TypeOpencodeGo, channel.TypeVercel} {
 		require.True(t, supportsEndpointPricing(typ), "%s should use endpoint pricing", typ)
 	}
 	for _, typ := range []channel.Type{

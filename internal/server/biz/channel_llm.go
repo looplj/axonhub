@@ -51,6 +51,7 @@ import (
 	"github.com/looplj/axonhub/llm/transformer/opencode"
 	"github.com/looplj/axonhub/llm/transformer/openrouter"
 	"github.com/looplj/axonhub/llm/transformer/typesafe"
+	verceltransformer "github.com/looplj/axonhub/llm/transformer/vercel"
 	"github.com/looplj/axonhub/llm/transformer/xai"
 	xaisubscription "github.com/looplj/axonhub/llm/transformer/xai/subscription"
 	"github.com/looplj/axonhub/llm/transformer/zai"
@@ -61,6 +62,8 @@ const (
 	zenmuxOpenAIBaseURL    = "https://zenmux.ai/api/v1"
 	zenmuxAnthropicBaseURL = "https://zenmux.ai/api/anthropic"
 	zenmuxGeminiBaseURL    = "https://zenmux.ai/api/vertex-ai"
+
+	vercelOpenAIBaseURL = "https://ai-gateway.vercel.sh/v1"
 )
 
 type AutoRefresher interface {
@@ -251,10 +254,7 @@ func (svc *ChannelService) buildChannelWithOutbounds(c *ent.Channel, apiKeyOverr
 			continue
 		}
 
-		if (c.Type == channel.TypeXai && ep.APIFormat == ch.Outbound.APIFormat().String() || c.Type != channel.TypeXai) &&
-			(c.Type != channel.TypeMistralStudio || !isResponsesEndpoint(ep.APIFormat)) &&
-			(c.Type != channel.TypeCodex || !isNativeImageFormat(ep.APIFormat)) &&
-			(c.Type != channel.TypeCodex || !isResponsesEndpoint(ep.APIFormat) || ep.APIFormat == ch.Outbound.APIFormat().String()) {
+		if defaultEndpointSharesPrimaryOutbound(c.Type, ch.Outbound.APIFormat().String(), ep.APIFormat) {
 			outbounds[ep.APIFormat] = ch.Outbound
 			continue
 		}
@@ -299,6 +299,28 @@ func (svc *ChannelService) buildChannelWithOutbounds(c *ent.Channel, apiKeyOverr
 	ch.Outbounds = outbounds
 
 	return ch, nil
+}
+
+func defaultEndpointSharesPrimaryOutbound(channelType channel.Type, primaryFormat, endpointFormat string) bool {
+	if channelType == channel.TypeXai && endpointFormat != primaryFormat {
+		return false
+	}
+	if channelType == channel.TypeMistralStudio && isResponsesEndpoint(endpointFormat) {
+		return false
+	}
+	if channelType == channel.TypeVercel &&
+		(isResponsesEndpoint(endpointFormat) ||
+			endpointFormat == llm.APIFormatOpenAIResponseCompact.String() ||
+			endpointFormat == llm.APIFormatAnthropicMessage.String() ||
+			endpointFormat == llm.APIFormatOpenAIDecisions.String() ||
+			endpointFormat == llm.APIFormatJinaRerank.String()) {
+		return false
+	}
+	if channelType == channel.TypeCodex &&
+		(isNativeImageFormat(endpointFormat) || (isResponsesEndpoint(endpointFormat) && endpointFormat != primaryFormat)) {
+		return false
+	}
+	return true
 }
 
 func endpointTransport(ep objects.ChannelEndpoint) string {
@@ -473,6 +495,7 @@ func (svc *ChannelService) buildNonDefaultEndpointOutbound(
 		return build(provider)
 	}
 
+	rawEndpointBaseURL := strings.TrimSpace(ep.BaseURL)
 	baseURL := c.BaseURL
 	if ep.BaseURL != "" {
 		baseURL = ep.BaseURL
@@ -494,6 +517,15 @@ func (svc *ChannelService) buildNonDefaultEndpointOutbound(
 	if endpointTransport(ep) == objects.ChannelEndpointTransportWebSocket && !supportsWebSocketTransport(ep.APIFormat) {
 		return nil, fmt.Errorf("websocket transport only supports api_format %q", llm.APIFormatOpenAIResponse.String())
 	}
+	newVercelOpenAIOutbound := func() (transformer.Outbound, error) {
+		return withAPIKey(func(provider auth.APIKeyProvider) (transformer.Outbound, error) {
+			return verceltransformer.NewOutboundTransformerWithConfig(&verceltransformer.Config{
+				BaseURL:        baseURL,
+				EndpointPath:   ep.Path,
+				APIKeyProvider: provider,
+			})
+		})
+	}
 	switch ep.APIFormat {
 	case llm.APIFormatOpenAIChatCompletion.String():
 		if c.Type == channel.TypeCline {
@@ -504,6 +536,9 @@ func (svc *ChannelService) buildNonDefaultEndpointOutbound(
 					APIKeyProvider: provider,
 				})
 			})
+		}
+		if c.Type == channel.TypeVercel {
+			return newVercelOpenAIOutbound()
 		}
 		if c.Type == channel.TypeMistralStudio {
 			return withAPIKey(func(provider auth.APIKeyProvider) (transformer.Outbound, error) {
@@ -620,6 +655,9 @@ func (svc *ChannelService) buildNonDefaultEndpointOutbound(
 		llm.APIFormatOpenAISpeech.String(),
 		llm.APIFormatOpenAITranscription.String(),
 		llm.APIFormatOpenAITranslation.String():
+		if c.Type == channel.TypeVercel {
+			return newVercelOpenAIOutbound()
+		}
 		if c.Type == channel.TypeMinimax && ep.APIFormat == llm.APIFormatOpenAIImageGeneration.String() {
 			return withAPIKey(func(provider auth.APIKeyProvider) (transformer.Outbound, error) {
 				return minimax.NewOutboundTransformerWithConfig(&minimax.Config{
@@ -696,6 +734,15 @@ func (svc *ChannelService) buildNonDefaultEndpointOutbound(
 					EndpointPath:   ep.Path,
 				})
 			})
+		case channel.TypeVercel:
+			return withAPIKey(func(provider auth.APIKeyProvider) (transformer.Outbound, error) {
+				return anthropic.NewOutboundTransformerWithConfig(&anthropic.Config{
+					Type:           anthropic.PlatformVercel,
+					BaseURL:        baseURL,
+					APIKeyProvider: provider,
+					EndpointPath:   ep.Path,
+				})
+			})
 		}
 
 		return withAPIKey(func(provider auth.APIKeyProvider) (transformer.Outbound, error) {
@@ -757,10 +804,14 @@ func (svc *ChannelService) buildNonDefaultEndpointOutbound(
 				})
 			})
 		}
+		systemOneBaseURL := baseURL
+		if c.Type == channel.TypeVercel {
+			systemOneBaseURL = resolveVercelTypeSafeBaseURL(c.BaseURL, rawEndpointBaseURL, ep.Path)
+		}
 
 		return withAPIKey(func(provider auth.APIKeyProvider) (transformer.Outbound, error) {
 			return typesafe.NewOutboundTransformerWithConfig(&typesafe.Config{
-				BaseURL:        baseURL,
+				BaseURL:        systemOneBaseURL,
 				APIKeyProvider: provider,
 				EndpointPath:   ep.Path,
 			})
@@ -768,6 +819,34 @@ func (svc *ChannelService) buildNonDefaultEndpointOutbound(
 	default:
 		return nil, fmt.Errorf("unsupported api_format %q", ep.APIFormat)
 	}
+}
+
+func resolveVercelTypeSafeBaseURL(channelBaseURL, rawEndpointBaseURL, endpointPath string) string {
+	effective := strings.TrimSpace(channelBaseURL)
+	if effective == "" {
+		effective = vercelOpenAIBaseURL
+	}
+	if rawEndpointBaseURL != "" {
+		effective = rawEndpointBaseURL
+	}
+	if strings.TrimSpace(endpointPath) != "" || strings.HasSuffix(effective, "#") {
+		return effective
+	}
+	parsed, err := url.Parse(effective)
+	if err != nil || parsed.Host == "" {
+		return effective
+	}
+	if rawEndpointBaseURL != "" &&
+		strings.TrimRight(rawEndpointBaseURL, "/") != strings.TrimRight(strings.TrimSpace(channelBaseURL), "/") &&
+		!strings.EqualFold(parsed.Hostname(), "ai-gateway.vercel.sh") {
+		return effective
+	}
+	cleanPath := strings.TrimRight(parsed.Path, "/")
+	if strings.HasSuffix(cleanPath, "/typesafe") || strings.HasSuffix(cleanPath, "/typesafe/v1") {
+		return effective
+	}
+	parsed.Path = stripVercelGatewaySurfacePath(cleanPath) + "/typesafe/v1"
+	return parsed.String()
 }
 
 func newProviderChatOutbound(
@@ -932,13 +1011,15 @@ func (svc *ChannelService) buildChannelWithTransformer(c *ent.Channel, apiKeyOve
 	}
 
 	if c.BaseURL == "" {
-		switch c.Type { //nolint:exhaustive // Only ZenMux types have defaults applied here.
+		switch c.Type { //nolint:exhaustive // Only ZenMux and Vercel types have defaults applied here.
 		case channel.TypeZenmux, channel.TypeZenmuxResponses, channel.TypeZenmuxVideo:
 			c.BaseURL = zenmuxOpenAIBaseURL
 		case channel.TypeZenmuxAnthropic:
 			c.BaseURL = zenmuxAnthropicBaseURL
 		case channel.TypeZenmuxGemini:
 			c.BaseURL = zenmuxGeminiBaseURL
+		case channel.TypeVercel:
+			c.BaseURL = vercelOpenAIBaseURL
 		default:
 		}
 	}
@@ -993,6 +1074,22 @@ func (svc *ChannelService) buildChannelWithTransformer(c *ent.Channel, apiKeyOve
 			return nil, err
 		}
 		transformer, err := cline.NewOutboundTransformerWithConfig(&cline.Config{
+			BaseURL:        c.BaseURL,
+			APIKeyProvider: apiKeyProvider,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to create outbound transformer: %w", err)
+		}
+
+		ch.Outbound = transformer
+
+		return ch, nil
+	case channel.TypeVercel:
+		apiKeyProvider, err := getAPIKeyProvider(ch)
+		if err != nil {
+			return nil, err
+		}
+		transformer, err := verceltransformer.NewOutboundTransformerWithConfig(&verceltransformer.Config{
 			BaseURL:        c.BaseURL,
 			APIKeyProvider: apiKeyProvider,
 		})
@@ -1675,7 +1772,7 @@ func (svc *ChannelService) buildChannelWithTransformer(c *ent.Channel, apiKeyOve
 		return ch, nil
 	case channel.TypeOpenai, channel.TypeZenmux, channel.TypeAtlascloud, channel.TypeDeepinfra, channel.TypeQiniu,
 		channel.TypePpio, channel.TypeSiliconflow,
-		channel.TypeVercel, channel.TypeAihubmix, channel.TypeBurncloud, channel.TypeGithub,
+		channel.TypeAihubmix, channel.TypeBurncloud, channel.TypeGithub,
 		channel.TypeEvolink, channel.TypeGroq, channel.TypeCloudflare:
 		apiKeyProvider, err := getAPIKeyProvider(ch)
 		if err != nil {

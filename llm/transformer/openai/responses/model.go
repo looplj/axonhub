@@ -13,6 +13,7 @@ import (
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/internal/pkg/xjson"
 	"github.com/looplj/axonhub/llm/transformer"
+	"github.com/looplj/axonhub/llm/transformer/shared"
 )
 
 // ImageGeneration is a permissive structure to carry image generation tool
@@ -1067,6 +1068,24 @@ type Error struct {
 	Code    string `json:"code,omitempty"`
 	Message string `json:"message"`
 	Param   string `json:"param,omitempty"`
+}
+
+func (e *Error) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		Type    string          `json:"type,omitempty"`
+		Code    json.RawMessage `json:"code,omitempty"`
+		Message string          `json:"message"`
+		Param   json.RawMessage `json:"param,omitempty"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+
+	e.Type = wire.Type
+	e.Code = shared.StringifyErrorValue(wire.Code)
+	e.Message = wire.Message
+	e.Param = shared.StringifyErrorValue(wire.Param)
+	return nil
 }
 
 type rawJSONSchema struct {

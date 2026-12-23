@@ -184,16 +184,10 @@ func (t *OutboundTransformer) TransformError(ctx context.Context, rawErr *httpcl
 		}
 	}
 
-	// Try to parse as OpenAI error format first
-	var openaiError struct {
-		Error llm.ErrorDetail `json:"error"`
-	}
-
-	err := json.Unmarshal(rawErr.Body, &openaiError)
-	if err == nil && openaiError.Error.Message != "" {
+	if detail, ok := shared.ParseOpenAIErrorDetail(rawErr.Body); ok {
 		return &llm.ResponseError{
 			StatusCode: rawErr.StatusCode,
-			Detail:     openaiError.Error,
+			Detail:     detail,
 		}
 	}
 

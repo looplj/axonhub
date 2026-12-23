@@ -12,6 +12,7 @@ import (
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/streams"
 	"github.com/looplj/axonhub/llm/transformer"
+	"github.com/looplj/axonhub/llm/transformer/shared"
 )
 
 // RerankError represents an error response from the rerank API.
@@ -475,16 +476,30 @@ func (t *OutboundTransformer) TransformError(
 		}
 	}
 
-	// Try to parse Jina error format
-	var jinaError struct {
-		Error llm.ErrorDetail `json:"error"`
-	}
-
-	err := json.Unmarshal(httpErr.Body, &jinaError)
-	if err == nil && jinaError.Error.Message != "" {
+	if detail, ok := shared.ParseOpenAIErrorDetail(httpErr.Body); ok {
 		return &llm.ResponseError{
 			StatusCode: httpErr.StatusCode,
-			Detail:     jinaError.Error,
+			Detail:     detail,
+		}
+	}
+
+	var topLevelError struct {
+		Message json.RawMessage `json:"message"`
+		Detail  json.RawMessage `json:"detail"`
+	}
+	if err := json.Unmarshal(httpErr.Body, &topLevelError); err == nil {
+		topMessage := extractTopLevelErrorMessage(topLevelError.Message)
+		if topMessage == "" {
+			topMessage = extractTopLevelErrorMessage(topLevelError.Detail)
+		}
+		if topMessage != "" {
+			return &llm.ResponseError{
+				StatusCode: httpErr.StatusCode,
+				Detail: llm.ErrorDetail{
+					Message: topMessage,
+					Type:    "api_error",
+				},
+			}
 		}
 	}
 
@@ -496,4 +511,34 @@ func (t *OutboundTransformer) TransformError(
 			Type:    "api_error",
 		},
 	}
+}
+
+func extractTopLevelErrorMessage(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return ""
+	}
+	if trimmed[0] == '"' {
+		var s string
+		if err := json.Unmarshal(trimmed, &s); err == nil {
+			return s
+		}
+	}
+	if trimmed[0] == '[' {
+		var items []struct {
+			Msg     string `json:"msg"`
+			Message string `json:"message"`
+		}
+		if err := json.Unmarshal(trimmed, &items); err == nil {
+			for _, item := range items {
+				if item.Msg != "" {
+					return item.Msg
+				}
+				if item.Message != "" {
+					return item.Message
+				}
+			}
+		}
+	}
+	return ""
 }

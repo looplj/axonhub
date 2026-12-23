@@ -120,11 +120,5 @@ func supportsAnthropicNativeTools(config *Config) bool {
 		return true
 	}
 
-	//nolint:exhaustive // Only check platforms with verified native tool support.
-	switch config.Type {
-	case PlatformDirect, PlatformBedrock, PlatformClaudeCode, PlatformDeepSeek:
-		return true
-	default:
-		return false
-	}
+	return config.Type.capabilities().nativeTools
 }
