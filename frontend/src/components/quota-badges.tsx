@@ -50,6 +50,7 @@ import {
   ProviderSyntheticQuotaData,
   ProviderNeuralWattQuotaData,
   ProviderApertisQuotaData,
+  ProviderDLNewQuotaData,
   ProviderCharmHyperQuotaData,
   formatQuotaBalance,
   parseQuotaBalances,
@@ -183,6 +184,10 @@ export function getBatteryLevel(percentage: number, status: string): BatteryLeve
 
 function isOpenaiType(t: string): t is 'openai' | 'openai_responses' {
   return t === 'openai' || t === 'openai_responses';
+}
+
+function isDLNewChannel(channel: ProviderQuotaChannel): channel is Extract<ProviderQuotaChannel, { providerType: 'dl_new' }> {
+  return isOpenaiType(channel.type) && 'providerType' in channel && channel.providerType === 'dl_new';
 }
 
 function isCommandCodeType(t: string): t is 'commandcode' | 'commandcode_anthropic' {
@@ -359,6 +364,13 @@ function getChannelPercentage(channel: ProviderQuotaChannel): number | undefined
     if (kwhIncluded > 0) {
       percentage = (kwhUsed / kwhIncluded) * 100;
     }
+  } else if (isDLNewChannel(channel)) {
+    const qd = channel.quotaStatus.quotaData as ProviderDLNewQuotaData | undefined;
+    const percents = (qd?.models ?? [])
+      .filter((model) => model.model)
+      .map((model) => model.percent)
+      .filter((percent): percent is number => percent != null);
+    percentage = percents.length > 0 ? Math.max(...percents) : 0;
   } else if (isOpenaiType(channel.type) && channel.providerType === 'apertis') {
     percentage = getApertisPercentage(channel.quotaStatus.quotaData as ProviderApertisQuotaData | undefined);
   } else if (isOpenaiType(channel.type) && channel.providerType === 'charm_hyper') {
@@ -3222,6 +3234,116 @@ function QuotaRow({
             })()}
           </div>
         )}
+
+      {isDLNewChannel(channel) && (
+        <div className='mt-3 space-y-3'>
+          {(() => {
+            const qd = channel.quotaStatus.quotaData as ProviderDLNewQuotaData | undefined;
+            if (!qd) return null;
+            const items: React.ReactNode[] = [];
+
+            if (qd.plan) {
+              items.push(
+                <div key='plan' className='flex items-center justify-between text-xs'>
+                  <span className='text-muted-foreground font-medium'>{t('quota.label.plan')}</span>
+                  <span className='text-foreground font-medium'>{qd.plan}</span>
+                </div>
+              );
+            }
+
+            // Elapsed context comes from the raw week.start because the
+            // normalized limits deliberately carry no periodStart (dl.new
+            // limits are display-only; the Backpressure marker must not fire).
+            const weekStart = qd.week?.start;
+            const weekReset = qd.week?.resets_at;
+            const weekElapsed = weekStart && weekReset ? getDurationPercent(weekStart, weekReset) : undefined;
+
+            for (const model of qd.models ?? []) {
+              if (!model.model) continue;
+
+              const stateLabel =
+                model.state === 'ok'
+                  ? t('quota.label.dlnew.state.ok')
+                  : model.state === 'warning'
+                    ? t('quota.label.dlnew.state.warning')
+                    : model.state === 'used_up'
+                      ? t('quota.label.dlnew.state.used_up')
+                      : null;
+
+              const hasPercent = model.percent != null;
+              const hasUsed = model.counted_used != null;
+              const hasLimit = model.counted_tokens_per_week != null;
+              const countsText =
+                hasUsed && hasLimit
+                  ? `${formatTokenCount(model.counted_used as number)} / ${formatTokenCount(model.counted_tokens_per_week as number)}`
+                  : hasUsed
+                    ? `${formatTokenCount(model.counted_used as number)} used`
+                    : hasLimit
+                      ? `${formatTokenCount(model.counted_tokens_per_week as number)} limit`
+                      : null;
+
+              items.push(
+                <div key={model.model} className='space-y-1.5'>
+                  <div className='flex items-center justify-between text-xs'>
+                    <span className='text-muted-foreground font-medium'>
+                      {model.model}
+                      {countsText ? <span className='font-normal opacity-70'> ({countsText})</span> : null}
+                    </span>
+                    <span className='flex items-center gap-1.5'>
+                      {stateLabel ? (
+                        <Badge
+                          variant={model.state === 'used_up' ? 'destructive' : model.state === 'warning' ? 'outline' : 'secondary'}
+                          className='h-4 px-1.5 py-0 text-[10px] font-medium'
+                        >
+                          {stateLabel}
+                        </Badge>
+                      ) : null}
+                      <span className='text-foreground font-medium'>
+                        {hasPercent
+                          ? t('quota.label.percent_used', { percent: Math.round(model.percent as number) })
+                          : t('quota.label.unavailable')}
+                      </span>
+                    </span>
+                  </div>
+                  {hasPercent ? (
+                    <UsageTimeBar
+                      usagePercent={model.percent as number}
+                      durationPercent={weekElapsed}
+                      ariaLabel={t('quota.label.percent_used', { percent: Math.round(model.percent as number) })}
+                      ariaValueText={`${model.percent}`}
+                      tooltip={
+                        <div className='space-y-0.5'>
+                          <div className='font-medium'>{model.model}</div>
+                          {countsText && <div>{countsText}</div>}
+                          <div>{t('quota.label.percent_used', { percent: Math.round(model.percent as number) })}</div>
+                          {weekElapsed !== undefined && (
+                            <div>
+                              {t('quota.label.time_elapsed')}: {Math.round(weekElapsed)}%
+                            </div>
+                          )}
+                          {model.resets_at && <div>{formatTimeToReset(model.resets_at)}</div>}
+                        </div>
+                      }
+                    />
+                  ) : (
+                    <div className='text-muted-foreground text-[11px]'>{t('quota.label.unavailable')}</div>
+                  )}
+                </div>
+              );
+            }
+
+            if (weekReset) {
+              items.push(
+                <div key='week-reset' className='text-muted-foreground pt-1 text-right text-[11px]'>
+                  {t('quota.label.resets_in')}: {formatTimeToReset(weekReset)}
+                </div>
+              );
+            }
+
+            return items;
+          })()}
+        </div>
+      )}
 
       {isZenmuxType(channel.type) && (
         <div className='mt-3 space-y-3'>

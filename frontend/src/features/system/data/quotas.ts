@@ -258,6 +258,24 @@ export type ProviderNeuralWattQuotaData = ProviderQuotaDataCommon & {
   } | null;
 };
 
+export type ProviderDLNewQuotaModel = {
+  model?: string | null;
+  counted_tokens_per_week?: number | null;
+  counted_used?: number | null;
+  percent?: number | null;
+  resets_at?: string | null;
+  state?: string | null;
+};
+
+export type ProviderDLNewQuotaData = ProviderQuotaDataCommon & {
+  week?: { start?: string | null; resets_at?: string | null } | null;
+  totals?: { requests?: number | null; counted_tokens?: number | null; output?: number | null } | null;
+  models?: ProviderDLNewQuotaModel[] | null;
+  plan?: string | null;
+  plans_enforced?: boolean | null;
+  cached_token_weight?: number | null;
+};
+
 export type ProviderCharmHyperQuotaData = ProviderQuotaDataCommon & {
   balance?: number | null;
 };
@@ -927,6 +945,13 @@ export type ProviderQuotaChannel = {
     }
   | {
       type: 'openai' | 'openai_responses';
+      providerType: 'dl_new';
+      quotaStatus: {
+        quotaData: ProviderDLNewQuotaData;
+      };
+    }
+  | {
+      type: 'openai' | 'openai_responses';
       providerType: 'apertis';
       quotaStatus: {
         quotaData: ProviderApertisQuotaData;
@@ -1238,6 +1263,14 @@ function parseChannelNode(node: QueryChannelNodeWithQuota): ProviderQuotaChannel
         type: typeVal,
         providerType: 'neuralwatt' as const,
         quotaStatus: { ...base.quotaStatus, quotaData: node.providerQuotaStatus.quotaData as ProviderNeuralWattQuotaData },
+      };
+    }
+    if (providerType === 'dl_new') {
+      return {
+        ...base,
+        type: typeVal,
+        providerType: 'dl_new' as const,
+        quotaStatus: { ...base.quotaStatus, quotaData: node.providerQuotaStatus.quotaData as ProviderDLNewQuotaData },
       };
     }
     if (providerType === 'apertis') {

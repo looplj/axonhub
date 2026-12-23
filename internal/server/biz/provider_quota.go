@@ -436,6 +436,7 @@ func (svc *ProviderQuotaService) registerProviderQuotaSupport() {
 	svc.registerCommandCodeSupport()
 	svc.registerOllamaSupport()
 	svc.registerMistralSupport()
+	svc.registerDLNewSupport()
 }
 
 func (svc *ProviderQuotaService) RegisterScheduledTasks(ctx context.Context, s *scheduler.Scheduler) error {
@@ -530,6 +531,10 @@ func (svc *ProviderQuotaService) registerCharmHyperSupport() {
 
 func (svc *ProviderQuotaService) registerDeepSeekSupport() {
 	svc.checkers["deepseek"] = provider_quota.NewDeepSeekQuotaChecker(svc.httpClient)
+}
+
+func (svc *ProviderQuotaService) registerDLNewSupport() {
+	svc.checkers["dl_new"] = provider_quota.NewDLNewQuotaChecker(svc.httpClient)
 }
 
 func (svc *ProviderQuotaService) intervalToCronExpr(interval time.Duration) string {

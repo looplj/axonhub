@@ -22,7 +22,7 @@ func TestProviderQuotaService_RegistryCoverageMatrix(t *testing.T) {
 
 	expectedCheckers := []string{
 		"apertis", "antigravity", "charm_hyper", "claudecode", "cline", "codex",
-		"commandcode", "deepseek", "github_copilot", "kimi_code", "minimax", "nanogpt",
+		"commandcode", "deepseek", "dl_new", "github_copilot", "kimi_code", "minimax", "nanogpt",
 		"mistral", "neuralwatt", "opencode_go", "synthetic", "xai_subscription",
 		"ollama", "zenmux", "zhipu", "zai",
 	}
@@ -65,6 +65,8 @@ func TestProviderQuotaService_RegistryCoverageMatrix(t *testing.T) {
 		{"deepseek", channel.TypeDeepseekAnthropic, ""},
 		{"deepseek", channel.TypeOpenai, "https://api.deepseek.com"},
 		{"deepseek", channel.TypeOpenaiResponses, "https://api.deepseek.com"},
+		{"dl_new", channel.TypeOpenai, "https://api.dl.new"},
+		{"dl_new", channel.TypeOpenaiResponses, "https://api.dl.new"},
 		{"charm_hyper", channel.TypeOpenai, "https://hyper.charm.land"},
 		{"charm_hyper", channel.TypeOpenaiResponses, "https://hyper.charm.land"},
 		{"commandcode", channel.TypeCommandcode, ""},

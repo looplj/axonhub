@@ -43,6 +43,7 @@ func TestSystemService_ProviderQuotaCollectionSettings_DefaultsToEnabled(t *test
 	require.True(t, settings.Providers["minimax"])
 	require.True(t, settings.Providers["zhipu"])
 	require.True(t, settings.Providers["mistral"])
+	require.True(t, settings.Providers["dl_new"])
 }
 
 func TestSystemService_ProviderQuotaCollectionSettings_CachesDefaults(t *testing.T) {
@@ -82,6 +83,7 @@ func TestSystemService_ProviderQuotaCollectionSettings_DefaultsMissingProvidersT
 	require.True(t, settings.Enabled)
 	require.False(t, settings.Providers["minimax"])
 	require.True(t, settings.Providers["zhipu"])
+	require.True(t, settings.Providers["dl_new"])
 }
 
 func TestSystemService_ProviderQuotaCollectionSettings_UpdateMergesProviders(t *testing.T) {

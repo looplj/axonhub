@@ -294,3 +294,16 @@ func TestHasCredentialsForProvider_ClineNoKey(t *testing.T) {
 	ch := &ent.Channel{Type: channel.TypeCline, Credentials: objects.ChannelCredentials{}}
 	require.False(t, hasCredentialsForProvider(ch))
 }
+
+func TestGetProviderType_OpenaiWithDLNewURL(t *testing.T) {
+	svc := &ProviderQuotaService{
+		checkers: make(map[string]provider_quota.QuotaChecker),
+	}
+
+	ch := &ent.Channel{
+		Type:    channel.TypeOpenai,
+		BaseURL: "https://api.dl.new",
+	}
+	result := svc.getProviderType(ch)
+	require.Equal(t, "dl_new", result)
+}

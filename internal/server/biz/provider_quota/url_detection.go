@@ -17,6 +17,7 @@ var urlProviderMap = []urlProviderEntry{
 	{hostPattern: "api.apertis.ai", providerType: "apertis"},
 	{hostPattern: "hyper.charm.land", providerType: "charm_hyper"},
 	{hostPattern: "api.deepseek.com", providerType: "deepseek"},
+	{hostPattern: "api.dl.new", providerType: "dl_new"},
 }
 
 func URLDetectedProviders() map[string]struct{} {

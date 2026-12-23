@@ -84,6 +84,11 @@ const (
 	// EffectiveStatus skip it and normalization.go keeps it out of the
 	// channel status and the overall NextResetAt via displayOnlyLimitTypes.
 	QuotaLimitTypeFreeEnergy QuotaLimitType = "free_energy"
+	// QuotaLimitTypeModelLimit marks dl.new's per-model weekly token limits.
+	// Like QuotaLimitTypeSearch, no request modality maps to it: it is listed
+	// for the operator, never enforced — dl.new enforces its own fallback,
+	// AxonHub routing always stays open.
+	QuotaLimitTypeModelLimit QuotaLimitType = "model_limit"
 )
 
 // ApertisDefaultBaseURL is the default base URL for the Apertis API.

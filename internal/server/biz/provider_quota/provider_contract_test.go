@@ -139,6 +139,7 @@ func TestQuotaCheckerCoverageMatrix(t *testing.T) {
 		"charm_hyper":      NewCharmHyperQuotaChecker(client),
 		"commandcode":      NewCommandCodeQuotaChecker(client),
 		"mistral":          NewMistralQuotaChecker(client),
+		"dl_new":           NewDLNewQuotaChecker(client),
 	}
 
 	relations := []struct {
@@ -182,6 +183,8 @@ func TestQuotaCheckerCoverageMatrix(t *testing.T) {
 		{"commandcode", channel.TypeCommandcodeAnthropic, "", "commandcode_windows", 2},
 		{"mistral", channel.TypeMistralStudio, "", "mistral_monthly", 1},
 		{"mistral", channel.TypeMistralVibe, "", "mistral_monthly", 1},
+		{"dl_new", channel.TypeOpenai, "https://api.dl.new", "dl_new_models", 2},
+		{"dl_new", channel.TypeOpenaiResponses, "https://api.dl.new", "dl_new_models", 2},
 	}
 
 	entries := make([]map[string]any, 0, len(relations))

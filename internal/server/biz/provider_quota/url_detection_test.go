@@ -161,3 +161,21 @@ func TestDetectProviderFromURL_Apertis(t *testing.T) {
 		})
 	}
 }
+
+func TestDetectProviderFromURL_DLNew(t *testing.T) {
+	tests := []struct {
+		name    string
+		baseURL string
+	}{
+		{"exact domain", "https://api.dl.new"},
+		{"with path", "https://api.dl.new/v1"},
+		{"with port", "https://api.dl.new:443"},
+		{"subdomain", "https://us.api.dl.new"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := DetectProviderFromURL(tt.baseURL)
+			require.Equal(t, "dl_new", result)
+		})
+	}
+}
