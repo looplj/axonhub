@@ -291,6 +291,104 @@ func TestWebSocketExecutorDoReturnsErrorForTopLevelErrorEvent(t *testing.T) {
 	}`, string(httpErr.Body))
 }
 
+func TestWebSocketExecutorDoReturnsErrorForTypelessErrorEventAndEvictsConnection(t *testing.T) {
+	var upgrades atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upgrade := upgrades.Add(1)
+
+		conn, err := websocket.Accept(w, r, nil)
+		require.NoError(t, err)
+		defer conn.CloseNow()
+
+		var payload map[string]any
+		require.NoError(t, wsjson.Read(r.Context(), conn, &payload))
+
+		if upgrade == 1 {
+			// An error frame without a type must terminate the stream even while
+			// the upstream keeps the connection open.
+			require.NoError(t, conn.Write(r.Context(), websocket.MessageText,
+				[]byte(`{"error":{"type":"server_error","message":"provider failed"}}`)))
+			<-r.Context().Done()
+			return
+		}
+
+		require.NoError(t, wsjson.Write(r.Context(), conn, map[string]any{
+			"type": "response.completed",
+			"response": map[string]any{
+				"id":         "resp_ok",
+				"object":     "response",
+				"created_at": 1700000000,
+				"model":      "gpt-5",
+				"status":     "completed",
+				"output":     []any{},
+			},
+		}))
+	}))
+	defer server.Close()
+
+	executor := NewWebSocketExecutor(nil)
+	defer func() { require.NoError(t, executor.Close()) }()
+
+	ctx, cancel := context.WithTimeout(webSocketTestContext(), 5*time.Second)
+	defer cancel()
+
+	newRequest := func() *httpclient.Request {
+		return &httpclient.Request{
+			Method: http.MethodPost,
+			URL:    "http" + strings.TrimPrefix(server.URL, "http") + "/v1/responses",
+			Headers: http.Header{
+				webSocketSessionHeader: []string{"typeless-error-evict"},
+			},
+			Auth: &httpclient.AuthConfig{Type: httpclient.AuthTypeBearer, APIKey: "test-key"},
+			Body: []byte(`{"model":"gpt-5"}`),
+		}
+	}
+
+	resp, err := executor.Do(ctx, newRequest())
+	require.Nil(t, resp)
+	require.Error(t, err)
+	require.NoError(t, ctx.Err(), "Do must return on the error frame before the timeout")
+
+	var httpErr *httpclient.Error
+	require.ErrorAs(t, err, &httpErr)
+	require.Equal(t, http.StatusBadGateway, httpErr.StatusCode)
+	require.True(t, httpclient.IsHTTPStatusCodeRetryable(httpErr.StatusCode))
+	require.JSONEq(t, `{
+		"error":{
+			"type":"server_error",
+			"message":"provider failed"
+		}
+	}`, string(httpErr.Body))
+
+	// The failed connection must be evicted, so the next turn upgrades a new one.
+	resp, err = executor.Do(ctx, newRequest())
+	require.NoError(t, err)
+	require.NotNil(t, resp)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Equal(t, int32(2), upgrades.Load())
+}
+
+func TestWebSocketStreamEventTypeClassifiesTypelessError(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "typed event wins", raw: `{"type":"response.completed"}`, want: "response.completed"},
+		{name: "top-level error object without type", raw: `{"error":{"message":"failed"}}`, want: "error"},
+		{name: "top-level error string without type", raw: `{"error":"failed"}`, want: "error"},
+		{name: "null error is not an error", raw: `{"error":null}`, want: ""},
+		{name: "empty error object is not an error", raw: `{"error":{}}`, want: ""},
+		{name: "empty error string is not an error", raw: `{"error":""}`, want: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, streamEventType([]byte(tt.raw)))
+		})
+	}
+}
+
 func TestTopLevelWebSocketErrorPreservesOfficialErrorStatusAndBody(t *testing.T) {
 	tests := []struct {
 		name string

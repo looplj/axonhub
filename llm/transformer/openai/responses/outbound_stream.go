@@ -867,6 +867,14 @@ func (s *responsesOutboundStream) transformStreamChunk(event *httpclient.StreamE
 		return nil // Intentionally skip this event
 	}
 
+	if s.responseCompleted && streamEvent.Response != nil && streamEvent.Response.Error != nil && resp.Error == nil {
+		// A terminal event with an explicit error detail (including providers that
+		// omit the error code) is a failure outcome, not an empty response. Attach
+		// the unified error so hasResponseContent recognizes it as non-empty while
+		// keeping the terminal chunk and its TransformerMetadata details.
+		resp.Error = responseFailedResponseError(streamEvent.Response.Error, failedResponseStatus(streamEvent.Status))
+	}
+
 	if s.responseCompleted && streamEvent.Response != nil &&
 		(streamEvent.Response.Error != nil || streamEvent.Response.IncompleteDetails != nil) {
 		if resp.TransformerMetadata == nil {
@@ -898,23 +906,34 @@ func (s *responsesOutboundStream) transformStreamChunk(event *httpclient.StreamE
 }
 
 func responseFailedError(streamEvent StreamEvent) *llm.ResponseError {
-	detail := llm.ErrorDetail{}
-	if streamEvent.Response != nil && streamEvent.Response.Error != nil {
-		detail = llm.ErrorDetail{
-			Code:    streamEvent.Response.Error.Code,
-			Message: streamEvent.Response.Error.Message,
-			Type:    streamEvent.Response.Error.Type,
-			Param:   streamEvent.Response.Error.Param,
+	var detail *Error
+	if streamEvent.Response != nil {
+		detail = streamEvent.Response.Error
+	}
+
+	return responseFailedResponseError(detail, failedResponseStatus(streamEvent.Status))
+}
+
+// responseFailedResponseError builds the unified error for a structured
+// Responses failure. Both the streaming and non-streaming paths share it so the
+// status classification and empty-response cause stay identical.
+func responseFailedResponseError(detail *Error, statusCode int) *llm.ResponseError {
+	errorDetail := llm.ErrorDetail{}
+	if detail != nil {
+		errorDetail = llm.ErrorDetail{
+			Code:    detail.Code,
+			Message: detail.Message,
+			Type:    detail.Type,
+			Param:   detail.Param,
 		}
 	}
 
-	statusCode := failedResponseStatus(streamEvent.Status)
 	responseErr := &llm.ResponseError{
 		StatusCode:         statusCode,
-		Detail:             detail,
+		Detail:             errorDetail,
 		SuppressStatusText: true,
 	}
-	if shouldSetEmptyResponseCause(detail, statusCode) {
+	if shouldSetEmptyResponseCause(errorDetail, statusCode) {
 		responseErr.Cause = llm.ErrEmptyResponse
 	}
 

@@ -1809,6 +1809,10 @@ func TestResponsesOutboundStreamResponseFailedMessageOnlyRemainsTerminal(t *test
 	require.NotEmpty(t, chunks)
 	require.Len(t, chunks[0].Choices, 1)
 	require.Equal(t, "error", lo.FromPtr(chunks[0].Choices[0].FinishReason))
+	require.NotNil(t, chunks[0].Error)
+	require.Equal(t, "provider failed", chunks[0].Error.Detail.Message)
+	require.Empty(t, chunks[0].Error.Detail.Code)
+	require.NotErrorIs(t, chunks[0].Error, llm.ErrEmptyResponse)
 
 	details, ok := chunks[0].TransformerMetadata[responsesTerminalDetailsTransformerMetadataKey].(responsesTerminalDetails)
 	require.True(t, ok)
