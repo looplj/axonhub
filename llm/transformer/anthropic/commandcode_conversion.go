@@ -9,6 +9,7 @@ package anthropic
 
 import (
 	"encoding/json"
+	"maps"
 	"sort"
 
 	"github.com/looplj/axonhub/llm"
@@ -28,6 +29,33 @@ type commandCodeConversion struct {
 type commandCodeToolResult struct {
 	content        string
 	withReferences []json.RawMessage
+}
+
+// HasCommandCodeGeneratedBudget reports whether the converter supplied the budget.
+func HasCommandCodeGeneratedBudget(request *httpclient.Request) bool {
+	conversion, _ := request.TransformerMetadata[commandCodeConversionKey].(commandCodeConversion)
+	return conversion.defaultBudget > 0
+}
+
+// ForgetCommandCodeGeneratedBudget marks the budget as no longer owned by the
+// converter. An explicit override may write the same numeric value.
+func ForgetCommandCodeGeneratedBudget(request *httpclient.Request) {
+	conversion, _ := request.TransformerMetadata[commandCodeConversionKey].(commandCodeConversion)
+	if conversion.defaultBudget == 0 {
+		return
+	}
+
+	conversion.defaultBudget = 0
+	request.TransformerMetadata = maps.Clone(request.TransformerMetadata)
+	request.TransformerMetadata[commandCodeConversionKey] = conversion
+}
+
+// DiscardCommandCodeConversion clears metadata for a body replaced by pass-through.
+func DiscardCommandCodeConversion(request *httpclient.Request) {
+	if _, ok := request.TransformerMetadata[commandCodeConversionKey]; ok {
+		request.TransformerMetadata = maps.Clone(request.TransformerMetadata)
+		delete(request.TransformerMetadata, commandCodeConversionKey)
+	}
 }
 
 func rememberCommandCodeToolReference(request *llm.Request, toolCallID *string, index int, name string) {

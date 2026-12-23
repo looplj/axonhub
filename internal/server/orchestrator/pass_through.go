@@ -18,6 +18,7 @@ import (
 	"github.com/looplj/axonhub/llm/pipeline"
 	"github.com/looplj/axonhub/llm/streams"
 	"github.com/looplj/axonhub/llm/transformer"
+	"github.com/looplj/axonhub/llm/transformer/anthropic"
 	responsestransformer "github.com/looplj/axonhub/llm/transformer/openai/responses"
 )
 
@@ -271,6 +272,7 @@ func applyPassThroughRequestBody(outbound *PersistentOutboundTransformer, hooks 
 		}
 
 		request.Body = body
+		anthropic.DiscardCommandCodeConversion(request)
 
 		// The replayed body keeps the inbound media type: sync Content-Type so a JSON
 		// image edit is not sent with the multipart header the outbound transformer built.
