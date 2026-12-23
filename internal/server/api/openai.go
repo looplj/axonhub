@@ -572,6 +572,13 @@ var videoContentResponseHeaders = []string{
 	"Cache-Control",
 }
 
+var videoContentErrorHeaders = []string{
+	"Accept-Ranges",
+	"Content-Range",
+	"Retry-After",
+	"Cache-Control",
+}
+
 func (handlers *OpenAIHandlers) GetVideoContent(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -594,6 +601,12 @@ func (handlers *OpenAIHandlers) GetVideoContent(c *gin.Context) {
 			JSONError(c, http.StatusNotImplemented, err)
 		default:
 			if httpErr, ok := errors.AsType[*httpclient.Error](err); ok && httpErr.StatusCode >= http.StatusBadRequest {
+				dstHeader := c.Writer.Header()
+				for _, key := range videoContentErrorHeaders {
+					if val := httpErr.Headers.Get(key); val != "" {
+						dstHeader.Set(key, val)
+					}
+				}
 				if len(httpErr.Body) > 0 && json.Valid(httpErr.Body) {
 					contentType := "application/json"
 					if ct := httpErr.Headers.Get("Content-Type"); ct != "" {
@@ -633,8 +646,11 @@ func (handlers *OpenAIHandlers) GetVideoContent(c *gin.Context) {
 		return
 	}
 
-	if _, err := io.Copy(c.Writer, resp.Body); err != nil && !errors.Is(err, context.Canceled) {
-		log.Warn(ctx, "Failed to stream video content response", log.Cause(err))
+	if _, err := io.Copy(c.Writer, resp.Body); err != nil {
+		if !errors.Is(err, context.Canceled) {
+			log.Warn(ctx, "Failed to stream video content response", log.Cause(err))
+		}
+		panic(http.ErrAbortHandler)
 	}
 }
 

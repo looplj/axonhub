@@ -1,6 +1,7 @@
 package api
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/pkg/xcache"
 	"github.com/looplj/axonhub/internal/server/biz"
+	"github.com/looplj/axonhub/internal/server/middleware"
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
 )
@@ -93,6 +95,7 @@ func setupOpenAIVideoContentTest(
 	handlers := &OpenAIHandlers{VideoService: videoService}
 
 	router := gin.New()
+	router.Use(middleware.Recovery())
 	router.Use(func(c *gin.Context) {
 		reqCtx := authz.WithTestBypass(ent.NewContext(c.Request.Context(), client))
 		reqCtx = contexts.WithProjectID(reqCtx, 1)
@@ -195,6 +198,72 @@ func TestOpenAIHandlers_GetVideoContent(t *testing.T) {
 		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/videos/video_pending/content", nil))
 		require.Equal(t, http.StatusConflict, w.Code)
 		require.JSONEq(t, `{"detail":"Video job is 'in_progress', not completed"}`, w.Body.String())
+	})
+
+	t.Run("preserves Content-Range header on 416 Range Not Satisfiable", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Content-Range", "bytes */1024")
+			w.Header().Set("Accept-Ranges", "bytes")
+			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+			_, _ = w.Write([]byte(`{"error":{"message":"invalid range"}}`))
+		}))
+		t.Cleanup(server.Close)
+
+		router := setupOpenAIVideoContentTest(
+			t,
+			channel.TypeOpenai,
+			server.URL+"/v1",
+			server.Client(),
+			llm.APIFormatOpenAIVideo,
+			llm.APIFormatOpenAIVideo,
+			"video_416",
+		)
+
+		req := httptest.NewRequest(http.MethodGet, "/v1/videos/video_416/content", nil)
+		req.Header.Set("Range", "bytes=2048-")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		require.Equal(t, http.StatusRequestedRangeNotSatisfiable, w.Code)
+		require.Equal(t, "bytes */1024", w.Header().Get("Content-Range"))
+		require.Equal(t, "bytes", w.Header().Get("Accept-Ranges"))
+	})
+
+	t.Run("aborts downstream transfer on mid-stream upstream failure", func(t *testing.T) {
+		chunk := strings.Repeat("a", 8192)
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hj, ok := w.(http.Hijacker)
+			require.True(t, ok)
+			conn, rw, err := hj.Hijack()
+			require.NoError(t, err)
+			_, _ = rw.WriteString("HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nTransfer-Encoding: chunked\r\n\r\n2000\r\n" + chunk + "\r\n")
+			_ = rw.Flush()
+			_ = conn.Close()
+		}))
+		t.Cleanup(upstream.Close)
+
+		router := setupOpenAIVideoContentTest(
+			t,
+			channel.TypeOpenai,
+			upstream.URL+"/v1",
+			upstream.Client(),
+			llm.APIFormatOpenAIVideo,
+			llm.APIFormatOpenAIVideo,
+			"video_truncated",
+		)
+
+		frontend := httptest.NewServer(router)
+		t.Cleanup(frontend.Close)
+
+		resp, err := frontend.Client().Get(frontend.URL + "/v1/videos/video_truncated/content")
+		if err != nil {
+			return
+		}
+		defer func() { _ = resp.Body.Close() }()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+
+		_, readErr := io.ReadAll(resp.Body)
+		require.Error(t, readErr, "truncated upstream chunked stream must fail downstream read")
 	})
 
 	t.Run("returns 501 when channel does not support content download", func(t *testing.T) {
