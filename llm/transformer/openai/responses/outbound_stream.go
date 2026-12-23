@@ -764,7 +764,7 @@ func (s *responsesOutboundStream) transformStreamChunk(event *httpclient.StreamE
 			return nil
 		}
 		if !s.contentCommitted && streamEvent.Response != nil && streamEvent.Response.Error != nil &&
-			(streamEvent.Response.Error.Code != "" || streamEvent.Response.Error.Message != "" || streamEvent.Response.Error.Type != "") {
+			streamEvent.Response.Error.Code != "" {
 			if streamEvent.Response.Usage != nil {
 				s.state.usage = streamEvent.Response.Usage.ToUsage()
 				s.enqueue(&llm.Response{

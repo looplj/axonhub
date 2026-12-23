@@ -1794,7 +1794,7 @@ func TestResponsesOutboundStreamResponseFailedUnrelatedCode(t *testing.T) {
 	require.NotErrorIs(t, err, llm.ErrEmptyResponse)
 }
 
-func TestResponsesOutboundStreamResponseFailedMessageOnly(t *testing.T) {
+func TestResponsesOutboundStreamResponseFailedMessageOnlyRemainsTerminal(t *testing.T) {
 	trans, err := NewOutboundTransformer("https://api.openai.com", "test-api-key")
 	require.NoError(t, err)
 
@@ -1804,12 +1804,17 @@ func TestResponsesOutboundStreamResponseFailedMessageOnly(t *testing.T) {
 	}}))
 	require.NoError(t, err)
 
-	_, err = streams.All(stream)
-	var responseErr *llm.ResponseError
-	require.ErrorAs(t, err, &responseErr)
-	require.Equal(t, "provider failed", responseErr.Detail.Message)
-	require.Empty(t, responseErr.Detail.Code)
-	require.NotErrorIs(t, err, llm.ErrEmptyResponse)
+	chunks, err := streams.All(stream)
+	require.NoError(t, err)
+	require.NotEmpty(t, chunks)
+	require.Len(t, chunks[0].Choices, 1)
+	require.Equal(t, "error", lo.FromPtr(chunks[0].Choices[0].FinishReason))
+
+	details, ok := chunks[0].TransformerMetadata[responsesTerminalDetailsTransformerMetadataKey].(responsesTerminalDetails)
+	require.True(t, ok)
+	require.NotNil(t, details.Error)
+	require.Equal(t, "provider failed", details.Error.Message)
+	require.Empty(t, details.Error.Code)
 }
 
 func TestResponsesOutboundStreamErrorEventWithoutType(t *testing.T) {
