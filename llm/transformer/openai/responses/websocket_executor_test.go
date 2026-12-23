@@ -932,7 +932,9 @@ func TestPrepareWebSocketPayloadKeepsJSONObjectReminderStable(t *testing.T) {
 		output = append(output, raw)
 	}
 
-	require.True(t, firstLease.rememberTurn("resp_1", output))
+	rawOutput, err := json.Marshal(output)
+	require.NoError(t, err)
+	require.True(t, firstLease.rememberTurn("resp_1", rawOutput))
 
 	secondPayload := payloadFor([]llm.Message{
 		systemMessage, userMessage("Ada Lovelace, 36"), assistantMessage, userMessage("Lovelace, 36"),
@@ -940,11 +942,10 @@ func TestPrepareWebSocketPayloadKeepsJSONObjectReminderStable(t *testing.T) {
 	secondLease := &webSocketLease{pooled: pooled, reused: true}
 	require.NoError(t, prepareWebSocketPayloadForLease(secondPayload, secondLease))
 
-	input, ok, err := payloadInputItems(secondPayload)
-	require.NoError(t, err)
+	input, ok := secondPayload["input"].([]any)
 	require.True(t, ok)
 	require.Len(t, input, 1)
-	require.Contains(t, string(input[0]), "Lovelace, 36")
+	require.Contains(t, fmt.Sprint(input[0]), "Lovelace, 36")
 	require.Equal(t, "resp_1", secondPayload["previous_response_id"])
 }
 
@@ -999,7 +1000,9 @@ func TestPrepareWebSocketPayloadKeepsJSONObjectReminderStableAfterAssistantMenti
 		output = append(output, raw)
 	}
 
-	require.True(t, firstLease.rememberTurn("resp_1", output))
+	rawOutput, err := json.Marshal(output)
+	require.NoError(t, err)
+	require.True(t, firstLease.rememberTurn("resp_1", rawOutput))
 
 	secondPayload := payloadFor([]llm.Message{
 		systemMessage, userMessage("Ada Lovelace, 36"), assistantMessage, userMessage("Lovelace, 36"),
@@ -1007,11 +1010,10 @@ func TestPrepareWebSocketPayloadKeepsJSONObjectReminderStableAfterAssistantMenti
 	secondLease := &webSocketLease{pooled: pooled, reused: true}
 	require.NoError(t, prepareWebSocketPayloadForLease(secondPayload, secondLease))
 
-	input, ok, err := payloadInputItems(secondPayload)
-	require.NoError(t, err)
+	input, ok := secondPayload["input"].([]any)
 	require.True(t, ok)
 	require.Len(t, input, 1)
-	require.Contains(t, string(input[0]), "Lovelace, 36")
+	require.Contains(t, fmt.Sprint(input[0]), "Lovelace, 36")
 	require.Equal(t, "resp_1", secondPayload["previous_response_id"])
 }
 
@@ -1361,7 +1363,7 @@ func TestWebSocketExecutorKeepsConnectionWhenInputExceedsRetainedLimit(t *testin
 	defer server.Close()
 
 	executor := NewWebSocketExecutor(nil)
-	executor.maxRetainedInput = 1
+	executor.maxRetainedTurn = 1
 	body := []byte(`{"model":"gpt-5","input":[{"id":"large","type":"message","role":"user","content":[{"type":"input_text","text":"larger than retained limit"}]}]}`)
 
 	for i := 0; i < 2; i++ {
