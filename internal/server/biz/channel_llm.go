@@ -158,6 +158,7 @@ func buildChannel(c *ent.Channel, httpClient *httpclient.HttpClient) *Channel {
 	entries := ch.GetModelEntries()
 	headers := ch.GetHeaderOverrideOperations()
 	params := ch.GetBodyOverrideOperations()
+	populateChannelKeyModelLimits(nil, c, ch)
 
 	if log.DebugEnabled(context.Background()) {
 		log.Debug(context.Background(), "pre cached settings",
@@ -199,7 +200,7 @@ func getAPIKeyProvider(ch *Channel) (auth.APIKeyProvider, error) {
 	}
 
 	if len(enabled) == 1 {
-		return NewChannelAPIKeyContextProvider(auth.NewStaticKeyProvider(enabled[0])), nil
+		return NewChannelAPIKeyContextProvider(newSingleModelAwareKeyProvider(ch, enabled[0])), nil
 	}
 
 	return nil, fmt.Errorf("no enabled api key configured for channel %s", ch.Name)
@@ -953,6 +954,7 @@ func (svc *ChannelService) buildChannelWithTransformer(c *ent.Channel, apiKeyOve
 		httpClient = httpClient.WithRejectHTTPSDowngrade()
 	}
 	ch := buildChannel(c, httpClient)
+	populateChannelKeyModelLimits(svc, c, ch)
 	// Attach the shared key-selection state for the strategies that remember the
 	// key in use (fixed / round_robin_success). Nil otherwise. The snapshot the
 	// state reads from is published separately, by the enabled-channel cache.

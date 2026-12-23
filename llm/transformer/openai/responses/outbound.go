@@ -211,6 +211,9 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 	if llmReq == nil {
 		return nil, fmt.Errorf("chat request is nil")
 	}
+	if llmReq.Model != "" {
+		ctx = auth.WithRequestModel(ctx, llmReq.Model)
+	}
 	if t.APIFormat() == llm.APIFormatOpenAIResponseWebSocket {
 		switch llmReq.RequestType {
 		case llm.RequestTypeChat, "":
@@ -237,6 +240,9 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 	}
 
 	apiKey := t.config.APIKeyProvider.Get(ctx)
+	if err := auth.CheckModelKeyExhausted(ctx); err != nil {
+		return nil, err
+	}
 
 	var tools []Tool
 	namespaceIndexes := make(map[string]int)

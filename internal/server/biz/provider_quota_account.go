@@ -25,6 +25,11 @@ type quotaCheckGroup struct {
 	// fires when there genuinely is one (e.g. the new check reports a
 	// transition away from the stale status).
 	suppressWebhooks bool
+
+	// casBaselines optionally overrides the pre-poll ProviderQuotaStatus CAS
+	// baseline per channel ID when ResetChannelQuotaNow had to fall back to a
+	// pre-reset channel snapshot after a channel reload failure.
+	casBaselines map[int]quotaCASBaseline
 }
 
 type quotaCheckGroupKey struct {
@@ -91,6 +96,15 @@ func quotaCheckGroupIsDue(group quotaCheckGroup, now time.Time) bool {
 		}
 	}
 	return false
+}
+
+func (svc *ProviderQuotaService) isQuotaCheckGroupDue(group quotaCheckGroup, now time.Time) bool {
+	for _, ch := range group.channels {
+		if svc != nil && svc.hasPendingConflictRecheck(ch.ID) {
+			return true
+		}
+	}
+	return quotaCheckGroupIsDue(group, now)
 }
 
 func nextQuotaGroupErrorCount(channels []*ent.Channel, providerType string) int {

@@ -149,6 +149,7 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 	if llmReq.Model == "" {
 		return nil, fmt.Errorf("model is required")
 	}
+	ctx = auth.WithRequestModel(ctx, llmReq.Model)
 
 	//nolint:exhaustive // Checked.
 	switch llmReq.RequestType {
@@ -207,7 +208,10 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 	}
 
 	// Get API key from provider
-	apiKey := t.config.APIKeyProvider.Get(ctx)
+	apiKey, err := t.getAPIKey(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	// Prepare headers
 	headers := make(http.Header)
@@ -579,4 +583,12 @@ func (t *OutboundTransformer) TransformError(ctx context.Context, rawErr *httpcl
 			Type:    "api_error",
 		},
 	}
+}
+
+func (t *OutboundTransformer) getAPIKey(ctx context.Context) (string, error) {
+	apiKey := t.config.APIKeyProvider.Get(ctx)
+	if err := auth.CheckModelKeyExhausted(ctx); err != nil {
+		return "", err
+	}
+	return apiKey, nil
 }

@@ -76,8 +76,11 @@ func (m *performanceRecording) OnOutboundRawRequest(ctx context.Context, request
 	// key provider, so they carry no context key. Identify them by the fixed OAuth
 	// credential ref instead, which lets auto-disable and scheduled recovery treat an
 	// OAuth channel as an ordinary one-credential channel.
-	if apiKey, ok := contexts.GetChannelAPIKey(ctx); ok {
+	if apiKey, ok := contexts.GetChannelAPIKey(ctx); ok && apiKey != "" {
 		perf.APIKey = apiKey
+		if modelScope, ok := contexts.GetChannelAPIKeyModelScope(ctx); ok {
+			perf.APIKeyModelScope = modelScope
+		}
 	} else if channel.Credentials.IsOAuth() {
 		perf.APIKey = objects.OAuthCredentialRef
 	}

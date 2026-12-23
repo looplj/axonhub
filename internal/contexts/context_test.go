@@ -534,3 +534,43 @@ func TestContextContainerWithOtherValues(t *testing.T) {
 		t.Error("Our context values should also be accessible")
 	}
 }
+
+func TestChannelAPIKeyAndModelScopeLifecycle(t *testing.T) {
+	ctx := EnsureContainer(t.Context())
+
+	if key, ok := GetChannelAPIKey(ctx); ok || key != "" {
+		t.Fatalf("expected empty channel API key, got (%q, %v)", key, ok)
+	}
+	if scope, ok := GetChannelAPIKeyModelScope(ctx); ok || scope != "" {
+		t.Fatalf("expected empty model scope, got (%q, %v)", scope, ok)
+	}
+
+	WithChannelAPIKey(ctx, "sk-key-b")
+	WithChannelAPIKeyModelScope(ctx, "gpt-5.4")
+
+	if key, ok := GetChannelAPIKey(ctx); !ok || key != "sk-key-b" {
+		t.Fatalf("expected sk-key-b, got (%q, %v)", key, ok)
+	}
+	if scope, ok := GetChannelAPIKeyModelScope(ctx); !ok || scope != "gpt-5.4" {
+		t.Fatalf("expected gpt-5.4 scope, got (%q, %v)", scope, ok)
+	}
+
+	// Clearing scope explicitly preserves ChannelAPIKey.
+	WithChannelAPIKeyModelScope(ctx, "")
+	if scope, ok := GetChannelAPIKeyModelScope(ctx); ok || scope != "" {
+		t.Fatalf("expected cleared model scope, got (%q, %v)", scope, ok)
+	}
+	if key, ok := GetChannelAPIKey(ctx); !ok || key != "sk-key-b" {
+		t.Fatalf("expected sk-key-b preserved, got (%q, %v)", key, ok)
+	}
+
+	// ClearChannelAPIKey clears both ChannelAPIKey and ChannelAPIKeyModelScope.
+	WithChannelAPIKeyModelScope(ctx, "gpt-5.4")
+	ClearChannelAPIKey(ctx)
+	if key, ok := GetChannelAPIKey(ctx); ok || key != "" {
+		t.Fatalf("expected cleared channel API key, got (%q, %v)", key, ok)
+	}
+	if scope, ok := GetChannelAPIKeyModelScope(ctx); ok || scope != "" {
+		t.Fatalf("expected cleared model scope after ClearChannelAPIKey, got (%q, %v)", scope, ok)
+	}
+}

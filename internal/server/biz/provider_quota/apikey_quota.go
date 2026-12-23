@@ -20,10 +20,16 @@ package provider_quota
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/samber/lo"
@@ -85,8 +91,9 @@ func CollectAPIKeyQuotas(
 	accounts := make([]APIKeyQuota, 0, len(targets))
 
 	var (
-		failures int
-		firstErr error
+		failures          int
+		firstErr          error
+		firstTransientErr error
 	)
 
 	for _, target := range targets {
@@ -103,11 +110,23 @@ func CollectAPIKeyQuotas(
 
 		// The trim only applies to the outbound request: the stored disable
 		// identity stays the configured string.
-		data, err := fetch(ctx, ch, strings.TrimSpace(target.Key))
+		trimmedKey := strings.TrimSpace(target.Key)
+		data, err := fetch(ctx, ch, trimmedKey)
 		if err != nil {
+			obsID, obsAt := NewQuotaObservationVersion()
+			account.ObservationID = obsID
+			account.ObservedAt = obsAt
+			if errors.Is(err, ErrInvalidCredentials) {
+				deleteObservedAccountModelLimits(providerType, ch, trimmedKey)
+			} else {
+				recordObservedAccountModelLimits(providerType, ch, trimmedKey, "unknown", nil, obsID, obsAt)
+			}
 			failures++
 			if firstErr == nil {
 				firstErr = err
+			}
+			if firstTransientErr == nil && !errors.Is(err, ErrInvalidCredentials) {
+				firstTransientErr = err
 			}
 
 			account.ErrorCode = APIKeyQuotaErrorCheckFailed
@@ -119,13 +138,21 @@ func CollectAPIKeyQuotas(
 
 		data = NormalizeQuotaData(data)
 		data.APIKeyQuotas = nil
+		obsID, obsAt := NewQuotaObservationVersion()
+		account.ObservationID = obsID
+		account.ObservedAt = obsAt
+		recordObservedAccountModelLimits(providerType, ch, trimmedKey, data.Status, data.Limits, obsID, obsAt)
 		account.Data = data
 		accounts = append(accounts, account)
 	}
 
 	aggregated := AggregateAPIKeyQuotas(providerType, accounts, now)
 	if failures == len(accounts) {
-		return aggregated, fmt.Errorf("%s quota check failed for all %d keys: %w", providerType, len(accounts), firstErr)
+		chosenErr := firstTransientErr
+		if chosenErr == nil {
+			chosenErr = firstErr
+		}
+		return aggregated, fmt.Errorf("%s quota check failed for all %d keys: %w", providerType, len(accounts), chosenErr)
 	}
 
 	return aggregated, nil
@@ -221,6 +248,38 @@ func aggregateAPIKeyQuotaLimits(providerType string, accounts []APIKeyQuota, now
 			binding.AvailabilityGroup = apiKeyAccountsAvailabilityGroup
 			limits = append(limits, binding)
 
+			hasComplementaryBalance := false
+			for _, extra := range account.Data.Limits {
+				if !IsBalanceLimit(extra) || (len(extra.Models) == 0 && len(extra.ExcludeModels) == 0) {
+					continue
+				}
+				hasComplementaryBalance = true
+				cloned := extra
+				cloned.PeriodCost = nil
+				cloned.PeriodQuota = nil
+				cloned.Models = slices.Clone(extra.Models)
+				cloned.ExcludeModels = slices.Clone(extra.ExcludeModels)
+				cloned.Account = label
+				cloned.AvailabilityGroup = apiKeyAccountsAvailabilityGroup
+				limits = append(limits, cloned)
+			}
+			// When a ready account's binding window only gates a model subset (such
+			// as a subscription window on an account that also holds a positive
+			// pay-as-you-go balance), publish its open capacity for the remaining
+			// models so multi-key routing sees it.
+			if len(binding.Models) > 0 && !hasComplementaryBalance && IsReadyStatus(account.Data.Status) {
+				limits = append(limits, QuotaLimitStatus{
+					Type:              QuotaLimitTypeToken,
+					Status:            "available",
+					UsageRatio:        0,
+					Ready:             true,
+					Window:            QuotaWindowCredits,
+					AvailabilityGroup: apiKeyAccountsAvailabilityGroup,
+					Account:           label,
+					ExcludeModels:     slices.Clone(binding.Models),
+				})
+			}
+
 			continue
 		}
 
@@ -252,7 +311,7 @@ func aggregateAPIKeyQuotaLimits(providerType string, accounts []APIKeyQuota, now
 			continue
 		}
 
-		if IsReadyStatus(account.Data.Status) && len(account.Data.Balances) == 0 {
+		if IsReadyStatus(account.Data.Status) {
 			pendingWindowlessAccounts = append(pendingWindowlessAccounts, QuotaLimitStatus{
 				Type:              QuotaLimitTypeToken,
 				Status:            account.Data.Status,
@@ -265,9 +324,10 @@ func aggregateAPIKeyQuotaLimits(providerType string, accounts []APIKeyQuota, now
 		}
 	}
 
-	// Only publish synthetic slots for windowless accounts (such as Codestral or
-	// billing-restricted 403 keys) when at least one sibling in the pool emitted
-	// a binding limit. Single-key and pure windowless/balance pools keep empty limits.
+	// Only publish synthetic slots for windowless accounts (such as Codestral,
+	// billing-restricted 403 keys, or pure AI Gateway Credits keys mixed with
+	// Token Pass keys) when at least one sibling in the pool emitted a binding
+	// or unknown limit. Pure windowless/balance pools keep empty limits.
 	if len(limits) > 0 && len(pendingWindowlessAccounts) > 0 {
 		limits = append(limits, pendingWindowlessAccounts...)
 	}
@@ -443,12 +503,263 @@ func activeDisabledKeys(ch *ent.Channel) map[string]objects.DisabledAPIKey {
 	return records
 }
 
+// APIKeyQuotaRef returns the SHA-256 hex digest identifying a configured API key.
+func APIKeyQuotaRef(key string) string {
+	return apiKeyQuotaRef(key)
+}
+
 // apiKeyQuotaRef is the stable, non-reversible identity of a key inside the
 // payload: the full SHA-256 digest of the configured key.
 func apiKeyQuotaRef(key string) string {
 	digest := sha256.Sum256([]byte(key))
 
 	return hex.EncodeToString(digest[:])
+}
+
+const (
+	maxObservedAccountModelLimitEntries = 4096
+	observedAccountModelLimitTTL        = 30 * time.Minute
+)
+
+// AccountModelLimitObservation captures one known per-key model-scoped quota
+// observation together with the unique identity and timestamp assigned when the
+// upstream response was observed. An empty Limits slice means the key was
+// observed with no model-scoped restrictions.
+type AccountModelLimitObservation struct {
+	Limits        []QuotaLimitStatus
+	ObservationID string
+	ObservedAt    time.Time
+	Unverified    bool
+}
+
+var (
+	lastQuotaObservationUnixNano atomic.Int64
+	observedAccountModelLimitsMu sync.RWMutex
+	observedAccountModelLimits   = make(map[string]AccountModelLimitObservation)
+
+	scopeBaseURLNormalizersMu sync.RWMutex
+	scopeBaseURLNormalizers   = make(map[string]func(string) (string, error))
+)
+
+// RegisterChannelModelQuotaBaseURLNormalizer registers an optional provider
+// base-URL canonicalizer for ChannelModelQuotaScope identities.
+func RegisterChannelModelQuotaBaseURLNormalizer(providerType string, fn func(string) (string, error)) {
+	if providerType == "" || fn == nil {
+		return
+	}
+	scopeBaseURLNormalizersMu.Lock()
+	scopeBaseURLNormalizers[providerType] = fn
+	scopeBaseURLNormalizersMu.Unlock()
+}
+
+// NextObservationTime returns a strictly monotonically increasing wall-clock
+// UTC timestamp within this process.
+func NextObservationTime() time.Time {
+	nowNano := time.Now().UnixNano()
+	for {
+		prev := lastQuotaObservationUnixNano.Load()
+		next := nowNano
+		if next <= prev {
+			next = prev + 1
+		}
+		if lastQuotaObservationUnixNano.CompareAndSwap(prev, next) {
+			return time.Unix(0, next).UTC()
+		}
+	}
+}
+
+// NewQuotaObservationVersion generates a globally unique observation ID paired
+// with its observation timestamp once per upstream key poll, so caching,
+// reconciliation, and persistence reuse the exact same version without
+// regenerating processing timestamps or relying on cross-node clock sync.
+func NewQuotaObservationVersion() (string, time.Time) {
+	obsAt := NextObservationTime()
+	var nonce [6]byte
+	_, _ = rand.Read(nonce[:])
+	obsID := strconv.FormatInt(obsAt.UnixNano(), 36) + "-" + hex.EncodeToString(nonce[:])
+	return obsID, obsAt
+}
+
+// ClearObservedAccountModelLimitsForTest resets the process-local direct-checker
+// observation cache so multi-instance tests in one Go binary do not share
+// package-level state.
+func ClearObservedAccountModelLimitsForTest() {
+	observedAccountModelLimitsMu.Lock()
+	observedAccountModelLimits = make(map[string]AccountModelLimitObservation)
+	observedAccountModelLimitsMu.Unlock()
+}
+
+// ChannelModelQuotaScope returns a canonical SHA-256 identity binding a channel's
+// provider, normalized gateway origin, channel ID, and configured model set so
+// model-scoped quota caches never leak across channels with different model sets.
+func ChannelModelQuotaScope(providerType string, ch *ent.Channel) string {
+	if providerType == "" || ch == nil {
+		return ""
+	}
+	normBase := strings.TrimRight(strings.TrimSpace(ch.BaseURL), "#/")
+	scopeBaseURLNormalizersMu.RLock()
+	normalizer := scopeBaseURLNormalizers[providerType]
+	scopeBaseURLNormalizersMu.RUnlock()
+	if normalizer != nil {
+		if root, err := normalizer(ch.BaseURL); err == nil && root != "" {
+			normBase = root
+		}
+	}
+
+	models := make([]string, 0, len(ch.SupportedModels)+4)
+	for _, raw := range ch.SupportedModels {
+		if m := strings.ToLower(strings.TrimSpace(raw)); m != "" {
+			models = append(models, m)
+		}
+	}
+	if ch.Settings != nil {
+		for _, mapping := range ch.Settings.ModelMappings {
+			if m := strings.ToLower(strings.TrimSpace(mapping.To)); m != "" {
+				models = append(models, m)
+			}
+		}
+	}
+	slices.Sort(models)
+	models = slices.Compact(models)
+
+	var b strings.Builder
+	b.WriteString(providerType)
+	b.WriteByte(0)
+	b.WriteString(normBase)
+	b.WriteByte(0)
+	b.WriteString(strconv.Itoa(ch.ID))
+	b.WriteByte(0)
+	b.WriteString(strings.Join(models, ","))
+
+	sum := sha256.Sum256([]byte(b.String()))
+	return hex.EncodeToString(sum[:])
+}
+
+func observedAccountModelLimitCacheKey(providerType string, ch *ent.Channel, apiKey string) string {
+	trimmedKey := strings.TrimSpace(apiKey)
+	scope := ChannelModelQuotaScope(providerType, ch)
+	if scope == "" || trimmedKey == "" {
+		return ""
+	}
+	digest := sha256.Sum256([]byte(scope + "\x00" + trimmedKey))
+	return hex.EncodeToString(digest[:])
+}
+
+// CloneModelScopedLimits extracts and deep-copies limits that carry per-model
+// inclusions or exclusions.
+func CloneModelScopedLimits(limits []QuotaLimitStatus) []QuotaLimitStatus {
+	var out []QuotaLimitStatus
+	for _, l := range limits {
+		if len(l.Models) == 0 && len(l.ExcludeModels) == 0 {
+			continue
+		}
+		cloned := l
+		cloned.Models = slices.Clone(l.Models)
+		cloned.ExcludeModels = slices.Clone(l.ExcludeModels)
+		out = append(out, cloned)
+	}
+	return out
+}
+
+func recordObservedAccountModelLimits(
+	providerType string,
+	ch *ent.Channel,
+	apiKey, status string,
+	limits []QuotaLimitStatus,
+	obsID string,
+	obsAt time.Time,
+) {
+	cacheKey := observedAccountModelLimitCacheKey(providerType, ch, apiKey)
+	if cacheKey == "" {
+		return
+	}
+	if obsID == "" || obsAt.IsZero() {
+		genID, genAt := NewQuotaObservationVersion()
+		if obsID == "" {
+			obsID = genID
+		}
+		if obsAt.IsZero() {
+			obsAt = genAt
+		}
+	}
+	unverified := status == "" || status == "unknown"
+	var scoped []QuotaLimitStatus
+	if !unverified {
+		scoped = CloneModelScopedLimits(limits)
+	}
+
+	observedAccountModelLimitsMu.Lock()
+	defer observedAccountModelLimitsMu.Unlock()
+
+	if unverified {
+		// Keep any previously confirmed model-eligibility snapshot across
+		// transient unknown polls; only mark Unverified on cold start.
+		if existing, ok := observedAccountModelLimits[cacheKey]; ok && !existing.Unverified {
+			return
+		}
+	}
+
+	if _, exists := observedAccountModelLimits[cacheKey]; !exists && len(observedAccountModelLimits) >= maxObservedAccountModelLimitEntries {
+		var (
+			oldestKey string
+			oldestAt  time.Time
+		)
+		for k, v := range observedAccountModelLimits {
+			if !v.ObservedAt.IsZero() && obsAt.Sub(v.ObservedAt) > observedAccountModelLimitTTL {
+				delete(observedAccountModelLimits, k)
+				continue
+			}
+			if oldestKey == "" || v.ObservedAt.Before(oldestAt) {
+				oldestKey = k
+				oldestAt = v.ObservedAt
+			}
+		}
+		if len(observedAccountModelLimits) >= maxObservedAccountModelLimitEntries && oldestKey != "" {
+			delete(observedAccountModelLimits, oldestKey)
+		}
+	}
+
+	observedAccountModelLimits[cacheKey] = AccountModelLimitObservation{
+		Limits:        scoped,
+		ObservationID: obsID,
+		ObservedAt:    obsAt,
+		Unverified:    unverified,
+	}
+}
+
+func deleteObservedAccountModelLimits(providerType string, ch *ent.Channel, apiKey string) {
+	cacheKey := observedAccountModelLimitCacheKey(providerType, ch, apiKey)
+	if cacheKey == "" {
+		return
+	}
+	observedAccountModelLimitsMu.Lock()
+	delete(observedAccountModelLimits, cacheKey)
+	observedAccountModelLimitsMu.Unlock()
+}
+
+// CachedAccountModelLimits returns the most recently observed model-scoped
+// quota observation (including explicit zero-restriction observations) for an
+// API key on the given channel configuration.
+func CachedAccountModelLimits(providerType string, ch *ent.Channel, apiKey string) (AccountModelLimitObservation, bool) {
+	cacheKey := observedAccountModelLimitCacheKey(providerType, ch, apiKey)
+	if cacheKey == "" {
+		return AccountModelLimitObservation{}, false
+	}
+	observedAccountModelLimitsMu.RLock()
+	entry, ok := observedAccountModelLimits[cacheKey]
+	observedAccountModelLimitsMu.RUnlock()
+	if !ok {
+		return AccountModelLimitObservation{}, false
+	}
+	if !entry.ObservedAt.IsZero() && time.Since(entry.ObservedAt) > observedAccountModelLimitTTL {
+		return AccountModelLimitObservation{}, false
+	}
+	return AccountModelLimitObservation{
+		Limits:        CloneModelScopedLimits(entry.Limits),
+		ObservationID: entry.ObservationID,
+		ObservedAt:    entry.ObservedAt,
+		Unverified:    entry.Unverified,
+	}, true
 }
 
 // apiKeyQuotaSuffix is the trailing fragment the channel UI masks keys with. A

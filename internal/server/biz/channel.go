@@ -86,6 +86,15 @@ type Channel struct {
 	// cachedDisabledKeySet caches disabled key lookup set for O(1) check
 	cachedDisabledKeySet map[string]struct{}
 
+	// cachedKeyModelLimits freezes per-key model-scoped quota limits onto this
+	// channel snapshot (keyed by the credential string in cachedEnabledAPIKeys).
+	cachedKeyModelLimits map[string][]provider_quota.QuotaLimitStatus
+
+	// cachedUnverifiedQuotaKeys records enabled credentials whose quota/model
+	// eligibility returned unknown on cold start (no prior confirmed observation),
+	// so key selection prefers confirmed-eligible sibling credentials first.
+	cachedUnverifiedQuotaKeys map[string]struct{}
+
 	// apiKeyOverride, if non-empty, forces all outbound transformers to use this key
 	// instead of the channel's normal key selection. Used by the channel key test flow.
 	apiKeyOverride string
@@ -228,6 +237,12 @@ type ChannelService struct {
 	apiKeyStates     map[int]*apiKeySelectionState
 	apiKeyStatesLock sync.Mutex
 
+	// quotaKeyModelLimits stores reconciled per-key model-scoped quota limits per
+	// channel ID (keyed by SHA-256 key ref) so snapshot rebuilds enforce per-model
+	// key eligibility without mutating global DisabledAPIKeys.
+	quotaKeyModelLimits     map[int]channelQuotaKeyModelState
+	quotaKeyModelLimitsLock sync.RWMutex
+
 	modelSyncMu            sync.Mutex
 	codexVersions          codexVersionCache
 	codexCatalogSF         singleflight.Group
@@ -288,12 +303,20 @@ func (svc *ChannelService) reloadEnabledChannels(ctx context.Context, current []
 			return current, time.Time{}, false, nil
 		}
 	} else if !latestUpdatedChannel.UpdatedAt.After(lastUpdate) {
-		log.Debug(ctx, "no new channels updated")
-		return current, lastUpdate, false, nil
+		drifted, driftErr := svc.hasServingModelQuotaEligibilityDrift(ctx, current)
+		if driftErr != nil {
+			log.Warn(ctx, "failed to inspect per-key model quota eligibility drift", log.Cause(driftErr))
+			return current, lastUpdate, false, nil
+		}
+		if !drifted {
+			log.Debug(ctx, "no new channels updated")
+			return current, lastUpdate, false, nil
+		}
 	}
 
 	entities, err := svc.entFromContext(ctx).Channel.Query().
 		Where(channel.StatusEQ(channel.StatusEnabled)).
+		WithProviderQuotaStatus().
 		Order(ent.Desc(channel.FieldOrderingWeight)).
 		All(ctx)
 	if err != nil {
@@ -471,7 +494,10 @@ func (svc *ChannelService) SetEnabledChannelsForTest(channels []*Channel) {
 // including disabled channels. This bypasses the normal enabled-only filtering.
 func (svc *ChannelService) GetChannel(ctx context.Context, channelID int) (*Channel, error) {
 	// Get the channel entity from database (including disabled ones)
-	entity, err := svc.entFromContext(ctx).Channel.Get(ctx, channelID)
+	entity, err := svc.entFromContext(ctx).Channel.Query().
+		Where(channel.IDEQ(channelID)).
+		WithProviderQuotaStatus().
+		Only(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("channel not found: %w", err)
 	}

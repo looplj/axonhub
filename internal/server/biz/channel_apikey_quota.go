@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/looplj/axonhub/internal/ent"
@@ -99,73 +100,97 @@ type quotaKeyReconcileResult struct {
 // A nil accounts slice is a cleanup-only pass: no key is newly disabled, and
 // quota-owned records whose key is still configured survive so a poll that
 // carried no observation cannot erase them.
-func (svc *ChannelService) ReconcileQuotaKeys(
+type quotaKeyReconcileEffects struct {
+	ch           *ent.Channel
+	reloaded     *ent.Channel
+	accounts     []provider_quota.APIKeyQuota
+	collecting   bool
+	result       quotaKeyReconcileResult
+	autoDisabled bool
+	recovered    bool
+	now          time.Time
+}
+
+func (e *quotaKeyReconcileEffects) applyPostCommit(
 	ctx context.Context,
-	snapshot *ent.Channel,
-	accounts []provider_quota.APIKeyQuota,
-) (*ent.Channel, error) {
-	if snapshot == nil {
-		return nil, fmt.Errorf("quota key reconciliation requires a channel snapshot")
+	svc *ChannelService,
+	commitIncludesQuotaStatus bool,
+) {
+	if e == nil || svc == nil {
+		return
 	}
 
-	svc.apiKeyOpsLock.Lock()
-	defer svc.apiKeyOpsLock.Unlock()
-
-	entClient := svc.entFromContext(ctx)
-
-	ch, err := entClient.Channel.Query().
-		Where(channel.IDEQ(snapshot.ID)).
-		WithProviderQuotaStatus().
-		Only(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to reload channel for quota key reconciliation: %w", err)
+	modelLimitsChanged := svc.updateChannelQuotaKeyModelLimitsWithSource(e.ch, e.accounts, e.collecting, true)
+	if commitIncludesQuotaStatus {
+		svc.clearPendingQuotaModelBroadcast(e.ch.ID)
 	}
 
-	if !quotaKeyIdentityUnchanged(snapshot, ch) {
-		return ch, fmt.Errorf("%w (channel %d)", errQuotaKeySnapshotStale, ch.ID)
-	}
-
-	// The mutexes are process-local, so a poll that started earlier can still
-	// hold the snapshot of a row a newer poll already reconciled. A move of the
-	// row since the pre-request snapshot means this observation is superseded,
-	// and reconciling it would remove a disable the newer poll wrote. The write
-	// below only re-checks the reloaded row, which is the very writer it must
-	// fence out.
-	if !ch.UpdatedAt.Equal(snapshot.UpdatedAt) {
-		return ch, fmt.Errorf("%w (channel %d)", errQuotaKeySnapshotStale, ch.ID)
-	}
-
-	collecting, err := svc.quotaKeyCollectionEnabled(ctx, ch)
-	if err != nil {
-		return ch, err
-	}
-
-	// A cleanup-only pass cannot justify a record the channel's quota state no
-	// longer carries. The invalidator hard-deletes the status row at a provider
-	// identity change, so a missing edge is itself the transition: the previous
-	// provider's observations can no longer park a key, and the next poll
-	// parks whatever the current provider reports. The edge-based provider
-	// comparison remains for callers that run before the delete.
-	if accounts == nil {
-		edgeMismatch := false
-		if edge := ch.Edges.ProviderQuotaStatus; edge != nil {
-			if currentProvider, ok := quotaKeyProviderType(ch); ok {
-				edgeMismatch = edge.ProviderType.String() != currentProvider
+	if !e.result.changed {
+		if modelLimitsChanged {
+			svc.reloadLocalChannelsAfterQuotaModelChange(ctx, e.ch.ID)
+			if commitIncludesQuotaStatus {
+				svc.asyncReloadChannels()
 			}
-		} else {
-			edgeMismatch = true
 		}
-		if edgeMismatch {
-			collecting = false
-		}
+		return
 	}
 
-	now := time.Now()
-	result := reconcileQuotaKeyDisables(ch, accounts, collecting, now)
-	if !result.changed {
-		return ch, nil
+	eventStatus := e.ch.Status
+	if e.autoDisabled {
+		eventStatus = channel.StatusDisabled
 	}
 
+	for _, key := range e.result.quotaAdded {
+		svc.publishCredentialDisabled(ctx, e.ch, key, 0, quotaKeyDisabledReason, nil, eventStatus)
+	}
+	svc.publishCredentialEnabled(ctx, e.ch, e.result.quotaFreed, e.result.keys, credentialTriggerQuota)
+
+	if e.autoDisabled {
+		reason := fmt.Sprintf("%s (last error: %d)", allKeysDisabledErrorPrefix, 0)
+		log.Warn(ctx, "Channel disabled because provider quota exhausted all API keys",
+			log.Int("channel_id", e.ch.ID),
+			log.String("channel_name", e.ch.Name),
+		)
+		svc.asyncNotifyChannelAutoDisabled(ctx, ChannelAutoDisabledEvent{
+			ChannelID:       e.ch.ID,
+			ChannelName:     e.ch.Name,
+			ChannelProvider: e.ch.Type.String(),
+			ChannelBaseURL:  e.ch.BaseURL,
+			ChannelStatus:   channel.StatusDisabled.String(),
+			StatusCode:      0,
+			Reason:          reason,
+			OccurredAt:      e.now,
+		})
+	}
+	if e.recovered {
+		log.Info(ctx, "Re-enabled channel after provider quota recovered for an API key",
+			log.Int("channel_id", e.ch.ID),
+			log.String("channel_name", e.ch.Name),
+		)
+	}
+
+	// The local serving cache must reflect the new eligibility before the next
+	// request is routed; other instances are notified through the watcher.
+	if svc.enabledChannelsCache != nil {
+		reloadCtx, cancel := xcontext.DetachWithTimeout(ctx, 10*time.Second)
+		defer cancel()
+
+		if err := svc.enabledChannelsCache.Load(reloadCtx, true); err != nil {
+			log.Warn(ctx, "Failed to synchronously reload channels after quota key reconciliation",
+				log.Int("channel_id", e.ch.ID),
+				log.Cause(err),
+			)
+		}
+	}
+	svc.asyncReloadChannels()
+}
+
+func buildQuotaKeyChannelUpdate(
+	entClient *ent.Client,
+	ch *ent.Channel,
+	result quotaKeyReconcileResult,
+	now time.Time,
+) (*ent.ChannelUpdate, bool, bool) {
 	update := entClient.Channel.Update().
 		Where(channel.IDEQ(ch.ID), channel.UpdatedAtEQ(ch.UpdatedAt)).
 		SetDisabledAPIKeys(result.keys)
@@ -204,6 +229,93 @@ func (svc *ChannelService) ReconcileQuotaKeys(
 			ClearAutoDisableExpiresAt()
 	}
 
+	return update, autoDisabled, recovered
+}
+
+func (svc *ChannelService) reconcileQuotaKeysInContext(
+	ctx context.Context,
+	snapshot *ent.Channel,
+	baseline quotaCASBaseline,
+	accounts []provider_quota.APIKeyQuota,
+	persistQuotaFn func(txCtx context.Context, projected *ent.Channel) error,
+) (*quotaKeyReconcileEffects, error) {
+	entClient := svc.entFromContext(ctx)
+
+	ch, err := entClient.Channel.Query().
+		Where(channel.IDEQ(snapshot.ID)).
+		WithProviderQuotaStatus().
+		Only(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to reload channel for quota key reconciliation: %w", err)
+	}
+
+	if !quotaKeyIdentityUnchanged(snapshot, ch) {
+		return &quotaKeyReconcileEffects{reloaded: ch}, fmt.Errorf("%w (channel %d)", errQuotaKeySnapshotStale, ch.ID)
+	}
+
+	// The mutexes are process-local, so a poll that started earlier can still
+	// hold the snapshot of a row a newer poll already reconciled. A move of the
+	// row since the pre-request snapshot means this observation is superseded,
+	// and reconciling it would remove a disable the newer poll wrote. The write
+	// below only re-checks the reloaded row, which is the very writer it must
+	// fence out.
+	if !ch.UpdatedAt.Equal(snapshot.UpdatedAt) {
+		return &quotaKeyReconcileEffects{reloaded: ch}, fmt.Errorf("%w (channel %d)", errQuotaKeySnapshotStale, ch.ID)
+	}
+
+	if accounts != nil && !quotaCASBaselineMatches(baseline, ch.Edges.ProviderQuotaStatus) {
+		return &quotaKeyReconcileEffects{reloaded: ch}, fmt.Errorf("%w (channel %d): provider quota status changed", errQuotaKeySnapshotStale, ch.ID)
+	}
+
+	collecting, err := svc.quotaKeyCollectionEnabled(ctx, ch)
+	if err != nil {
+		return &quotaKeyReconcileEffects{reloaded: ch}, err
+	}
+
+	// A cleanup-only pass cannot justify a record the channel's quota state no
+	// longer carries. The invalidator hard-deletes the status row at a provider
+	// identity change, so a missing edge is itself the transition: the previous
+	// provider's observations can no longer park a key, and the next poll
+	// parks whatever the current provider reports. The edge-based provider
+	// comparison remains for callers that run before the delete.
+	if accounts == nil {
+		edgeMismatch := false
+		if edge := ch.Edges.ProviderQuotaStatus; edge != nil {
+			if currentProvider, ok := quotaKeyProviderType(ch); ok {
+				edgeMismatch = edge.ProviderType.String() != currentProvider
+			}
+		} else {
+			edgeMismatch = true
+		}
+		if edgeMismatch {
+			collecting = false
+		}
+	}
+
+	now := time.Now()
+	result := reconcileQuotaKeyDisables(ch, accounts, collecting, now)
+
+	projected := *ch
+	projected.DisabledAPIKeys = result.keys
+	if persistQuotaFn != nil {
+		if err := persistQuotaFn(ctx, &projected); err != nil {
+			return &quotaKeyReconcileEffects{reloaded: ch}, err
+		}
+	}
+
+	if !result.changed {
+		return &quotaKeyReconcileEffects{
+			ch:         ch,
+			reloaded:   ch,
+			accounts:   accounts,
+			collecting: collecting,
+			result:     result,
+			now:        now,
+		}, nil
+	}
+
+	update, autoDisabled, recovered := buildQuotaKeyChannelUpdate(entClient, ch, result, now)
+
 	// The compare-and-set predicate keeps this writer from overwriting a
 	// concurrent manual disable or channel edit: a lost race writes nothing and
 	// the next poll reconciles from the current state.
@@ -215,41 +327,7 @@ func (svc *ChannelService) ReconcileQuotaKeys(
 		// A concurrent edit won the row: this observation no longer describes
 		// the stored channel, so the caller must not persist it either. The
 		// next poll reconciles from the current state.
-		return ch, fmt.Errorf("%w (channel %d): the channel changed during reconciliation", errQuotaKeySnapshotStale, ch.ID)
-	}
-
-	eventStatus := ch.Status
-	if autoDisabled {
-		eventStatus = channel.StatusDisabled
-	}
-
-	for _, key := range result.quotaAdded {
-		svc.publishCredentialDisabled(ctx, ch, key, 0, quotaKeyDisabledReason, nil, eventStatus)
-	}
-	svc.publishCredentialEnabled(ctx, ch, result.quotaFreed, result.keys, credentialTriggerQuota)
-
-	if autoDisabled {
-		reason := fmt.Sprintf("%s (last error: %d)", allKeysDisabledErrorPrefix, 0)
-		log.Warn(ctx, "Channel disabled because provider quota exhausted all API keys",
-			log.Int("channel_id", ch.ID),
-			log.String("channel_name", ch.Name),
-		)
-		svc.asyncNotifyChannelAutoDisabled(ctx, ChannelAutoDisabledEvent{
-			ChannelID:       ch.ID,
-			ChannelName:     ch.Name,
-			ChannelProvider: ch.Type.String(),
-			ChannelBaseURL:  ch.BaseURL,
-			ChannelStatus:   channel.StatusDisabled.String(),
-			StatusCode:      0,
-			Reason:          reason,
-			OccurredAt:      now,
-		})
-	}
-	if recovered {
-		log.Info(ctx, "Re-enabled channel after provider quota recovered for an API key",
-			log.Int("channel_id", ch.ID),
-			log.String("channel_name", ch.Name),
-		)
+		return &quotaKeyReconcileEffects{reloaded: ch}, fmt.Errorf("%w (channel %d): the channel changed during reconciliation", errQuotaKeySnapshotStale, ch.ID)
 	}
 
 	reloaded, err := entClient.Channel.Get(ctx, ch.ID)
@@ -257,22 +335,73 @@ func (svc *ChannelService) ReconcileQuotaKeys(
 		return nil, fmt.Errorf("failed to reload channel after quota key reconciliation: %w", err)
 	}
 
-	// The local serving cache must reflect the new eligibility before the next
-	// request is routed; other instances are notified through the watcher.
-	if svc.enabledChannelsCache != nil {
-		reloadCtx, cancel := xcontext.DetachWithTimeout(ctx, 10*time.Second)
-		defer cancel()
+	return &quotaKeyReconcileEffects{
+		ch:           ch,
+		reloaded:     reloaded,
+		accounts:     accounts,
+		collecting:   collecting,
+		result:       result,
+		autoDisabled: autoDisabled,
+		recovered:    recovered,
+		now:          now,
+	}, nil
+}
 
-		if err := svc.enabledChannelsCache.Load(reloadCtx, true); err != nil {
-			log.Warn(ctx, "Failed to synchronously reload channels after quota key reconciliation",
-				log.Int("channel_id", ch.ID),
-				log.Cause(err),
-			)
-		}
+func (svc *ChannelService) RunQuotaKeyReconcileTx(
+	ctx context.Context,
+	snapshot *ent.Channel,
+	baseline quotaCASBaseline,
+	accounts []provider_quota.APIKeyQuota,
+	persistQuotaFn func(txCtx context.Context, projected *ent.Channel) error,
+) (quotaKeyPostCommitFunc, error) {
+	if snapshot == nil {
+		return nil, fmt.Errorf("quota key reconciliation requires a channel snapshot")
 	}
-	svc.asyncReloadChannels()
 
-	return reloaded, nil
+	svc.apiKeyOpsLock.Lock()
+	defer svc.apiKeyOpsLock.Unlock()
+
+	var effects *quotaKeyReconcileEffects
+	err := svc.RunInTransaction(ctx, func(txCtx context.Context) error {
+		eff, txErr := svc.reconcileQuotaKeysInContext(txCtx, snapshot, baseline, accounts, persistQuotaFn)
+		if txErr != nil {
+			return txErr
+		}
+		effects = eff
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return func(postCtx context.Context, commitIncludesQuotaStatus bool) {
+		effects.applyPostCommit(postCtx, svc, commitIncludesQuotaStatus)
+	}, nil
+}
+
+func (svc *ChannelService) ReconcileQuotaKeys(
+	ctx context.Context,
+	snapshot *ent.Channel,
+	accounts []provider_quota.APIKeyQuota,
+) (*ent.Channel, error) {
+	if snapshot == nil {
+		return nil, fmt.Errorf("quota key reconciliation requires a channel snapshot")
+	}
+
+	svc.apiKeyOpsLock.Lock()
+	defer svc.apiKeyOpsLock.Unlock()
+
+	effects, err := svc.reconcileQuotaKeysInContext(ctx, snapshot, resolveQuotaCASBaseline(snapshot, nil), accounts, nil)
+	if err != nil {
+		var reloaded *ent.Channel
+		if effects != nil {
+			reloaded = effects.reloaded
+		}
+		return reloaded, err
+	}
+
+	effects.applyPostCommit(ctx, svc, false)
+	return effects.reloaded, nil
 }
 
 // refreshAPIKeyQuotaOwnership stamps the observed accounts with the disable
@@ -445,6 +574,10 @@ func reconcileQuotaKeyDisables(
 
 				continue
 			}
+			if observedKey && !record.QuotaAdmissionBlocked && isQuotaAccountAdmissionBlocked(account.Data) {
+				record.QuotaAdmissionBlocked = true
+				result.changed = true
+			}
 		}
 
 		result.keys = append(result.keys, record)
@@ -461,11 +594,12 @@ func reconcileQuotaKeyDisables(
 			}
 
 			result.keys = append(result.keys, objects.DisabledAPIKey{
-				Key:           account.Key,
-				DisabledAt:    now,
-				ErrorCode:     0,
-				Reason:        quotaKeyDisabledReason,
-				QuotaDisabled: true,
+				Key:                   account.Key,
+				DisabledAt:            now,
+				ErrorCode:             0,
+				Reason:                quotaKeyDisabledReason,
+				QuotaDisabled:         true,
+				QuotaAdmissionBlocked: isQuotaAccountAdmissionBlocked(account.Data),
 			})
 			result.quotaAdded = append(result.quotaAdded, account.Key)
 			result.changed = true
@@ -475,4 +609,24 @@ func reconcileQuotaKeyDisables(
 	result.leavesEmpty = len(ch.Credentials.GetEnabledCredentialRefs(result.keys)) == 0
 
 	return result
+}
+
+func isQuotaAccountAdmissionBlocked(data provider_quota.QuotaData) bool {
+	if len(data.RawData) == 0 {
+		return false
+	}
+	if latched, _ := data.RawData["admission_blocked"].(bool); latched {
+		return true
+	}
+	basis, _ := data.RawData["status_basis"].(string)
+	if basis == "account_unavailable" || basis == "account_soft_blocked" {
+		return true
+	}
+	if avail, _ := data.RawData["availability_status"].(string); strings.EqualFold(avail, "unavailable") {
+		return true
+	}
+	if softBlocked, _ := data.RawData["soft_blocked"].(bool); softBlocked {
+		return true
+	}
+	return false
 }

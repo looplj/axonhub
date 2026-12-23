@@ -2,8 +2,65 @@ package auth
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"math/rand/v2"
 )
+
+// ErrNoEligibleAPIKey reports that a channel has enabled credentials, but none
+// of them are eligible to serve the requested model's quota pool.
+var ErrNoEligibleAPIKey = errors.New("no eligible API key for requested model")
+
+type requestModelState struct {
+	model     string
+	exhausted bool
+}
+
+type requestModelKey struct{}
+
+// WithRequestModel attaches the outbound model ID to ctx so model-aware
+// APIKeyProvider implementations can filter credentials eligible for that model.
+func WithRequestModel(ctx context.Context, model string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, requestModelKey{}, &requestModelState{model: model})
+}
+
+// RequestModelFromContext returns the outbound model ID attached via WithRequestModel.
+func RequestModelFromContext(ctx context.Context) (string, bool) {
+	if ctx == nil {
+		return "", false
+	}
+	st, ok := ctx.Value(requestModelKey{}).(*requestModelState)
+	if !ok || st == nil || st.model == "" {
+		return "", false
+	}
+	return st.model, true
+}
+
+// MarkModelKeyExhausted records on ctx that model-level quota filtering
+// eliminated every enabled API key for the current request model.
+func MarkModelKeyExhausted(ctx context.Context) {
+	if ctx == nil {
+		return
+	}
+	if st, ok := ctx.Value(requestModelKey{}).(*requestModelState); ok && st != nil {
+		st.exhausted = true
+	}
+}
+
+// CheckModelKeyExhausted returns an error wrapping ErrNoEligibleAPIKey when the
+// APIKeyProvider eliminated every enabled key for the current request model.
+func CheckModelKeyExhausted(ctx context.Context) error {
+	if ctx == nil {
+		return nil
+	}
+	if st, ok := ctx.Value(requestModelKey{}).(*requestModelState); ok && st != nil && st.exhausted {
+		return fmt.Errorf("%w: model %q", ErrNoEligibleAPIKey, st.model)
+	}
+	return nil
+}
 
 // APIKeyProvider provides API keys for authentication.
 // Implementations can support single or multiple API keys with various selection strategies.

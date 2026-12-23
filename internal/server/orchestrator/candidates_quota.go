@@ -136,6 +136,28 @@ func (g *QuotaRoutingGate) evaluate(
 
 	status := g.provider.GetQuotaStatus(ctx, candidate.Channel.ID)
 	if status == nil {
+		if len(candidate.Models) > 0 {
+			hasFormats := len(candidate.modelAPIFormats) == len(candidate.Models)
+			usableModels := make([]biz.ChannelModelEntry, 0, len(candidate.Models))
+			var usableFormats []string
+			for i, entry := range candidate.Models {
+				if candidate.Channel.HasEligibleAPIKeyForModel(entry.ActualModel) {
+					usableModels = append(usableModels, entry)
+					if hasFormats {
+						usableFormats = append(usableFormats, candidate.modelAPIFormats[i])
+					}
+				}
+			}
+			if len(usableModels) == 0 {
+				decision.state = provider_quota.RoutingExhausted
+				decision.reason = "exhausted"
+				return decision
+			}
+			candidate.Models = usableModels
+			if hasFormats {
+				candidate.modelAPIFormats = usableFormats
+			}
+		}
 		decision.keepPhaseOne = true
 		decision.keepPhaseTwo = true
 		decision.reason = "quota_status_unknown"
@@ -158,7 +180,7 @@ func (g *QuotaRoutingGate) evaluate(
 				limitType,
 				now,
 			)
-			if state != provider_quota.RoutingExhausted {
+			if state != provider_quota.RoutingExhausted && candidate.Channel.HasEligibleAPIKeyForModel(entry.ActualModel) {
 				usableModels = append(usableModels, entry)
 				usableStates = append(usableStates, state)
 				usableReasons = append(usableReasons, reason)

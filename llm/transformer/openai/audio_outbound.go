@@ -67,6 +67,11 @@ func (t *OutboundTransformer) buildSpeechRequest(ctx context.Context, llmReq *ll
 		headers.Set("Accept", "*/*")
 	}
 
+	apiKey, err := t.getAPIKey(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	return &httpclient.Request{
 		Method:      http.MethodPost,
 		URL:         t.buildAudioURL("/audio/speech"),
@@ -75,7 +80,7 @@ func (t *OutboundTransformer) buildSpeechRequest(ctx context.Context, llmReq *ll
 		ContentType: "application/json",
 		Auth: &httpclient.AuthConfig{
 			Type:   httpclient.AuthTypeBearer,
-			APIKey: t.config.APIKeyProvider.Get(ctx),
+			APIKey: apiKey,
 		},
 		RequestType: string(llm.RequestTypeSpeech),
 		APIFormat:   string(llm.APIFormatOpenAISpeech),
@@ -226,6 +231,11 @@ func (t *OutboundTransformer) buildAudioMultipartRequest(
 		headers.Set("Accept", "application/json")
 	}
 
+	apiKey, err := t.getAPIKey(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	return &httpclient.Request{
 		Method:      http.MethodPost,
 		URL:         t.buildAudioURL(path),
@@ -235,7 +245,7 @@ func (t *OutboundTransformer) buildAudioMultipartRequest(
 		JSONBody:    jsonBodyBytes,
 		Auth: &httpclient.AuthConfig{
 			Type:   httpclient.AuthTypeBearer,
-			APIKey: t.config.APIKeyProvider.Get(ctx),
+			APIKey: apiKey,
 		},
 		RequestType: string(requestType),
 		APIFormat:   string(apiFormat),

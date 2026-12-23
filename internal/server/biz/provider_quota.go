@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"entgo.io/ent/dialect/sql"
+	"entgo.io/ent/dialect/sql/sqljson"
 	"github.com/samber/lo"
 	"go.uber.org/fx"
 	"golang.org/x/sync/errgroup"
@@ -16,6 +18,7 @@ import (
 	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/channel"
+	"github.com/looplj/axonhub/internal/ent/predicate"
 	"github.com/looplj/axonhub/internal/ent/providerquotastatus"
 	"github.com/looplj/axonhub/internal/ent/schema/schematype"
 	"github.com/looplj/axonhub/internal/log"
@@ -392,8 +395,9 @@ type ProviderQuotaService struct {
 	// in tests; the fx wiring installs the channel service.
 	quotaKeyReconciler ChannelQuotaKeyReconciler
 
-	mu         sync.Mutex
-	quotaCache sync.Map
+	mu              sync.Mutex
+	quotaCache      sync.Map
+	conflictRecheck sync.Map
 }
 
 func NewProviderQuotaService(params ProviderQuotaServiceParams) *ProviderQuotaService {
@@ -665,6 +669,7 @@ func (svc *ProviderQuotaService) InvalidateChannelQuota(ctx context.Context, cha
 // svc.mu is already held by the quota collection loop.
 func (svc *ProviderQuotaService) invalidateChannelQuotaLocked(ctx context.Context, channelID int) error {
 	defer svc.quotaCache.Delete(channelID)
+	defer svc.clearConflictRecheck(channelID)
 
 	_, err := svc.db.ProviderQuotaStatus.Delete().
 		Where(providerquotastatus.ChannelIDEQ(channelID)).
@@ -791,6 +796,16 @@ func (svc *ProviderQuotaService) ResetChannelQuotaNow(ctx context.Context, chann
 	}
 
 	now := time.Now()
+	var casBaselines map[int]quotaCASBaseline
+	if reloadFailed {
+		if latestRow, qErr := svc.db.ProviderQuotaStatus.Query().
+			Where(providerquotastatus.ChannelIDEQ(channelID)).
+			Only(ctx); qErr == nil {
+			casBaselines = map[int]quotaCASBaseline{ch.ID: {existing: latestRow, edgeLoaded: true}}
+		} else if ent.IsNotFound(qErr) {
+			casBaselines = map[int]quotaCASBaseline{ch.ID: {existing: nil, edgeLoaded: true}}
+		}
+	}
 	svc.checkChannelQuota(ctx, quotaCheckGroup{
 		channels:   []*ent.Channel{ch},
 		accountKey: quotaAccountKey(providerType, ch),
@@ -800,6 +815,7 @@ func (svc *ProviderQuotaService) ResetChannelQuotaNow(ctx context.Context, chann
 		// events; a genuine transition away from the last-known status is
 		// still emitted (see quotaCheckGroup.suppressWebhooks).
 		suppressWebhooks: reloadFailed,
+		casBaselines:     casBaselines,
 	}, now)
 	svc.mu.Unlock()
 
@@ -865,7 +881,7 @@ func (svc *ProviderQuotaService) runQuotaCheck(ctx context.Context, force bool) 
 	channelGroups := svc.groupChannelsByQuotaAccount(channelsToCheck)
 	if !force {
 		channelGroups = lo.Filter(channelGroups, func(group quotaCheckGroup, _ int) bool {
-			return quotaCheckGroupIsDue(group, now)
+			return svc.isQuotaCheckGroupDue(group, now)
 		})
 	}
 	if len(channelGroups) == 0 {
@@ -976,36 +992,6 @@ func (svc *ProviderQuotaService) reconcileQuotaKeyDisables(
 	})
 }
 
-// applyQuotaKeyReconciliation aligns quota-owned key disables with the per-key
-// results just collected and returns the recomputed member payload. It reports
-// false when the result must not be persisted: the snapshot was stale, or the
-// reconciliation itself failed.
-func (svc *ProviderQuotaService) applyQuotaKeyReconciliation(
-	ctx context.Context,
-	member *ent.Channel,
-	quotaData provider_quota.QuotaData,
-	providerType string,
-	now time.Time,
-) (provider_quota.QuotaData, bool) {
-	reconciled, err := svc.reconcileQuotaKeyDisables(ctx, member, quotaData.APIKeyQuotas)
-	if err != nil {
-		// Only identifiers and the reconciler's own sanitized cause: the error
-		// never carries credentials or an upstream body.
-		log.Warn(ctx, "Skipped provider quota save after key reconciliation failure",
-			log.Int("channel_id", member.ID),
-			log.String("provider", providerType),
-			log.Cause(err))
-
-		return provider_quota.QuotaData{}, false
-	}
-
-	accounts := refreshAPIKeyQuotaOwnership(reconciled, quotaData.APIKeyQuotas)
-	memberQuotaData := provider_quota.AggregateAPIKeyQuotas(providerType, accounts, now)
-	memberQuotaData.Resets = quotaData.Resets
-
-	return memberQuotaData, true
-}
-
 // checkChannelQuota runs under svc.mu, held by both scheduled and manual checks.
 // That lets credential failures remove persisted and cached status atomically
 // with the rest of the quota collection state.
@@ -1043,6 +1029,21 @@ func (svc *ProviderQuotaService) checkChannelQuota(ctx context.Context, group qu
 		return
 	}
 
+	prePollBaselines := make(map[int]quotaCASBaseline, len(group.channels))
+	for _, member := range group.channels {
+		b := resolveQuotaCASBaseline(member, group.casBaselines)
+		if !b.edgeLoaded {
+			if row, qErr := svc.db.ProviderQuotaStatus.Query().
+				Where(providerquotastatus.ChannelIDEQ(member.ID)).
+				Only(ctx); qErr == nil {
+				b = quotaCASBaseline{existing: row, edgeLoaded: true}
+			} else if ent.IsNotFound(qErr) {
+				b = quotaCASBaseline{existing: nil, edgeLoaded: true}
+			}
+		}
+		prePollBaselines[member.ID] = b
+	}
+
 	// Make quota check request
 	quotaData, err := checker.CheckQuota(ctx, ch)
 	if err != nil {
@@ -1056,8 +1057,9 @@ func (svc *ProviderQuotaService) checkChannelQuota(ctx context.Context, group qu
 		// stored for display, and every existing quota-owned disable survives.
 		failures := nextQuotaGroupErrorCount(group.channels, providerType)
 		for _, member := range group.channels {
-			svc.saveQuotaError(ctx, member, providerType, group.accountKey, err, failures, now,
-				svc.failureAccountsFor(ctx, member, quotaData.APIKeyQuotas))
+			svc.saveQuotaErrorWithBaseline(ctx, member, providerType, group.accountKey, err, failures, now,
+				svc.failureAccountsFor(ctx, member, quotaData.APIKeyQuotas),
+				prePollBaselines[member.ID])
 		}
 		return
 	}
@@ -1085,27 +1087,387 @@ func (svc *ProviderQuotaService) checkChannelQuota(ctx context.Context, group qu
 		memberQuotaData.Limits = cloneLimits(quotaData.Limits)
 		memberQuotaData.Balances = cloneBalances(quotaData.Balances)
 
-		if len(quotaData.APIKeyQuotas) > 0 && svc.quotaKeyReconciler != nil {
-			reconciledQuotaData, ok := svc.applyQuotaKeyReconciliation(ctx, member, quotaData, providerType, now)
-			if !ok {
-				continue
-			}
+		svc.reconcileAndSaveQuotaStatus(ctx, member, providerType, group.accountKey, memberQuotaData, now, group.suppressWebhooks, prePollBaselines[member.ID])
+	}
+}
 
-			memberQuotaData = reconciledQuotaData
-		}
+var errQuotaWriteConflict = errors.New("provider quota status CAS conflict")
 
-		// saveQuotaStatus may write _previous_status into RawData, which is a
-		// shared map across the account group; clone it so each member's
-		// persisted row carries only its own carried status.
-		memberQuotaData.RawData = lo.Assign(map[string]any{}, quotaData.RawData)
-		svc.fillPeriodQuotas(ctx, member.ID, &memberQuotaData, now)
-		svc.saveQuotaStatus(ctx, member, providerType, group.accountKey, memberQuotaData, now, group.suppressWebhooks)
+type preparedQuotaStatusWrite struct {
+	pt             providerquotastatus.ProviderType
+	newStatus      providerquotastatus.Status
+	nextCheck      time.Time
+	mergedPayload  map[string]any
+	havePrevious   bool
+	rawPrevious    string
+	freshLastKnown string
+}
 
+// reconcileAndSaveQuotaStatus atomically validates the channel snapshot and
+// ProviderQuotaStatus CAS baseline, conditionally writes ProviderQuotaStatus
+// and Channel key/status updates inside a single database transaction when
+// per-key quota reconciliation applies, and executes all cache updates,
+// watcher broadcasts, credential events, and webhooks strictly after commit.
+func (svc *ProviderQuotaService) reconcileAndSaveQuotaStatus(
+	ctx context.Context,
+	member *ent.Channel,
+	providerType string,
+	accountKey string,
+	quotaData provider_quota.QuotaData,
+	now time.Time,
+	suppressWebhooks bool,
+	baseline quotaCASBaseline,
+) {
+	if len(quotaData.APIKeyQuotas) == 0 || svc.quotaKeyReconciler == nil {
+		quotaData.RawData = lo.Assign(map[string]any{}, quotaData.RawData)
+		svc.fillPeriodQuotas(ctx, member.ID, &quotaData, now)
+		svc.saveQuotaStatusWithBaseline(ctx, member, providerType, accountKey, quotaData, now, suppressWebhooks, baseline)
 		log.Debug(ctx, "Updated quota status",
 			log.Int("channel_id", member.ID),
 			log.String("provider", providerType),
-			log.String("status", memberQuotaData.Status),
-			log.Bool("ready", memberQuotaData.Ready))
+			log.String("status", quotaData.Status),
+			log.Bool("ready", quotaData.Ready))
+		return
+	}
+
+	if txReconciler, ok := svc.quotaKeyReconciler.(channelTransactionalQuotaKeyReconciler); ok {
+		var (
+			committedData provider_quota.QuotaData
+			committedPrep preparedQuotaStatusWrite
+		)
+
+		postCommitKeys, txErr := authz.RunAsHost(ctx, svc.db, "provider-quota-key-reconcile", func(hostCtx context.Context) (quotaKeyPostCommitFunc, error) {
+			return txReconciler.RunQuotaKeyReconcileTx(hostCtx, member, baseline, quotaData.APIKeyQuotas, func(txCtx context.Context, projected *ent.Channel) error {
+				accounts := refreshAPIKeyQuotaOwnership(projected, quotaData.APIKeyQuotas)
+				memberQuotaData := provider_quota.AggregateAPIKeyQuotas(providerType, accounts, now)
+				memberQuotaData.Resets = quotaData.Resets
+				memberQuotaData.RawData = lo.Assign(map[string]any{}, quotaData.RawData)
+				svc.fillPeriodQuotas(txCtx, member.ID, &memberQuotaData, now)
+
+				prep := svc.prepareQuotaStatusWrite(txCtx, member, providerType, &memberQuotaData, now, suppressWebhooks, baseline)
+				if err := svc.persistQuotaStatusCASInTx(
+					txCtx,
+					member.ID,
+					baseline,
+					prep.pt,
+					accountKey,
+					prep.newStatus,
+					memberQuotaData.Ready,
+					prep.mergedPayload,
+					memberQuotaData.NextResetAt,
+					prep.nextCheck,
+				); err != nil {
+					return err
+				}
+
+				committedData = memberQuotaData
+				committedPrep = prep
+				return nil
+			})
+		})
+		if txErr != nil {
+			if errors.Is(txErr, errQuotaWriteConflict) || errors.Is(txErr, errQuotaKeySnapshotStale) {
+				svc.handleQuotaWriteConflict(ctx, member.ID, providerType)
+				return
+			}
+			log.Warn(ctx, "Skipped provider quota save after transactional key reconciliation failure",
+				log.Int("channel_id", member.ID),
+				log.String("provider", providerType),
+				log.Cause(txErr))
+			return
+		}
+
+		svc.clearConflictRecheck(member.ID)
+		svc.updateQuotaCache(
+			member.ID,
+			providerType,
+			committedPrep.newStatus,
+			committedData.Ready,
+			lastKnownQuotaStatusFromEntry(committedPrep.newStatus, committedData.RawData),
+			committedData.Limits,
+		)
+		if postCommitKeys != nil {
+			postCommitKeys(ctx, true)
+		}
+		if committedPrep.havePrevious && (!suppressWebhooks || quotaStatusTransitionEvent(committedPrep.freshLastKnown, committedPrep.newStatus) != "") {
+			svc.notifyQuotaStatusChange(ctx, member, committedPrep.rawPrevious, committedPrep.freshLastKnown, committedData)
+		}
+		log.Debug(ctx, "Updated quota status",
+			log.Int("channel_id", member.ID),
+			log.String("provider", providerType),
+			log.String("status", committedData.Status),
+			log.Bool("ready", committedData.Ready))
+		return
+	}
+
+	reconciled, err := svc.reconcileQuotaKeyDisables(ctx, member, quotaData.APIKeyQuotas)
+	if err != nil {
+		if errors.Is(err, errQuotaKeySnapshotStale) {
+			svc.handleQuotaWriteConflict(ctx, member.ID, providerType)
+			return
+		}
+		log.Warn(ctx, "Skipped provider quota save after key reconciliation failure",
+			log.Int("channel_id", member.ID),
+			log.String("provider", providerType),
+			log.Cause(err))
+		return
+	}
+	accounts := refreshAPIKeyQuotaOwnership(reconciled, quotaData.APIKeyQuotas)
+	reconciledQuotaData := provider_quota.AggregateAPIKeyQuotas(providerType, accounts, now)
+	reconciledQuotaData.Resets = quotaData.Resets
+	reconciledQuotaData.RawData = lo.Assign(map[string]any{}, quotaData.RawData)
+	svc.fillPeriodQuotas(ctx, member.ID, &reconciledQuotaData, now)
+	svc.saveQuotaStatusWithBaseline(ctx, member, providerType, accountKey, reconciledQuotaData, now, suppressWebhooks, baseline)
+}
+
+const quotaWriteTokenKey = "_write_token"
+
+type quotaCASBaseline struct {
+	existing   *ent.ProviderQuotaStatus
+	edgeLoaded bool
+}
+
+func quotaCASBaselineMatches(baseline quotaCASBaseline, currentEdge *ent.ProviderQuotaStatus) bool {
+	if baseline.existing != nil {
+		if currentEdge == nil || currentEdge.ID != baseline.existing.ID || !currentEdge.UpdatedAt.Equal(baseline.existing.UpdatedAt) {
+			return false
+		}
+		baseToken, _ := baseline.existing.QuotaData[quotaWriteTokenKey].(string)
+		curToken, _ := currentEdge.QuotaData[quotaWriteTokenKey].(string)
+		return baseToken == curToken
+	}
+	if baseline.edgeLoaded {
+		return currentEdge == nil
+	}
+	if currentEdge != nil {
+		curToken, _ := currentEdge.QuotaData[quotaWriteTokenKey].(string)
+		if curToken != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func resolveQuotaCASBaseline(ch *ent.Channel, overrides map[int]quotaCASBaseline) quotaCASBaseline {
+	if ch != nil && overrides != nil {
+		if b, ok := overrides[ch.ID]; ok {
+			return b
+		}
+	}
+	if ch == nil {
+		return quotaCASBaseline{}
+	}
+	existing, err := ch.Edges.ProviderQuotaStatusOrErr()
+	if existing != nil {
+		return quotaCASBaseline{existing: existing, edgeLoaded: true}
+	}
+	if ent.IsNotFound(err) {
+		return quotaCASBaseline{existing: nil, edgeLoaded: true}
+	}
+	return quotaCASBaseline{existing: nil, edgeLoaded: false}
+}
+
+func quotaWriteTokenPredicate(prevToken string, hasPrevToken bool) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(func(s *sql.Selector) {
+		col := s.C(providerquotastatus.FieldQuotaData)
+		if hasPrevToken {
+			s.Where(sqljson.ValueEQ(col, prevToken, sqljson.Path(quotaWriteTokenKey)))
+		} else {
+			s.Where(sql.Or(
+				sql.IsNull(col),
+				sql.Not(sqljson.HasKey(col, sqljson.Path(quotaWriteTokenKey))),
+			))
+		}
+	})
+}
+
+func (svc *ProviderQuotaService) markConflictRecheck(channelID int) {
+	if svc == nil || channelID == 0 {
+		return
+	}
+	svc.conflictRecheck.Store(channelID, struct{}{})
+}
+
+func (svc *ProviderQuotaService) clearConflictRecheck(channelID int) {
+	if svc == nil || channelID == 0 {
+		return
+	}
+	svc.conflictRecheck.Delete(channelID)
+}
+
+func (svc *ProviderQuotaService) hasPendingConflictRecheck(channelID int) bool {
+	if svc == nil || channelID == 0 {
+		return false
+	}
+	_, ok := svc.conflictRecheck.Load(channelID)
+	return ok
+}
+
+func (svc *ProviderQuotaService) persistQuotaStatusCASInTx(
+	ctx context.Context,
+	channelID int,
+	baseline quotaCASBaseline,
+	pt providerquotastatus.ProviderType,
+	accountKey string,
+	status providerquotastatus.Status,
+	ready bool,
+	payload map[string]any,
+	nextResetAt *time.Time,
+	nextCheck time.Time,
+) error {
+	if payload == nil {
+		payload = map[string]any{}
+	}
+	newWriteToken, _ := provider_quota.NewQuotaObservationVersion()
+	payload[quotaWriteTokenKey] = newWriteToken
+
+	db := svc.entFromContext(ctx)
+
+	applyConditionalUpdate := func(ps ...predicate.ProviderQuotaStatus) (int, error) {
+		upd := db.ProviderQuotaStatus.Update().
+			Where(ps...).
+			SetProviderType(pt).
+			SetAccountKey(accountKey).
+			SetStatus(status).
+			SetReady(ready).
+			SetQuotaData(payload).
+			SetNextCheckAt(nextCheck)
+		if nextResetAt != nil {
+			upd.SetNextResetAt(*nextResetAt)
+		} else {
+			upd.ClearNextResetAt()
+		}
+		return upd.Save(ctx)
+	}
+
+	if baseline.existing != nil {
+		prevToken, _ := baseline.existing.QuotaData[quotaWriteTokenKey].(string)
+		affected, err := applyConditionalUpdate(
+			providerquotastatus.IDEQ(baseline.existing.ID),
+			providerquotastatus.ChannelIDEQ(channelID),
+			providerquotastatus.UpdatedAtEQ(baseline.existing.UpdatedAt),
+			quotaWriteTokenPredicate(prevToken, prevToken != ""),
+		)
+		if err != nil {
+			return err
+		}
+		if affected == 0 {
+			return errQuotaWriteConflict
+		}
+		return nil
+	}
+
+	create := db.ProviderQuotaStatus.Create().
+		SetChannelID(channelID).
+		SetProviderType(pt).
+		SetAccountKey(accountKey).
+		SetStatus(status).
+		SetReady(ready).
+		SetQuotaData(payload).
+		SetNextCheckAt(nextCheck)
+	if nextResetAt != nil {
+		create.SetNextResetAt(*nextResetAt)
+	}
+
+	err := create.Exec(ctx)
+	if err == nil {
+		return nil
+	}
+	if !ent.IsConstraintError(err) {
+		return err
+	}
+
+	// When the caller did not eager-load ProviderQuotaStatus (e.g. a unit test
+	// saving onto a manually seeded row without _write_token), allow upgrading
+	// only an unversioned row; any row already carrying _write_token was written
+	// by a concurrent poll and must not be overwritten.
+	if !baseline.edgeLoaded {
+		affected, updErr := applyConditionalUpdate(
+			providerquotastatus.ChannelIDEQ(channelID),
+			quotaWriteTokenPredicate("", false),
+		)
+		if updErr != nil {
+			return updErr
+		}
+		if affected > 0 {
+			return nil
+		}
+	}
+
+	return errQuotaWriteConflict
+}
+
+// persistQuotaStatusCAS writes a ProviderQuotaStatus row only when the database
+// still matches the persisted version observed when the poll started. When a
+// concurrent writer already inserted or updated the row, it leaves the winning
+// row untouched, resynchronizes local caches from the authoritative DB row, and
+// schedules a fresh poll.
+func (svc *ProviderQuotaService) persistQuotaStatusCAS(
+	ctx context.Context,
+	channelID int,
+	baseline quotaCASBaseline,
+	pt providerquotastatus.ProviderType,
+	accountKey string,
+	status providerquotastatus.Status,
+	ready bool,
+	payload map[string]any,
+	nextResetAt *time.Time,
+	nextCheck time.Time,
+	errLogMsg string,
+) bool {
+	err := svc.persistQuotaStatusCASInTx(
+		ctx,
+		channelID,
+		baseline,
+		pt,
+		accountKey,
+		status,
+		ready,
+		payload,
+		nextResetAt,
+		nextCheck,
+	)
+	if err != nil {
+		if errors.Is(err, errQuotaWriteConflict) {
+			svc.handleQuotaWriteConflict(ctx, channelID, pt.String())
+			return false
+		}
+		log.Error(ctx, errLogMsg, log.Int("channel_id", channelID), log.Cause(err))
+		return false
+	}
+	svc.clearConflictRecheck(channelID)
+	return true
+}
+
+func (svc *ProviderQuotaService) handleQuotaWriteConflict(
+	ctx context.Context,
+	channelID int,
+	attemptedProvider string,
+) {
+	log.Info(ctx, "Skipped stale provider quota write after concurrent DB update",
+		log.Int("channel_id", channelID),
+		log.String("provider", attemptedProvider))
+
+	svc.markConflictRecheck(channelID)
+
+	authRow, err := svc.db.ProviderQuotaStatus.Query().
+		Where(providerquotastatus.ChannelIDEQ(channelID)).
+		Only(ctx)
+	if err == nil && authRow != nil {
+		svc.updateQuotaCache(
+			channelID,
+			authRow.ProviderType.String(),
+			authRow.Status,
+			authRow.Ready,
+			lastKnownQuotaStatusFromEntry(authRow.Status, authRow.QuotaData),
+			extractLimitsFromQuotaData(authRow.QuotaData),
+		)
+	} else if ent.IsNotFound(err) {
+		svc.quotaCache.Delete(channelID)
+	}
+
+	if conflictHook, ok := svc.quotaKeyReconciler.(channelQuotaConflictNotifier); ok {
+		conflictHook.OnQuotaStatusConflict(ctx, channelID)
 	}
 }
 
@@ -1122,35 +1484,27 @@ func (svc *ProviderQuotaService) saveQuotaStatus(
 	now time.Time,
 	suppressWebhooks bool,
 ) {
+	svc.saveQuotaStatusWithBaseline(ctx, ch, providerType, accountKey, quotaData, now, suppressWebhooks, resolveQuotaCASBaseline(ch, nil))
+}
+
+func (svc *ProviderQuotaService) prepareQuotaStatusWrite(
+	ctx context.Context,
+	ch *ent.Channel,
+	providerType string,
+	quotaData *provider_quota.QuotaData,
+	now time.Time,
+	suppressWebhooks bool,
+	baseline quotaCASBaseline,
+) preparedQuotaStatusWrite {
 	nextCheck := now.Add(svc.nextCheckIntervalForStatus(providerquotastatus.Status(quotaData.Status)))
 	pt := providerquotastatus.ProviderType(providerType)
 
-	// The previous status is read from the channel's loaded edge (or the
-	// in-memory cache, which every save/updateQuotaCache keeps in sync with the
-	// DB) before the upsert, so no extra query is needed. It drives webhook
-	// transition detection after a successful write. It is only usable when it
-	// belongs to the same provider: a channel that switched providers must not
-	// report a transition (e.g. the old provider's exhausted as "recovered")
-	// against the new provider's first status — same rule saveQuotaError applies.
-	//
-	// On a failed-reload refresh (suppressWebhooks), the in-memory cache wins
-	// over the loaded edge: the edge in the pre-reset snapshot may be stale,
-	// while a scheduled check that ran concurrently may have saved the channel's
-	// newest status to the cache. Comparing against that (the newest known
-	// status) keeps a refresh that merely re-reports it silent; comparing
-	// against the stale edge instead would replay the transition the scheduled
-	// check already emitted. The cache is kept in sync under the service mutex,
-	// which both the scheduled check and the reset refresh hold.
 	var previous providerquotastatus.Status
 	havePrevious := false
 	var rawPrevious string
 	var previousFromCache bool
 	var previousCache *QuotaChannelStatus
 	if suppressWebhooks {
-		// Cache first: the freshest last-known status any in-flight scheduled
-		// check saved. Fall back to the (stale) edge only when the cache holds
-		// no entry for this provider, so at least a best-effort previous status
-		// survives an empty cache.
 		if cached := svc.GetQuotaStatus(ctx, ch.ID); cached != nil && providerquotastatus.ProviderType(cached.ProviderType) == pt {
 			previous = cached.Status
 			havePrevious = true
@@ -1170,7 +1524,6 @@ func (svc *ProviderQuotaService) saveQuotaStatus(
 		previousCache = cached
 	}
 	if havePrevious && !previousFromCache {
-		// An edge-sourced previous yields its own persisted carry.
 		previousCache = &QuotaChannelStatus{
 			Status:          previous,
 			LastKnownStatus: lastKnownQuotaStatus(ch, previous),
@@ -1180,14 +1533,6 @@ func (svc *ProviderQuotaService) saveQuotaStatus(
 		rawPrevious = previous.String()
 	}
 
-	// _previous_status carries the last known non-unknown status in the
-	// persisted quota_data across interstitial `unknown` rows. The write is
-	// idempotent, so the carry survives any number of consecutive `unknown`
-	// polls; a fresh known status explicitly drops the key so known rows never
-	// carry a stale one. The carry is resolved from the source `previous`
-	// came from: a cached `unknown` has no persisted quota_data of its own,
-	// so its LastKnownStatus (recorded by every save) is monotonically
-	// fresher than the stale pre-reset channel edge's carried value.
 	newStatus := providerquotastatus.Status(quotaData.Status)
 	cacheLastKnown := ""
 	if previousCache != nil {
@@ -1202,52 +1547,66 @@ func (svc *ProviderQuotaService) saveQuotaStatus(
 		delete(quotaData.RawData, "_previous_status")
 	}
 
-	create := svc.db.ProviderQuotaStatus.Create().
-		SetChannelID(ch.ID).
-		SetProviderType(pt).
-		SetAccountKey(accountKey).
-		SetStatus(providerquotastatus.Status(quotaData.Status)).
-		SetQuotaData(svc.mergeLimitsIntoQuotaData(quotaData)).
-		SetNextCheckAt(nextCheck)
-
-	// Only set next_reset_at if it exists (it's optional in schema)
-	if quotaData.NextResetAt != nil {
-		create.SetNextResetAt(*quotaData.NextResetAt)
+	mergedPayload := svc.mergeLimitsIntoQuotaData(*quotaData)
+	carrySource := ch.Edges.ProviderQuotaStatus
+	if baseline.existing != nil {
+		carrySource = baseline.existing
+	}
+	if carrySource != nil && carrySource.ProviderType == pt {
+		carryPersistedAccountModelEligibility(carrySource.QuotaData, mergedPayload)
 	}
 
-	// Set ready based on status
-	create.SetReady(quotaData.Ready)
-
-	upsert := create.
-		OnConflict(
-			sql.ConflictColumns("channel_id"),
-		).
-		UpdateNewValues()
-	if quotaData.NextResetAt == nil {
-		upsert.ClearNextResetAt()
-	}
-
-	err := upsert.Exec(ctx)
-	if err != nil {
-		log.Error(ctx, "Failed to save quota status",
-			log.Int("channel_id", ch.ID),
-			log.Cause(err))
-		return
-	}
-
-	svc.updateQuotaCache(ch.ID, providerType, newStatus, quotaData.Ready, lastKnownQuotaStatusFromEntry(newStatus, quotaData.RawData), quotaData.Limits)
-
-	// The transition is selected against the last known status of the source
-	// `previous` came from: the cache's monotonically fresh LastKnownStatus
-	// when the cache won, the loaded edge's own persisted carry otherwise —
-	// never the stale pre-reset channel edge's carry, so a failed-reload
-	// refresh compares against the freshest carried status.
 	freshLastKnown := ""
 	if previousCache != nil {
 		freshLastKnown = previousCache.LastKnownStatus
 	}
-	if havePrevious && (!suppressWebhooks || quotaStatusTransitionEvent(freshLastKnown, newStatus) != "") {
-		svc.notifyQuotaStatusChange(ctx, ch, rawPrevious, freshLastKnown, quotaData)
+
+	return preparedQuotaStatusWrite{
+		pt:             pt,
+		newStatus:      newStatus,
+		nextCheck:      nextCheck,
+		mergedPayload:  mergedPayload,
+		havePrevious:   havePrevious,
+		rawPrevious:    rawPrevious,
+		freshLastKnown: freshLastKnown,
+	}
+}
+
+func (svc *ProviderQuotaService) saveQuotaStatusWithBaseline(
+	ctx context.Context,
+	ch *ent.Channel,
+	providerType string,
+	accountKey string,
+	quotaData provider_quota.QuotaData,
+	now time.Time,
+	suppressWebhooks bool,
+	baseline quotaCASBaseline,
+) {
+	prep := svc.prepareQuotaStatusWrite(ctx, ch, providerType, &quotaData, now, suppressWebhooks, baseline)
+
+	if !svc.persistQuotaStatusCAS(
+		ctx,
+		ch.ID,
+		baseline,
+		prep.pt,
+		accountKey,
+		prep.newStatus,
+		quotaData.Ready,
+		prep.mergedPayload,
+		quotaData.NextResetAt,
+		prep.nextCheck,
+		"Failed to save quota status",
+	) {
+		return
+	}
+
+	svc.updateQuotaCache(ch.ID, providerType, prep.newStatus, quotaData.Ready, lastKnownQuotaStatusFromEntry(prep.newStatus, quotaData.RawData), quotaData.Limits)
+	if postSave, ok := svc.quotaKeyReconciler.(channelQuotaPostSaveNotifier); ok {
+		postSave.OnQuotaStatusPersisted(ctx, ch.ID)
+	}
+
+	if prep.havePrevious && (!suppressWebhooks || quotaStatusTransitionEvent(prep.freshLastKnown, prep.newStatus) != "") {
+		svc.notifyQuotaStatusChange(ctx, ch, prep.rawPrevious, prep.freshLastKnown, quotaData)
 	}
 }
 
@@ -1429,12 +1788,31 @@ func (svc *ProviderQuotaService) saveQuotaError(
 	now time.Time,
 	accounts []provider_quota.APIKeyQuota,
 ) {
+	svc.saveQuotaErrorWithBaseline(ctx, ch, providerType, accountKey, quotaErr, failures, now, accounts, resolveQuotaCASBaseline(ch, nil))
+}
+
+func (svc *ProviderQuotaService) saveQuotaErrorWithBaseline(
+	ctx context.Context,
+	ch *ent.Channel,
+	providerType string,
+	accountKey string,
+	quotaErr error,
+	failures int,
+	now time.Time,
+	accounts []provider_quota.APIKeyQuota,
+	baseline quotaCASBaseline,
+) {
 	pt := providerquotastatus.ProviderType(providerType)
 	nextCheck := now.Add(quotaErrorBackoff(svc.getCheckInterval(), failures))
 	errorCode := quotaErrorCode(quotaErr)
 
-	if ch.Edges.ProviderQuotaStatus != nil {
-		existing := ch.Edges.ProviderQuotaStatus
+	existing := ch.Edges.ProviderQuotaStatus
+	if baseline.existing != nil {
+		existing = baseline.existing
+	}
+
+	if existing != nil {
+		existingBaseline := quotaCASBaseline{existing: existing, edgeLoaded: true}
 		providerChanged := existing.ProviderType != pt
 		invalidCredentials := errors.Is(quotaErr, provider_quota.ErrInvalidCredentials)
 		if providerChanged || invalidCredentials {
@@ -1465,21 +1843,19 @@ func (svc *ProviderQuotaService) saveQuotaError(
 				}
 			}
 
-			err := svc.db.ProviderQuotaStatus.UpdateOne(existing).
-				SetProviderType(pt).
-				SetAccountKey(accountKey).
-				SetStatus(providerquotastatus.StatusUnknown).
-				SetReady(false).
-				SetQuotaData(quotaData).
-				ClearNextResetAt().
-				SetNextCheckAt(nextCheck).
-				Exec(ctx)
-			if err != nil {
-				log.Error(ctx, "Failed to reset quota status after quota check error",
-					log.Int("channel_id", ch.ID),
-					log.String("previous_provider", existing.ProviderType.String()),
-					log.String("provider", providerType),
-					log.Cause(err))
+			if !svc.persistQuotaStatusCAS(
+				ctx,
+				ch.ID,
+				existingBaseline,
+				pt,
+				accountKey,
+				providerquotastatus.StatusUnknown,
+				false,
+				quotaData,
+				nil,
+				nextCheck,
+				"Failed to reset quota status after quota check error",
+			) {
 				return
 			}
 
@@ -1492,7 +1868,7 @@ func (svc *ProviderQuotaService) saveQuotaError(
 			existingData = map[string]any{}
 		}
 
-		merged := lo.Assign(existingData, map[string]any{
+		merged := lo.Assign(map[string]any{}, existingData, map[string]any{
 			"error_code":  errorCode,
 			"error_count": failures,
 		})
@@ -1503,21 +1879,27 @@ func (svc *ProviderQuotaService) saveQuotaError(
 			// exactly as they were. An empty set drops the rows of a channel
 			// identity that no longer exists.
 			if rows := encodeAPIKeyQuotas(accounts); len(rows) > 0 {
-				merged["_api_key_quotas"] = rows
+				nextPayload := map[string]any{"_api_key_quotas": rows}
+				carryPersistedAccountModelEligibility(existingData, nextPayload)
+				merged["_api_key_quotas"] = nextPayload["_api_key_quotas"]
 			} else {
 				delete(merged, "_api_key_quotas")
 			}
 		}
 
-		err := svc.db.ProviderQuotaStatus.UpdateOne(existing).
-			SetAccountKey(accountKey).
-			SetQuotaData(merged).
-			SetNextCheckAt(nextCheck).
-			Exec(ctx)
-		if err != nil {
-			log.Error(ctx, "Failed to save quota error",
-				log.Int("channel_id", ch.ID),
-				log.Cause(err))
+		if !svc.persistQuotaStatusCAS(
+			ctx,
+			ch.ID,
+			existingBaseline,
+			existing.ProviderType,
+			accountKey,
+			existing.Status,
+			existing.Ready,
+			merged,
+			existing.NextResetAt,
+			nextCheck,
+			"Failed to save quota error",
+		) {
 			return
 		}
 
@@ -1537,19 +1919,19 @@ func (svc *ProviderQuotaService) saveQuotaError(
 		errorData["_api_key_quotas"] = rows
 	}
 
-	err := svc.db.ProviderQuotaStatus.Create().
-		SetChannelID(ch.ID).
-		SetProviderType(pt).
-		SetAccountKey(accountKey).
-		SetStatus(providerquotastatus.StatusUnknown).
-		SetReady(false).
-		SetQuotaData(errorData).
-		SetNextCheckAt(nextCheck).
-		Exec(ctx)
-	if err != nil {
-		log.Error(ctx, "Failed to save quota status",
-			log.Int("channel_id", ch.ID),
-			log.Cause(err))
+	if !svc.persistQuotaStatusCAS(
+		ctx,
+		ch.ID,
+		baseline,
+		pt,
+		accountKey,
+		providerquotastatus.StatusUnknown,
+		false,
+		errorData,
+		nil,
+		nextCheck,
+		"Failed to save quota status",
+	) {
 		return
 	}
 
@@ -1665,6 +2047,19 @@ func (svc *ProviderQuotaService) mergeLimitsIntoQuotaData(quotaData provider_quo
 		// The per-key view is provider-agnostic: never serialize the in-process
 		// struct, which carries the configured keys themselves.
 		data["_api_key_quotas"] = accounts
+		var latestObs string
+		var latestTime time.Time
+		for _, row := range accounts {
+			if obs, ok := row["observedAt"].(string); ok && obs != "" {
+				if parsed, err := time.Parse(time.RFC3339Nano, obs); err == nil && (latestTime.IsZero() || parsed.After(latestTime)) {
+					latestTime = parsed
+					latestObs = obs
+				}
+			}
+		}
+		if latestObs != "" {
+			data["_observed_at"] = latestObs
+		}
 	}
 
 	return data
@@ -1706,6 +2101,12 @@ func encodeQuotaLimits(limits []provider_quota.QuotaLimitStatus) []map[string]an
 		if l.PeriodQuota != nil {
 			m["periodQuota"] = *l.PeriodQuota
 		}
+		if len(l.Models) > 0 {
+			m["models"] = slices.Clone(l.Models)
+		}
+		if len(l.ExcludeModels) > 0 {
+			m["excludeModels"] = slices.Clone(l.ExcludeModels)
+		}
 		rows = append(rows, m)
 	}
 
@@ -1742,11 +2143,16 @@ func encodeQuotaBalances(balances []provider_quota.QuotaBalance) []map[string]an
 }
 
 // encodeAPIKeyQuotas serializes the per-key view. Refs stay opaque, suffixes
-// are display-only, and the configured key itself is never written.
+// are display-only, and the configured key itself is never written. Each row
+// reuses the exact ObservationID and ObservedAt assigned when the upstream
+// observation was collected instead of regenerating a serialization timestamp.
 func encodeAPIKeyQuotas(accounts []provider_quota.APIKeyQuota) []map[string]any {
 	if len(accounts) == 0 {
 		return nil
 	}
+
+	var fallbackObsID string
+	var fallbackObsAt time.Time
 
 	rows := make([]map[string]any, 0, len(accounts))
 	for _, account := range accounts {
@@ -1768,6 +2174,24 @@ func encodeAPIKeyQuotas(accounts []provider_quota.APIKeyQuota) []map[string]any 
 			"ready":         account.Data.Ready,
 			"quotaData":     nested,
 		}
+		known := account.ErrorCode == "" && account.Data.Status != "" && account.Data.Status != "unknown"
+		if known {
+			obsID := account.ObservationID
+			obsAt := account.ObservedAt
+			if obsID == "" || obsAt.IsZero() {
+				if fallbackObsID == "" {
+					fallbackObsID, fallbackObsAt = provider_quota.NewQuotaObservationVersion()
+				}
+				if obsID == "" {
+					obsID = fallbackObsID
+				}
+				if obsAt.IsZero() {
+					obsAt = fallbackObsAt
+				}
+			}
+			row["observationId"] = obsID
+			row["observedAt"] = obsAt.UTC().Format(time.RFC3339Nano)
+		}
 		if account.ErrorCode != "" {
 			row["errorCode"] = account.ErrorCode
 		}
@@ -1779,6 +2203,53 @@ func encodeAPIKeyQuotas(accounts []provider_quota.APIKeyQuota) []map[string]any 
 	}
 
 	return rows
+}
+
+// carryPersistedAccountModelEligibility preserves the last known per-key model
+// eligibility observation (observationId, observedAt, and model-scoped limits)
+// across transient check_failed / unknown polls without altering the UI's
+// error row display.
+func carryPersistedAccountModelEligibility(previousQuotaData, nextQuotaData map[string]any) {
+	if len(previousQuotaData) == 0 || len(nextQuotaData) == 0 {
+		return
+	}
+	prevByRef, _ := extractAccountModelObservationsMap(previousQuotaData, time.Time{})
+	if len(prevByRef) == 0 {
+		return
+	}
+	nextRows := coerceQuotaMapSlice(nextQuotaData["_api_key_quotas"])
+	if len(nextRows) == 0 {
+		return
+	}
+	for _, row := range nextRows {
+		ref, _ := row["ref"].(string)
+		if ref == "" {
+			continue
+		}
+		errCode, _ := row["errorCode"].(string)
+		status, _ := row["status"].(string)
+		if errCode == "" && status != "" && status != "unknown" {
+			continue
+		}
+		prevObs, exists := prevByRef[ref]
+		if !exists || prevObs.Unverified {
+			continue
+		}
+		carried := map[string]any{}
+		if prevObs.ObservationID != "" {
+			carried["observationId"] = prevObs.ObservationID
+		}
+		if !prevObs.ObservedAt.IsZero() {
+			carried["observedAt"] = prevObs.ObservedAt.UTC().Format(time.RFC3339Nano)
+		}
+		if encodedLimits := encodeQuotaLimits(prevObs.Limits); len(encodedLimits) > 0 {
+			carried["limits"] = encodedLimits
+		}
+		if len(carried) == 0 {
+			carried["confirmed"] = true
+		}
+		row["carriedModelEligibility"] = carried
+	}
 }
 
 func extractLimitsFromQuotaData(data map[string]any) []provider_quota.QuotaLimitStatus {
@@ -1854,9 +2325,34 @@ func extractLimitsFromQuotaData(data map[string]any) []provider_quota.QuotaLimit
 		if q, ok := m["periodQuota"].(float64); ok {
 			ls.PeriodQuota = &q
 		}
+		ls.Models = extractQuotaStringSlice(m["models"])
+		ls.ExcludeModels = extractQuotaStringSlice(m["excludeModels"])
 
 		limits = append(limits, ls)
 	}
 
 	return limits
+}
+
+func extractQuotaStringSlice(raw any) []string {
+	switch typed := raw.(type) {
+	case []string:
+		if len(typed) == 0 {
+			return nil
+		}
+		return slices.Clone(typed)
+	case []any:
+		out := make([]string, 0, len(typed))
+		for _, item := range typed {
+			if s, ok := item.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	default:
+		return nil
+	}
 }

@@ -500,6 +500,13 @@ type DisabledAPIKey struct {
 	// — means the channel lifecycle owns the record. Ownership is never
 	// inferred from the reason text, the error code or the expiry.
 	QuotaDisabled bool `json:"quotaDisabled,omitempty"`
+
+	// QuotaAdmissionBlocked records that a quota-owned disable originated from an
+	// upstream account admission block (e.g. payment_method_required or team
+	// softBlock) rather than ordinary balance or window exhaustion. Preserved
+	// across interstitial unknown polls until an explicit admission recovery is
+	// observed or the disable record is removed.
+	QuotaAdmissionBlocked bool `json:"quotaAdmissionBlocked,omitempty"`
 }
 
 // IsExpired reports whether a temporary API key disable has elapsed.

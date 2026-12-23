@@ -51,7 +51,10 @@ func (t *OutboundTransformer) transformModerationRequest(
 	headers.Set("Accept", "application/json")
 
 	url := t.buildModerationURL()
-	apiKey := t.config.APIKeyProvider.Get(ctx)
+	apiKey, err := t.getAPIKey(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	return &httpclient.Request{
 		Method:  http.MethodPost,

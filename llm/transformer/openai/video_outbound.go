@@ -71,7 +71,10 @@ func (t *OutboundTransformer) buildVideoGenerationAPIRequest(ctx context.Context
 	headers.Set("Content-Type", "application/json")
 	headers.Set("Accept", "application/json")
 
-	apiKey := t.config.APIKeyProvider.Get(ctx)
+	apiKey, err := t.getAPIKey(ctx)
+	if err != nil {
+		return nil, err
+	}
 	authConfig := &httpclient.AuthConfig{
 		Type:   httpclient.AuthTypeBearer,
 		APIKey: apiKey,
@@ -205,7 +208,10 @@ func (t *OutboundTransformer) BuildGetVideoTaskRequest(ctx context.Context, prov
 		return nil, fmt.Errorf("%w: providerTaskID is required", transformer.ErrInvalidRequest)
 	}
 
-	apiKey := t.config.APIKeyProvider.Get(ctx)
+	apiKey, err := t.getAPIKey(ctx)
+	if err != nil {
+		return nil, err
+	}
 	authConfig := &httpclient.AuthConfig{
 		Type:   httpclient.AuthTypeBearer,
 		APIKey: apiKey,
@@ -318,7 +324,10 @@ func (t *OutboundTransformer) BuildDeleteVideoTaskRequest(ctx context.Context, p
 		return nil, fmt.Errorf("%w: providerTaskID is required", transformer.ErrInvalidRequest)
 	}
 
-	apiKey := t.config.APIKeyProvider.Get(ctx)
+	apiKey, err := t.getAPIKey(ctx)
+	if err != nil {
+		return nil, err
+	}
 	authConfig := &httpclient.AuthConfig{
 		Type:   httpclient.AuthTypeBearer,
 		APIKey: apiKey,
