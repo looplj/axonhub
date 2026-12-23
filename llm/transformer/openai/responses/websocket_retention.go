@@ -60,11 +60,66 @@ func (turn webSocketTurn) suffix(input []any) ([]any, bool) {
 	}
 	tail := input[turn.input.count:]
 	for i, item := range output {
-		if !reflect.DeepEqual(item, tail[i]) {
+		if !matchesReplayedOutput(item, tail[i]) {
 			return nil, false
 		}
 	}
 	return tail[len(output):], true
+}
+
+// The server item is freshly decoded from the terminal event. Only strip
+// metadata on that copy, never on the request that may need full replay.
+func matchesReplayedOutput(item, replay any) bool {
+	server, ok := item.(map[string]any)
+	client, clientOK := replay.(map[string]any)
+	if !ok || !clientOK {
+		return false
+	}
+	switch server["type"] {
+	case "message":
+		if server["role"] != "assistant" {
+			return reflect.DeepEqual(server, client)
+		}
+		omitEmptyTextMetadata(server, client)
+	case "reasoning":
+		// Without the opaque reasoning state the ID can be the only identity.
+		if encrypted, _ := server["encrypted_content"].(string); encrypted == "" {
+			return reflect.DeepEqual(server, client)
+		}
+	case "function_call", "custom_tool_call":
+	default:
+		return reflect.DeepEqual(server, client)
+	}
+
+	id, _ := server["id"].(string)
+	if _, sent := client["id"]; !sent && id != "" {
+		delete(server, "id")
+	}
+	if _, sent := client["status"]; !sent && server["status"] == "completed" {
+		delete(server, "status")
+	}
+	return reflect.DeepEqual(server, client)
+}
+
+func omitEmptyTextMetadata(server, client map[string]any) {
+	parts, _ := server["content"].([]any)
+	replayed, _ := client["content"].([]any)
+	if len(parts) != len(replayed) {
+		return
+	}
+	for i, part := range parts {
+		text, ok := part.(map[string]any)
+		want, valid := replayed[i].(map[string]any)
+		if !ok || !valid || text["type"] != "output_text" {
+			continue
+		}
+		for _, name := range []string{"annotations", "logprobs"} {
+			values, array := text[name].([]any)
+			if _, sent := want[name]; !sent && array && len(values) == 0 {
+				delete(text, name)
+			}
+		}
+	}
 }
 
 func (pc *pooledWebSocketConn) rememberTurn(turn webSocketTurn, responseID string, limit int) bool {
