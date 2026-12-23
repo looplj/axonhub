@@ -527,8 +527,8 @@ func (svc *ChannelService) RecordPerformance(ctx context.Context, perf *Performa
 		svc.clearAutoDisableCountsOnSuccess(perf)
 
 		// Let the round_robin_success strategy count this success and move
-		// its cursor once the key has served its share of successful requests.
-		svc.onAPIKeySuccess(perf.ChannelID, perf.APIKey)
+		// only the cursor (global or model-scoped) that selected this key.
+		svc.onAPIKeySuccessForScope(perf.ChannelID, perf.APIKey, perf.APIKeyModelScope)
 	} else if !perf.Canceled {
 		svc.evaluateAutoDisableForFailure(ctx, perf)
 	}
@@ -684,6 +684,7 @@ func deriveErrorMessage(errorCode int) string {
 type PerformanceRecord struct {
 	ChannelID          int
 	APIKey             string // API key used for the request (sensitive, do not log full value)
+	APIKeyModelScope   string // Per-model cursor scope selected by round_robin_success (empty for global/unscoped)
 	StartTime          time.Time
 	FirstTokenTime     *time.Time
 	ReasoningStartTime *time.Time

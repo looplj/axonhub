@@ -25,6 +25,10 @@ type contextContainer struct {
 	// ChannelAPIKey stores the API key used for the channel request (not the user's API key)
 	ChannelAPIKey *string
 
+	// ChannelAPIKeyModelScope stores the per-model cursor scope used when selecting
+	// ChannelAPIKey under round_robin_success (nil when the unscoped cursor or another strategy was used).
+	ChannelAPIKeyModelScope *string
+
 	// RequestHookState is request-hook bookkeeping owned by the plugin package.
 	// The value is opaque here so contexts does not import the plugin manager.
 	RequestHookState any

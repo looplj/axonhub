@@ -499,14 +499,7 @@ func effectiveLimitsSliceEqual(rawA, rawB []provider_quota.QuotaLimitStatus) boo
 }
 
 func effectiveEligibilityLimits(limits []provider_quota.QuotaLimitStatus) []provider_quota.QuotaLimitStatus {
-	hasExhausted := false
-	for _, l := range limits {
-		if isLimitExhaustedForKeySelection(l) {
-			hasExhausted = true
-			break
-		}
-	}
-	if !hasExhausted {
+	if !slices.ContainsFunc(limits, isLimitExhaustedForKeySelection) {
 		// When zero model-scoped limits are exhausted, every model is eligible
 		// regardless of non-exhausted window counts or usage ratios.
 		return nil
@@ -686,7 +679,7 @@ func computeChannelKeyModelLimits(
 			}
 
 		case hasMemObs:
-			if !(edgeWipedByError && memObs.FromLoadedDBEdge && memObs.BaseEdgeToken != "") {
+			if !edgeWipedByError || !memObs.FromLoadedDBEdge || memObs.BaseEdgeToken == "" {
 				chosenLimits = memObs.Limits
 				hasChosen = true
 			}
@@ -982,18 +975,17 @@ func (c *Channel) HasEligibleAPIKeyForModel(model string) bool {
 	return false
 }
 
-func selectableKeysForContext(ctx context.Context, ch *Channel) ([]string, string, bool) {
+func selectableKeysForModel(ch *Channel, model string) ([]string, bool) {
 	if ch == nil {
-		return nil, "", false
+		return nil, false
 	}
 	enabled := ch.cachedEnabledAPIKeys
 	if len(enabled) == 0 {
-		return nil, "", false
+		return nil, false
 	}
-	model, hasModel := auth.RequestModelFromContext(ctx)
-	if !hasModel || len(ch.cachedKeyModelLimits) == 0 ||
+	if model == "" || len(ch.cachedKeyModelLimits) == 0 ||
 		(ch.Settings != nil && ch.Settings.QuotaRoutingMode == objects.QuotaRoutingModeIgnoreQuota) {
-		return enabled, "", false
+		return enabled, false
 	}
 
 	var filtered []string
@@ -1010,13 +1002,24 @@ func selectableKeysForContext(ctx context.Context, ch *Channel) ([]string, strin
 		}
 	}
 	if !narrowed {
-		return enabled, model, false
+		return enabled, false
 	}
-	if len(filtered) == 0 {
+	return filtered, true
+}
+
+func selectableKeysForContext(ctx context.Context, ch *Channel) ([]string, string, bool) {
+	if ch == nil {
+		return nil, "", false
+	}
+	model, hasModel := auth.RequestModelFromContext(ctx)
+	if !hasModel {
+		return ch.cachedEnabledAPIKeys, "", false
+	}
+	filtered, narrowed := selectableKeysForModel(ch, model)
+	if narrowed && len(filtered) == 0 {
 		auth.MarkModelKeyExhausted(ctx)
-		return nil, model, true
 	}
-	return filtered, model, true
+	return filtered, model, narrowed
 }
 
 type singleModelAwareKeyProvider struct {

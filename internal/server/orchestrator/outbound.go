@@ -752,7 +752,7 @@ func (p *PersistentOutboundTransformer) TransformRequest(ctx context.Context, ll
 		}
 	}
 
-	ctx = contexts.WithChannelAPIKey(ctx, "")
+	ctx = contexts.ClearChannelAPIKey(ctx)
 	ctx = auth.WithRequestModel(ctx, llmRequest.Model)
 	if candidate.Channel != nil && !candidate.Channel.HasEligibleAPIKeyForModel(llmRequest.Model) {
 		return nil, newLocalModelQuotaExhaustedError(candidate.Channel, llmRequest.Model)

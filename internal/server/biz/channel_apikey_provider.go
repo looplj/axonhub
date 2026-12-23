@@ -25,6 +25,7 @@ func NewChannelAPIKeyContextProvider(inner auth.APIKeyProvider) auth.APIKeyProvi
 }
 
 func (p *channelAPIKeyContextProvider) Get(ctx context.Context) string {
+	contexts.WithChannelAPIKeyModelScope(ctx, "")
 	key := p.inner.Get(ctx)
 	if key != "" {
 		contexts.WithChannelAPIKey(ctx, key)

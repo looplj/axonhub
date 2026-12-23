@@ -143,6 +143,17 @@ func WithChannelAPIKey(ctx context.Context, apiKey string) context.Context {
 	return withContainer(ctx, container)
 }
 
+// ClearChannelAPIKey clears any channel API key and per-model cursor scope previously stored in the context.
+func ClearChannelAPIKey(ctx context.Context) context.Context {
+	container := getContainer(ctx)
+	container.mu.Lock()
+	container.ChannelAPIKey = nil
+	container.ChannelAPIKeyModelScope = nil
+	container.mu.Unlock()
+
+	return withContainer(ctx, container)
+}
+
 // GetChannelAPIKey retrieves the channel API key from the context.
 func GetChannelAPIKey(ctx context.Context) (string, bool) {
 	container := getContainer(ctx)
@@ -151,6 +162,34 @@ func GetChannelAPIKey(ctx context.Context) (string, bool) {
 
 	if container.ChannelAPIKey != nil {
 		return *container.ChannelAPIKey, true
+	}
+
+	return "", false
+}
+
+// WithChannelAPIKeyModelScope stores the per-model selection cursor scope for the
+// channel API key selected on this attempt. An empty scope clears any previous model scope.
+func WithChannelAPIKeyModelScope(ctx context.Context, modelScope string) context.Context {
+	container := getContainer(ctx)
+	container.mu.Lock()
+	if modelScope == "" {
+		container.ChannelAPIKeyModelScope = nil
+	} else {
+		container.ChannelAPIKeyModelScope = &modelScope
+	}
+	container.mu.Unlock()
+
+	return withContainer(ctx, container)
+}
+
+// GetChannelAPIKeyModelScope retrieves the per-model selection cursor scope from the context.
+func GetChannelAPIKeyModelScope(ctx context.Context) (string, bool) {
+	container := getContainer(ctx)
+	container.mu.RLock()
+	defer container.mu.RUnlock()
+
+	if container.ChannelAPIKeyModelScope != nil && *container.ChannelAPIKeyModelScope != "" {
+		return *container.ChannelAPIKeyModelScope, true
 	}
 
 	return "", false

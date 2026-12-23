@@ -166,6 +166,7 @@ func TestProcessPluginOverloadPreservesPreviousExecutionFailure(t *testing.T) {
 	ctx = contexts.WithProjectID(ctx, project.ID)
 	ch := createTestChannel(t, ctx, client)
 	channelService, requestService, systemService, usageLogService := setupTestServices(t, client)
+	channelService.WebhookNotifier = biz.NewWebhookNotifier(systemService, httpclient.NewHttpClient())
 	require.NoError(t, systemService.SetRetryPolicy(ctx, &biz.RetryPolicy{
 		Enabled: true, MaxChannelRetries: 1, MaxSingleChannelRetries: 1,
 		LoadBalancerStrategy: "adaptive", TraceStickyMode: biz.TraceStickyPreferPreviousChannel,
@@ -289,6 +290,7 @@ func TestOrchestrator_FailoverWhenChannelHasNoEligibleAPIKeyForModel(t *testing.
 		SaveX(ctx)
 
 	channelService, requestService, systemService, usageLogService := setupTestServices(t, client)
+	channelService.WebhookNotifier = biz.NewWebhookNotifier(systemService, httpclient.NewHttpClient())
 	require.NoError(t, systemService.SetRetryPolicy(ctx, &biz.RetryPolicy{
 		Enabled:                 true,
 		MaxChannelRetries:       2,
@@ -364,4 +366,278 @@ func TestOrchestrator_FailoverWhenChannelHasNoEligibleAPIKeyForModel(t *testing.
 	require.Len(t, executorSameChannel.requests, 1)
 	require.Equal(t, "Bearer key_sub_zero_balance", executorSameChannel.requests[0].Headers.Get("Authorization"))
 	require.Contains(t, string(executorSameChannel.requests[0].Body), `"glm-5"`)
+}
+
+func TestOrchestrator_OAuthFailurePreservesCredentialIdentityAfterAPIKeyFailover(t *testing.T) {
+	ctx := authz.WithTestBypass(context.Background())
+	client := enttest.NewEntClient(t, "sqlite3", "file:oauth_cred_identity_failover?mode=memory&_fk=0")
+	t.Cleanup(func() { require.NoError(t, client.Close()) })
+	ctx = ent.NewContext(ctx, client)
+
+	project := createTestProject(t, ctx, client)
+	ctx = contexts.WithProjectID(ctx, project.ID)
+
+	// Candidate 1: Ordinary API-key channel that stamps ChannelAPIKey into context and fails with 503.
+	apiKeyCh := client.Channel.Create().
+		SetName("primary-apikey").
+		SetType(channel.TypeOpenai).
+		SetStatus(channel.StatusEnabled).
+		SetBaseURL("https://api.openai.com/v1").
+		SetCredentials(objects.ChannelCredentials{APIKey: "sk-attempt-1"}).
+		SetSupportedModels([]string{"gpt-5.4"}).
+		SetDefaultTestModel("gpt-5.4").
+		SaveX(ctx)
+
+	// Candidate 2: OAuth-authenticated channel configured with a per-credential auto-disable rule on 401.
+	oauthCh := client.Channel.Create().
+		SetName("backup-oauth").
+		SetType(channel.TypeClaudecode).
+		SetStatus(channel.StatusEnabled).
+		SetBaseURL("https://api.anthropic.com").
+		SetCredentials(objects.ChannelCredentials{
+			OAuth: &objects.OAuthCredentials{
+				AccessToken:  "oauth-token",
+				RefreshToken: "refresh-token",
+				ExpiresAt:    time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC),
+			},
+		}).
+		SetPolicies(objects.ChannelPolicies{
+			APIKeyAutoDisableRules: []objects.APIKeyAutoDisableRule{
+				{
+					StatusCodes: []int{http.StatusUnauthorized},
+					Times:       1,
+					Action:      objects.APIKeyAutoDisableActionPermanent,
+				},
+			},
+		}).
+		SetSupportedModels([]string{"gpt-5.4"}).
+		SetDefaultTestModel("gpt-5.4").
+		SaveX(ctx)
+	require.True(t, oauthCh.Credentials.IsOAuth())
+
+	channelService, requestService, systemService, usageLogService := setupTestServices(t, client)
+	channelService.WebhookNotifier = biz.NewWebhookNotifier(systemService, httpclient.NewHttpClient())
+	require.NoError(t, systemService.SetRetryPolicy(ctx, &biz.RetryPolicy{
+		Enabled:                 true,
+		MaxChannelRetries:       1,
+		MaxSingleChannelRetries: 0,
+		LoadBalancerStrategy:    "adaptive",
+	}))
+
+	builtAPIKey, err := channelService.GetChannel(ctx, apiKeyCh.ID)
+	require.NoError(t, err)
+	builtOAuth, err := channelService.GetChannel(ctx, oauthCh.ID)
+	require.NoError(t, err)
+	builtAPIKey.HTTPClient = nil
+	builtOAuth.HTTPClient = nil
+	channelService.SetEnabledChannelsForTest([]*biz.Channel{builtAPIKey, builtOAuth})
+
+	executor := &sequenceExecutor{steps: []executorStep{
+		{err: &httpclient.Error{StatusCode: http.StatusServiceUnavailable, Body: []byte(`{"error":{"message":"upstream 503"}}`)}},
+		{err: &httpclient.Error{StatusCode: http.StatusUnauthorized, Body: []byte(`{"error":{"message":"oauth token revoked"}}`)}},
+	}}
+	selector := &staticChannelSelector{candidates: []*ChannelModelsCandidate{
+		{Channel: builtAPIKey, Models: []biz.ChannelModelEntry{{RequestModel: "gpt-5.4", ActualModel: "gpt-5.4"}}},
+		{Channel: builtOAuth, Models: []biz.ChannelModelEntry{{RequestModel: "gpt-5.4", ActualModel: "gpt-5.4"}}},
+	}}
+	processor := &ChatCompletionOrchestrator{
+		channelSelector:       selector,
+		Inbound:               openai.NewInboundTransformer(),
+		RequestService:        requestService,
+		ChannelService:        channelService,
+		PromptProvider:        &stubPromptProvider{},
+		SystemService:         systemService,
+		UsageLogService:       usageLogService,
+		PipelineFactory:       pipeline.NewFactory(executor),
+		ModelMapper:           NewModelMapper(),
+		channelLimiterManager: NewChannelLimiterManager(),
+	}
+
+	reqCtx := contexts.EnsureContainer(ctx)
+	_, err = processor.Process(reqCtx, buildTestRequest("gpt-5.4", "Hello", false))
+	require.Error(t, err)
+	require.Len(t, executor.requests, 2)
+
+	// After failing over from the API-key channel to the OAuth channel, ChannelAPIKey
+	// must be absent (not present-but-empty), and the OAuth 401 failure must attribute
+	// objects.OAuthCredentialRef and record it in DisabledAPIKeys.
+	storedKey, hasStoredKey := contexts.GetChannelAPIKey(reqCtx)
+	require.False(t, hasStoredKey)
+	require.Empty(t, storedKey)
+
+	require.Eventually(t, func() bool {
+		reloaded := client.Channel.GetX(ctx, oauthCh.ID)
+		return len(reloaded.DisabledAPIKeys) == 1 && reloaded.DisabledAPIKeys[0].Key == objects.OAuthCredentialRef
+	}, 2*time.Second, 20*time.Millisecond, "OAuth 401 failure must disable OAuthCredentialRef rather than losing credential identity")
+}
+
+func TestOrchestrator_RoundRobinSuccessCrossModelIsolation(t *testing.T) {
+	ctx := authz.WithTestBypass(context.Background())
+	client := enttest.NewEntClient(t, "sqlite3", "file:orchestrator_rr_success_model_isolation?mode=memory&_fk=0")
+	t.Cleanup(func() { require.NoError(t, client.Close()) })
+	ctx = ent.NewContext(ctx, client)
+
+	project := createTestProject(t, ctx, client)
+	ctx = contexts.WithProjectID(ctx, project.ID)
+
+	const (
+		keyA     = "key_sub_a"
+		keyB     = "key_shared_b"
+		keyC     = "key_shared_c"
+		modelSub = "glm-5"
+		modelX   = "model-x"
+		modelY   = "model-y"
+	)
+
+	ch := client.Channel.Create().
+		SetName("rr-success-mixed-models").
+		SetType(channel.TypeOpencodeGo).
+		SetStatus(channel.StatusEnabled).
+		SetBaseURL("https://opencode.ai/zen/go/v1").
+		SetCredentials(objects.ChannelCredentials{APIKeys: []string{keyA, keyB, keyC}}).
+		SetSupportedModels([]string{modelSub, modelX, modelY}).
+		SetDefaultTestModel(modelSub).
+		SetSettings(&objects.ChannelSettings{
+			APIKeyStrategy:              lo.ToPtr(objects.APIKeyStrategyRoundRobinSuccess),
+			APIKeyRoundRobinSwitchAfter: lo.ToPtr(2),
+		}).
+		SaveX(ctx)
+
+	scopedAccountRow := func(rawKey string, idx int, allowed []string) map[string]any {
+		return map[string]any{
+			"ref":    provider_quota.APIKeyQuotaRef(rawKey),
+			"index":  idx,
+			"status": "available",
+			"ready":  true,
+			"quotaData": map[string]any{
+				"_limits": []map[string]any{
+					{
+						"type":              "token",
+						"status":            "available",
+						"usageRatio":        0.1,
+						"ready":             true,
+						"window":            "monthly",
+						"availabilityGroup": provider_quota.ModelPoolsAvailabilityGroup,
+						"models":            allowed,
+					},
+					{
+						"type":              "token",
+						"status":            "exhausted",
+						"usageRatio":        1.0,
+						"ready":             false,
+						"window":            "credits",
+						"availabilityGroup": provider_quota.ModelPoolsAvailabilityGroup,
+						"excludeModels":     allowed,
+					},
+				},
+			},
+		}
+	}
+
+	client.ProviderQuotaStatus.Create().
+		SetChannelID(ch.ID).
+		SetProviderType(providerquotastatus.ProviderTypeOpencodeGo).
+		SetStatus(providerquotastatus.StatusAvailable).
+		SetReady(true).
+		SetQuotaData(map[string]any{
+			"_api_key_quotas": []map[string]any{
+				scopedAccountRow(keyA, 0, []string{modelSub}),
+				scopedAccountRow(keyB, 1, []string{modelSub, modelX, modelY}),
+				scopedAccountRow(keyC, 2, []string{modelSub, modelY}),
+			},
+		}).
+		SetNextCheckAt(time.Now().Add(time.Hour)).
+		SaveX(ctx)
+
+	_, requestService, systemService, usageLogService := setupTestServices(t, client)
+	modelCache := biz.NewModelCacheService(biz.ModelCacheServiceParams{Ent: client})
+	t.Cleanup(modelCache.Stop)
+	httpClient := httpclient.NewHttpClient()
+	channelService := biz.NewChannelService(biz.ChannelServiceParams{
+		ModelCache:      modelCache,
+		CacheConfig:     systemService.CacheConfig,
+		Ent:             client,
+		SystemService:   systemService,
+		WebhookNotifier: biz.NewWebhookNotifier(systemService, httpClient),
+		HttpClient:      httpClient,
+	})
+	t.Cleanup(channelService.Stop)
+	usageLogService.ChannelService = channelService
+
+	require.NoError(t, systemService.SetRetryPolicy(ctx, &biz.RetryPolicy{
+		Enabled:                 false,
+		MaxChannelRetries:       0,
+		MaxSingleChannelRetries: 0,
+		LoadBalancerStrategy:    "adaptive",
+	}))
+
+	serving := channelService.GetEnabledChannel(ch.ID)
+	require.NotNil(t, serving)
+	serving.HTTPClient = nil
+
+	var expectedRecorded int64
+	callModel := func(model string, succeed bool) string {
+		t.Helper()
+		step := executorStep{}
+		if succeed {
+			step.resp = &httpclient.Response{
+				StatusCode: http.StatusOK,
+				Body:       buildMockOpenAIResponse("resp-"+model, model, "ok", 4, 4),
+			}
+		} else {
+			step.err = &httpclient.Error{
+				StatusCode: http.StatusServiceUnavailable,
+				Body:       []byte(`{"error":{"message":"temporary 503"}}`),
+			}
+		}
+		exec := &sequenceExecutor{steps: []executorStep{step}}
+		sel := &staticChannelSelector{candidates: []*ChannelModelsCandidate{
+			{Channel: serving, Models: []biz.ChannelModelEntry{{RequestModel: model, ActualModel: model}}},
+		}}
+		proc := &ChatCompletionOrchestrator{
+			channelSelector:       sel,
+			Inbound:               openai.NewInboundTransformer(),
+			RequestService:        requestService,
+			ChannelService:        channelService,
+			PromptProvider:        &stubPromptProvider{},
+			SystemService:         systemService,
+			UsageLogService:       usageLogService,
+			PipelineFactory:       pipeline.NewFactory(exec),
+			ModelMapper:           NewModelMapper(),
+			channelLimiterManager: NewChannelLimiterManager(),
+		}
+		_, callErr := proc.Process(ctx, buildTestRequest(model, "Hello", false))
+		if succeed {
+			require.NoError(t, callErr)
+		} else {
+			require.Error(t, callErr)
+		}
+		require.Len(t, exec.requests, 1)
+
+		expectedRecorded++
+		require.Eventually(t, func() bool {
+			m, mErr := channelService.GetChannelMetrics(ctx, ch.ID)
+			return mErr == nil && m != nil && m.SuccessCount+m.FailureCount == expectedRecorded
+		}, 2*time.Second, 10*time.Millisecond)
+
+		return exec.requests[0].Headers.Get("Authorization")
+	}
+
+	// 1. modelSub initializes global cursor at keyA; modelY fails once on keyB (initializes modelY cursor at keyB, 0 successes).
+	require.Equal(t, "Bearer "+keyA, callModel(modelSub, false))
+	require.Equal(t, "Bearer "+keyB, callModel(modelY, false))
+
+	// 2. modelX succeeds twice on shared keyB -> must NOT rotate modelY!
+	require.Equal(t, "Bearer "+keyB, callModel(modelX, true))
+	require.Equal(t, "Bearer "+keyB, callModel(modelX, true))
+
+	// 3. modelY still has 0 successes of its own: its next two successes stay on keyB and then rotate to keyC.
+	require.Equal(t, "Bearer "+keyB, callModel(modelY, true))
+	require.Equal(t, "Bearer "+keyB, callModel(modelY, true))
+	require.Equal(t, "Bearer "+keyC, callModel(modelY, true))
+
+	// 4. Global cursor (modelSub) remained at keyA throughout and rotates keyA -> keyB only after its own 2 successes.
+	require.Equal(t, "Bearer "+keyA, callModel(modelSub, true))
+	require.Equal(t, "Bearer "+keyA, callModel(modelSub, true))
+	require.Equal(t, "Bearer "+keyB, callModel(modelSub, true))
 }

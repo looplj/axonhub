@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -1229,9 +1230,7 @@ func TestModelQuota_TransactionalQuotaAndChannelKeyCAS(t *testing.T) {
 		setBalance := func(key, balance string) {
 			cur := balanceMap.Load().(map[string]string)
 			next := make(map[string]string, len(cur)+1)
-			for k, v := range cur {
-				next[k] = v
-			}
+			maps.Copy(next, cur)
 			next[key] = balance
 			balanceMap.Store(next)
 		}
@@ -1368,8 +1367,7 @@ func TestModelQuota_TransactionalQuotaAndChannelKeyCAS(t *testing.T) {
 	t.Cleanup(func() { asyncReloadDisabled = prevAsyncDisabled })
 
 	t.Run("single_key_late_exhausted_cannot_disable_channel_after_available_committed", func(t *testing.T) {
-		ctx, client, ch, setBalance, svcA, _, svcC, quotaSvcA, quotaSvcB, credEventsA, _, webhooksA, _ :=
-			setupHarness(t, "tx_cas_single_late_exhausted", []string{keySingle})
+		ctx, client, ch, setBalance, svcA, _, svcC, quotaSvcA, quotaSvcB, credEventsA, _, webhooksA, _ := setupHarness(t, "tx_cas_single_late_exhausted", []string{keySingle})
 
 		snapA := client.Channel.Query().Where(channel.IDEQ(ch.ID)).WithProviderQuotaStatus().OnlyX(ctx)
 		snapB := client.Channel.Query().Where(channel.IDEQ(ch.ID)).WithProviderQuotaStatus().OnlyX(ctx)
@@ -1415,8 +1413,7 @@ func TestModelQuota_TransactionalQuotaAndChannelKeyCAS(t *testing.T) {
 	})
 
 	t.Run("single_key_late_recovery_cannot_enable_channel_after_exhausted_committed", func(t *testing.T) {
-		ctx, client, ch, setBalance, svcA, _, svcC, quotaSvcA, quotaSvcB, credEventsA, credEventsB, webhooksA, webhooksB :=
-			setupHarness(t, "tx_cas_single_late_recovery", []string{keySingle})
+		ctx, client, ch, setBalance, svcA, _, svcC, quotaSvcA, quotaSvcB, credEventsA, credEventsB, webhooksA, webhooksB := setupHarness(t, "tx_cas_single_late_recovery", []string{keySingle})
 
 		// Seed initial exhausted state via Instance B (positive control: verify EventBus & WebhookNotifier DO fire on real commit).
 		setBalance(keySingle, "0")
@@ -1475,8 +1472,7 @@ func TestModelQuota_TransactionalQuotaAndChannelKeyCAS(t *testing.T) {
 	})
 
 	t.Run("multi_key_late_exhausted_cannot_park_valid_key", func(t *testing.T) {
-		ctx, client, ch, setBalance, svcA, _, svcC, quotaSvcA, quotaSvcB, credEventsA, _, webhooksA, _ :=
-			setupHarness(t, "tx_cas_multi_key_valid", []string{keyMultiA, keyMultiB})
+		ctx, client, ch, setBalance, svcA, _, svcC, quotaSvcA, quotaSvcB, credEventsA, _, webhooksA, _ := setupHarness(t, "tx_cas_multi_key_valid", []string{keyMultiA, keyMultiB})
 
 		snapA := client.Channel.Query().Where(channel.IDEQ(ch.ID)).WithProviderQuotaStatus().OnlyX(ctx)
 		snapB := client.Channel.Query().Where(channel.IDEQ(ch.ID)).WithProviderQuotaStatus().OnlyX(ctx)
@@ -1510,8 +1506,7 @@ func TestModelQuota_TransactionalQuotaAndChannelKeyCAS(t *testing.T) {
 	})
 
 	t.Run("concurrent_manual_disable_never_overwritten_or_rolled_back", func(t *testing.T) {
-		ctx, client, ch, setBalance, _, svcB, svcC, quotaSvcA, quotaSvcB, credEventsA, _, webhooksA, _ :=
-			setupHarness(t, "tx_cas_manual_disable_preserved", []string{keyMultiA, keyMultiB})
+		ctx, client, ch, setBalance, _, svcB, svcC, quotaSvcA, quotaSvcB, credEventsA, _, webhooksA, _ := setupHarness(t, "tx_cas_manual_disable_preserved", []string{keyMultiA, keyMultiB})
 
 		setBalance(keyMultiA, "12.00")
 		setBalance(keyMultiB, "12.00")
@@ -1672,8 +1667,7 @@ func TestModelQuota_TransactionalFaultInjectionRollback(t *testing.T) {
 	}
 
 	t.Run("empty_initial_quota_row_insert_rolled_back", func(t *testing.T) {
-		ctx, client, ch, injectFail, sawExhaustedInTx, _, quotaSvc, credEvents, webhooks :=
-			newFixture(t, "fault_inject_empty_insert_rollback")
+		ctx, client, ch, injectFail, sawExhaustedInTx, _, quotaSvc, credEvents, webhooks := newFixture(t, "fault_inject_empty_insert_rollback")
 
 		snap := client.Channel.Query().Where(channel.IDEQ(ch.ID)).WithProviderQuotaStatus().OnlyX(ctx)
 		qExhausted, err := quotaSvc.checkers["opencode_go"].CheckQuota(ctx, snap)
@@ -1697,8 +1691,7 @@ func TestModelQuota_TransactionalFaultInjectionRollback(t *testing.T) {
 	})
 
 	t.Run("seeded_legacy_unversioned_row_update_rolled_back_then_upgrades_cleanly", func(t *testing.T) {
-		ctx, client, ch, injectFail, sawExhaustedInTx, _, quotaSvc, credEvents, webhooks :=
-			newFixture(t, "fault_inject_legacy_unversioned_rollback")
+		ctx, client, ch, injectFail, sawExhaustedInTx, _, quotaSvc, credEvents, webhooks := newFixture(t, "fault_inject_legacy_unversioned_rollback")
 
 		client.ProviderQuotaStatus.Create().
 			SetChannelID(ch.ID).
@@ -1741,8 +1734,7 @@ func TestModelQuota_TransactionalFaultInjectionRollback(t *testing.T) {
 	})
 
 	t.Run("seeded_versioned_row_update_preserves_original_write_token_on_rollback", func(t *testing.T) {
-		ctx, client, ch, injectFail, sawExhaustedInTx, observedTokenInTx, quotaSvc, credEvents, webhooks :=
-			newFixture(t, "fault_inject_versioned_rollback")
+		ctx, client, ch, injectFail, sawExhaustedInTx, observedTokenInTx, quotaSvc, credEvents, webhooks := newFixture(t, "fault_inject_versioned_rollback")
 
 		const origToken = "seeded-orig-token-v1"
 		client.ProviderQuotaStatus.Create().
@@ -1809,4 +1801,398 @@ func TestQuotaWriteTokenPredicate_CrossDialectSQL(t *testing.T) {
 			require.NotEmpty(t, fmt.Sprint(query, args))
 		})
 	}
+}
+
+func TestModelQuota_RoundRobinSuccessRotatesAcrossEligibleSubsetWhenGlobalCursorIneligible(t *testing.T) {
+	client := enttest.NewEntClient(t, "sqlite3", "file:rr_success_model_subset?mode=memory&_fk=0")
+	t.Cleanup(func() { _ = client.Close() })
+
+	ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+
+	const (
+		keyA      = "key_sub_only_a"
+		keyB      = "key_paid_b"
+		keyC      = "key_paid_c"
+		keyD      = "key_paid_d"
+		modelSub  = "glm-5"
+		modelPaid = "gpt-5.4"
+	)
+
+	checker := &stubModelPoolQuotaChecker{
+		subModels:  map[string]bool{modelSub: true},
+		hasSubKeys: map[string]bool{keyA: true},
+		balanceOf: func(key string) string {
+			if key == keyA {
+				return "0"
+			}
+			return "15.00"
+		},
+	}
+
+	mockSysSvc := &SystemService{
+		AbstractService: &AbstractService{db: client},
+		Cache:           xcache.NewFromConfig[ent.System](xcache.Config{Mode: xcache.ModeMemory}),
+	}
+	modelCache := NewModelCacheService(ModelCacheServiceParams{Ent: client})
+	t.Cleanup(modelCache.Stop)
+	svc := NewChannelService(ChannelServiceParams{
+		ModelCache:    modelCache,
+		CacheConfig:   xcache.Config{Mode: xcache.ModeMemory},
+		Ent:           client,
+		SystemService: mockSysSvc,
+		HttpClient:    httpclient.NewHttpClient(),
+	})
+	t.Cleanup(svc.Stop)
+
+	quotaSvc := &ProviderQuotaService{AbstractService: &AbstractService{db: client}, quotaKeyReconciler: svc}
+
+	ch := client.Channel.Create().
+		SetName("RR Success Mixed Subset").
+		SetType(channel.TypeOpencodeGo).
+		SetStatus(channel.StatusEnabled).
+		SetBaseURL("https://opencode.ai/zen/go/v1").
+		SetSupportedModels([]string{modelSub, modelPaid}).
+		SetDefaultTestModel(modelSub).
+		SetCredentials(objects.ChannelCredentials{APIKeys: []string{keyA, keyB, keyC, keyD}}).
+		SetSettings(&objects.ChannelSettings{
+			APIKeyStrategy:              lo.ToPtr(objects.APIKeyStrategyRoundRobinSuccess),
+			APIKeyRoundRobinSwitchAfter: lo.ToPtr(2),
+		}).
+		SaveX(ctx)
+
+	q, err := checker.CheckQuota(ctx, ch)
+	require.NoError(t, err)
+	quotaSvc.reconcileAndSaveQuotaStatus(ctx, ch, "opencode_go", "", q, time.Now().UTC(), false, resolveQuotaCASBaseline(ch, nil))
+	require.NoError(t, svc.enabledChannelsCache.Load(ctx, true))
+
+	pickWithScope := func(model string) (string, string) {
+		t.Helper()
+		reqCtx := contexts.EnsureContainer(ctx)
+		serving := svc.GetEnabledChannel(ch.ID)
+		require.NotNil(t, serving)
+		req, reqErr := serving.Outbound.TransformRequest(reqCtx, &llm.Request{
+			Model:    model,
+			Messages: []llm.Message{{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("hi")}}},
+		})
+		require.NoError(t, reqErr)
+		ctxKey, hasKey := contexts.GetChannelAPIKey(reqCtx)
+		require.True(t, hasKey)
+		require.Equal(t, req.Auth.APIKey, ctxKey)
+		modelScope, _ := contexts.GetChannelAPIKeyModelScope(reqCtx)
+		return req.Auth.APIKey, modelScope
+	}
+	recordOutcome := func(apiKey, modelScope string, success bool) {
+		t.Helper()
+		perf := &PerformanceRecord{
+			ChannelID:        ch.ID,
+			APIKey:           apiKey,
+			APIKeyModelScope: modelScope,
+			StartTime:        time.Now().Add(-20 * time.Millisecond),
+		}
+		if success {
+			perf.MarkSuccess()
+		} else {
+			perf.MarkFailed(http.StatusBadGateway)
+		}
+		svc.RecordPerformance(ctx, perf)
+	}
+
+	// 1. A subscription-model call sets the channel's global rrSuccessCursor to keyA (unscoped).
+	subKey, subScope := pickWithScope(modelSub)
+	require.Equal(t, keyA, subKey)
+	require.Empty(t, subScope)
+
+	// 2. Paid-model requests can only use [keyB, keyC, keyD]. With switchAfter=2,
+	// keyB serves two successful requests, ignoring failures, then rotates to keyC!
+	paidKey, paidScope := pickWithScope(modelPaid)
+	require.Equal(t, keyB, paidKey)
+	require.Equal(t, modelPaid, paidScope)
+	recordOutcome(paidKey, paidScope, true)
+
+	paidKey, paidScope = pickWithScope(modelPaid)
+	require.Equal(t, keyB, paidKey, "1st success (< switchAfter=2) stays on keyB")
+
+	// A failed attempt must not advance the narrowed cursor.
+	recordOutcome(paidKey, paidScope, false)
+	paidKey, paidScope = pickWithScope(modelPaid)
+	require.Equal(t, keyB, paidKey)
+
+	recordOutcome(paidKey, paidScope, true)
+	paidKey, paidScope = pickWithScope(modelPaid)
+	require.Equal(t, keyC, paidKey, "2nd success on keyB must advance narrowed cursor to keyC")
+	require.Equal(t, modelPaid, paidScope)
+
+	// 3. Meanwhile, subscription-model traffic still owns its unscoped cursor at keyA!
+	subKey, subScope = pickWithScope(modelSub)
+	require.Equal(t, keyA, subKey)
+	require.Empty(t, subScope)
+	recordOutcome(subKey, subScope, true)
+	recordOutcome(subKey, subScope, true)
+	subKey, _ = pickWithScope(modelSub)
+	require.Equal(t, keyB, subKey, "unscoped cursor advances keyA -> keyB after 2 successes")
+
+	// 4. While paid cursor is on keyC (1 success done), disable keyD so after keyC's
+	// 2nd success it wraps past keyA directly to keyB!
+	recordOutcome(keyC, modelPaid, true)
+	paidKey, _ = pickWithScope(modelPaid)
+	require.Equal(t, keyC, paidKey)
+	staleServing := svc.GetEnabledChannel(ch.ID)
+	require.NoError(t, svc.DisableAPIKey(ctx, ch.ID, keyD, 403, "manual disable keyD"))
+	require.NoError(t, svc.enabledChannelsCache.Load(ctx, true))
+
+	recordOutcome(keyC, modelPaid, true)
+	paidKey, _ = pickWithScope(modelPaid)
+	require.Equal(t, keyB, paidKey, "after keyD is disabled and keyA is ineligible, keyC wraps cleanly to keyB")
+
+	// 5. A stale pre-reload snapshot must never rewind the active model cursor.
+	staleReq, err := staleServing.Outbound.TransformRequest(contexts.EnsureContainer(ctx), &llm.Request{
+		Model:    modelPaid,
+		Messages: []llm.Message{{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("stale")}}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, keyB, staleReq.Auth.APIKey)
+	paidKey, _ = pickWithScope(modelPaid)
+	require.Equal(t, keyB, paidKey)
+}
+
+type stubPerKeyEligibleModelsChecker struct {
+	allowedModelsByKey map[string][]string
+}
+
+func (c *stubPerKeyEligibleModelsChecker) SupportsChannel(ch *ent.Channel) bool {
+	return ch != nil && ch.Type == channel.TypeOpencodeGo
+}
+
+func (c *stubPerKeyEligibleModelsChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (provider_quota.QuotaData, error) {
+	now := time.Now().UTC()
+	return provider_quota.CollectAPIKeyQuotas(ctx, ch, "opencode_go", now, func(_ context.Context, ch *ent.Channel, apiKey string) (provider_quota.QuotaData, error) {
+		allowed := c.allowedModelsByKey[apiKey]
+		allModelsAllowed := len(allowed) == len(ch.SupportedModels)
+		if allModelsAllowed {
+			return provider_quota.QuotaData{
+				Status:       "available",
+				ProviderType: "opencode_go",
+				Ready:        true,
+				Limits: []provider_quota.QuotaLimitStatus{
+					{
+						Type:       provider_quota.QuotaLimitTypeToken,
+						Status:     "available",
+						UsageRatio: 0.1,
+						Ready:      true,
+						Window:     provider_quota.QuotaWindowMonthly,
+					},
+				},
+			}, nil
+		}
+		return provider_quota.QuotaData{
+			Status:       "available",
+			ProviderType: "opencode_go",
+			Ready:        true,
+			Limits: []provider_quota.QuotaLimitStatus{
+				{
+					Type:              provider_quota.QuotaLimitTypeToken,
+					Status:            "available",
+					UsageRatio:        0.1,
+					Ready:             true,
+					Window:            provider_quota.QuotaWindowMonthly,
+					AvailabilityGroup: provider_quota.ModelPoolsAvailabilityGroup,
+					Models:            allowed,
+				},
+				{
+					Type:              provider_quota.QuotaLimitTypeToken,
+					Status:            "exhausted",
+					UsageRatio:        1.0,
+					Ready:             false,
+					Window:            provider_quota.QuotaWindowCredits,
+					AvailabilityGroup: provider_quota.ModelPoolsAvailabilityGroup,
+					ExcludeModels:     allowed,
+				},
+			},
+		}, nil
+	})
+}
+
+func TestModelQuota_RoundRobinSuccessCrossModelIsolation(t *testing.T) {
+	client := enttest.NewEntClient(t, "sqlite3", "file:rr_success_cross_model_isolation?mode=memory&_fk=0")
+	t.Cleanup(func() { _ = client.Close() })
+
+	ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+
+	const (
+		keyA     = "key_a"
+		keyB     = "key_b"
+		keyC     = "key_c"
+		modelSub = "glm-5"
+		modelX   = "model-x"
+		modelY   = "model-y"
+	)
+
+	// Eligibility matrix:
+	//   modelSub: [keyA, keyB, keyC] (unscoped, all keys eligible)
+	//   modelX:   [keyB]             (narrowed, only keyB)
+	//   modelY:   [keyB, keyC]       (narrowed, shares keyB with modelX and modelSub)
+	checker := &stubPerKeyEligibleModelsChecker{
+		allowedModelsByKey: map[string][]string{
+			keyA: {modelSub},
+			keyB: {modelSub, modelX, modelY},
+			keyC: {modelSub, modelY},
+		},
+	}
+
+	mockSysSvc := &SystemService{
+		AbstractService: &AbstractService{db: client},
+		Cache:           xcache.NewFromConfig[ent.System](xcache.Config{Mode: xcache.ModeMemory}),
+	}
+	modelCache := NewModelCacheService(ModelCacheServiceParams{Ent: client})
+	t.Cleanup(modelCache.Stop)
+	svc := NewChannelService(ChannelServiceParams{
+		ModelCache:    modelCache,
+		CacheConfig:   xcache.Config{Mode: xcache.ModeMemory},
+		Ent:           client,
+		SystemService: mockSysSvc,
+		HttpClient:    httpclient.NewHttpClient(),
+	})
+	t.Cleanup(svc.Stop)
+
+	quotaSvc := &ProviderQuotaService{AbstractService: &AbstractService{db: client}, quotaKeyReconciler: svc}
+
+	ch := client.Channel.Create().
+		SetName("RR Success Cross Model Isolation").
+		SetType(channel.TypeOpencodeGo).
+		SetStatus(channel.StatusEnabled).
+		SetBaseURL("https://opencode.ai/zen/go/v1").
+		SetSupportedModels([]string{modelSub, modelX, modelY}).
+		SetDefaultTestModel(modelSub).
+		SetCredentials(objects.ChannelCredentials{APIKeys: []string{keyA, keyB, keyC}}).
+		SetSettings(&objects.ChannelSettings{
+			APIKeyStrategy:              lo.ToPtr(objects.APIKeyStrategyRoundRobinSuccess),
+			APIKeyRoundRobinSwitchAfter: lo.ToPtr(2),
+		}).
+		SaveX(ctx)
+
+	q, err := checker.CheckQuota(ctx, ch)
+	require.NoError(t, err)
+	quotaSvc.reconcileAndSaveQuotaStatus(ctx, ch, "opencode_go", "", q, time.Now().UTC(), false, resolveQuotaCASBaseline(ch, nil))
+	require.NoError(t, svc.enabledChannelsCache.Load(ctx, true))
+
+	pick := func(model string) (string, string) {
+		t.Helper()
+		reqCtx := contexts.EnsureContainer(ctx)
+		serving := svc.GetEnabledChannel(ch.ID)
+		require.NotNil(t, serving)
+		req, reqErr := serving.Outbound.TransformRequest(reqCtx, &llm.Request{
+			Model:    model,
+			Messages: []llm.Message{{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("hi")}}},
+		})
+		require.NoError(t, reqErr)
+		scope, _ := contexts.GetChannelAPIKeyModelScope(reqCtx)
+		return req.Auth.APIKey, scope
+	}
+	complete := func(apiKey, scope string, success bool) {
+		t.Helper()
+		perf := &PerformanceRecord{
+			ChannelID:        ch.ID,
+			APIKey:           apiKey,
+			APIKeyModelScope: scope,
+			StartTime:        time.Now().Add(-20 * time.Millisecond),
+		}
+		if success {
+			perf.MarkSuccess()
+		} else {
+			perf.MarkFailed(http.StatusServiceUnavailable)
+		}
+		svc.RecordPerformance(ctx, perf)
+	}
+
+	// 1. modelSub initializes global cursor at keyA; modelY initializes its cursor at keyB (0 successes).
+	gotSub, scopeSub := pick(modelSub)
+	require.Equal(t, keyA, gotSub)
+	require.Empty(t, scopeSub)
+
+	gotY, scopeY := pick(modelY)
+	require.Equal(t, keyB, gotY)
+	require.Equal(t, modelY, scopeY)
+
+	// 2. modelX shares keyB and succeeds TWICE. This MUST NOT advance modelY's cursor!
+	for range 2 {
+		gotX, scopeX := pick(modelX)
+		require.Equal(t, keyB, gotX)
+		require.Equal(t, modelX, scopeX)
+		complete(gotX, scopeX, true)
+	}
+	gotYAfterX, _ := pick(modelY)
+	require.Equal(t, keyB, gotYAfterX, "modelX successes on shared keyB must never advance modelY")
+
+	// 3. Failed requests on modelY, modelX, and modelSub must not advance any cursor.
+	complete(keyB, modelY, false)
+	complete(keyB, modelX, false)
+	complete(keyA, "", false)
+	gotYAfterFail, _ := pick(modelY)
+	require.Equal(t, keyB, gotYAfterFail)
+	gotSubAfterFail, _ := pick(modelSub)
+	require.Equal(t, keyA, gotSubAfterFail)
+
+	// 4. modelY accumulates its own switchAfter=2 threshold independently:
+	// 1st modelY success keeps keyB; 2nd modelY success rotates keyB -> keyC.
+	complete(keyB, modelY, true)
+	gotY1, _ := pick(modelY)
+	require.Equal(t, keyB, gotY1, "modelY had only 1 success (< switchAfter=2) and must remain on keyB")
+
+	complete(keyB, modelY, true)
+	gotY2, _ := pick(modelY)
+	require.Equal(t, keyC, gotY2, "modelY's 2nd own success must rotate modelY from keyB to keyC")
+
+	// 5. Move both global cursor (modelSub) and modelY cursor onto keyB so all three
+	// cursors share keyB simultaneously, then verify model-scoped successes do NOT
+	// advance the global cursor!
+	complete(keyA, "", true)
+	complete(keyA, "", true)
+	gotSubOnB, scopeSubOnB := pick(modelSub)
+	require.Equal(t, keyB, gotSubOnB)
+	require.Empty(t, scopeSubOnB)
+
+	complete(keyC, modelY, true)
+	complete(keyC, modelY, true)
+	gotYBackOnB, _ := pick(modelY)
+	require.Equal(t, keyB, gotYBackOnB)
+
+	// Both modelY and modelX succeed twice on keyB: modelY moves keyB -> keyC,
+	// while global cursor (modelSub) must still be on keyB with count == 0!
+	complete(keyB, modelY, true)
+	complete(keyB, modelY, true)
+	complete(keyB, modelX, true)
+	complete(keyB, modelX, true)
+
+	gotYMovedToC, _ := pick(modelY)
+	require.Equal(t, keyC, gotYMovedToC)
+
+	gotSubStillOnB, _ := pick(modelSub)
+	require.Equal(t, keyB, gotSubStillOnB, "model-scoped successes on keyB must never advance global cursor")
+	complete(keyB, "", true)
+	gotSubAfter1OwnSuccess, _ := pick(modelSub)
+	require.Equal(t, keyB, gotSubAfter1OwnSuccess, "global cursor must have had 0 prior successes counted")
+	complete(keyB, "", true)
+	gotSubMovedToC, _ := pick(modelSub)
+	require.Equal(t, keyC, gotSubMovedToC, "global cursor rotates keyB -> keyC after its own 2nd success")
+
+	// 6. Conversely, Realtime / unscoped successes on keyC advance the global cursor
+	// (keyC -> keyA) without touching modelY's cursor sitting on keyC!
+	serving := svc.GetEnabledChannel(ch.ID)
+	rtKey, rtErr := serving.RealtimeAPIKey(contexts.EnsureContainer(ctx))
+	require.NoError(t, rtErr)
+	require.Equal(t, keyC, rtKey)
+	svc.RecordRealtimeCredentialSuccess(ch.ID, rtKey)
+	svc.RecordRealtimeCredentialSuccess(ch.ID, rtKey)
+
+	gotSubWrappedToA, _ := pick(modelSub)
+	require.Equal(t, keyA, gotSubWrappedToA, "Realtime unscoped successes advance global cursor keyC -> keyA")
+
+	gotYStillOnC, _ := pick(modelY)
+	require.Equal(t, keyC, gotYStillOnC, "unscoped/Realtime successes on keyC must not advance modelY cursor")
+	complete(keyC, modelY, true)
+	gotYStillOnCAfter1, _ := pick(modelY)
+	require.Equal(t, keyC, gotYStillOnCAfter1, "modelY cursor must have had 0 prior successes counted on keyC")
+	complete(keyC, modelY, true)
+	gotYWrappedToB, _ := pick(modelY)
+	require.Equal(t, keyB, gotYWrappedToB, "modelY rotates keyC -> keyB after its own 2nd success")
 }

@@ -271,7 +271,7 @@ func NewRoundRobinSuccessKeyProvider(channel *Channel) *RoundRobinSuccessKeyProv
 }
 
 func (p *RoundRobinSuccessKeyProvider) Get(ctx context.Context) string {
-	eligible, _, narrowed := selectableKeysForContext(ctx, p.channel)
+	eligible, model, narrowed := selectableKeysForContext(ctx, p.channel)
 	if len(eligible) == 0 {
 		return ""
 	}
@@ -280,16 +280,18 @@ func (p *RoundRobinSuccessKeyProvider) Get(ctx context.Context) string {
 		// Defensive: without shared state there is nothing to advance, so behave
 		// like a static first-key selection.
 		contexts.WithChannelAPIKey(ctx, eligible[0])
+		contexts.WithChannelAPIKeyModelScope(ctx, "")
 
 		return eligible[0]
 	}
 
-	selectedKey := p.state.selectRoundRobinSuccessKeyForEligible(p.channel, eligible, narrowed)
+	selectedKey, modelScope := p.state.selectRoundRobinSuccessKeyForEligible(p.channel, eligible, model, narrowed)
 	if selectedKey == "" {
 		return ""
 	}
 
 	contexts.WithChannelAPIKey(ctx, selectedKey)
+	contexts.WithChannelAPIKeyModelScope(ctx, modelScope)
 
 	return selectedKey
 }
