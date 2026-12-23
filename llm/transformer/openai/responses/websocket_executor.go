@@ -54,8 +54,9 @@ const (
 )
 
 type WebSocketExecutor struct {
-	inner     pipeline.Executor
-	transport *http.Transport
+	inner       pipeline.Executor
+	transport   *http.Transport
+	compression websocket.CompressionMode
 
 	mu               sync.Mutex
 	pool             map[webSocketPoolKey]*pooledWebSocketConn
@@ -68,6 +69,15 @@ type WebSocketExecutor struct {
 	maxRetainedTurn  int
 	retainedBudget   *shared.ResponsesBudget
 	generation       uint64
+}
+
+// NewWebSocketExecutorWithCompression offers permessage-deflate without
+// sharing a compression dictionary across turns. A peer that declines the
+// extension uses ordinary frames on the same connection.
+func NewWebSocketExecutorWithCompression(inner pipeline.Executor) *WebSocketExecutor {
+	executor := NewWebSocketExecutor(inner)
+	executor.compression = websocket.CompressionNoContextTakeover
+	return executor
 }
 
 func NewWebSocketExecutor(inner pipeline.Executor) *WebSocketExecutor {
@@ -1172,9 +1182,10 @@ func applyWebSocketAuth(headers http.Header, auth *httpclient.AuthConfig) error 
 
 func managedWebSocketHeaders() map[string]struct{} {
 	return map[string]struct{}{
-		"Content-Length": {},
-		"Content-Type":   {},
-		"Host":           {},
+		"Sec-Websocket-Extensions": {},
+		"Content-Length":           {},
+		"Content-Type":             {},
+		"Host":                     {},
 	}
 }
 

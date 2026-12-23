@@ -71,7 +71,9 @@ func (e *WebSocketExecutor) dial(ctx context.Context, request *httpclient.Reques
 		HTTPClient: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		}},
-		HTTPHeader: headers,
+		HTTPHeader:           headers,
+		CompressionMode:      e.compression,
+		CompressionThreshold: 1024,
 	})
 	if resp != nil && resp.Body != nil {
 		defer resp.Body.Close()
