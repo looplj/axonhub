@@ -759,6 +759,44 @@ func (s *DataStorageService) LoadData(ctx context.Context, ds *ent.DataStorage, 
 	}
 }
 
+// StatData returns the stored object size without loading its contents.
+func (s *DataStorageService) StatData(ctx context.Context, ds *ent.DataStorage, key string) (int64, error) {
+	if ds == nil {
+		return 0, errors.New("data storage is nil")
+	}
+
+	switch ds.Type {
+	case datastorage.TypeDatabase:
+		return 0, errors.New("database storage does not support stat")
+	case datastorage.TypeFs, datastorage.TypeS3, datastorage.TypeGcs, datastorage.TypeWebdav:
+		if store, ok, err := s.objectStoreFor(ctx, ds); err != nil {
+			return 0, err
+		} else if ok {
+			return store.StatObject(ctx, normalizeObjectKey(key))
+		}
+
+		fs, err := s.GetFileSystem(ctx, ds)
+		if err != nil {
+			return 0, fmt.Errorf("failed to get file system: %w", err)
+		}
+
+		if ds.Type == datastorage.TypeFs {
+			key = filepath.FromSlash(key)
+		} else if isS3PathStyle(ds) {
+			key = strings.TrimPrefix(key, "/")
+		}
+
+		info, err := fs.Stat(key)
+		if err != nil {
+			return 0, fmt.Errorf("failed to stat file: %w", err)
+		}
+
+		return info.Size(), nil
+	default:
+		return 0, fmt.Errorf("unsupported storage type: %s", ds.Type)
+	}
+}
+
 // isS3Provided checks if any S3 field is provided in the input (non-empty).
 func isS3Provided(s3 *objects.S3) bool {
 	if s3 == nil {

@@ -27,6 +27,7 @@ import { DataTableColumnHeader } from '@/components/data-table-column-header';
 import { useGeneralSettings, useSecuritySettings, useUpdateSecuritySettings } from '@/features/system/data/system';
 import { useRequestPermissions } from '../../../hooks/useRequestPermissions';
 import { Request } from '../data/schema';
+import { formatRequestBodySize } from '../utils/format-request-body-size';
 import { type MetricColorKey, metricColorTextClass } from '../utils/metric-colors';
 import { matchesRequestChannelFilter, matchesRequestStatusFilter } from '../utils/request-filters';
 import {
@@ -44,7 +45,16 @@ interface UseRequestsColumnsOptions {
   onViewDetail?: (requestId: string) => void;
 }
 
-export const DEFAULT_HIDDEN_COLUMN_IDS = ['status', 'source', 'apiFormat', 'clientIP', 'userAgent', 'tokensPerSecond', 'writeCache'];
+export const DEFAULT_HIDDEN_COLUMN_IDS = [
+  'status',
+  'source',
+  'apiFormat',
+  'clientIP',
+  'userAgent',
+  'requestBodySize',
+  'tokensPerSecond',
+  'writeCache',
+];
 
 export const DEFAULT_MOBILE_HIDDEN_COLUMN_IDS = [
   ...DEFAULT_HIDDEN_COLUMN_IDS,
@@ -424,6 +434,17 @@ export function useRequestsColumns(options?: UseRequestsColumnsOptions): ColumnD
             <TooltipContent className='max-w-[420px] break-all'>{userAgent}</TooltipContent>
           </Tooltip>
         );
+      },
+    },
+    {
+      id: 'requestBodySize',
+      accessorKey: 'requestBodySize',
+      header: ({ column }) => <DataTableColumnHeader column={column} title={t('requests.columns.requestBodySize')} />,
+      enableSorting: false,
+      enableHiding: true,
+      cell: ({ row }) => {
+        const value = formatRequestBodySize(row.original.requestBodySize);
+        return <span className={cn('font-mono text-xs', value === '-' && 'text-muted-foreground')}>{value}</span>;
       },
     },
     ...(permissions.canViewChannels
