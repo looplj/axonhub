@@ -32,7 +32,6 @@ import (
 func TestOpenCodeConsoleChannel_DefaultEndpoints(t *testing.T) {
 	require.Equal(t, []objects.ChannelEndpoint{
 		{APIFormat: llm.APIFormatOpenAIChatCompletion.String()},
-		{APIFormat: llm.APIFormatOpenAIResponse.String()},
 		{APIFormat: llm.APIFormatOpenAIEmbedding.String()},
 	}, DefaultEndpointsForChannelType(channel.TypeOpencode))
 	require.Equal(t, []objects.ChannelEndpoint{
@@ -70,10 +69,11 @@ func TestOpenCodeConsoleChannel_BuildsOutbounds(t *testing.T) {
 		}
 	}
 
-	t.Run("opencode exposes chat, responses, and embedding endpoints with Bearer auth", func(t *testing.T) {
+	t.Run("opencode exposes chat and embedding endpoints with Bearer auth", func(t *testing.T) {
 		ch, err := svc.buildChannelWithOutbounds(newChannel(channel.TypeOpencode, "https://opencode.ai/inference/openai/v1"))
 		require.NoError(t, err)
-		require.Len(t, ch.Outbounds, 3)
+		require.Len(t, ch.Outbounds, 2)
+		require.NotContains(t, ch.Outbounds, llm.APIFormatOpenAIResponse.String(), "opencode defaults must not advertise responses")
 
 		chatOutbound := ch.Outbounds[llm.APIFormatOpenAIChatCompletion.String()]
 		require.NotNil(t, chatOutbound)
@@ -85,17 +85,6 @@ func TestOpenCodeConsoleChannel_BuildsOutbounds(t *testing.T) {
 		require.Equal(t, httpclient.AuthTypeBearer, chatReq.Auth.Type)
 		require.Equal(t, "oc-test-key", chatReq.Auth.APIKey)
 		require.Equal(t, "session-123", chatReq.Headers.Get(opencode.SessionHeader))
-
-		responsesOutbound := ch.Outbounds[llm.APIFormatOpenAIResponse.String()]
-		require.NotNil(t, responsesOutbound)
-		require.NotSame(t, chatOutbound, responsesOutbound)
-
-		responsesReq, err := responsesOutbound.TransformRequest(ctx, chatRequest("gpt-6-luna"))
-		require.NoError(t, err)
-		require.Equal(t, "https://opencode.ai/inference/openai/v1/responses", responsesReq.URL)
-		require.NotNil(t, responsesReq.Auth)
-		require.Equal(t, httpclient.AuthTypeBearer, responsesReq.Auth.Type)
-		require.Equal(t, "session-123", responsesReq.Headers.Get(opencode.SessionHeader))
 
 		embeddingOutbound := ch.Outbounds[llm.APIFormatOpenAIEmbedding.String()]
 		require.NotNil(t, embeddingOutbound)

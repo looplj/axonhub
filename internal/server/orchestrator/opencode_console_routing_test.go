@@ -136,6 +136,19 @@ func TestOpenCodeConsoleSyncedModelsRouteToMatchingEndpoints(t *testing.T) {
 			wantURL:         "https://opencode.ai/inference/openai/v1/embeddings",
 		},
 		{
+			name: "responses inbound request for chat-only model stays on chat endpoint",
+			request: &llm.Request{
+				Model:       "deepseek-v4.1-flash",
+				RequestType: llm.RequestTypeChat,
+				APIFormat:   llm.APIFormatOpenAIResponse,
+				Messages:    messages,
+			},
+			wantChannelID:   opencodeChannel.ID,
+			wantChannelType: channel.TypeOpencode,
+			wantAPIFormat:   llm.APIFormatOpenAIChatCompletion.String(),
+			wantURL:         "https://opencode.ai/inference/openai/v1/chat/completions",
+		},
+		{
 			name: "responses synced model routes to responses endpoint",
 			request: &llm.Request{
 				Model:       "gpt-6-luna",

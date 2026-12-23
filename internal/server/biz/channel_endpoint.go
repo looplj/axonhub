@@ -230,7 +230,6 @@ var openAIChatOnlyDefaultEndpoints = []objects.ChannelEndpoint{
 
 var opencodeDefaultEndpoints = []objects.ChannelEndpoint{
 	{APIFormat: llm.APIFormatOpenAIChatCompletion.String()},
-	{APIFormat: llm.APIFormatOpenAIResponse.String()},
 	{APIFormat: llm.APIFormatOpenAIEmbedding.String()},
 }
 
