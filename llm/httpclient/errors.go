@@ -164,14 +164,14 @@ func ParseRetryAfterDuration(err error, now time.Time, maxDuration time.Duration
 func clampRetryAfterSeconds(seconds int64, maxDuration time.Duration) time.Duration {
 	if maxDuration > 0 {
 		maxSeconds := int64(maxDuration / time.Second)
-		if seconds >= maxSeconds {
+		if seconds > maxSeconds {
 			return maxDuration
 		}
 		return time.Duration(seconds) * time.Second
 	}
 
 	const maxInt64Seconds = math.MaxInt64 / int64(time.Second)
-	if seconds >= maxInt64Seconds {
+	if seconds > maxInt64Seconds {
 		return time.Duration(math.MaxInt64)
 	}
 	return time.Duration(seconds) * time.Second

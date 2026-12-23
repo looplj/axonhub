@@ -2,6 +2,7 @@ package httpclient
 
 import (
 	"errors"
+	"math"
 	"net/http"
 	"testing"
 	"time"
@@ -408,4 +409,76 @@ func TestParseRetryAfterDuration(t *testing.T) {
 			assert.Equal(t, tt.expectedDur, dur)
 		})
 	}
+}
+
+func TestClampRetryAfterSeconds(t *testing.T) {
+	const maxInt64Seconds = math.MaxInt64 / int64(time.Second)
+
+	tests := []struct {
+		name        string
+		seconds     int64
+		maxDuration time.Duration
+		expected    time.Duration
+	}{
+		{
+			name:        "equal to whole-second cap keeps exact seconds",
+			seconds:     10,
+			maxDuration: 10 * time.Second,
+			expected:    10 * time.Second,
+		},
+		{
+			name:        "one second before cap is unchanged",
+			seconds:     9,
+			maxDuration: 10 * time.Second,
+			expected:    9 * time.Second,
+		},
+		{
+			name:        "one second after cap is clamped",
+			seconds:     11,
+			maxDuration: 10 * time.Second,
+			expected:    10 * time.Second,
+		},
+		{
+			name:        "equal to floored sub-second cap does not inflate to cap",
+			seconds:     2,
+			maxDuration: 2900 * time.Millisecond,
+			expected:    2 * time.Second,
+		},
+		{
+			name:        "one second after floored sub-second cap clamps to cap",
+			seconds:     3,
+			maxDuration: 2900 * time.Millisecond,
+			expected:    2900 * time.Millisecond,
+		},
+		{
+			name:        "no cap allows exact max int64 seconds",
+			seconds:     maxInt64Seconds,
+			maxDuration: 0,
+			expected:    9223372036000000000,
+		},
+		{
+			name:        "no cap clamps seconds beyond max int64 to max duration",
+			seconds:     maxInt64Seconds + 1,
+			maxDuration: 0,
+			expected:    time.Duration(math.MaxInt64),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.expected, clampRetryAfterSeconds(tt.seconds, tt.maxDuration))
+		})
+	}
+}
+
+func TestParseRetryAfterDuration_NoCap(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	err := &Error{
+		StatusCode: http.StatusTooManyRequests,
+		Headers:    http.Header{"Retry-After": []string{"9223372037"}},
+	}
+
+	dur, status := ParseRetryAfterDuration(err, now, 0)
+	assert.Equal(t, RetryAfterOK, status)
+	assert.Equal(t, time.Duration(math.MaxInt64), dur)
 }

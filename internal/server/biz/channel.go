@@ -229,6 +229,11 @@ type ChannelService struct {
 
 	// perfCh is the channel for performance records for async processing.
 	perfCh chan *PerformanceRecord
+
+	// nowFunc overrides the clock used by auto-disable rule decisions and
+	// scheduling. Nil falls back to time.Now; tests inject it to cross timing
+	// boundaries without sleeping.
+	nowFunc func() time.Time
 }
 
 func (svc *ChannelService) RegisterScheduledTasks(ctx context.Context, s *scheduler.Scheduler) error {

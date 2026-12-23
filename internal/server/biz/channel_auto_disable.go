@@ -239,21 +239,19 @@ func (svc *ChannelService) evaluateRules(
 		}
 		svc.apiKeyErrorCounts[perf.ChannelID][ruleKey][countKey]++
 		count := svc.apiKeyErrorCounts[perf.ChannelID][ruleKey][countKey]
-		threshold := max(rule.Times, 1)
-		followImmediate := shouldFollowUpstreamRetryAfter(rule, perf, time.Now())
-		if followImmediate {
-			// Upstream already specified an explicit Retry-After window for this 429;
-			// act immediately rather than waiting for additional wasted attempts while
-			// the channel is deprioritized by in-memory soft cooldown.
-			threshold = 1
-		}
+		// Resolve the threshold and schedule against one clock snapshot so the
+		// decision cannot flip from follow-upstream to fixed fallback between
+		// threshold selection and execution.
+		plan := planAutoDisableAction(rule, perf, count, svc.now())
+		threshold := plan.threshold
 		_, actionInFlight := svc.apiKeyRuleActionsInFlight[perf.ChannelID][ruleKey]
 		shouldAct := count >= threshold && !actionInFlight
 		consumed := threshold
 		if shouldAct {
-			if followImmediate {
-				// Consume any previously accumulated streak so the credential starts
-				// fresh after recovering from the upstream-directed disable.
+			if plan.followUpstream {
+				// Upstream already specified an explicit Retry-After window for this
+				// 429; act immediately and consume any previously accumulated streak
+				// so the credential starts fresh after recovering.
 				consumed = count
 			}
 			svc.apiKeyErrorCounts[perf.ChannelID][ruleKey][countKey] -= consumed
@@ -262,7 +260,7 @@ func (svc *ChannelService) evaluateRules(
 		svc.apiKeyErrorCountsLock.Unlock()
 
 		if shouldAct {
-			actionSucceeded := svc.executeMatchedRuleAction(ctx, perf, rule, count)
+			actionSucceeded := svc.executeMatchedRuleAction(ctx, perf, plan)
 			svc.apiKeyErrorCountsLock.Lock()
 			if streakReset, stillClaimed := svc.apiKeyRuleActionsInFlight[perf.ChannelID][ruleKey]; stillClaimed {
 				delete(svc.apiKeyRuleActionsInFlight[perf.ChannelID], ruleKey)
@@ -340,6 +338,14 @@ func apiKeyRuleCounterKey(identity string, scope autoDisableScope, ruleIndex int
 	)
 }
 
+func (svc *ChannelService) now() time.Time {
+	if svc.nowFunc != nil {
+		return svc.nowFunc()
+	}
+
+	return time.Now()
+}
+
 func shouldFollowUpstreamRetryAfter(rule objects.APIKeyAutoDisableRule, perf *PerformanceRecord, now time.Time) bool {
 	return rule.Action == objects.APIKeyAutoDisableActionTemporary &&
 		rule.FollowRetryAfter &&
@@ -349,13 +355,45 @@ func shouldFollowUpstreamRetryAfter(rule objects.APIKeyAutoDisableRule, perf *Pe
 		perf.UpstreamRetryAfterExpiresAt.After(now)
 }
 
-func resolveTemporaryDisableSchedule(
+// autoDisablePlan is an immutable disable decision resolved once from a single
+// clock snapshot. Execution must apply the plan as-is instead of re-checking the
+// clock to decide whether following upstream Retry-After still applies;
+// otherwise a decision made with the follow-immediate threshold of 1 can fall
+// back to a fixed-duration disable after the upstream window elapsed, violating
+// the configured consecutive-error threshold.
+type autoDisablePlan struct {
+	rule           objects.APIKeyAutoDisableRule
+	count          int
+	threshold      int
+	followUpstream bool
+	expiresAt      *time.Time
+	reason         string
+}
+
+func planAutoDisableAction(
 	rule objects.APIKeyAutoDisableRule,
 	perf *PerformanceRecord,
 	count int,
 	now time.Time,
-) (expiresAt *time.Time, reason string) {
+) autoDisablePlan {
+	plan := autoDisablePlan{
+		rule:      rule,
+		count:     count,
+		threshold: max(rule.Times, 1),
+		reason:    fmt.Sprintf("Disabled by auto-disable rule after %d consecutive errors", count),
+	}
+
+	if rule.Action != objects.APIKeyAutoDisableActionTemporary {
+		return plan
+	}
+
 	if shouldFollowUpstreamRetryAfter(rule, perf, now) {
+		// Upstream already specified an explicit Retry-After window for this 429;
+		// act immediately rather than waiting for additional wasted attempts while
+		// the channel is deprioritized by in-memory soft cooldown.
+		plan.threshold = 1
+		plan.followUpstream = true
+
 		target := *perf.UpstreamRetryAfterExpiresAt
 		maxHours := rule.EffectiveMaxRetryAfterHours()
 		capTime := now.Add(time.Duration(maxHours) * time.Hour)
@@ -364,30 +402,30 @@ func resolveTemporaryDisableSchedule(
 			target = capTime
 			clamped = true
 		}
-		expiresAt = &target
+		plan.expiresAt = &target
 		if clamped {
-			reason = fmt.Sprintf(
+			plan.reason = fmt.Sprintf(
 				"Temporarily disabled until %s following upstream Retry-After (capped at %dh)",
 				target.Format(time.RFC3339),
 				maxHours,
 			)
 		} else {
-			reason = fmt.Sprintf(
+			plan.reason = fmt.Sprintf(
 				"Temporarily disabled until %s following upstream Retry-After",
 				target.Format(time.RFC3339),
 			)
 		}
-		return expiresAt, reason
+
+		return plan
 	}
 
 	if rule.DisableDurationMinutes != nil {
 		disabledUntil := now.Add(time.Duration(*rule.DisableDurationMinutes) * time.Minute)
-		expiresAt = &disabledUntil
-		reason = fmt.Sprintf("Temporarily disabled for %d minutes by auto-disable rule after %d consecutive errors", *rule.DisableDurationMinutes, count)
-		return expiresAt, reason
+		plan.expiresAt = &disabledUntil
+		plan.reason = fmt.Sprintf("Temporarily disabled for %d minutes by auto-disable rule after %d consecutive errors", *rule.DisableDurationMinutes, count)
 	}
 
-	return nil, fmt.Sprintf("Disabled by auto-disable rule after %d consecutive errors", count)
+	return plan
 }
 
 func matchesAPIKeyRule(rule objects.APIKeyAutoDisableRule, perf *PerformanceRecord) bool {
@@ -467,23 +505,23 @@ func nextAPIKeyRuleCronOccurrence(rule objects.APIKeyAutoDisableRule, now time.T
 func (svc *ChannelService) executeMatchedRuleAction(
 	ctx context.Context,
 	perf *PerformanceRecord,
-	rule objects.APIKeyAutoDisableRule,
-	count int,
+	plan autoDisablePlan,
 ) bool {
 	if perf.APIKey == "" {
-		return svc.executeChannelRuleAction(ctx, perf, rule, count)
+		return svc.executeChannelRuleAction(ctx, perf, plan)
 	}
 
-	return svc.executeAPIKeyRuleAction(ctx, perf, rule, count)
+	return svc.executeAPIKeyRuleAction(ctx, perf, plan)
 }
 
 func (svc *ChannelService) executeAPIKeyRuleAction(
 	ctx context.Context,
 	perf *PerformanceRecord,
-	rule objects.APIKeyAutoDisableRule,
-	count int,
+	plan autoDisablePlan,
 ) bool {
-	reason := fmt.Sprintf("Disabled by auto-disable rule after %d consecutive errors", count)
+	rule := plan.rule
+	count := plan.count
+	reason := plan.reason
 
 	action := rule.Action
 
@@ -498,7 +536,7 @@ func (svc *ChannelService) executeAPIKeyRuleAction(
 
 	switch action {
 	case objects.APIKeyAutoDisableActionUntilCron:
-		expiresAt, err := nextAPIKeyRuleCronOccurrence(rule, time.Now())
+		expiresAt, err := nextAPIKeyRuleCronOccurrence(rule, svc.now())
 		if err != nil {
 			log.Error(ctx, "Failed to resolve api key rule cron schedule",
 				log.Int("channel_id", perf.ChannelID),
@@ -574,12 +612,20 @@ func (svc *ChannelService) executeAPIKeyRuleAction(
 		return true
 	}
 
-	expiresAt, tempReason := resolveTemporaryDisableSchedule(rule, perf, count, time.Now())
-	if tempReason != "" {
-		reason = tempReason
+	if plan.followUpstream && (plan.expiresAt == nil || !plan.expiresAt.After(svc.now())) {
+		// The upstream-directed window already elapsed between decision and
+		// execution. Do not persist a disable that would either be a no-op or
+		// silently reuse the follow-immediate threshold of 1 for the fixed
+		// fallback; reporting failure restores the consumed streak so later
+		// failures re-evaluate against the configured threshold.
+		log.Debug(ctx, "Skipping temporary disable following upstream Retry-After: window already elapsed",
+			log.Int("channel_id", perf.ChannelID),
+		)
+
+		return false
 	}
 
-	if err := svc.DisableAPIKey(ctx, perf.ChannelID, perf.APIKey, perf.ResponseStatusCode, reason, expiresAt); err != nil {
+	if err := svc.DisableAPIKey(ctx, perf.ChannelID, perf.APIKey, perf.ResponseStatusCode, reason, plan.expiresAt); err != nil {
 		log.Error(ctx, "Failed to temporarily disable API key by auto-disable rule",
 			log.Int("channel_id", perf.ChannelID),
 			log.Cause(err),
@@ -593,10 +639,10 @@ func (svc *ChannelService) executeAPIKeyRuleAction(
 func (svc *ChannelService) executeChannelRuleAction(
 	ctx context.Context,
 	perf *PerformanceRecord,
-	rule objects.APIKeyAutoDisableRule,
-	count int,
+	plan autoDisablePlan,
 ) bool {
-	reason := fmt.Sprintf("Disabled by auto-disable rule after %d consecutive errors", count)
+	rule := plan.rule
+	reason := plan.reason
 	action := rule.Action
 	if action == objects.APIKeyAutoDisableActionPermanentDelete {
 		log.Warn(ctx, "permanent_disable_delete degraded to permanent_disable for keyless channel",
@@ -606,11 +652,9 @@ func (svc *ChannelService) executeChannelRuleAction(
 	}
 
 	var expiresAt *time.Time
-	now := time.Now()
-	effectiveThreshold := max(rule.Times, 1)
 	switch action {
 	case objects.APIKeyAutoDisableActionUntilCron:
-		next, err := nextAPIKeyRuleCronOccurrence(rule, now)
+		next, err := nextAPIKeyRuleCronOccurrence(rule, svc.now())
 		if err != nil {
 			log.Error(ctx, "Failed to resolve channel auto-disable cron schedule",
 				log.Int("channel_id", perf.ChannelID),
@@ -621,14 +665,20 @@ func (svc *ChannelService) executeChannelRuleAction(
 		}
 		expiresAt = &next
 		reason = fmt.Sprintf("Disabled until %s by auto-disable rule after %d consecutive errors",
-			next.Format(time.RFC3339), count)
+			next.Format(time.RFC3339), plan.count)
 	case objects.APIKeyAutoDisableActionTemporary:
-		if shouldFollowUpstreamRetryAfter(rule, perf, now) {
-			effectiveThreshold = 1
+		if plan.followUpstream && (plan.expiresAt == nil || !plan.expiresAt.After(svc.now())) {
+			// See executeAPIKeyRuleAction: never convert an elapsed follow-upstream
+			// decision into a fixed-duration disable under the threshold of 1.
+			log.Debug(ctx, "Skipping channel disable following upstream Retry-After: window already elapsed",
+				log.Int("channel_id", perf.ChannelID),
+			)
+
+			return false
 		}
-		expiresAt, reason = resolveTemporaryDisableSchedule(rule, perf, count, now)
+		expiresAt = plan.expiresAt
 	}
 
-	svc.markChannelUnavailable(ctx, perf.ChannelID, perf.ResponseStatusCode, effectiveThreshold, count, expiresAt, reason)
+	svc.markChannelUnavailable(ctx, perf.ChannelID, perf.ResponseStatusCode, plan.threshold, plan.count, expiresAt, reason)
 	return true
 }
