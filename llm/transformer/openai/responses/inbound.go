@@ -585,7 +585,6 @@ func convertReasoningWithFollowing(items []Item, startIdx int) (*llm.Message, in
 
 	// Look ahead for subsequent function_call items and assistant content to merge.
 	var mergedAssistantMessage bool
-	markedCalls := 0
 	for i := startIdx + consumed; i < len(items); i++ {
 		nextItem := &items[i]
 
@@ -622,18 +621,14 @@ func convertReasoningWithFollowing(items []Item, startIdx int) (*llm.Message, in
 			consumed++
 
 		case "message", "input_text", "":
-			if nextItem.Role != "assistant" {
-				return msg, consumed, nil
-			}
-			// A phase belongs to one assistant item. Stop before combining it
-			// with another item's content or replacing its phase.
-			if mergedAssistantMessage && (msg.ResponsesPhase != nil || nextItem.Phase != nil) {
+			// A Chat message has only one content field. Even without a phase,
+			// consuming a second assistant item would overwrite the first.
+			if nextItem.Role != "assistant" || mergedAssistantMessage {
 				return msg, consumed, nil
 			}
 			if nextItem.Content != nil || nextItem.Text != nil {
-				for markedCalls < len(msg.ToolCalls) {
-					msg.ToolCalls[markedCalls].ResponsesBeforeContent = true
-					markedCalls++
+				for j := range msg.ToolCalls {
+					msg.ToolCalls[j].ResponsesBeforeContent = true
 				}
 			}
 			applyMessageItem(msg, nextItem)

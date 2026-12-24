@@ -66,6 +66,8 @@ func TestResponsesInputOrderAcrossToolCalls(t *testing.T) {
 	const custom = `{"type":"custom_tool_call","call_id":"b","name":"run","input":"one"}`
 	const customResult = `{"type":"custom_tool_call_output","call_id":"b","output":"two"}`
 	const note = `{"type":"message","role":"assistant","phase":"commentary","status":"completed","content":[{"type":"output_text","text":"checking"}]}`
+	const first = `{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"first"}]}`
+	const second = `{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"second"}]}`
 	const empty = `{"type":"message","role":"assistant","phase":"commentary","status":"completed","content":[]}`
 
 	out, err := responses.NewOutboundTransformer("https://example.invalid", "test")
@@ -79,6 +81,8 @@ func TestResponsesInputOrderAcrossToolCalls(t *testing.T) {
 		{"overlapping calls", []string{call, note, custom, result, customResult}},
 		{"separate reasoning groups", []string{call, reasoning, custom, empty, result, customResult}},
 		{"commentary on both sides", []string{reasoning, note, call, empty, result}},
+		{"unphased text on both sides", []string{reasoning, first, call, second, result}},
+		{"consecutive unphased messages", []string{reasoning, first, second, call, result}},
 		{"consecutive groups", []string{call, note, result, custom, empty, customResult}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
