@@ -553,7 +553,8 @@ func convertReasoningWithFollowing(items []Item, startIdx int) (*llm.Message, in
 		msg.ReasoningSignature = lo.ToPtr(signature)
 	}
 
-	// Look ahead for subsequent function_call items to merge
+	// Look ahead for subsequent function_call items and assistant content to merge.
+	var mergedAssistantMessage bool
 	for i := startIdx + consumed; i < len(items); i++ {
 		nextItem := &items[i]
 
@@ -590,22 +591,17 @@ func convertReasoningWithFollowing(items []Item, startIdx int) (*llm.Message, in
 			consumed++
 
 		case "message", "input_text", "":
-			// If we encounter a text message with assistant role, merge its content
-			if nextItem.Role == "assistant" {
-				msg.ID = nextItem.ID
-				if nextItem.Content != nil && len(nextItem.Content.Items) > 0 && nextItem.isOutputMessageContent() {
-					msg.Content = convertContentItemsToMessageContent(nextItem.GetContentItems())
-				} else if nextItem.Content != nil {
-					msg.Content = convertToMessageContent(*nextItem.Content)
-				} else if nextItem.Text != nil {
-					msg.Content = llm.MessageContent{Content: nextItem.Text}
-				}
-
-				consumed++
-			} else {
-				// Non-assistant message, stop merging
+			if nextItem.Role != "assistant" {
 				return msg, consumed, nil
 			}
+			// A phase belongs to one assistant item. Stop before combining it
+			// with another item's content or replacing its phase.
+			if mergedAssistantMessage && (msg.ResponsesPhase != nil || nextItem.Phase != nil) {
+				return msg, consumed, nil
+			}
+			applyMessageItem(msg, nextItem)
+			mergedAssistantMessage = true
+			consumed++
 
 		default:
 			// Any other type (including function_call_output), stop merging
@@ -616,6 +612,26 @@ func convertReasoningWithFollowing(items []Item, startIdx int) (*llm.Message, in
 	return msg, consumed, nil
 }
 
+func applyMessageItem(msg *llm.Message, item *Item) {
+	msg.ID = item.ID
+	if msg.Role == "assistant" {
+		msg.ResponsesPhase = item.Phase
+	}
+
+	if item.isOutputMessageContent() {
+		msg.Content = convertContentItemsToMessageContent(item.GetContentItems())
+	} else if item.Content != nil {
+		msg.Content = convertToMessageContent(*item.Content)
+		// Only an originally empty array represents an empty message.
+		// Unsupported parts may all have been dropped during conversion.
+		if len(item.Content.Items) > 0 && len(msg.Content.MultipleContent) == 0 {
+			msg.Content.MultipleContent = nil
+		}
+	} else if item.Text != nil {
+		msg.Content = llm.MessageContent{Content: item.Text}
+	}
+}
+
 // convertItemToMessage converts a single input item to an llm.Message.
 func convertItemToMessage(item *Item) (*llm.Message, error) {
 	if item == nil {
@@ -624,19 +640,8 @@ func convertItemToMessage(item *Item) (*llm.Message, error) {
 
 	switch item.Type {
 	case "message", "input_text", "":
-		msg := &llm.Message{
-			ID:   item.ID,
-			Role: item.Role,
-		}
-
-		// Handle content - check Content.Items first (output message format from JSON)
-		if item.Content != nil && len(item.Content.Items) > 0 && item.isOutputMessageContent() {
-			msg.Content = convertContentItemsToMessageContent(item.GetContentItems())
-		} else if item.Content != nil {
-			msg.Content = convertToMessageContent(*item.Content)
-		} else if item.Text != nil {
-			msg.Content = llm.MessageContent{Content: item.Text}
-		}
+		msg := &llm.Message{Role: item.Role}
+		applyMessageItem(msg, item)
 
 		return msg, nil
 	case "input_image":

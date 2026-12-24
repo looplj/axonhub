@@ -5,13 +5,58 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/auth"
 	"github.com/looplj/axonhub/llm/httpclient"
+	"github.com/looplj/axonhub/llm/oauth"
 	"github.com/looplj/axonhub/llm/transformer"
+	"github.com/looplj/axonhub/llm/transformer/openai/codex"
 	"github.com/looplj/axonhub/llm/transformer/openai/responses"
 )
+
+func TestResponsesAssistantPhaseSurvivesCodexRequestConversion(t *testing.T) {
+	body := []byte(`{
+		"model":"synthetic",
+		"max_output_tokens":100,
+		"input":[
+			{"role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"Checking."}]},
+			{"type":"function_call","call_id":"call_lookup","name":"lookup","arguments":"{}"},
+			{"type":"function_call_output","call_id":"call_lookup","output":"Found."},
+			{"type":"reasoning","id":"rs_followup","summary":[],"encrypted_content":"gAAAA_FOLLOWUP"},
+			{"role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"One more check."}]},
+			{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"Done."}]},
+			{"role":"assistant","content":[{"type":"output_text","text":"Done."}]},
+			{"role":"assistant","phase":"commentary","content":[]},
+			{"role":"assistant","phase":"commentary","content":[{"type":"refusal","refusal":"Unsupported part"}]}
+		]
+	}`)
+	req, err := responses.NewInboundTransformer().TransformRequest(t.Context(), &httpclient.Request{Body: body})
+	require.NoError(t, err)
+	require.NotNil(t, req.MaxCompletionTokens)
+
+	outbound, err := codex.NewOutboundTransformer(codex.Params{
+		BaseURL:       "https://example.invalid",
+		TokenProvider: oauth.NewStaticTokenProvider(&oauth.OAuthCredentials{AccessToken: "synthetic"}),
+		Transport:     responses.TransportWebSocket,
+	})
+	require.NoError(t, err)
+
+	wire, err := outbound.TransformRequest(t.Context(), req)
+	require.NoError(t, err)
+	require.False(t, gjson.GetBytes(wire.Body, "max_output_tokens").Exists())
+	require.JSONEq(t, `[
+		{"type":"message","role":"assistant","phase":"commentary","status":"completed","content":[{"type":"output_text","text":"Checking."}]},
+		{"type":"function_call","call_id":"call_lookup","name":"lookup","arguments":"{}"},
+		{"type":"function_call_output","call_id":"call_lookup","output":"Found."},
+		{"type":"reasoning","id":"rs_followup","summary":[],"encrypted_content":"gAAAA_FOLLOWUP"},
+		{"type":"message","role":"assistant","phase":"commentary","status":"completed","content":[{"type":"output_text","text":"One more check."}]},
+		{"type":"message","role":"assistant","phase":"final_answer","status":"completed","content":[{"type":"output_text","text":"Done."}]},
+		{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Done."}]},
+		{"type":"message","role":"assistant","phase":"commentary","status":"completed","content":[]}
+	]`, gjson.GetBytes(wire.Body, "input").Raw)
+}
 
 func TestResponsesProtocolCharacterization(t *testing.T) {
 	// Given: the existing HTTP transformer and a synthetic client body.

@@ -413,15 +413,19 @@ func convertAssistantMessage(msg llm.Message) []Item {
 	}
 
 	var contentItems []Item
+	if msg.ResponsesPhase != nil && msg.Content.MultipleContent != nil && len(msg.Content.MultipleContent) == 0 {
+		contentItems = []Item{}
+	}
 
 	flushMessage := func() {
-		if len(contentItems) == 0 {
+		if contentItems == nil {
 			return
 		}
 
 		items = append(items, Item{
 			Type:    "message",
 			Role:    msg.Role,
+			Phase:   msg.ResponsesPhase,
 			Status:  lo.ToPtr("completed"),
 			Content: &Input{Items: contentItems},
 		})

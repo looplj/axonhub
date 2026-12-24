@@ -186,6 +186,7 @@ func convertCompactMessageToItems(msg llm.Message) []Item {
 			ID:      msg.ID,
 			Type:    "message",
 			Role:    role,
+			Phase:   msg.ResponsesPhase,
 			Content: &Input{Items: contentItems},
 			Status:  lo.ToPtr("completed"),
 		})

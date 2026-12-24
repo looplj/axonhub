@@ -371,6 +371,10 @@ type Message struct {
 
 	// user, assistant, system, tool, developer
 	Role string `json:"role,omitempty"`
+
+	// ResponsesPhase preserves the phase of an OpenAI Responses assistant input item.
+	ResponsesPhase *string `json:"-"`
+
 	// Content of the message.
 	// string or []ContentPart, be careful about the omitzero tag, it required.
 	// Some framework may depended on the behavior, we should not response the field if not present.
