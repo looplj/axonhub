@@ -1,4 +1,4 @@
-// 职责: 验证只有官方 Codex 连接上与握手匹配的输出元数据允许在回放时省略。
+// 职责: 验证 Codex WebSocket 回放中的握手注解匹配和输入项顺序。
 // 关联文件:
 //
 //	llm/transformer/openai/codex/outbound.go
@@ -8,6 +8,7 @@ package codex
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -54,61 +55,7 @@ func TestCodexWebSocketReplaysHandshakeMetadata(t *testing.T) {
 		{"explicit null", true, initial, `,"internal_chat_message_metadata_passthrough":null`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(shared.WithSessionScope(t.Context(), "test"), 5*time.Second)
-			defer cancel()
-			ctx = shared.WithSessionID(ctx, "session")
-			frames := make(chan []byte, 2)
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				conn, err := websocket.Accept(w, r, nil)
-				if !assert.NoError(t, err) {
-					return
-				}
-				defer conn.CloseNow()
-				for _, response := range []string{
-					`{"type":"response.completed","response":{"id":"r1","status":"completed","output":` + output + `}}`,
-					`{"type":"response.completed","response":{"id":"r2","status":"completed","output":[` + message + `]}}`,
-					`{"type":"response.completed","response":{"id":"r3","status":"completed","output":[]}}`,
-					`{"type":"response.completed","response":{"id":"r4","status":"completed","output":[]}}`,
-				} {
-					_, frame, err := conn.Read(ctx)
-					if err != nil {
-						return
-					}
-					frames <- frame
-					if !assert.NoError(t, conn.Write(ctx, websocket.MessageText, []byte(response))) {
-						return
-					}
-				}
-			}))
-			defer server.Close()
-			base := server.URL
-			if tc.official {
-				base = codexBaseURL
-			}
-			tr, err := NewOutboundTransformer(Params{
-				BaseURL: base, Transport: responses.TransportWebSocket,
-				TokenProvider: staticTokenGetter{creds: &oauth.OAuthCredentials{AccessToken: "synthetic"}},
-			})
-			require.NoError(t, err)
-			defer tr.Stop()
-			exec := tr.CustomizeExecutor(httpclient.NewHttpClientWithClient(server.Client()))
-			send := func(id, items string) ([]byte, string) {
-				t.Helper()
-				raw := &httpclient.Request{Body: []byte(`{"model":"gpt-5","max_output_tokens":100,"input":[` + items + `]}`)}
-				llmReq, err := responses.NewInboundTransformer().TransformRequest(ctx, raw)
-				require.NoError(t, err)
-				req, err := tr.TransformRequest(ctx, llmReq)
-				require.NoError(t, err)
-				req.URL = server.URL
-				req.Headers.Set(TurnMetadataHeader, `{"turn_id":"`+id+`"}`)
-				s, err := exec.DoStream(ctx, req)
-				require.NoError(t, err)
-				for s.Next() {
-				}
-				require.NoError(t, s.Err())
-				require.NoError(t, s.Close())
-				return <-frames, gjson.GetBytes(req.Body, "input").Raw
-			}
+			send := codexWebSocketReplay(t, tc.official, output, "["+message+"]", "[]", "[]")
 			send(tc.handshake, question)
 			frame, full := send(later, history(tc.extra))
 			if !tc.delta {
@@ -132,5 +79,102 @@ func TestCodexWebSocketReplaysHandshakeMetadata(t *testing.T) {
 			require.Equal(t, "r3", gjson.GetBytes(frame, "previous_response_id").String())
 			require.JSONEq(t, "["+gjson.Get(full, "5").Raw+"]", gjson.GetBytes(frame, "input").Raw)
 		})
+	}
+}
+
+func TestCodexWebSocketPreservesReplayItemOrder(t *testing.T) {
+	const turnID = "9bfc3079-c233-415a-90e2-35cc93b839a6"
+	const question = `{"type":"message","role":"user","content":[{"type":"input_text","text":"check"}]}`
+	const reasoning = `{"type":"reasoning","id":"rs_check","encrypted_content":"gAAAA_CHECK","summary":[]}`
+	const text = `{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"checking"}]}`
+	const commentary = `{"type":"message","role":"assistant","phase":"commentary","status":"completed","content":[{"type":"output_text","text":"checking"}]}`
+	const call = `{"type":"function_call","call_id":"c","name":"check","arguments":"{}"}`
+	const result = `{"type":"function_call_output","call_id":"c","output":"ok"}`
+
+	for _, tc := range []struct {
+		name           string
+		providerOutput string
+		replayedOutput string
+		delta          bool
+	}{
+		{"faithful replay after reasoning", reasoning + "," + call + "," + commentary, reasoning + "," + call + "," + commentary, true},
+		{"commentary moved after the call", reasoning + "," + commentary + "," + call, reasoning + "," + call + "," + commentary, false},
+		{"faithful replay without reasoning", call + "," + commentary, call + "," + commentary, true},
+		{"commentary inserted before tool result", call, call + "," + commentary, false},
+		{"unphased text inserted before call", reasoning + "," + call + "," + text, reasoning + "," + text + "," + call + "," + text, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			send := codexWebSocketReplay(t, true, "["+tc.providerOutput+"]", "[]")
+			send(turnID, question)
+			history := question + "," + tc.replayedOutput + "," + result
+			frame, _ := send(turnID, history)
+
+			if tc.delta {
+				require.Equal(t, "r1", gjson.GetBytes(frame, "previous_response_id").String())
+				require.JSONEq(t, "["+result+"]", gjson.GetBytes(frame, "input").Raw)
+				return
+			}
+			require.False(t, gjson.GetBytes(frame, "previous_response_id").Exists())
+			require.JSONEq(t, "["+history+"]", gjson.GetBytes(frame, "input").Raw)
+		})
+	}
+}
+
+func codexWebSocketReplay(t *testing.T, official bool, outputs ...string) func(turnID, items string) ([]byte, string) {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(shared.WithSessionScope(t.Context(), "test"), 5*time.Second)
+	t.Cleanup(cancel)
+	ctx = shared.WithSessionID(ctx, "session")
+	frames := make(chan []byte, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if !assert.NoError(t, err) {
+			return
+		}
+		defer conn.CloseNow()
+		for i, output := range outputs {
+			_, frame, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			frames <- frame
+			response := fmt.Sprintf(`{"type":"response.completed","response":{"id":"r%d","status":"completed","output":%s}}`, i+1, output)
+			if !assert.NoError(t, conn.Write(ctx, websocket.MessageText, []byte(response))) {
+				return
+			}
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	base := server.URL
+	if official {
+		base = codexBaseURL
+	}
+	tr, err := NewOutboundTransformer(Params{
+		BaseURL: base, Transport: responses.TransportWebSocket,
+		TokenProvider: staticTokenGetter{creds: &oauth.OAuthCredentials{AccessToken: "synthetic"}},
+	})
+	require.NoError(t, err)
+	t.Cleanup(tr.Stop)
+	exec := tr.CustomizeExecutor(httpclient.NewHttpClientWithClient(server.Client()))
+	return func(turnID, items string) ([]byte, string) {
+		t.Helper()
+
+		// max_output_tokens makes Codex use the typed request body.
+		raw := &httpclient.Request{Body: []byte(`{"model":"gpt-5","max_output_tokens":100,"input":[` + items + `]}`)}
+		llmReq, err := responses.NewInboundTransformer().TransformRequest(ctx, raw)
+		require.NoError(t, err)
+		req, err := tr.TransformRequest(ctx, llmReq)
+		require.NoError(t, err)
+		req.URL = server.URL
+		req.Headers.Set(TurnMetadataHeader, `{"turn_id":"`+turnID+`"}`)
+		s, err := exec.DoStream(ctx, req)
+		require.NoError(t, err)
+		for s.Next() {
+		}
+		require.NoError(t, s.Err())
+		require.NoError(t, s.Close())
+		return <-frames, gjson.GetBytes(req.Body, "input").Raw
 	}
 }
