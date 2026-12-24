@@ -115,6 +115,16 @@ func convertToLLMRequestWithAPIFormat(req *Request, options *ConvertToLLMRequest
 		}
 	}
 
+	// Helper: text of a tool output. A string is already the text the tool returned.
+	// Decoding it as JSON would change outputs such as "1.0" or a long numeric ID.
+	outputToText := func(output any) string {
+		if text, ok := output.(string); ok {
+			return text
+		}
+
+		return rawToString(anyToRaw(output))
+	}
+
 	// Helper: determine tool name
 	getToolName := func(p UIMessagePart) string {
 		if p.ToolName != "" {
@@ -321,16 +331,15 @@ func convertToLLMRequestWithAPIFormat(req *Request, options *ConvertToLLMRequest
 							if p.State == "output-error" && p.ErrorText != "" {
 								outputText = p.ErrorText
 							} else {
-								outputText = rawToString(anyToRaw(p.Output))
+								outputText = outputToText(p.Output)
 							}
 
-							if outputText != "" {
-								toolMessages = append(toolMessages, llm.Message{
-									Role:       "tool",
-									ToolCallID: lo.ToPtr(p.ToolCallID),
-									Content:    llm.MessageContent{Content: lo.ToPtr(outputText)},
-								})
-							}
+							// Send empty results too: providers reject a tool call that has no result.
+							toolMessages = append(toolMessages, llm.Message{
+								Role:       "tool",
+								ToolCallID: lo.ToPtr(p.ToolCallID),
+								Content:    llm.MessageContent{Content: lo.ToPtr(outputText)},
+							})
 						}
 					}
 				}
