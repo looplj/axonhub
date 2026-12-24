@@ -32,6 +32,11 @@ func TestCodexWebSocketReplaysHandshakeMetadata(t *testing.T) {
 	const question = `{"role":"user","content":"check"}`
 	const call = `{"type":"function_call","call_id":"c","name":"check","arguments":"{}"}`
 	const result = `{"type":"function_call_output","call_id":"c","output":"ok"}`
+	const message = `{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"done"}]}`
+	const changed = `,"metadata":{"turn_id":"different"}`
+	history := func(extra string) string {
+		return question + "," + call[:len(call)-1] + extra + "}," + result
+	}
 	const annotations = `"metadata":{"turn_id":"` + initial + `"},"internal_chat_message_metadata_passthrough":{"turn_id":"` + initial + `","create_time":1700000000.123}`
 	const output = `[{"type":"function_call","call_id":"c","name":"check","arguments":"{ }","status":"completed","id":"fc",` + annotations + `}]`
 	for _, tc := range []struct {
@@ -45,7 +50,7 @@ func TestCodexWebSocketReplaysHandshakeMetadata(t *testing.T) {
 		{"relay", false, initial, "", false},
 		{"wrong turn", true, later, "", false},
 		{"invalid turn", true, "invalid", "", false},
-		{"explicit metadata", true, initial, `,"metadata":{"turn_id":"different"}`, false},
+		{"explicit metadata", true, initial, changed, false},
 		{"explicit null", true, initial, `,"internal_chat_message_metadata_passthrough":null`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -61,7 +66,9 @@ func TestCodexWebSocketReplaysHandshakeMetadata(t *testing.T) {
 				defer conn.CloseNow()
 				for _, response := range []string{
 					`{"type":"response.completed","response":{"id":"r1","status":"completed","output":` + output + `}}`,
-					`{"type":"response.completed","response":{"id":"r2","status":"completed","output":[]}}`,
+					`{"type":"response.completed","response":{"id":"r2","status":"completed","output":[` + message + `]}}`,
+					`{"type":"response.completed","response":{"id":"r3","status":"completed","output":[]}}`,
+					`{"type":"response.completed","response":{"id":"r4","status":"completed","output":[]}}`,
 				} {
 					_, frame, err := conn.Read(ctx)
 					if err != nil {
@@ -103,15 +110,27 @@ func TestCodexWebSocketReplaysHandshakeMetadata(t *testing.T) {
 				return <-frames, gjson.GetBytes(req.Body, "input").Raw
 			}
 			send(tc.handshake, question)
-			history := question + "," + call[:len(call)-1] + tc.extra + "}," + result
-			frame, full := send(later, history)
-			if tc.delta {
-				require.Equal(t, "r1", gjson.GetBytes(frame, "previous_response_id").String())
-				require.JSONEq(t, "["+gjson.Get(full, "2").Raw+"]", gjson.GetBytes(frame, "input").Raw)
-			} else {
+			frame, full := send(later, history(tc.extra))
+			if !tc.delta {
 				require.False(t, gjson.GetBytes(frame, "previous_response_id").Exists())
 				require.JSONEq(t, full, gjson.GetBytes(frame, "input").Raw)
+				return
 			}
+			require.Equal(t, "r1", gjson.GetBytes(frame, "previous_response_id").String())
+			require.JSONEq(t, "["+gjson.Get(full, "2").Raw+"]", gjson.GetBytes(frame, "input").Raw)
+
+			// The edit is in the fingerprinted prefix. The newest output has
+			// no annotations, so disabling annotation matching alone is insufficient.
+			const followup = "," + message + "," + question
+			frame, full = send(later, history(changed)+followup)
+			require.False(t, gjson.Get(full, "1.metadata").Exists())
+			require.False(t, gjson.GetBytes(frame, "previous_response_id").Exists())
+			require.JSONEq(t, full, gjson.GetBytes(frame, "input").Raw)
+
+			// The full third request establishes a new, verifiable prefix.
+			frame, full = send(later, history("")+followup+","+question)
+			require.Equal(t, "r3", gjson.GetBytes(frame, "previous_response_id").String())
+			require.JSONEq(t, "["+gjson.Get(full, "5").Raw+"]", gjson.GetBytes(frame, "input").Raw)
 		})
 	}
 }

@@ -557,7 +557,6 @@ type pooledWebSocketConn struct {
 }
 
 type webSocketLease struct {
-	codexTurnID  string
 	receiver     *webSocketReceiver
 	readTarget   *webSocketReadTarget
 	conn         *websocket.Conn
@@ -569,6 +568,7 @@ type webSocketLease struct {
 	once         sync.Once
 	generation   uint64
 	native       bool
+	explicitMeta bool
 }
 
 func (e *WebSocketExecutor) acquirePreparedLease(ctx context.Context, request *httpclient.Request, wsURL string, headers http.Header, payload map[string]any) (*webSocketLease, error) {
@@ -578,9 +578,7 @@ func (e *WebSocketExecutor) acquirePreparedLease(ctx context.Context, request *h
 	}
 
 	lease.native = shared.IsResponsesWebSocket(ctx)
-	if lease.pooled != nil && request.TransformerMetadata[explicitReplayMetadataKey] != true {
-		lease.codexTurnID = lease.pooled.codexTurnID
-	}
+	lease.explicitMeta = request.TransformerMetadata[explicitReplayMetadataKey] == true
 	if err := prepareWebSocketPayloadForLease(payload, lease); err != nil {
 		lease.release(true)
 		return nil, err
@@ -1131,7 +1129,13 @@ func prepareWebSocketPayloadForLease(payload map[string]any, lease *webSocketLea
 		return nil
 	}
 
-	suffix, ok := previous.suffix(input, lease.codexTurnID)
+	// Typed conversion can strip an edit to a Codex annotation anywhere
+	// in the prefix, even when the latest output has no annotations.
+	// Keep the full input's fingerprint for the next turn.
+	if lease.explicitMeta && lease.pooled.codexTurnID != "" {
+		return nil
+	}
+	suffix, ok := previous.suffix(input, lease.pooled.codexTurnID)
 	if !ok || suffixStartsWithResponseOutput(suffix) {
 		return nil
 	}
