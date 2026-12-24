@@ -232,6 +232,27 @@ func TestCompactResponsePreservesEmptyPhasedMessage(t *testing.T) {
 	require.Equal(t, "done", output[1].Get("content.0.text").String())
 }
 
+func TestCompactResponseKeepsAssistantMessagesBeforeToolResult(t *testing.T) {
+	outbound, err := NewOutboundTransformer("https://example.invalid", "test-key")
+	require.NoError(t, err)
+	decoded, err := outbound.TransformResponse(t.Context(), &httpclient.Response{
+		Request:    &httpclient.Request{RequestType: string(llm.RequestTypeCompact)},
+		StatusCode: http.StatusOK,
+		Body: []byte(`{"object":"response.compaction","output":[
+			{"type":"reasoning","id":"rs","summary":[],"encrypted_content":"gAAAA_TEST"},
+			{"type":"message","role":"assistant","id":"before","content":[{"type":"output_text","text":"first"}]},
+			{"type":"function_call","call_id":"c","name":"check","arguments":"{}"},
+			{"type":"message","role":"assistant","id":"after","content":[{"type":"output_text","text":"second"}]},
+			{"type":"function_call_output","id":"result","call_id":"c","output":"ok"}
+		]}`),
+	})
+	require.NoError(t, err)
+
+	encoded, err := NewCompactInboundTransformer().TransformResponse(t.Context(), decoded)
+	require.NoError(t, err)
+	require.JSONEq(t, `["rs","before","after","result"]`, gjson.GetBytes(encoded.Body, "output.#.id").Raw)
+}
+
 func TestOutboundTransformer_TransformCompactResponse(t *testing.T) {
 	transformer, err := NewOutboundTransformer("https://api.openai.com/v1", "test-key")
 	require.NoError(t, err)

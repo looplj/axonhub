@@ -149,10 +149,9 @@ func (t *CompactInboundTransformer) TransformResponse(ctx context.Context, llmRe
 func convertCompactMessagesToItems(msgs []llm.Message) []Item {
 	items := make([]Item, 0, len(msgs))
 
-	for _, msg := range msgs {
-		items = append(items, buildReasoningItems(msg)...)
-
-		items = append(items, convertCompactMessageToItems(msg)...)
+	for msg := range responsesInputOrder(msgs) {
+		items = append(items, buildReasoningItems(*msg)...)
+		items = append(items, convertCompactMessageToItems(*msg)...)
 	}
 
 	return items
