@@ -559,6 +559,12 @@ function syncThinkingMachinesModels(modelsJsonPath, modelsDevData) {
 		if (!model) {
 			throw new Error(`Models.dev is missing required model: ${modelID}`);
 		}
+		if (
+			typeof model.canonical_model_id !== "string" ||
+			!model.canonical_model_id.trim()
+		) {
+			throw new Error(`Models.dev model ${modelID} has no canonical_model_id`);
+		}
 
 		return {
 			...deepClone(model),
