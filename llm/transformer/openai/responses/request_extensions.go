@@ -23,7 +23,10 @@ var rawCompactRequestFields = []string{
 	"service_tier",
 }
 
-const explicitReplayMetadataKey = "openai_responses_explicit_item_metadata"
+const (
+	explicitReplayMetadataKey = "openai_responses_explicit_item_metadata"
+	droppedToolIdentityKey    = "openai_responses_dropped_tool_identity"
+)
 
 func attachOpenAIResponsesRequestExtensions(chatReq *llm.Request, req *Request, rawBody []byte) {
 	if chatReq == nil || req == nil {
@@ -38,15 +41,23 @@ func attachOpenAIResponsesRequestExtensions(chatReq *llm.Request, req *Request, 
 			break
 		}
 		input := &req.Input.Items[i]
-		if input.Role != "assistant" && input.Type != "function_call" && input.Type != "reasoning" {
+		isCall := input.Type == "function_call" || input.Type == "custom_tool_call"
+		if input.Role != "assistant" && !isCall && input.Type != "reasoning" {
 			continue
 		}
 		var fields struct {
+			ID       json.RawMessage `json:"id"`
+			Status   json.RawMessage `json:"status"`
 			Metadata json.RawMessage `json:"metadata"`
 			Internal json.RawMessage `json:"internal_chat_message_metadata_passthrough"`
 		}
 		if json.Unmarshal(item, &fields) != nil || fields.Metadata != nil || fields.Internal != nil {
 			chatReq.TransformerMetadata[explicitReplayMetadataKey] = true
+		}
+		// An empty ID or a null ID/status disappears on re-encoding. Unlike
+		// Codex annotations, item identity matters on every WebSocket connection.
+		if isCall && ((fields.ID != nil && input.ID == "") || (fields.Status != nil && input.Status == nil)) {
+			chatReq.TransformerMetadata[droppedToolIdentityKey] = true
 			break
 		}
 	}

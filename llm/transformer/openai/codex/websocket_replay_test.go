@@ -169,6 +169,24 @@ func TestCodexWebSocketReplaysToolCallIdentity(t *testing.T) {
 	}
 }
 
+func TestWebSocketReplayRejectsDroppedToolIdentity(t *testing.T) {
+	const turnID = "9bfc3079-c233-415a-90e2-35cc93b839a6"
+	const question = `{"role":"user","content":"check"}`
+	const call = `"type":"function_call","call_id":"c","name":"check","arguments":"{}"`
+	const output = `[{` + call + `,"id":"fc","status":"completed"}]`
+	const result = `{"type":"function_call_output","call_id":"c","output":"ok"}`
+	for _, field := range []string{`"id":null`, `"id":""`, `"status":null`} {
+		t.Run(field, func(t *testing.T) {
+			// A relay has no Codex handshake annotation to disable reuse.
+			send := codexWebSocketReplay(t, false, output, "[]")
+			send(turnID, question)
+			frame, full := send(turnID, question+",{"+call+","+field+"},"+result)
+			require.False(t, gjson.GetBytes(frame, "previous_response_id").Exists())
+			require.JSONEq(t, full, gjson.GetBytes(frame, "input").Raw)
+		})
+	}
+}
+
 func codexWebSocketReplay(t *testing.T, official bool, outputs ...string) func(turnID, items string) ([]byte, string) {
 	t.Helper()
 

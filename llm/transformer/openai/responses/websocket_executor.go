@@ -568,7 +568,7 @@ type webSocketLease struct {
 	once         sync.Once
 	generation   uint64
 	native       bool
-	explicitMeta bool
+	skipDelta    bool
 }
 
 func (e *WebSocketExecutor) acquirePreparedLease(ctx context.Context, request *httpclient.Request, wsURL string, headers http.Header, payload map[string]any) (*webSocketLease, error) {
@@ -578,7 +578,8 @@ func (e *WebSocketExecutor) acquirePreparedLease(ctx context.Context, request *h
 	}
 
 	lease.native = shared.IsResponsesWebSocket(ctx)
-	lease.explicitMeta = request.TransformerMetadata[explicitReplayMetadataKey] == true
+	lease.skipDelta = request.TransformerMetadata[droppedToolIdentityKey] == true ||
+		(lease.pooled != nil && lease.pooled.codexTurnID != "" && request.TransformerMetadata[explicitReplayMetadataKey] == true)
 	if err := prepareWebSocketPayloadForLease(payload, lease); err != nil {
 		lease.release(true)
 		return nil, err
@@ -1129,10 +1130,9 @@ func prepareWebSocketPayloadForLease(payload map[string]any, lease *webSocketLea
 		return nil
 	}
 
-	// Typed conversion can strip an edit to a Codex annotation anywhere
-	// in the prefix, even when the latest output has no annotations.
+	// Typed conversion can strip an explicit edit anywhere in the prefix.
 	// Keep the full input's fingerprint for the next turn.
-	if lease.explicitMeta && lease.pooled.codexTurnID != "" {
+	if lease.skipDelta {
 		return nil
 	}
 	suffix, ok := previous.suffix(input, lease.pooled.codexTurnID)
