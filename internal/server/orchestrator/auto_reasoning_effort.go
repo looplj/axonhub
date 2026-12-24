@@ -18,8 +18,13 @@ var supportedAutoReasoningEfforts = map[string]struct{}{
 }
 
 func applyAutoReasoningEffort(settings *RequestSettings) pipeline.Middleware {
+	return applyAutoReasoningEffortWithState(settings, nil)
+}
+
+func applyAutoReasoningEffortWithState(settings *RequestSettings, state *PersistenceState) pipeline.Middleware {
 	return &autoReasoningEffortMiddleware{
 		settings: settings,
+		state:    state,
 	}
 }
 
@@ -27,6 +32,7 @@ type autoReasoningEffortMiddleware struct {
 	pipeline.DummyMiddleware
 
 	settings *RequestSettings
+	state    *PersistenceState
 }
 
 func (m *autoReasoningEffortMiddleware) Name() string {
@@ -50,6 +56,9 @@ func (m *autoReasoningEffortMiddleware) OnInboundLlmRequest(ctx context.Context,
 	originalModel := llmRequest.Model
 	llmRequest.Model = baseModel
 	llmRequest.ReasoningEffort = reasoningEffort
+	if m.state != nil {
+		m.state.AutoReasoningEffortApplied = true
+	}
 
 	log.Debug(ctx, "applied auto reasoning effort",
 		log.String("original_model", originalModel),

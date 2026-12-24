@@ -12,6 +12,7 @@ import (
 	"github.com/tidwall/sjson"
 
 	"github.com/looplj/axonhub/internal/log"
+	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/server/biz"
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
@@ -33,6 +34,63 @@ var codexResponsesPassThroughHeaders = []string{
 	"Session-Id",
 	"Originator",
 	"Thread-Id",
+}
+
+func (p *PersistentOutboundTransformer) canTryDirectPassThrough(
+	ctx context.Context,
+	candidate *ChannelModelsCandidate,
+	llmReq *llm.Request,
+	outboundFormat llm.APIFormat,
+) bool {
+	if candidate == nil || candidate.Channel == nil || llmReq == nil || llmReq.RawRequest == nil {
+		return false
+	}
+	if _, ok := p.wrapped.(transformer.PassThroughOutbound); !ok {
+		return false
+	}
+	if llmReq.APIFormat == "" || llmReq.APIFormat != outboundFormat {
+		return false
+	}
+	if !passThroughStreamAligned(p.state.OriginalRequestStream, llmReq.Stream) {
+		return false
+	}
+	if shouldForceStreamingForCandidate(candidate, llmReq) {
+		return false
+	}
+	if !passThroughBodySupported(llmReq) {
+		return false
+	}
+	if p.state.SkipRequestBodyPassThrough || p.state.AutoReasoningEffortApplied {
+		return false
+	}
+	if channelNeedsTransformOptions(candidate.Channel.Settings) {
+		return false
+	}
+	if p.state.ResponsesContinuation != nil && p.state.ResponsesContinuation.previous != "" {
+		return false
+	}
+
+	passThroughEnabled := p.state.settings().PassThrough
+	if candidate.Channel.Settings != nil && candidate.Channel.Settings.PassThroughBody != nil {
+		passThroughEnabled = *candidate.Channel.Settings.PassThroughBody
+	}
+	if !passThroughEnabled {
+		return false
+	}
+
+	return p.allowPassThroughBody(ctx, llmReq, nil)
+}
+
+func channelNeedsTransformOptions(settings *objects.ChannelSettings) bool {
+	if settings == nil {
+		return false
+	}
+	opts := settings.TransformOptions
+	return opts.ForceArrayInstructions ||
+		opts.ForceArrayInputs ||
+		opts.ForceArrayStop ||
+		opts.ReplaceDeveloperRoleWithSystem ||
+		(opts.MaxImages != nil && *opts.MaxImages > 0)
 }
 
 // isPassThroughEnabled returns true when the effective pass-through flag for the current
@@ -250,6 +308,10 @@ func applyPassThroughRequestBody(outbound *PersistentOutboundTransformer, hooks 
 			err = outbound.state.PromptProtectionBodyCheck.validate(ctx, body)
 		}
 		if err != nil {
+			if outbound.state.DirectPassThrough {
+				return nil, err
+			}
+
 			log.Warn(ctx, "failed to merge pass-through body, keeping outbound body",
 				log.String("channel", channel.Name),
 				log.Int("channel_id", channel.ID),
@@ -261,6 +323,10 @@ func applyPassThroughRequestBody(outbound *PersistentOutboundTransformer, hooks 
 
 		body, err = applyPassThroughReasoningEffortMapping(body, llmReq.APIFormat, channelReasoningEffortMappings(channel))
 		if err != nil {
+			if outbound.state.DirectPassThrough {
+				return nil, err
+			}
+
 			log.Warn(ctx, "failed to apply reasoning effort mapping to pass-through body, keeping outbound body",
 				log.String("channel", channel.Name),
 				log.Int("channel_id", channel.ID),

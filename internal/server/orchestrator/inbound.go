@@ -506,6 +506,34 @@ func (p *PersistentInboundTransformer) TransformError(ctx context.Context, rawEr
 }
 
 func (p *PersistentInboundTransformer) TransformRequest(ctx context.Context, request *httpclient.Request) (*llm.Request, error) {
+	if !p.state.ForceMaterialize {
+		if ptInbound, ok := p.wrapped.(transformer.PassThroughInbound); ok {
+			meta, err := ptInbound.ExtractRequestMetadata(ctx, request)
+			if err != nil {
+				return nil, err
+			}
+
+			llmRequest := &llm.Request{
+				APIFormat:       meta.APIFormat,
+				RequestType:     meta.RequestType,
+				Model:           meta.Model,
+				Stream:          meta.Stream,
+				ReasoningEffort: meta.ReasoningEffort,
+				RawRequest:      request,
+			}
+			if shared.IsResponsesWebSocket(ctx) && llmRequest.APIFormat == llm.APIFormatOpenAIResponse {
+				llmRequest.APIFormat = llm.APIFormatOpenAIResponseWebSocket
+			}
+
+			p.state.RawRequest = request
+			p.state.LlmRequest = llmRequest
+			p.state.OriginalRequestStream = llmRequest.Stream
+			p.state.DeferredInbound = true
+
+			return llmRequest, nil
+		}
+	}
+
 	llmRequest, err := p.wrapped.TransformRequest(ctx, request)
 	if err != nil {
 		return nil, err
@@ -518,8 +546,60 @@ func (p *PersistentInboundTransformer) TransformRequest(ctx context.Context, req
 	p.state.RawRequest = request
 	p.state.LlmRequest = llmRequest
 	p.state.OriginalRequestStream = llmRequest.Stream
+	p.state.DeferredInbound = false
 
 	return llmRequest, nil
+}
+
+// EnsureMaterialized decodes the full llm.Request once when inbound parsing was
+// deferred for same-protocol pass-through. Routing fields mutated on current
+// before materialization are preserved, and current is updated in place so
+// pipeline retries share the materialized request.
+func (p *PersistentInboundTransformer) EnsureMaterialized(ctx context.Context, current *llm.Request) (*llm.Request, error) {
+	if p == nil || p.state == nil || !p.state.DeferredInbound {
+		return current, nil
+	}
+
+	decoded, err := p.wrapped.TransformRequest(ctx, p.state.RawRequest)
+	if err != nil {
+		return nil, err
+	}
+	if shared.IsResponsesWebSocket(ctx) && decoded.APIFormat == llm.APIFormatOpenAIResponse {
+		decoded.APIFormat = llm.APIFormatOpenAIResponseWebSocket
+	}
+
+	decoded.RawRequest = p.state.RawRequest
+	if current != nil {
+		if current.APIFormat != "" {
+			decoded.APIFormat = current.APIFormat
+		}
+		if current.Model != "" {
+			decoded.Model = current.Model
+		}
+		if current.ReasoningEffort != "" {
+			decoded.ReasoningEffort = current.ReasoningEffort
+		}
+		if current.Stream != nil {
+			decoded.Stream = current.Stream
+		}
+		if current.StreamOptions != nil && current.StreamOptions.IncludeUsage {
+			if decoded.StreamOptions == nil {
+				decoded.StreamOptions = &llm.StreamOptions{}
+			}
+			decoded.StreamOptions.IncludeUsage = true
+		}
+
+		*current = *decoded
+		p.state.LlmRequest = current
+		p.state.DeferredInbound = false
+
+		return current, nil
+	}
+
+	p.state.LlmRequest = decoded
+	p.state.DeferredInbound = false
+
+	return decoded, nil
 }
 
 func (p *PersistentInboundTransformer) TransformResponse(ctx context.Context, response *llm.Response) (*httpclient.Response, error) {

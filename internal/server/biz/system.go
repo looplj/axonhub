@@ -1879,11 +1879,12 @@ func (s *SystemService) SetUserAgentPassThrough(ctx context.Context, enabled boo
 // When enabled, channels that do not explicitly override pass-through will forward the
 // original request body and the raw provider response/stream to the client without
 // re-serialization, as long as the inbound and outbound API formats are identical.
+// Same-protocol pass-through defaults to true when unset.
 func (s *SystemService) PassThrough(ctx context.Context) (bool, error) {
 	value, err := s.getSystemValue(ctx, SystemKeyPassThrough)
 	if err != nil {
 		if ent.IsNotFound(err) {
-			return false, nil
+			return true, nil
 		}
 
 		return false, fmt.Errorf("failed to get pass-through: %w", err)

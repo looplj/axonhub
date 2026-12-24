@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/tidwall/gjson"
+
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/internal/pkg/xjson"
@@ -20,9 +22,39 @@ var ErrInvalidRequestURL = errors.New("invalid request URL")
 // InboundTransformer implements transformer.Inbound for Gemini format.
 type InboundTransformer struct{}
 
+var _ transformer.PassThroughInbound = (*InboundTransformer)(nil)
+
 // NewInboundTransformer creates a new Gemini InboundTransformer.
 func NewInboundTransformer() *InboundTransformer {
 	return &InboundTransformer{}
+}
+
+// ExtractRequestMetadata extracts minimal routing metadata from a Gemini HTTP request
+// without converting the full body into llm.Request.
+func (t *InboundTransformer) ExtractRequestMetadata(_ context.Context, httpReq *httpclient.Request) (*transformer.InboundRequestMetadata, error) {
+	if httpReq == nil {
+		return nil, fmt.Errorf("%w: http request is nil", transformer.ErrInvalidRequest)
+	}
+
+	if len(httpReq.Body) == 0 {
+		return nil, fmt.Errorf("%w: request body is empty", transformer.ErrInvalidRequest)
+	}
+
+	if !gjson.ValidBytes(httpReq.Body) {
+		return nil, fmt.Errorf("%w: invalid gemini request json", transformer.ErrInvalidRequest)
+	}
+
+	model, stream, err := extractRequestParams(httpReq)
+	if err != nil {
+		return nil, err
+	}
+
+	return &transformer.InboundRequestMetadata{
+		APIFormat:   llm.APIFormatGeminiContents,
+		RequestType: llm.RequestTypeChat,
+		Model:       model,
+		Stream:      &stream,
+	}, nil
 }
 
 // extractRequestParams extracts the model and stream flag from the request URL.

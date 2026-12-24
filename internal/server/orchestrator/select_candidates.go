@@ -12,6 +12,19 @@ import (
 	"github.com/looplj/axonhub/llm/pipeline"
 )
 
+type requestMaterializer func(context.Context, *llm.Request) (*llm.Request, error)
+
+type requestMaterializerKey struct{}
+
+func withRequestMaterializer(ctx context.Context, fn requestMaterializer) context.Context {
+	return context.WithValue(ctx, requestMaterializerKey{}, fn)
+}
+
+func requestMaterializerFromContext(ctx context.Context) requestMaterializer {
+	fn, _ := ctx.Value(requestMaterializerKey{}).(requestMaterializer)
+	return fn
+}
+
 // selectCandidates creates a middleware that selects available channel model candidates for the model.
 // This is the second step in the inbound pipeline, moved from outbound transformer.
 // If no valid candidates are found, it returns ErrInvalidModel to fail fast.
@@ -79,6 +92,7 @@ func selectCandidates(inbound *PersistentInboundTransformer, quotaProvider Provi
 			selector = WithQuotaRoutingSelector(selector, gate)
 		}
 
+		ctx = withRequestMaterializer(ctx, inbound.EnsureMaterialized)
 		candidates, err := selector.Select(ctx, llmRequest)
 		if err != nil {
 			return nil, err

@@ -112,6 +112,22 @@ type PersistenceState struct {
 	// pass-through from restoring the unpruned inbound payload.
 	SkipRequestBodyPassThrough bool
 
+	// DeferredInbound is true while LlmRequest holds only lightweight routing metadata
+	// and the wrapped inbound transformer has not yet decoded the full request body.
+	DeferredInbound bool
+
+	// ForceMaterialize forces full inbound decoding upfront (for example when
+	// plugin onRequest hooks require the complete llm.Request).
+	ForceMaterialize bool
+
+	// DirectPassThrough is true for the current attempt when the outbound request
+	// was constructed via PassThroughOutbound without converting through llm.Request.
+	DirectPassThrough bool
+
+	// AutoReasoningEffortApplied is true when auto reasoning effort rewrote a
+	// model suffix into ReasoningEffort, requiring full conversion to materialize it.
+	AutoReasoningEffortApplied bool
+
 	// PluginOverloaded is set when an onAttempt hook cannot borrow a runtime.
 	// HasMoreChannels returns false while it is set, so the pipeline does not switch channels.
 	PluginOverloaded bool
