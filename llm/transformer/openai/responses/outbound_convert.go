@@ -463,6 +463,9 @@ func convertAssistantMessage(msg llm.Message) []Item {
 				Arguments: tc.Function.Arguments,
 			}
 		}
+		call.ID = tc.ResponsesItemID
+		call.Status = tc.ResponsesItemStatus
+
 		// Only a leading run may precede the content. Keep the current call
 		// order if a middleware moved a marked call after an unmarked call.
 		if tc.ResponsesBeforeContent && len(toolCallItems) == 0 {

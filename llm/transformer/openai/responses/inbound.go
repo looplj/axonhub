@@ -427,13 +427,7 @@ func convertInputToMessages(input *Input) ([]llm.Message, error) {
 					break
 				}
 
-				callMsg, err := convertItemToMessage(callItem)
-				if err != nil {
-					return nil, err
-				}
-				if callMsg != nil {
-					msg.ToolCalls = append(msg.ToolCalls, callMsg.ToolCalls...)
-				}
+				msg.ToolCalls = append(msg.ToolCalls, convertInputToolCall(callItem))
 				i++
 			}
 
@@ -589,35 +583,8 @@ func convertReasoningWithFollowing(items []Item, startIdx int) (*llm.Message, in
 		nextItem := &items[i]
 
 		switch nextItem.Type {
-		case "function_call":
-			// Merge function_call into the same assistant message
-			msg.ToolCalls = append(msg.ToolCalls, llm.ToolCall{
-				ID:   nextItem.CallID,
-				Type: "function",
-				Function: llm.FunctionCall{
-					Name:      nextItem.Name,
-					Namespace: nextItem.Namespace,
-					Arguments: nextItem.Arguments,
-				},
-			})
-			consumed++
-
-		case "custom_tool_call":
-			// Merge custom_tool_call into the same assistant message
-			inputStr := ""
-			if nextItem.Input != nil {
-				inputStr = *nextItem.Input
-			}
-
-			msg.ToolCalls = append(msg.ToolCalls, llm.ToolCall{
-				ID:   nextItem.CallID,
-				Type: llm.ToolTypeResponsesCustomTool,
-				ResponseCustomToolCall: &llm.ResponseCustomToolCall{
-					CallID: nextItem.CallID,
-					Name:   nextItem.Name,
-					Input:  inputStr,
-				},
-			})
+		case "function_call", "custom_tool_call":
+			msg.ToolCalls = append(msg.ToolCalls, convertInputToolCall(nextItem))
 			consumed++
 
 		case "message", "input_text", "":
@@ -664,6 +631,30 @@ func applyMessageItem(msg *llm.Message, item *Item) {
 	}
 }
 
+func convertInputToolCall(item *Item) llm.ToolCall {
+	call := llm.ToolCall{
+		ID:                  item.CallID,
+		ResponsesItemID:     item.ID,
+		ResponsesItemStatus: item.Status,
+	}
+	if item.Type == "custom_tool_call" {
+		call.Type = llm.ToolTypeResponsesCustomTool
+		call.ResponseCustomToolCall = &llm.ResponseCustomToolCall{
+			CallID: item.CallID,
+			Name:   item.Name,
+			Input:  lo.FromPtr(item.Input),
+		}
+	} else {
+		call.Type = llm.ToolTypeFunction
+		call.Function = llm.FunctionCall{
+			Name:      item.Name,
+			Namespace: item.Namespace,
+			Arguments: item.Arguments,
+		}
+	}
+	return call
+}
+
 // convertItemToMessage converts a single input item to an llm.Message.
 func convertItemToMessage(item *Item) (*llm.Message, error) {
 	if item == nil {
@@ -698,45 +689,6 @@ func convertItemToMessage(item *Item) (*llm.Message, error) {
 		return nil, nil
 	case "input_file":
 		return responseInputFileMessage(item), nil
-
-	case "function_call":
-		// Function call from assistant - convert to tool call
-		return &llm.Message{
-			Role: "assistant",
-			ToolCalls: []llm.ToolCall{
-				{
-					ID:   item.CallID,
-					Type: "function",
-					Function: llm.FunctionCall{
-						Name:      item.Name,
-						Namespace: item.Namespace,
-						Arguments: item.Arguments,
-					},
-				},
-			},
-		}, nil
-
-	case "custom_tool_call":
-		// Custom tool call from assistant - convert to tool call with ResponseCustomToolCall
-		inputStr := ""
-		if item.Input != nil {
-			inputStr = *item.Input
-		}
-
-		return &llm.Message{
-			Role: "assistant",
-			ToolCalls: []llm.ToolCall{
-				{
-					ID:   item.CallID,
-					Type: llm.ToolTypeResponsesCustomTool,
-					ResponseCustomToolCall: &llm.ResponseCustomToolCall{
-						CallID: item.CallID,
-						Name:   item.Name,
-						Input:  inputStr,
-					},
-				},
-			},
-		}, nil
 
 	case "function_call_output":
 		if item.Output == nil {

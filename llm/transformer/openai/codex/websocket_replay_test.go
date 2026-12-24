@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -117,6 +118,54 @@ func TestCodexWebSocketPreservesReplayItemOrder(t *testing.T) {
 			require.False(t, gjson.GetBytes(frame, "previous_response_id").Exists())
 			require.JSONEq(t, "["+history+"]", gjson.GetBytes(frame, "input").Raw)
 		})
+	}
+}
+
+func TestCodexWebSocketReplaysToolCallIdentity(t *testing.T) {
+	const turnID = "9bfc3079-c233-415a-90e2-35cc93b839a6"
+	const question = `{"type":"message","role":"user","content":[{"type":"input_text","text":"check"}]}`
+	const reasoning = `{"type":"reasoning","id":"rs_check","encrypted_content":"gAAAA_CHECK","summary":[]}`
+	const commentary = `{"type":"message","role":"assistant","phase":"commentary","status":"completed","content":[{"type":"output_text","text":"checking"}]}`
+	const identity = `"id":"item_1","status":"completed",`
+
+	for _, tc := range []struct {
+		name, output, result string
+	}{
+		{
+			"function after reasoning",
+			reasoning + `,{"type":"function_call",` + identity + `"call_id":"c","name":"check","arguments":"{}"},` + commentary,
+			`{"type":"function_call_output","call_id":"c","output":"ok"}`,
+		},
+		{
+			"standalone custom tool",
+			`{"type":"custom_tool_call",` + identity + `"call_id":"c","name":"run","input":"check"}`,
+			`{"type":"custom_tool_call_output","call_id":"c","output":"ok"}`,
+		},
+	} {
+		for _, replay := range []struct {
+			name, fields string
+			delta        bool
+		}{
+			{"unchanged", identity, true},
+			{"omitted", "", true},
+			{"changed item ID", `"id":"item_2","status":"completed",`, false},
+			{"changed status", `"id":"item_1","status":"incomplete",`, false},
+		} {
+			t.Run(tc.name+"/"+replay.name, func(t *testing.T) {
+				send := codexWebSocketReplay(t, true, "["+tc.output+"]", "[]")
+				send(turnID, question)
+				history := question + "," + strings.Replace(tc.output, identity, replay.fields, 1) + "," + tc.result
+				frame, full := send(turnID, history)
+				require.JSONEq(t, "["+history+"]", full)
+				if replay.delta {
+					require.Equal(t, "r1", gjson.GetBytes(frame, "previous_response_id").String())
+					require.JSONEq(t, "["+tc.result+"]", gjson.GetBytes(frame, "input").Raw)
+					return
+				}
+				require.False(t, gjson.GetBytes(frame, "previous_response_id").Exists())
+				require.JSONEq(t, full, gjson.GetBytes(frame, "input").Raw)
+			})
+		}
 	}
 }
 
