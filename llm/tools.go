@@ -83,6 +83,10 @@ type ToolCall struct {
 
 	Function FunctionCall `json:"function"`
 
+	// ResponsesBeforeContent marks a call that preceded the assistant text
+	// in a Responses input but shares a Chat message with that text.
+	ResponsesBeforeContent bool `json:"-"`
+
 	// ResponseCustomToolCall holds the custom tool call data for OpenAI Responses API.
 	// Will be used when Type is "custom".
 	ResponseCustomToolCall *ResponseCustomToolCall `json:"response_custom_tool_call,omitempty"`

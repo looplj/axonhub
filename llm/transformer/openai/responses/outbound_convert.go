@@ -2,6 +2,7 @@ package responses
 
 import (
 	"encoding/json"
+	"iter"
 	"strings"
 	"unicode/utf8"
 
@@ -88,6 +89,48 @@ func convertInstructionsFromMessages(msgs []llm.Message) string {
 	return strings.Join(instructions, "\n")
 }
 
+// responsesInputOrder undoes only Chat's tool-result moves. Iterate the
+// current messages so middleware edits survive and Chat retries stay intact.
+func responsesInputOrder(messages []llm.Message) iter.Seq[*llm.Message] {
+	return func(yield func(*llm.Message) bool) {
+		for i := 0; i < len(messages); {
+			order := intactResponseGroup(messages[i:])
+			if len(order) == 0 {
+				if !yield(&messages[i]) {
+					return
+				}
+				i++
+				continue
+			}
+			for _, index := range order {
+				if !yield(&messages[i+index]) {
+					return
+				}
+			}
+			i += len(order)
+		}
+	}
+}
+
+// A middleware may have removed, inserted or reordered group members.
+func intactResponseGroup(messages []llm.Message) []int {
+	pos := messages[0].ResponsesOrder
+	if pos == nil || pos.GroupedIndex != 0 {
+		return nil
+	}
+	order := pos.Group.InputOrder
+	if len(messages) < len(order) {
+		return nil
+	}
+	for i := range order {
+		member := messages[i].ResponsesOrder
+		if member == nil || member.Group != pos.Group || member.GroupedIndex != i {
+			return nil
+		}
+	}
+	return order
+}
+
 // convertInputFromMessages converts LLM messages to Responses API Input format.
 // User messages become items with content array containing input_text items.
 // Assistant messages become items with type "message" and content array containing output_text items.
@@ -109,12 +152,12 @@ func convertInputFromMessages(msgs []llm.Message, transformOptions llm.Transform
 	// callID -> item type (function_call_output or custom_tool_call_output)
 	toolResultItemTypeByCallID := map[string]string{}
 
-	for _, msg := range msgs {
+	for msg := range responsesInputOrder(msgs) {
 		switch msg.Role {
 		case "user", "developer":
-			items = append(items, convertUserMessage(msg))
+			items = append(items, convertUserMessage(*msg))
 		case "assistant":
-			assistantItems := convertAssistantMessage(msg)
+			assistantItems := convertAssistantMessage(*msg)
 			items = append(items, assistantItems...)
 
 			// Record tool call types for later tool result encoding.
@@ -139,7 +182,7 @@ func convertInputFromMessages(msgs []llm.Message, transformOptions llm.Transform
 				}
 			}
 
-			items = append(items, convertToolMessageWithType(msg, itemType))
+			items = append(items, convertToolMessageWithType(*msg, itemType))
 		}
 	}
 
@@ -403,21 +446,29 @@ func convertAssistantMessage(msg llm.Message) []Item {
 		if tc.Function.Name == "web_search" && tc.TransformerMetadata["anthropic_type"] == "server_tool_use" {
 			continue
 		}
+		var call Item
 		if tc.ResponseCustomToolCall != nil {
-			toolCallItems = append(toolCallItems, Item{
+			call = Item{
 				Type:   "custom_tool_call",
 				CallID: tc.ResponseCustomToolCall.CallID,
 				Name:   tc.ResponseCustomToolCall.Name,
 				Input:  lo.ToPtr(tc.ResponseCustomToolCall.Input),
-			})
+			}
 		} else {
-			toolCallItems = append(toolCallItems, Item{
+			call = Item{
 				Type:      "function_call",
 				CallID:    tc.ID,
 				Name:      localFunctionName(tc.Function.Namespace, tc.Function.Name),
 				Namespace: tc.Function.Namespace,
 				Arguments: tc.Function.Arguments,
-			})
+			}
+		}
+		// Only a leading run may precede the content. Keep the current call
+		// order if a middleware moved a marked call after an unmarked call.
+		if tc.ResponsesBeforeContent && len(toolCallItems) == 0 {
+			items = append(items, call)
+		} else {
+			toolCallItems = append(toolCallItems, call)
 		}
 	}
 
@@ -463,9 +514,6 @@ func convertAssistantMessage(msg llm.Message) []Item {
 		}
 	}
 
-	// In the common assistant flow, the visible message content precedes any
-	// subsequent tool calls. Flush message segments before appending tool-call
-	// items so the encoded Responses item order matches that expectation.
 	flushMessage()
 
 	items = append(items, toolCallItems...)
