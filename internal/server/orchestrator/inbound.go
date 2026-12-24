@@ -576,7 +576,7 @@ func (p *PersistentInboundTransformer) EnsureMaterialized(ctx context.Context, c
 		if current.Model != "" {
 			decoded.Model = current.Model
 		}
-		if current.ReasoningEffort != "" {
+		if p.state.AutoReasoningEffortApplied && current.ReasoningEffort != "" {
 			decoded.ReasoningEffort = current.ReasoningEffort
 		}
 		if current.Stream != nil {

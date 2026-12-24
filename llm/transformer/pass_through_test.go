@@ -73,6 +73,13 @@ func TestPassThroughInbound_ExtractRequestMetadata(t *testing.T) {
 		require.NotNil(t, meta.Stream)
 		assert.False(t, *meta.Stream)
 		assert.Equal(t, "medium", meta.ReasoningEffort)
+
+		metaBetweenTools, err := in.ExtractRequestMetadata(ctx, &httpclient.Request{
+			Headers: http.Header{"Content-Type": []string{"application/json"}},
+			Body:    []byte(`{"model":"claude-3-7-sonnet","thinking":{"type":"between_tools"},"output_config":{"effort":"high"}}`),
+		})
+		require.NoError(t, err)
+		assert.Equal(t, llm.ReasoningEffortNone, metaBetweenTools.ReasoningEffort)
 	})
 
 	t.Run("openai responses", func(t *testing.T) {

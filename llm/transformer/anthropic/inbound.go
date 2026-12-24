@@ -60,12 +60,17 @@ func (t *InboundTransformer) ExtractRequestMetadata(
 		stream = lo.ToPtr(s.Bool())
 	}
 
+	reasoningEffort := gjson.GetBytes(httpReq.Body, "output_config.effort").String()
+	if gjson.GetBytes(httpReq.Body, "thinking.type").String() == "between_tools" {
+		reasoningEffort = llm.ReasoningEffortNone
+	}
+
 	return &transformer.InboundRequestMetadata{
 		APIFormat:       llm.APIFormatAnthropicMessage,
 		RequestType:     llm.RequestTypeChat,
 		Model:           model,
 		Stream:          stream,
-		ReasoningEffort: gjson.GetBytes(httpReq.Body, "output_config.effort").String(),
+		ReasoningEffort: reasoningEffort,
 	}, nil
 }
 

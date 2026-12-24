@@ -32,6 +32,7 @@ import (
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/pipeline"
+	"github.com/looplj/axonhub/llm/pipeline/stream"
 	"github.com/looplj/axonhub/llm/transformer"
 	anthropictransformer "github.com/looplj/axonhub/llm/transformer/anthropic"
 	geminitransformer "github.com/looplj/axonhub/llm/transformer/gemini"
@@ -559,5 +560,399 @@ func TestDirectPassThrough_DisabledAndTransformOptionsMaterialize(t *testing.T) 
 			assert.Equal(t, int32(0), spyOut.directCalls.Load())
 			assert.Equal(t, int32(1), spyOut.transformCalls.Load())
 		})
+	}
+}
+
+type spyOutboundLlmHook struct {
+	pipeline.DummyMiddleware
+	calls atomic.Int32
+}
+
+func (m *spyOutboundLlmHook) Name() string { return "spy-outbound-llm-hook" }
+
+func (m *spyOutboundLlmHook) OnOutboundLlmRequest(_ context.Context, req *llm.Request, _ llm.APIFormat) (*llm.Request, error) {
+	m.calls.Add(1)
+	return req, nil
+}
+
+type stubPluginHookProvider struct {
+	requestHook pipeline.Middleware
+}
+
+func (p *stubPluginHookProvider) Middleware(_ context.Context) (RequestHooks, error) {
+	return RequestHooks{Request: p.requestHook}, nil
+}
+
+func (p *stubPluginHookProvider) PassThroughApplied(_ context.Context, _ int) {}
+
+func TestDirectPassThrough_PluginRequestHookStillRunsOutboundHook(t *testing.T) {
+	ctx := authz.WithTestBypass(context.Background())
+	client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+	defer client.Close()
+	ctx = ent.NewContext(ctx, client)
+
+	project := createTestProject(t, ctx, client)
+	ctx = contexts.WithProjectID(ctx, project.ID)
+
+	ch, err := client.Channel.Create().
+		SetType(channel.TypeOpenai).
+		SetName("Plugin Hook OpenAI").
+		SetBaseURL("https://api.openai.com/v1").
+		SetCredentials(objects.ChannelCredentials{APIKey: "test-key"}).
+		SetSupportedModels([]string{"gpt-4"}).
+		SetDefaultTestModel("gpt-4").
+		Save(ctx)
+	require.NoError(t, err)
+
+	channelService, requestService, systemService, usageLogService := setupTestServices(t, client)
+
+	rawOut, err := openai.NewOutboundTransformer(ch.BaseURL, ch.Credentials.APIKey)
+	require.NoError(t, err)
+	spyOut := &spyPassThroughOutbound{Outbound: rawOut, pt: rawOut.(transformer.PassThroughOutbound)}
+
+	hook := &spyOutboundLlmHook{}
+	executor := &mockExecutor{
+		response: &httpclient.Response{
+			StatusCode: http.StatusOK,
+			Body:       buildMockOpenAIResponse("chatcmpl-hook", "gpt-4", "ok", 1, 2),
+			Headers:    http.Header{"Content-Type": []string{"application/json"}},
+		},
+	}
+
+	orch := &ChatCompletionOrchestrator{
+		channelSelector: &staticChannelSelector{
+			candidates: []*ChannelModelsCandidate{{
+				Channel:   &biz.Channel{Channel: ch, Outbound: spyOut},
+				APIFormat: string(rawOut.APIFormat()),
+				Models:    []biz.ChannelModelEntry{{RequestModel: "gpt-4", ActualModel: "gpt-4"}},
+			}},
+		},
+		Inbound:               openai.NewInboundTransformer(),
+		RequestService:        requestService,
+		ChannelService:        channelService,
+		PromptProvider:        &stubPromptProvider{},
+		SystemService:         systemService,
+		UsageLogService:       usageLogService,
+		PipelineFactory:       pipeline.NewFactory(executor),
+		ModelMapper:           NewModelMapper(),
+		channelLimiterManager: NewChannelLimiterManager(),
+		Plugins:               PluginIntegration{Hooks: &stubPluginHookProvider{requestHook: hook}},
+	}
+
+	req := &httpclient.Request{
+		Method:  http.MethodPost,
+		Path:    "/v1/chat/completions",
+		Headers: http.Header{"Content-Type": []string{"application/json"}},
+		Body:    []byte(`{"model":"gpt-4","vendor_ext":{"keep":true},"messages":[{"role":"user","content":"hi"}]}`),
+	}
+
+	result, err := orch.Process(ctx, req)
+	require.NoError(t, err)
+	require.NotNil(t, result.ChatCompletion)
+	assert.Equal(t, int32(1), hook.calls.Load(), "OnOutboundLlmRequest must run when plugin hooks are active")
+	assert.Equal(t, int32(0), spyOut.directCalls.Load(), "must skip direct fast path so attempt hook setup runs")
+	assert.True(t, gjson.GetBytes(executor.lastRequest.Body, "vendor_ext.keep").Bool(), "pass-through body should still preserve vendor fields")
+}
+
+func TestDirectPassThrough_PatchesOpenAIStreamIncludeUsage(t *testing.T) {
+	ctx := authz.WithTestBypass(context.Background())
+	client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+	defer client.Close()
+	ctx = ent.NewContext(ctx, client)
+
+	project := createTestProject(t, ctx, client)
+	ctx = contexts.WithProjectID(ctx, project.ID)
+
+	ch, err := client.Channel.Create().
+		SetType(channel.TypeOpenai).
+		SetName("Stream Usage OpenAI").
+		SetBaseURL("https://api.openai.com/v1").
+		SetCredentials(objects.ChannelCredentials{APIKey: "test-key"}).
+		SetSupportedModels([]string{"gpt-4"}).
+		SetDefaultTestModel("gpt-4").
+		Save(ctx)
+	require.NoError(t, err)
+
+	channelService, requestService, systemService, usageLogService := setupTestServices(t, client)
+
+	rawIn := openai.NewInboundTransformer()
+	spyIn := &spyPassThroughInbound{Inbound: rawIn, pt: rawIn}
+	rawOut, err := openai.NewOutboundTransformer(ch.BaseURL, ch.Credentials.APIKey)
+	require.NoError(t, err)
+	spyOut := &spyPassThroughOutbound{Outbound: rawOut, pt: rawOut.(transformer.PassThroughOutbound)}
+
+	executor := &mockExecutor{
+		streamEvents: []*httpclient.StreamEvent{
+			{Data: []byte(`{"id":"chatcmpl-s","object":"chat.completion.chunk","created":1,"model":"gpt-4","choices":[{"index":0,"delta":{"role":"assistant","content":"hi"}}]}`)},
+			{Data: []byte(`{"id":"chatcmpl-s","object":"chat.completion.chunk","created":1,"model":"gpt-4","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}}`)},
+		},
+	}
+
+	orch := &ChatCompletionOrchestrator{
+		channelSelector: &staticChannelSelector{
+			candidates: []*ChannelModelsCandidate{{
+				Channel:   &biz.Channel{Channel: ch, Outbound: spyOut},
+				APIFormat: string(rawOut.APIFormat()),
+				Models:    []biz.ChannelModelEntry{{RequestModel: "gpt-4", ActualModel: "gpt-4"}},
+			}},
+		},
+		Inbound:               spyIn,
+		RequestService:        requestService,
+		ChannelService:        channelService,
+		PromptProvider:        &stubPromptProvider{},
+		SystemService:         systemService,
+		UsageLogService:       usageLogService,
+		PipelineFactory:       pipeline.NewFactory(executor),
+		ModelMapper:           NewModelMapper(),
+		channelLimiterManager: NewChannelLimiterManager(),
+		Middlewares:           []pipeline.Middleware{stream.EnsureUsage()},
+	}
+
+	req := &httpclient.Request{
+		Method:  http.MethodPost,
+		Path:    "/v1/chat/completions",
+		Headers: http.Header{"Content-Type": []string{"application/json"}},
+		Body:    []byte(`{"model":"gpt-4","stream":true,"vendor_ext":{"keep":true},"messages":[{"role":"user","content":"hi"}]}`),
+	}
+
+	result, err := orch.Process(ctx, req)
+	require.NoError(t, err)
+	require.NotNil(t, result.ChatCompletionStream)
+	_ = result.ChatCompletionStream.Close()
+
+	assert.Equal(t, int32(0), spyIn.transformCalls.Load())
+	assert.Equal(t, int32(1), spyOut.directCalls.Load())
+	assert.Equal(t, int32(0), spyOut.transformCalls.Load())
+	require.NotNil(t, executor.lastRequest)
+	assert.True(t, gjson.GetBytes(executor.lastRequest.Body, "stream_options.include_usage").Bool())
+	assert.True(t, gjson.GetBytes(executor.lastRequest.Body, "vendor_ext.keep").Bool())
+}
+
+func TestDirectPassThrough_AnthropicBetweenToolsFallbackKeepsReasoningOff(t *testing.T) {
+	ctx := authz.WithTestBypass(context.Background())
+	client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+	defer client.Close()
+	ctx = ent.NewContext(ctx, client)
+
+	project := createTestProject(t, ctx, client)
+	ctx = contexts.WithProjectID(ctx, project.ID)
+
+	ch, err := client.Channel.Create().
+		SetType(channel.TypeOpenai).
+		SetName("Fallback OpenAI").
+		SetBaseURL("https://api.openai.com/v1").
+		SetCredentials(objects.ChannelCredentials{APIKey: "test-key"}).
+		SetSupportedModels([]string{"claude-to-openai"}).
+		SetDefaultTestModel("claude-to-openai").
+		Save(ctx)
+	require.NoError(t, err)
+
+	channelService, requestService, systemService, usageLogService := setupTestServices(t, client)
+
+	rawOut, err := openai.NewOutboundTransformer(ch.BaseURL, ch.Credentials.APIKey)
+	require.NoError(t, err)
+
+	executor := &mockExecutor{
+		response: &httpclient.Response{
+			StatusCode: http.StatusOK,
+			Body:       buildMockOpenAIResponse("chatcmpl-bt", "claude-to-openai", "ok", 1, 2),
+			Headers:    http.Header{"Content-Type": []string{"application/json"}},
+		},
+	}
+
+	orch := &ChatCompletionOrchestrator{
+		channelSelector: &staticChannelSelector{
+			candidates: []*ChannelModelsCandidate{{
+				Channel:   &biz.Channel{Channel: ch, Outbound: rawOut},
+				APIFormat: string(rawOut.APIFormat()),
+				Models:    []biz.ChannelModelEntry{{RequestModel: "claude-to-openai", ActualModel: "claude-to-openai"}},
+			}},
+		},
+		Inbound:               anthropictransformer.NewInboundTransformer(),
+		RequestService:        requestService,
+		ChannelService:        channelService,
+		PromptProvider:        &stubPromptProvider{},
+		SystemService:         systemService,
+		UsageLogService:       usageLogService,
+		PipelineFactory:       pipeline.NewFactory(executor),
+		ModelMapper:           NewModelMapper(),
+		channelLimiterManager: NewChannelLimiterManager(),
+	}
+
+	req := &httpclient.Request{
+		Method:  http.MethodPost,
+		Path:    "/v1/messages",
+		Headers: http.Header{"Content-Type": []string{"application/json"}},
+		Body:    []byte(`{"model":"claude-to-openai","max_tokens":1024,"thinking":{"type":"between_tools"},"output_config":{"effort":"high"},"messages":[{"role":"user","content":"hi"}]}`),
+	}
+
+	result, err := orch.Process(ctx, req)
+	require.NoError(t, err)
+	require.NotNil(t, result.ChatCompletion)
+	require.NotNil(t, executor.lastRequest)
+	assert.NotEqual(t, "high", gjson.GetBytes(executor.lastRequest.Body, "reasoning_effort").String())
+}
+
+type stubMutatingPromptProtecter struct{}
+
+func (stubMutatingPromptProtecter) Protect(_ context.Context, req *llm.Request) (*llm.Request, error) {
+	cloned := *req
+	cloned.Messages = append([]llm.Message(nil), req.Messages...)
+	for i := range cloned.Messages {
+		if cloned.Messages[i].Content.Content != nil {
+			masked := "[REDACTED]"
+			cloned.Messages[i].Content.Content = &masked
+		}
+	}
+	return &cloned, nil
+}
+
+func TestDirectPassThrough_PromptProtectionFallbackKeepsProtectedBody(t *testing.T) {
+	ctx := authz.WithTestBypass(context.Background())
+	client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+	defer client.Close()
+	ctx = ent.NewContext(ctx, client)
+
+	project := createTestProject(t, ctx, client)
+	ctx = contexts.WithProjectID(ctx, project.ID)
+
+	ch, err := client.Channel.Create().
+		SetType(channel.TypeOpenai).
+		SetName("Protected OpenAI").
+		SetBaseURL("https://api.openai.com/v1").
+		SetCredentials(objects.ChannelCredentials{APIKey: "test-key"}).
+		SetSupportedModels([]string{"gpt-4"}).
+		SetDefaultTestModel("gpt-4").
+		Save(ctx)
+	require.NoError(t, err)
+
+	channelService, requestService, systemService, usageLogService := setupTestServices(t, client)
+	rawOut, err := openai.NewOutboundTransformer(ch.BaseURL, ch.Credentials.APIKey)
+	require.NoError(t, err)
+
+	executor := &mockExecutor{
+		response: &httpclient.Response{
+			StatusCode: http.StatusOK,
+			Body:       buildMockOpenAIResponse("chatcmpl-pp", "gpt-4", "ok", 1, 2),
+			Headers:    http.Header{"Content-Type": []string{"application/json"}},
+		},
+	}
+
+	orch := &ChatCompletionOrchestrator{
+		channelSelector: &staticChannelSelector{
+			candidates: []*ChannelModelsCandidate{{
+				Channel:   &biz.Channel{Channel: ch, Outbound: rawOut},
+				APIFormat: string(rawOut.APIFormat()),
+				Models:    []biz.ChannelModelEntry{{RequestModel: "gpt-4", ActualModel: "gpt-4"}},
+			}},
+		},
+		Inbound:               openai.NewInboundTransformer(),
+		RequestService:        requestService,
+		ChannelService:        channelService,
+		PromptProvider:        &stubPromptProvider{},
+		PromptProtecter:       stubMutatingPromptProtecter{},
+		SystemService:         systemService,
+		UsageLogService:       usageLogService,
+		PipelineFactory:       pipeline.NewFactory(executor),
+		ModelMapper:           NewModelMapper(),
+		channelLimiterManager: NewChannelLimiterManager(),
+	}
+
+	req := &httpclient.Request{
+		Method:  http.MethodPost,
+		Path:    "/v1/chat/completions",
+		Headers: http.Header{"Content-Type": []string{"application/json"}},
+		Body:    []byte(`{"model":"gpt-4","messages":[{"role":"user","content":"secret-token"}]}`),
+	}
+
+	result, err := orch.Process(ctx, req)
+	require.NoError(t, err)
+	require.NotNil(t, result.ChatCompletion)
+	require.NotNil(t, executor.lastRequest)
+	assert.Equal(t, "[REDACTED]", gjson.GetBytes(executor.lastRequest.Body, "messages.0.content").String())
+	assert.NotContains(t, string(executor.lastRequest.Body), "secret-token")
+}
+
+func TestDirectPassThrough_InjectedProjectPromptsAreSent(t *testing.T) {
+	ctx := authz.WithTestBypass(context.Background())
+	client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+	defer client.Close()
+	ctx = ent.NewContext(ctx, client)
+
+	project := createTestProject(t, ctx, client)
+	ctx = contexts.WithProjectID(ctx, project.ID)
+
+	ch, err := client.Channel.Create().
+		SetType(channel.TypeOpenai).
+		SetName("Prompt OpenAI").
+		SetBaseURL("https://api.openai.com/v1").
+		SetCredentials(objects.ChannelCredentials{APIKey: "test-key"}).
+		SetSupportedModels([]string{"gpt-4"}).
+		SetDefaultTestModel("gpt-4").
+		Save(ctx)
+	require.NoError(t, err)
+
+	channelService, requestService, systemService, usageLogService := setupTestServices(t, client)
+	require.NoError(t, systemService.SetRetryPolicy(ctx, &biz.RetryPolicy{
+		Enabled:                 true,
+		MaxChannelRetries:       0,
+		MaxSingleChannelRetries: 1,
+	}))
+
+	rawOut, err := openai.NewOutboundTransformer(ch.BaseURL, ch.Credentials.APIKey)
+	require.NoError(t, err)
+
+	executor := &sequenceExecutor{
+		steps: []executorStep{
+			{err: &httpclient.Error{StatusCode: http.StatusInternalServerError, Body: []byte(`{"error":{"message":"retry"}}`)}},
+			{resp: &httpclient.Response{
+				StatusCode: http.StatusOK,
+				Body:       buildMockOpenAIResponse("chatcmpl-pr", "gpt-4", "ok", 1, 2),
+				Headers:    http.Header{"Content-Type": []string{"application/json"}},
+			}},
+		},
+	}
+
+	prompts := []*ent.Prompt{{
+		ID:      1,
+		Role:    "system",
+		Content: "PROJECT_RULE_ALPHA",
+		Settings: objects.PromptSettings{
+			Action: objects.PromptAction{Type: objects.PromptActionTypePrepend},
+		},
+	}}
+
+	orch := &ChatCompletionOrchestrator{
+		channelSelector: &staticChannelSelector{
+			candidates: []*ChannelModelsCandidate{{
+				Channel:   &biz.Channel{Channel: ch, Outbound: rawOut},
+				APIFormat: string(rawOut.APIFormat()),
+				Models:    []biz.ChannelModelEntry{{RequestModel: "gpt-4", ActualModel: "gpt-4"}},
+			}},
+		},
+		Inbound:               openai.NewInboundTransformer(),
+		RequestService:        requestService,
+		ChannelService:        channelService,
+		PromptProvider:        &stubPromptProvider{prompts: prompts},
+		SystemService:         systemService,
+		UsageLogService:       usageLogService,
+		PipelineFactory:       pipeline.NewFactory(executor),
+		ModelMapper:           NewModelMapper(),
+		channelLimiterManager: NewChannelLimiterManager(),
+	}
+
+	req := &httpclient.Request{
+		Method:  http.MethodPost,
+		Path:    "/v1/chat/completions",
+		Headers: http.Header{"Content-Type": []string{"application/json"}},
+		Body:    []byte(`{"model":"gpt-4","messages":[{"role":"user","content":"hi"}]}`),
+	}
+
+	result, err := orch.Process(ctx, req)
+	require.NoError(t, err)
+	require.NotNil(t, result.ChatCompletion)
+	require.Len(t, executor.requests, 2)
+	for i, sent := range executor.requests {
+		assert.Contains(t, string(sent.Body), "PROJECT_RULE_ALPHA", "attempt %d must retain injected project prompt", i+1)
 	}
 }

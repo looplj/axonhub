@@ -128,6 +128,10 @@ type PersistenceState struct {
 	// model suffix into ReasoningEffort, requiring full conversion to materialize it.
 	AutoReasoningEffortApplied bool
 
+	// PromptsInjected is true when project prompts were injected into LlmRequest,
+	// preventing raw body pass-through from dropping the injected instructions.
+	PromptsInjected bool
+
 	// PluginOverloaded is set when an onAttempt hook cannot borrow a runtime.
 	// HasMoreChannels returns false while it is set, so the pipeline does not switch channels.
 	PluginOverloaded bool

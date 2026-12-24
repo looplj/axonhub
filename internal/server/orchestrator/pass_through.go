@@ -60,7 +60,10 @@ func (p *PersistentOutboundTransformer) canTryDirectPassThrough(
 	if !passThroughBodySupported(llmReq) {
 		return false
 	}
-	if p.state.SkipRequestBodyPassThrough || p.state.AutoReasoningEffortApplied {
+	if p.state.SkipRequestBodyPassThrough || p.state.AutoReasoningEffortApplied || p.state.ForceMaterialize || p.state.PromptsInjected {
+		return false
+	}
+	if len(p.state.PromptProtectionMaskRules) > 0 || p.state.PromptProtectionBodyCheck != nil {
 		return false
 	}
 	if channelNeedsTransformOptions(candidate.Channel.Settings) {
@@ -208,7 +211,7 @@ func applyResponsesTransportRequestBody(outbound *PersistentOutboundTransformer)
 			return request, nil
 		}
 
-		if outbound.state.SkipRequestBodyPassThrough {
+		if outbound.state.SkipRequestBodyPassThrough || outbound.state.PromptsInjected {
 			return request, nil
 		}
 
@@ -274,7 +277,7 @@ func applyPassThroughRequestBody(outbound *PersistentOutboundTransformer, hooks 
 			return request, nil
 		}
 
-		if outbound.state.SkipRequestBodyPassThrough {
+		if outbound.state.SkipRequestBodyPassThrough || outbound.state.PromptsInjected {
 			return request, nil
 		}
 
@@ -336,6 +339,21 @@ func applyPassThroughRequestBody(outbound *PersistentOutboundTransformer, hooks 
 			return request, nil
 		}
 
+		body, err = applyPassThroughStreamUsage(body, llmReq)
+		if err != nil {
+			if outbound.state.DirectPassThrough {
+				return nil, err
+			}
+
+			log.Warn(ctx, "failed to apply stream usage option to pass-through body, keeping outbound body",
+				log.String("channel", channel.Name),
+				log.Int("channel_id", channel.ID),
+				log.Cause(err),
+			)
+
+			return request, nil
+		}
+
 		request.Body = body
 
 		// The replayed body keeps the inbound media type: sync Content-Type so a JSON
@@ -366,6 +384,28 @@ func channelReasoningEffortMappings(channel *biz.Channel) []llm.ReasoningEffortM
 	}
 
 	return channel.Settings.TransformOptions.ReasoningEffortMapping
+}
+
+// applyPassThroughStreamUsage ensures OpenAI Chat Completions streaming requests
+// include stream_options.include_usage when stream.EnsureUsage enabled it on llm.Request.
+func applyPassThroughStreamUsage(body []byte, llmReq *llm.Request) ([]byte, error) {
+	if len(body) == 0 || llmReq == nil ||
+		llmReq.APIFormat != llm.APIFormatOpenAIChatCompletion ||
+		llmReq.Stream == nil || !*llmReq.Stream ||
+		llmReq.StreamOptions == nil || !llmReq.StreamOptions.IncludeUsage {
+		return body, nil
+	}
+
+	if gjson.GetBytes(body, "stream_options.include_usage").Bool() {
+		return body, nil
+	}
+
+	next, err := sjson.SetBytes(body, "stream_options.include_usage", true)
+	if err != nil {
+		return nil, fmt.Errorf("set stream_options.include_usage in pass-through body: %w", err)
+	}
+
+	return next, nil
 }
 
 // passThroughReasoningEffortPath returns the JSON path that carries the reasoning

@@ -86,6 +86,7 @@ func injectPrompts(inbound *PersistentInboundTransformer) pipeline.Middleware {
 		} else {
 			llmRequest = matcher.ApplyPrompts(llmRequest, matchingPrompts)
 		}
+		inbound.state.PromptsInjected = true
 
 		return llmRequest, nil
 	})
