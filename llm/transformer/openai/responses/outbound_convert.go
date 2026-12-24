@@ -320,6 +320,15 @@ func responseInputFile(document *llm.DocumentURL) Item {
 	return item
 }
 
+// A phased message with an explicit empty array still needs a message item.
+// A nil slice tells both Responses encoders there is nothing to flush.
+func initialMessageContent(msg *llm.Message) []Item {
+	if msg.ResponsesPhase != nil && msg.Content.MultipleContent != nil && len(msg.Content.MultipleContent) == 0 {
+		return []Item{}
+	}
+	return nil
+}
+
 // convertAssistantMessage converts an assistant message to Responses API Item(s) format.
 // Returns multiple items if the message contains tool calls.
 func convertAssistantMessage(msg llm.Message) []Item {
@@ -412,10 +421,7 @@ func convertAssistantMessage(msg llm.Message) []Item {
 		}
 	}
 
-	var contentItems []Item
-	if msg.ResponsesPhase != nil && msg.Content.MultipleContent != nil && len(msg.Content.MultipleContent) == 0 {
-		contentItems = []Item{}
-	}
+	contentItems := initialMessageContent(&msg)
 
 	flushMessage := func() {
 		if contentItems == nil {

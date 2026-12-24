@@ -165,7 +165,7 @@ func convertCompactMessageToItems(msg llm.Message) []Item {
 	}
 
 	var items []Item
-	var contentItems []Item
+	contentItems := initialMessageContent(&msg)
 	annotationsAttached := false
 
 	textItemType := "input_text"
@@ -174,7 +174,7 @@ func convertCompactMessageToItems(msg llm.Message) []Item {
 	}
 
 	flushMessage := func() {
-		if len(contentItems) == 0 {
+		if contentItems == nil {
 			return
 		}
 		if !annotationsAttached {
