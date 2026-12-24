@@ -169,11 +169,50 @@ func TestResponsesInputOrderAfterToolCallEdit(t *testing.T) {
 	require.Equal(t, "b", input.Get("2.call_id").String())
 }
 
+func TestResponsesInputOrderAfterSystemMessage(t *testing.T) {
+	const system = `{"type":"message","role":"system","content":"inline"}`
+	const opaque = `{"type":"future_item","role":"system","extra":true}`
+	const history = `{"type":"function_call","call_id":"a","name":"lookup","arguments":"{}"},
+		{"type":"message","role":"assistant","phase":"commentary","status":"completed","content":[{"type":"output_text","text":"checking"}]},
+		{"type":"web_search_call","id":"ws","status":"completed","action":{"type":"search","query":"test"}},
+		{"type":"function_call_output","call_id":"a","output":"ok"}`
+
+	out, err := responses.NewOutboundTransformer("https://example.invalid", "test")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name         string
+		inbound      transformer.Inbound
+		instructions string
+	}{
+		{"http", responses.NewInboundTransformer(), "base\ninline"},
+		{"websocket", responses.NewWebSocketInboundTransformer(), "base\ninline"},
+		{"compact", responses.NewCompactInboundTransformer(), "base"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			encode := func(items string) gjson.Result {
+				t.Helper()
+				raw := &httpclient.Request{Body: []byte(`{"model":"test","instructions":"base","input":[` + items + `]}`)}
+				req, err := tc.inbound.TransformRequest(t.Context(), raw)
+				require.NoError(t, err)
+				wire, err := out.TransformRequest(t.Context(), req)
+				require.NoError(t, err)
+				require.Equal(t, tc.instructions, gjson.GetBytes(wire.Body, "instructions").String())
+				return gjson.GetBytes(wire.Body, "input")
+			}
+
+			require.JSONEq(t, "["+history+"]", encode(system+","+history).Raw)
+			require.JSONEq(t, "["+opaque+"]", encode(system+","+opaque).Raw)
+			require.False(t, encode(system).Exists())
+		})
+	}
+}
+
 func TestResponsesInputOrderWithRawItemsAndReminder(t *testing.T) {
 	raw := &httpclient.Request{Body: []byte(`{"model":"test","text":{"format":{"type":"json_object"}},"input":[
 		{"type":"function_call","call_id":"a","name":"lookup","arguments":"{}"},
-		{"type":"additional_tools","id":"at_1","tools":[]},
+		{"role":"system","content":"inline"},
 		{"type":"reasoning","summary":[]},
+		{"type":"additional_tools","id":"at_1","tools":[]},
 		{"type":"message","role":"assistant","phase":"commentary","content":[]},
 		{"type":"function_call_output","call_id":"a","output":"ok"}
 	]}`)}
