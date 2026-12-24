@@ -166,6 +166,7 @@ func TestBailianAnthropicThinking(t *testing.T) {
 		{"chat channel", channel.TypeBailian, true, effort, "low", ""},
 		{"responses channel", channel.TypeBailianResponses, true, effort, "low", ""},
 		{"budget only", channel.TypeBailianAnthropic, false, `"thinking":{"type":"enabled","budget_tokens":2048}`, "", "2048"},
+		{"explicit budget with effort", channel.TypeBailianAnthropic, false, `"thinking":{"type":"enabled","budget_tokens":2048},"output_config":{"effort":"low"}`, "low", "2048"},
 		{"implicit fallback", channel.TypeBailianAnthropic, false, `"thinking":{"type":"enabled"}`, "", "15000"},
 		{"direct Anthropic", channel.TypeAnthropic, false, effort, "low", "5000"},
 		{"Moonshot Coding", channel.TypeMoonshotCoding, false, effort, "low", "5000"},
