@@ -420,6 +420,34 @@ func TestNewHttpClient_WithInsecureSkipVerify_PreservesDefaultTransportSettings(
 	require.True(t, tr.TLSClientConfig.InsecureSkipVerify)
 }
 
+func TestHttpClient_HTTP2HealthCheck(t *testing.T) {
+	tests := []struct {
+		name   string
+		client *HttpClient
+	}{
+		{
+			name:   "NewHttpClient",
+			client: NewHttpClient(),
+		},
+		{
+			name:   "NewHttpClientWithProxy",
+			client: NewHttpClientWithProxy(&ProxyConfig{Type: ProxyTypeDisabled}),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			defer tt.client.CloseIdleConnections()
+
+			tr, ok := tt.client.GetNativeClient().Transport.(*http.Transport)
+			require.True(t, ok)
+			require.NotNil(t, tr.HTTP2)
+			require.Equal(t, 30*time.Second, tr.HTTP2.SendPingTimeout)
+			require.Equal(t, 15*time.Second, tr.HTTP2.PingTimeout)
+		})
+	}
+}
+
 func TestNewHttpClientWithProxy_RejectsHTTPSDowngrade(t *testing.T) {
 	client := NewHttpClientWithProxy(nil, WithInsecureSkipVerify(true)).WithRejectHTTPSDowngrade().WithProxy(nil)
 	previous := httptest.NewRequest(http.MethodGet, "https://example.com", nil)
