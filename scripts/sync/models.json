@@ -1067,6 +1067,108 @@
     "display_name": "Thinking Machines",
     "models": [
       {
+        "id": "thinkingmachines/inkling-2-mini",
+        "name": "Inkling 2 Mini",
+        "description": "Looped MoE reasoning model (26.4B total, 5.4B active with looping) for agentic coding, vision, and knowledge work",
+        "family": "inkling-mini",
+        "attachment": true,
+        "reasoning": {
+          "supported": true,
+          "default": true
+        },
+        "reasoning_options": [
+          {
+            "type": "effort",
+            "values": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        ],
+        "tool_call": true,
+        "temperature": true,
+        "knowledge": "2026-09",
+        "release_date": "2026-11-20",
+        "last_updated": "2026-11-20",
+        "modalities": {
+          "input": [
+            "text",
+            "image"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "open_weights": true,
+        "limit": {
+          "context": 1048576,
+          "output": 65536
+        },
+        "cost": {
+          "input": 0.15,
+          "output": 0.5,
+          "cache_read": 0.015
+        },
+        "canonical_model_id": "thinkingmachines/inkling-2-mini",
+        "display_name": "Inkling 2 Mini",
+        "type": "chat"
+      },
+      {
+        "id": "thinkingmachines/inkling-2-small",
+        "name": "Inkling 2 Small",
+        "description": "Multimodal MoE reasoning model (594B total, 17B active) for agentic coding, vision, and knowledge work",
+        "family": "inkling-small",
+        "attachment": true,
+        "reasoning": {
+          "supported": true,
+          "default": true
+        },
+        "reasoning_options": [
+          {
+            "type": "effort",
+            "values": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        ],
+        "tool_call": true,
+        "temperature": true,
+        "knowledge": "2026-09",
+        "release_date": "2026-11-05",
+        "last_updated": "2026-11-12",
+        "modalities": {
+          "input": [
+            "text",
+            "image"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "open_weights": true,
+        "limit": {
+          "context": 1048576,
+          "output": 262144
+        },
+        "cost": {
+          "input": 0.3,
+          "output": 1,
+          "cache_read": 0.03
+        },
+        "canonical_model_id": "thinkingmachines/inkling-2-small",
+        "display_name": "Inkling 2 Small",
+        "type": "chat"
+      },
+      {
         "id": "thinkingmachines/inkling-small",
         "name": "Inkling Small",
         "description": "Multimodal MoE reasoning model (276B total, 12B active) for text, image, and audio",

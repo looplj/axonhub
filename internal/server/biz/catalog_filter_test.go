@@ -69,6 +69,43 @@ func TestFilterCatalogProviders(t *testing.T) {
 	require.Equal(t, "tm-canonical", filtered.Providers["thinkingmachines"].Models[0]["id"])
 }
 
+func TestBuildFilteredCatalogInkling2(t *testing.T) {
+	t.Parallel()
+
+	upstream := []byte(`{"providers":{"thinkingmachines":{"id":"thinkingmachines","models":[{"id":"thinkingmachines/tinker-mini","name":"Tinker Mini"},{"id":"thinkingmachines/tinker-small","name":"Tinker Small"}]}}}`)
+	raw, err := buildFilteredCatalog(upstream)
+	require.NoError(t, err)
+
+	var filtered catalogFile
+	require.NoError(t, json.Unmarshal(raw, &filtered))
+	provider, ok := filtered.Providers["thinkingmachines"]
+	require.True(t, ok)
+	require.NotContains(t, modelIDs(provider.Models), "thinkingmachines/tinker-mini")
+	require.NotContains(t, modelIDs(provider.Models), "thinkingmachines/tinker-small")
+
+	modelsByID := make(map[string]map[string]any, len(provider.Models))
+	for _, model := range provider.Models {
+		modelsByID[modelString(model, "id")] = model
+	}
+	for _, id := range []string{"thinkingmachines/inkling-2-mini", "thinkingmachines/inkling-2-small"} {
+		model, ok := modelsByID[id]
+		require.True(t, ok, id)
+		require.Equal(t, id, modelString(model, "canonical_model_id"))
+		require.Equal(t, map[string]any{"default": true, "supported": true}, model["reasoning"])
+		require.Equal(t, []any{
+			map[string]any{"type": "effort", "values": []any{"none", "low", "medium", "high", "xhigh", "max"}},
+		}, model["reasoning_options"])
+	}
+
+	var extras struct {
+		ThinkingMachines catalogProvider `json:"thinkingmachines"`
+	}
+	require.NoError(t, json.Unmarshal(catalogExtraModelsJSON, &extras))
+	extraProvider := extras.ThinkingMachines
+	require.Contains(t, modelIDs(extraProvider.Models), "thinkingmachines/inkling-2-mini")
+	require.Contains(t, modelIDs(extraProvider.Models), "thinkingmachines/inkling-2-small")
+}
+
 func TestFilterCatalogProviders_MergesUpstreamMetaAndLlama(t *testing.T) {
 	t.Parallel()
 
