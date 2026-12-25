@@ -53,6 +53,7 @@ type streamState struct {
 	streamID     string
 	streamModel  string
 	streamUsage  *llm.Usage
+	serviceTier  string
 	platformType PlatformType
 	// Tool call tracking
 	toolIndex int
@@ -148,7 +149,8 @@ func (s *outboundStream) transformStreamChunk(event *httpclient.StreamEvent) (*l
 
 			if streamEvent.Message.Usage != nil {
 				state.streamUsage = convertToLlmUsage(streamEvent.Message.Usage, state.platformType)
-				resp.ServiceTier = streamEvent.Message.Usage.ServiceTier
+				state.serviceTier = streamEvent.Message.Usage.ServiceTier
+				resp.ServiceTier = state.serviceTier
 				resp.Usage = state.streamUsage
 			}
 		}
@@ -319,6 +321,9 @@ func (s *outboundStream) transformStreamChunk(event *httpclient.StreamEvent) (*l
 		// Update stored usage if available (final usage information)
 		if streamEvent.Usage != nil {
 			usage := convertToLlmUsage(streamEvent.Usage, state.platformType)
+			if streamEvent.Usage.ServiceTier != "" {
+				state.serviceTier = streamEvent.Usage.ServiceTier
+			}
 			if state.streamUsage != nil {
 				if usage.PromptTokens == 0 && state.streamUsage.PromptTokens > 0 {
 					usage.PromptTokens = state.streamUsage.PromptTokens
@@ -327,11 +332,30 @@ func (s *outboundStream) transformStreamChunk(event *httpclient.StreamEvent) (*l
 				if usage.PromptTokensDetails == nil && state.streamUsage.PromptTokensDetails != nil {
 					usage.PromptTokensDetails = state.streamUsage.PromptTokensDetails
 				}
+
+				if usage.ServerToolUse == nil && state.streamUsage.ServerToolUse != nil {
+					usage.ServerToolUse = state.streamUsage.ServerToolUse
+				}
+
+				if usage.OutputTokensDetails == nil && state.streamUsage.OutputTokensDetails != nil {
+					usage.OutputTokensDetails = state.streamUsage.OutputTokensDetails
+				}
+
+				if usage.InferenceGeo == "" && state.streamUsage.InferenceGeo != "" {
+					usage.InferenceGeo = state.streamUsage.InferenceGeo
+				}
+
+				if usage.Speed == "" && state.streamUsage.Speed != "" {
+					usage.Speed = state.streamUsage.Speed
+				}
 			}
 			// Recalculate total tokens after merging prompt/completion usage.
 			usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 
 			state.streamUsage = usage
+		}
+		if state.serviceTier != "" {
+			resp.ServiceTier = state.serviceTier
 		}
 
 		if streamEvent.Delta != nil && streamEvent.Delta.StopReason != nil {
@@ -369,6 +393,9 @@ func (s *outboundStream) transformStreamChunk(event *httpclient.StreamEvent) (*l
 		// Include final merged usage information (OpenAI include_usage style).
 		if state.streamUsage != nil {
 			resp.Usage = state.streamUsage
+		}
+		if state.serviceTier != "" {
+			resp.ServiceTier = state.serviceTier
 		}
 
 	default:
