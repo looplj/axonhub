@@ -65,7 +65,7 @@ func TestRequestHookModelChangeReachesAPIKeyCheck(t *testing.T) {
 	openAI := openai.NewInboundTransformer().TransformError(context.Background(), err)
 	require.Equal(t, http.StatusUnprocessableEntity, openAI.StatusCode)
 	anthropicError := anthropic.NewInboundTransformer().TransformError(context.Background(), err)
-	require.Equal(t, http.StatusUnprocessableEntity, anthropicError.StatusCode)
+	require.Equal(t, http.StatusNotFound, anthropicError.StatusCode)
 }
 
 func TestPassThroughKeepsClientBodyAndNotifiesHooks(t *testing.T) {

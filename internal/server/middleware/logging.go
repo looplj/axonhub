@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/looplj/axonhub/internal/tracing"
+	"github.com/looplj/axonhub/llm/httpclient"
 )
 
 // WithLoggingTracing save the trace ID and request ID to the request context.
@@ -36,9 +37,13 @@ func WithLoggingTracing(config tracing.Config) gin.HandlerFunc {
 
 		// Set request ID header in response
 		c.Header(requestHeader, requestID)
+		// Echo the same value in the protocol-standard request ID headers.
+		c.Header("X-Request-Id", requestID)
+		c.Header("Request-Id", requestID)
 
 		ctx := tracing.WithTraceID(c.Request.Context(), traceID)
 		ctx = tracing.WithRequestID(ctx, requestID)
+		ctx = httpclient.WithRequestID(ctx, requestID)
 
 		if !strings.HasSuffix(c.FullPath(), "/graphql") {
 			operationName := fmt.Sprintf("%s %s", c.Request.Method, c.FullPath())
