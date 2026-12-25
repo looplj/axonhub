@@ -76,9 +76,10 @@ func (t *CompactInboundTransformer) TransformRequest(ctx context.Context, httpRe
 	if len(rawInputItems) > 0 {
 		ext := llm.EnsureOpenAIResponsesProviderExtensions(llmReq)
 		if ext != nil {
+			fragments := buildRawOnlyInputFragments(req.Input, rawInputItems)
 			ext.Request = &llm.OpenAIResponsesRequestExtensions{
-				RawInputItems:           buildRawOnlyInputFragments(req.Input, rawInputItems),
-				OmittedInputItemIndices: buildOmittedInputItemIndices(req.Input),
+				RawInputItems:           fragments,
+				OmittedInputItemIndices: buildOmittedInputItemIndices(req.Input, len(fragments) > 0),
 			}
 		}
 	}
@@ -149,10 +150,9 @@ func (t *CompactInboundTransformer) TransformResponse(ctx context.Context, llmRe
 func convertCompactMessagesToItems(msgs []llm.Message) []Item {
 	items := make([]Item, 0, len(msgs))
 
-	for _, msg := range msgs {
-		items = append(items, buildReasoningItems(msg)...)
-
-		items = append(items, convertCompactMessageToItems(msg)...)
+	for msg := range responsesInputOrder(msgs) {
+		items = append(items, buildReasoningItems(*msg)...)
+		items = append(items, convertCompactMessageToItems(*msg)...)
 	}
 
 	return items
@@ -165,7 +165,7 @@ func convertCompactMessageToItems(msg llm.Message) []Item {
 	}
 
 	var items []Item
-	var contentItems []Item
+	contentItems := initialMessageContent(&msg)
 	annotationsAttached := false
 
 	textItemType := "input_text"
@@ -174,7 +174,7 @@ func convertCompactMessageToItems(msg llm.Message) []Item {
 	}
 
 	flushMessage := func() {
-		if len(contentItems) == 0 {
+		if contentItems == nil {
 			return
 		}
 		if !annotationsAttached {
@@ -186,6 +186,7 @@ func convertCompactMessageToItems(msg llm.Message) []Item {
 			ID:      msg.ID,
 			Type:    "message",
 			Role:    role,
+			Phase:   msg.ResponsesPhase,
 			Content: &Input{Items: contentItems},
 			Status:  lo.ToPtr("completed"),
 		})

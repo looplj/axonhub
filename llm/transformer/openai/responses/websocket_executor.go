@@ -54,9 +54,10 @@ const (
 )
 
 type WebSocketExecutor struct {
-	inner       pipeline.Executor
-	transport   *http.Transport
-	compression websocket.CompressionMode
+	inner         pipeline.Executor
+	transport     *http.Transport
+	compression   websocket.CompressionMode
+	officialCodex bool
 
 	mu               sync.Mutex
 	pool             map[webSocketPoolKey]*pooledWebSocketConn
@@ -69,6 +70,14 @@ type WebSocketExecutor struct {
 	maxRetainedTurn  int
 	retainedBudget   *shared.ResponsesBudget
 	generation       uint64
+}
+
+// NewCodexWebSocketExecutor enables the official Codex transport's compression
+// and replay rules. Compatible relays use the generic Responses executor.
+func NewCodexWebSocketExecutor(inner pipeline.Executor) *WebSocketExecutor {
+	executor := NewWebSocketExecutorWithCompression(inner)
+	executor.officialCodex = true
+	return executor
 }
 
 // NewWebSocketExecutorWithCompression offers permessage-deflate without
@@ -560,6 +569,7 @@ type webSocketPoolKey struct {
 }
 
 type pooledWebSocketConn struct {
+	codexTurnID  string
 	receiver     *webSocketReceiver
 	key          webSocketPoolKey
 	conn         *websocket.Conn
@@ -592,6 +602,7 @@ type webSocketLease struct {
 	once         sync.Once
 	generation   uint64
 	native       bool
+	skipDelta    bool
 }
 
 func (e *WebSocketExecutor) acquirePreparedLease(ctx context.Context, request *httpclient.Request, wsURL string, headers http.Header, payload map[string]any) (*webSocketLease, error) {
@@ -601,6 +612,8 @@ func (e *WebSocketExecutor) acquirePreparedLease(ctx context.Context, request *h
 	}
 
 	lease.native = shared.IsResponsesWebSocket(ctx)
+	lease.skipDelta = request.TransformerMetadata[droppedToolIdentityKey] == true ||
+		(lease.pooled != nil && lease.pooled.codexTurnID != "" && request.TransformerMetadata[explicitReplayMetadataKey] == true)
 	if err := prepareWebSocketPayloadForLease(payload, lease); err != nil {
 		lease.release(true)
 		return nil, err
@@ -684,6 +697,11 @@ func (e *WebSocketExecutor) getOrDialPooled(ctx context.Context, request *httpcl
 		inFlight:     make(chan struct{}, 1),
 		createdAt:    now,
 		lastUsedAt:   now,
+	}
+	// Only the upgrade's headers reached the server. Subsequent HTTP
+	// requests can supply a different turn ID while reusing this socket.
+	if e.officialCodex {
+		pc.codexTurnID = codexHandshakeTurnID(headers)
 	}
 
 	e.mu.Lock()
@@ -1146,7 +1164,12 @@ func prepareWebSocketPayloadForLease(payload map[string]any, lease *webSocketLea
 		return nil
 	}
 
-	suffix, ok := previous.suffix(input)
+	// Typed conversion can strip an explicit edit anywhere in the prefix.
+	// Keep the full input's fingerprint for the next turn.
+	if lease.skipDelta {
+		return nil
+	}
+	suffix, ok := previous.suffix(input, lease.pooled.codexTurnID)
 	if !ok || suffixStartsWithResponseOutput(suffix) {
 		return nil
 	}
