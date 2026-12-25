@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -94,10 +95,23 @@ func (handlers *GeminiHandlers) GenerateContent(c *gin.Context) {
 	alt := c.Query("alt")
 	switch alt {
 	case "sse":
-		handlers.ChatCompletionHandlers.WithStreamWriter(WriteSSEStream).ChatCompletion(c)
+		handlers.ChatCompletionHandlers.WithStreamWriter(WriteGeminiSSEStream).ChatCompletion(c)
 	default:
 		handlers.ChatCompletionHandlers.WithStreamWriter(WriteGeminiStream).ChatCompletion(c)
 	}
+}
+
+// WriteGeminiSSEStream writes Gemini alt=sse streams. Mid-stream failures use
+// the Gemini error envelope as a data-only event: Gemini clients read only
+// data: lines and ignore unknown event names.
+func WriteGeminiSSEStream(c *gin.Context, stream streams.Stream[*httpclient.StreamEvent]) {
+	writeEncodedSSEStream(c, stream, encodeGeminiStreamError, SSEKeepAliveConfig{}, sseHeartbeatNone)
+}
+
+func encodeGeminiStreamError(ctx context.Context, err error) (*httpclient.StreamEvent, error) {
+	httpErr := gemini.NewInboundTransformer().TransformError(ctx, err)
+
+	return &httpclient.StreamEvent{Data: httpErr.Body}, nil
 }
 
 func WriteGeminiStream(c *gin.Context, stream streams.Stream[*httpclient.StreamEvent]) {
