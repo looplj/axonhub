@@ -31,6 +31,7 @@ func NewPersistentTransformers(
 	outbound := &PersistentOutboundTransformer{
 		wrapped:                       nil, // Will be set when channel is selected
 		state:                         state,
+		inbound:                       inbound,
 		outboundLlmRequestMiddlewares: outboundLlmRequestMiddlewares,
 	}
 

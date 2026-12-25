@@ -20,7 +20,10 @@ import (
 	"github.com/looplj/axonhub/llm/transformer"
 )
 
-var _ transformer.Inbound = (*InboundTransformer)(nil)
+var (
+	_ transformer.Inbound            = (*InboundTransformer)(nil)
+	_ transformer.PassThroughInbound = (*InboundTransformer)(nil)
+)
 
 // InboundTransformer implements transformer.Inbound for OpenAI Responses API format.
 type InboundTransformer struct {
@@ -42,6 +45,65 @@ func (t *InboundTransformer) APIFormat() llm.APIFormat {
 		return llm.APIFormatOpenAIResponseWebSocket
 	}
 	return llm.APIFormatOpenAIResponse
+}
+
+// ExtractRequestMetadata extracts minimal routing metadata from an OpenAI Responses
+// API HTTP request without converting the full body into llm.Request.
+func (t *InboundTransformer) ExtractRequestMetadata(_ context.Context, httpReq *httpclient.Request) (*transformer.InboundRequestMetadata, error) {
+	if httpReq == nil {
+		return nil, fmt.Errorf("%w: http request is nil", transformer.ErrInvalidRequest)
+	}
+
+	if len(httpReq.Body) == 0 {
+		return nil, fmt.Errorf("%w: request body is empty", transformer.ErrInvalidRequest)
+	}
+
+	body := httpReq.Body
+	if t.webSocket {
+		adapted, err := AdaptRequestBody(httpReq.Body, t.APIFormat(), llm.APIFormatOpenAIResponse)
+		if err != nil {
+			return nil, err
+		}
+		body = adapted
+	}
+
+	if gjson.GetBytes(body, "stream_id").Exists() {
+		return nil, &llm.ResponseError{
+			StatusCode: http.StatusBadRequest,
+			Detail: llm.ErrorDetail{
+				Message: "Unsupported parameter: stream_id",
+				Type:    "invalid_request_error",
+				Param:   "stream_id",
+			},
+		}
+	}
+
+	contentType := httpReq.Headers.Get("Content-Type")
+	if contentType != "" && !strings.Contains(strings.ToLower(contentType), "application/json") {
+		return nil, fmt.Errorf("%w: unsupported content type: %s", transformer.ErrInvalidRequest, contentType)
+	}
+
+	if !gjson.ValidBytes(body) {
+		return nil, fmt.Errorf("%w: invalid responses api request json", transformer.ErrInvalidRequest)
+	}
+
+	model := gjson.GetBytes(body, "model").String()
+	if model == "" {
+		return nil, fmt.Errorf("%w: model is required", transformer.ErrInvalidRequest)
+	}
+
+	var stream *bool
+	if s := gjson.GetBytes(body, "stream"); s.Exists() {
+		stream = lo.ToPtr(s.Bool())
+	}
+
+	return &transformer.InboundRequestMetadata{
+		APIFormat:       t.APIFormat(),
+		RequestType:     llm.RequestTypeChat,
+		Model:           model,
+		Stream:          stream,
+		ReasoningEffort: gjson.GetBytes(body, "reasoning.effort").String(),
+	}, nil
 }
 
 // TransformRequest transforms OpenAI Responses API HTTP request to llm.Request.

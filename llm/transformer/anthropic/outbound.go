@@ -9,6 +9,7 @@ import (
 
 	// Import bedrock package to register its decoder.
 	"github.com/samber/lo"
+	"github.com/tidwall/gjson"
 
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/auth"
@@ -73,6 +74,8 @@ type OutboundTransformer struct {
 	config *Config
 }
 
+var _ transformer.PassThroughOutbound = (*OutboundTransformer)(nil)
+
 // NewOutboundTransformer creates a new Anthropic OutboundTransformer with legacy parameters.
 // Deprecated: Use NewOutboundTransformerWithConfig instead.
 func NewOutboundTransformer(baseURL, apiKey string) (transformer.Outbound, error) {
@@ -122,6 +125,83 @@ func NewOutboundTransformerWithConfig(config *Config) (transformer.Outbound, err
 // APIFormat returns the API format of the transformer.
 func (t *OutboundTransformer) APIFormat() llm.APIFormat {
 	return llm.APIFormatAnthropicMessage
+}
+
+// TransformPassThroughRequest builds an Anthropic Messages HTTP request directly
+// from the raw inbound payload without converting through llm.Request.
+// Managed platforms (Bedrock/Vertex) return (nil, nil) because they require
+// request body rewrites.
+func (t *OutboundTransformer) TransformPassThroughRequest(
+	ctx context.Context,
+	rawReq *httpclient.Request,
+	model string,
+	stream *bool,
+) (*httpclient.Request, error) {
+	if t.config.Type == PlatformBedrock || t.config.Type == PlatformVertex {
+		return nil, nil
+	}
+
+	if rawReq == nil {
+		return nil, fmt.Errorf("chat completion request is nil")
+	}
+
+	if model == "" {
+		return nil, fmt.Errorf("model is required")
+	}
+
+	var apiKey string
+	if t.config.APIKeyProvider != nil {
+		apiKey = t.config.APIKeyProvider.Get(ctx)
+	}
+
+	url, err := t.buildFullRequestURL(&llm.Request{Model: model, Stream: stream})
+	if err != nil {
+		return nil, fmt.Errorf("failed to build platform URL: %w", err)
+	}
+
+	headers := make(http.Header)
+	headers.Set("Content-Type", "application/json")
+	headers.Set("Accept", "application/json")
+	headers.Set("Anthropic-Version", "2023-06-01")
+
+	if t.config.Type == PlatformDirect {
+		hasLegacyWebSearch := false
+		gjson.GetBytes(rawReq.Body, "tools").ForEach(func(_, tool gjson.Result) bool {
+			if tool.Get("type").String() == ToolTypeWebSearch20250305 {
+				hasLegacyWebSearch = true
+				return false
+			}
+			return true
+		})
+		if hasLegacyWebSearch {
+			headers.Add("Anthropic-Beta", "web-search-2025-03-05")
+		}
+	}
+
+	var authConfig *httpclient.AuthConfig
+	if apiKey != "" {
+		if t.config.Type == PlatformLongCat || t.config.Type == PlatformOllama || t.config.Type == PlatformCommandCode {
+			authConfig = &httpclient.AuthConfig{
+				Type:   httpclient.AuthTypeBearer,
+				APIKey: apiKey,
+			}
+		} else {
+			authConfig = &httpclient.AuthConfig{
+				Type:      httpclient.AuthTypeAPIKey,
+				APIKey:    apiKey,
+				HeaderKey: "X-API-Key",
+			}
+		}
+	}
+
+	return &httpclient.Request{
+		Method:    http.MethodPost,
+		URL:       url,
+		Headers:   headers,
+		Body:      rawReq.Body,
+		Auth:      authConfig,
+		APIFormat: string(llm.APIFormatAnthropicMessage),
+	}, nil
 }
 
 // TransformRequest transforms ChatCompletionRequest to Anthropic HTTP request.

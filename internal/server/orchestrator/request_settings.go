@@ -31,11 +31,14 @@ func (processor *ChatCompletionOrchestrator) loadRequestSettings(ctx context.Con
 		StoragePolicy: *systemService.StoragePolicyOrDefault(ctx),
 		QuotaRouting:  systemService.QuotaRoutingSettingsOrDefault(ctx),
 		ModelSettings: *systemService.ModelSettingsOrDefault(ctx),
+		PassThrough:   true,
 	}
 
 	var err error
-	if settings.PassThrough, err = systemService.PassThrough(ctx); err != nil {
+	if passThrough, err := systemService.PassThrough(ctx); err != nil {
 		log.Warn(ctx, "failed to get global pass-through setting", log.Cause(err))
+	} else {
+		settings.PassThrough = passThrough
 	}
 
 	if settings.UserAgentPassThrough, err = systemService.UserAgentPassThrough(ctx); err != nil {

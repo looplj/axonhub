@@ -570,6 +570,7 @@ var errSkipCandidateByCircuitBreaker = errors.New("skip candidate by circuit bre
 type PersistentOutboundTransformer struct {
 	wrapped                       transformer.Outbound
 	state                         *PersistenceState
+	inbound                       *PersistentInboundTransformer
 	outboundLlmRequestMiddlewares []pipeline.OutboundLlmRequestMiddleware
 }
 
@@ -656,8 +657,6 @@ func (p *PersistentOutboundTransformer) TransformError(ctx context.Context, rawE
 }
 
 func (p *PersistentOutboundTransformer) TransformRequest(ctx context.Context, llmRequest *llm.Request) (*httpclient.Request, error) {
-	hasAdditionalTools := containsAdditionalToolsInputItems(llmRequest)
-
 	// Candidates should already be selected by inbound transformer
 	if len(p.state.ChannelModelsCandidates) == 0 {
 		return nil, errors.New("no candidates available: candidates should be selected by inbound transformer")
@@ -681,6 +680,7 @@ func (p *PersistentOutboundTransformer) TransformRequest(ctx context.Context, ll
 	p.state.StreamCompleted = false
 	p.state.OutboundStreamTerminal = streamTerminalNone
 	p.state.CleanEOFCompletionEvidence = false
+	p.state.DirectPassThrough = false
 	p.refreshCandidateAPIFormat(ctx, candidate, p.state.CurrentModelIndex, llmRequest)
 
 	p.wrapped = selectOutboundForCandidate(candidate)
@@ -693,11 +693,6 @@ func (p *PersistentOutboundTransformer) TransformRequest(ctx context.Context, ll
 	)
 
 	llmRequest.Model = entry.ActualModel
-	var continuationErr error
-	llmRequest, continuationErr = prepareResponsesAttempt(ctx, p, llmRequest)
-	if continuationErr != nil {
-		return nil, continuationErr
-	}
 
 	outboundFormat := p.wrapped.APIFormat()
 	if candidate.APIFormat != "" {
@@ -710,6 +705,67 @@ func (p *PersistentOutboundTransformer) TransformRequest(ctx context.Context, ll
 			Name: candidate.Channel.Name,
 			Type: string(candidate.Channel.Type),
 		})
+	}
+
+	if p.canTryDirectPassThrough(ctx, candidate, llmRequest, outboundFormat) {
+		if p.state.ResponsesContinuation != nil {
+			var continuationErr error
+			llmRequest, continuationErr = prepareResponsesAttempt(ctx, p, llmRequest)
+			if continuationErr != nil {
+				return nil, continuationErr
+			}
+		}
+
+		ptOutbound := p.wrapped.(transformer.PassThroughOutbound)
+		transformStarted := time.Now()
+		httpRequest, err := ptOutbound.TransformPassThroughRequest(ctx, llmRequest.RawRequest, llmRequest.Model, llmRequest.Stream)
+		if err != nil {
+			if credentialErr, ok := errors.AsType[*biz.VertexCredentialError](err); ok {
+				p.state.Perf = &biz.PerformanceRecord{
+					ChannelID: candidate.Channel.ID,
+					APIKey:    credentialErr.CredentialRef,
+					StartTime: transformStarted,
+					Stream:    llmRequest.Stream != nil && *llmRequest.Stream,
+				}
+				p.state.Perf.MarkFailedWithMessage(ExtractErrorCode(err), extractErrorMessageForMatching(err))
+				p.state.ChannelService.AsyncRecordPerformance(ctx, p.state.Perf)
+			}
+			return nil, err
+		}
+		if httpRequest != nil {
+			if httpRequest.APIFormat != "" {
+				outboundFormat = llm.APIFormat(httpRequest.APIFormat)
+			} else {
+				httpRequest.APIFormat = string(outboundFormat)
+			}
+			if llmRequest.APIFormat == outboundFormat && p.allowPassThroughBody(ctx, llmRequest, httpRequest) {
+				p.state.DirectPassThrough = true
+				return httpRequest, nil
+			}
+		}
+	}
+
+	if p.inbound != nil && p.state.DeferredInbound {
+		var materializeErr error
+		llmRequest, materializeErr = p.inbound.EnsureMaterialized(ctx, llmRequest)
+		if materializeErr != nil {
+			return nil, materializeErr
+		}
+		llmRequest.Model = entry.ActualModel
+	}
+
+	hasAdditionalTools := containsAdditionalToolsInputItems(llmRequest)
+	var continuationErr error
+	llmRequest, continuationErr = prepareResponsesAttempt(ctx, p, llmRequest)
+	if continuationErr != nil {
+		return nil, continuationErr
+	}
+
+	if p.wrapped.APIFormat() != "" {
+		outboundFormat = p.wrapped.APIFormat()
+	}
+	if candidate.APIFormat != "" {
+		outboundFormat = llm.APIFormat(candidate.APIFormat)
 	}
 
 	// Apply channel transform options to create a new request
@@ -987,6 +1043,7 @@ func (p *PersistentOutboundTransformer) NextChannel(ctx context.Context) error {
 	// Reset request execution for the new candidate
 	p.state.RequestExec = nil
 	p.state.PassThroughApplied = false
+	p.state.DirectPassThrough = false
 	p.state.SkipRequestBodyPassThrough = false
 
 	candidate := p.state.ChannelModelsCandidates[p.state.CurrentCandidateIndex]
@@ -1119,6 +1176,7 @@ func (p *PersistentOutboundTransformer) PrepareForRetry(ctx context.Context) err
 	// Reset request execution for the same channel.
 	p.state.RequestExec = nil
 	p.state.PassThroughApplied = false
+	p.state.DirectPassThrough = false
 	p.state.SkipRequestBodyPassThrough = false
 	p.state.CleanEOFCompletionEvidence = false
 	p.state.StreamCompleted = false

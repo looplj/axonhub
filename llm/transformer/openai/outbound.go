@@ -73,6 +73,8 @@ type OutboundTransformer struct {
 	config *Config
 }
 
+var _ transformer.PassThroughOutbound = (*OutboundTransformer)(nil)
+
 // NewOutboundTransformer creates a new OpenAI OutboundTransformer with legacy parameters.
 func NewOutboundTransformer(baseURL, apiKey string) (transformer.Outbound, error) {
 	config := &Config{
@@ -137,6 +139,48 @@ func validateConfig(config *Config) error {
 
 func (t *OutboundTransformer) APIFormat() llm.APIFormat {
 	return llm.APIFormatOpenAIChatCompletion
+}
+
+// TransformPassThroughRequest builds an OpenAI Chat Completions HTTP request directly
+// from the raw inbound payload without converting through llm.Request.
+func (t *OutboundTransformer) TransformPassThroughRequest(
+	ctx context.Context,
+	rawReq *httpclient.Request,
+	model string,
+	_ *bool,
+) (*httpclient.Request, error) {
+	if rawReq == nil {
+		return nil, fmt.Errorf("chat completion request is nil")
+	}
+
+	if model == "" {
+		return nil, fmt.Errorf("model is required")
+	}
+
+	apiKey := t.config.APIKeyProvider.Get(ctx)
+
+	headers := make(http.Header)
+	headers.Set("Content-Type", "application/json")
+	headers.Set("Accept", "application/json")
+
+	authConfig := &httpclient.AuthConfig{
+		Type:   "bearer",
+		APIKey: apiKey,
+	}
+
+	url, err := t.buildFullRequestURL(nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to build platform URL: %w", err)
+	}
+
+	return &httpclient.Request{
+		Method:    http.MethodPost,
+		URL:       url,
+		Headers:   headers,
+		Body:      rawReq.Body,
+		Auth:      authConfig,
+		APIFormat: string(llm.APIFormatOpenAIChatCompletion),
+	}, nil
 }
 
 // TransformRequest transforms ChatCompletionRequest to Request.
