@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
@@ -2720,6 +2721,79 @@ func TestOverrideOperationsArrayOps(t *testing.T) {
 		require.Equal(t, int64(1), gjson.Get(got, "tools.#").Int())
 		require.Equal(t, "calculate", gjson.Get(got, "tools.0.function.name").String())
 	})
+}
+
+// Models read tool parameters and fill structured outputs in the order the schema lists
+// them, so an override must not reorder the fields it moves or the items next to them.
+func TestOverrideOperationsKeepFieldOrderAndLargeIntegers(t *testing.T) {
+	const (
+		schema = `{"type":"object","properties":{"reasoning":{"type":"string"},"answer":{"type":"string"}}}`
+		tool   = `{"type":"function","function":{"name":"solve","parameters":` + schema + `}}`
+	)
+
+	tests := []struct {
+		name string
+		body string
+		op   objects.OverrideOperation
+		want string
+	}{
+		{
+			name: "array_append keeps the existing items",
+			body: `{"tools":[` + tool + `]}`,
+			op:   objects.OverrideOperation{Op: objects.OverrideOpArrayAppend, Path: "tools", Value: `{"type":"web_search","max_uses":3}`},
+			want: `{"tools":[` + tool + `,{"type":"web_search","max_uses":3}]}`,
+		},
+		{
+			name: "array_prepend keeps large integers and spread items",
+			body: `{"messages":[{"role":"assistant","input":{"id":1234567890123456789}}]}`,
+			op:   objects.OverrideOperation{Op: objects.OverrideOpArrayPrepend, Path: "messages", Value: `[{"role":"system","content":"a"},{"role":"user","content":"b"}]`},
+			want: `{"messages":[{"role":"system","content":"a"},{"role":"user","content":"b"},{"role":"assistant","input":{"id":1234567890123456789}}]}`,
+		},
+		{
+			name: "array_insert keeps both sides",
+			body: `{"tools":[` + tool + `,` + tool + `]}`,
+			op:   objects.OverrideOperation{Op: objects.OverrideOpArrayInsert, Path: "tools", Index: lo.ToPtr(1), Value: `{"type":"web_search"}`},
+			want: `{"tools":[` + tool + `,{"type":"web_search"},` + tool + `]}`,
+		},
+		{
+			name: "array_append inserts null as a value",
+			body: `{"items":[1]}`,
+			op:   objects.OverrideOperation{Op: objects.OverrideOpArrayAppend, Path: "items", Value: `null`},
+			want: `{"items":[1,null]}`,
+		},
+		{
+			name: "rename keeps a large seed",
+			body: `{"seed":1234567890123456789}`,
+			op:   objects.OverrideOperation{Op: objects.OverrideOpRename, From: "seed", To: "random_seed"},
+			want: `{"random_seed":1234567890123456789}`,
+		},
+		{
+			name: "copy keeps the schema order",
+			body: `{"schema":` + schema + `}`,
+			op:   objects.OverrideOperation{Op: objects.OverrideOpCopy, From: "schema", To: "format"},
+			want: `{"schema":` + schema + `,"format":` + schema + `}`,
+		},
+		{
+			name: "copy of a computed count",
+			body: `{"messages":[1,2]}`,
+			op:   objects.OverrideOperation{Op: objects.OverrideOpCopy, From: "messages.#", To: "count"},
+			want: `{"messages":[1,2],"count":2}`,
+		},
+		{
+			name: "set keeps the order of the configured value",
+			body: `{"model":"m"}`,
+			op:   objects.OverrideOperation{Op: objects.OverrideOpSet, Path: "schema", Value: schema},
+			want: `{"model":"m","schema":` + schema + `}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := applyBodyOperation(context.Background(), []byte(tt.body), tt.op, RenderContext{}, nil)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, string(got))
+		})
+	}
 }
 
 // TestOverrideBodySkipsNonJSONBody guards the image edit regression: sjson rebuilds a
