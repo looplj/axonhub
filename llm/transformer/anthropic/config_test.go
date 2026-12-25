@@ -8,6 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/looplj/axonhub/llm"
+	"github.com/looplj/axonhub/llm/auth"
+	"github.com/looplj/axonhub/llm/httpclient"
 )
 
 func TestOutboundTransformer_PlatformConfigurations(t *testing.T) {
@@ -73,6 +75,38 @@ func TestOutboundTransformer_PlatformConfigurations(t *testing.T) {
 			} else {
 				require.Nil(t, httpReq.Auth)
 			}
+		})
+	}
+}
+
+func TestOutboundTransformer_OpenCodePlatformUsesBearerAuth(t *testing.T) {
+	for _, baseURL := range []string{
+		"https://opencode.ai/inference/anthropic",
+		"https://opencode.ai/inference/anthropic/v1",
+	} {
+		t.Run(baseURL, func(t *testing.T) {
+			transformer, err := NewOutboundTransformerWithConfig(&Config{
+				Type:           PlatformOpenCode,
+				BaseURL:        baseURL,
+				APIKeyProvider: auth.NewStaticKeyProvider("oc-key"),
+			})
+			require.NoError(t, err)
+
+			httpReq, err := transformer.TransformRequest(context.Background(), &llm.Request{
+				Model:     "claude-haiku-5-5",
+				MaxTokens: lo.ToPtr(int64(16)),
+				Messages: []llm.Message{{
+					Role:    "user",
+					Content: llm.MessageContent{Content: lo.ToPtr("Hello")},
+				}},
+			})
+			require.NoError(t, err)
+			require.Equal(t, "https://opencode.ai/inference/anthropic/v1/messages", httpReq.URL)
+			require.Equal(t, "2023-06-01", httpReq.Headers.Get("Anthropic-Version"))
+			require.NotNil(t, httpReq.Auth)
+			require.Equal(t, httpclient.AuthTypeBearer, httpReq.Auth.Type)
+			require.Equal(t, "oc-key", httpReq.Auth.APIKey)
+			require.Empty(t, httpReq.Auth.HeaderKey)
 		})
 	}
 }

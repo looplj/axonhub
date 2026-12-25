@@ -421,6 +421,36 @@ func TestPrepareModelsEndpoint(t *testing.T) {
 			expectedURL: "https://opencode.ai/zen/go/v1/models",
 		},
 		{
+			name:        "Opencode Console chat",
+			channelType: channel.TypeOpencode,
+			baseURL:     "https://opencode.ai/inference/openai/v1",
+			expectedURL: "https://opencode.ai/inference/v1/models",
+		},
+		{
+			name:        "Opencode Console responses",
+			channelType: channel.TypeOpencodeResponses,
+			baseURL:     "https://opencode.ai/inference/openai/v1",
+			expectedURL: "https://opencode.ai/inference/v1/models",
+		},
+		{
+			name:        "Opencode Console anthropic",
+			channelType: channel.TypeOpencodeAnthropic,
+			baseURL:     "https://opencode.ai/inference/anthropic",
+			expectedURL: "https://opencode.ai/inference/v1/models",
+		},
+		{
+			name:        "Opencode Console anthropic with /v1 suffix",
+			channelType: channel.TypeOpencodeAnthropic,
+			baseURL:     "https://opencode.ai/inference/anthropic/v1",
+			expectedURL: "https://opencode.ai/inference/v1/models",
+		},
+		{
+			name:        "Opencode Console with raw URL marker",
+			channelType: channel.TypeOpencode,
+			baseURL:     "https://opencode.ai/inference/openai/v1#",
+			expectedURL: "https://opencode.ai/inference/openai/v1/models",
+		},
+		{
 			name:        "Gemini with /v1 suffix",
 			channelType: channel.TypeGemini,
 			baseURL:     "https://generativelanguage.googleapis.com/v1",
@@ -1440,6 +1470,76 @@ func TestFetchModelsCommandCodeRejectsHTTP(t *testing.T) {
 		require.Contains(t, *result.Error, "HTTPS")
 	}
 	require.Zero(t, calls.Load())
+}
+
+func TestFetchModelsOpenCodeConsoleFiltersModelsByProtocol(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Path != "/inference/v1/models" {
+			t.Errorf("expected /inference/v1/models, got %q", r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer test-key" {
+			t.Errorf("expected Authorization: Bearer test-key, got %q", r.Header.Get("Authorization"))
+		}
+		if r.Header.Get("X-Api-Key") != "" {
+			t.Errorf("opencode must not send X-Api-Key, got %q", r.Header.Get("X-Api-Key"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"object":"list","data":[
+			{"id":"deepseek-v4.1-flash","api":{"chat-completions":{}},"cost":{"text":{"input":{"price":"0.5"},"output":{"price":"1"}}}},
+			{"id":"gpt-6-luna","api":{"responses":{}}},
+			{"id":"bge-m3","api":{"embeddings":{}}},
+			{"id":"claude-haiku-5-5","api":{"messages":{}}},
+			{"id":"gemini-3.5-flash","api":{"generate-content":{}}},
+			{"id":"big-pickle"}
+		]}`))
+	}))
+	defer server.Close()
+
+	tests := []struct {
+		channelType channel.Type
+		baseURL     string
+		expectedIDs []string
+	}{
+		{
+			channelType: channel.TypeOpencode,
+			baseURL:     server.URL + "/inference/openai/v1",
+			expectedIDs: []string{"deepseek-v4.1-flash", "bge-m3", "big-pickle"},
+		},
+		{
+			channelType: channel.TypeOpencodeResponses,
+			baseURL:     server.URL + "/inference/openai/v1",
+			expectedIDs: []string{"gpt-6-luna", "big-pickle"},
+		},
+		{
+			channelType: channel.TypeOpencodeAnthropic,
+			baseURL:     server.URL + "/inference/anthropic",
+			expectedIDs: []string{"claude-haiku-5-5", "big-pickle"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.channelType.String(), func(t *testing.T) {
+			calls.Store(0)
+			key := "test-key"
+			fetcher := NewModelFetcher(httpclient.NewHttpClientWithClient(server.Client()), nil)
+			result, err := fetcher.FetchModels(context.Background(), FetchModelsInput{
+				ChannelType: tt.channelType.String(),
+				BaseURL:     tt.baseURL,
+				APIKey:      &key,
+			})
+			require.NoError(t, err)
+			require.Nil(t, result.Error)
+			require.Equal(t, int32(1), calls.Load())
+
+			gotIDs := make([]string, len(result.Models))
+			for i, model := range result.Models {
+				gotIDs[i] = model.ID
+			}
+			require.Equal(t, tt.expectedIDs, gotIDs)
+		})
+	}
 }
 
 func TestFetchModelsAppliesHeaderOverrideOperationsFromSettings(t *testing.T) {

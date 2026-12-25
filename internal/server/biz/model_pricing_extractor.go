@@ -22,7 +22,7 @@ import (
 // supportsEndpointPricing reports whether a channel fetches models from an
 // OpenAI-compatible endpoint whose response may include pricing.
 func supportsEndpointPricing(t channel.Type) bool {
-	if !t.IsOpenAI() {
+	if !t.IsOpenAI() && t != channel.TypeOpencodeAnthropic {
 		return false
 	}
 
@@ -147,6 +147,10 @@ func extractModelPriceItems(item json.RawMessage) ([]objects.ModelPriceItem, boo
 		return items, true
 	}
 
+	// OpenCode Console (models.dev) cost.text carries base per-million rates plus
+	// conditional context-tier overrides and multipliers. The shared extractor
+	// imports the base rates only; tiered context pricing remains a known
+	// limitation.
 	return extractCostPricing(model.Cost.Text)
 }
 

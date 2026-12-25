@@ -120,6 +120,45 @@ test('Bailian exposes native Responses with the officially documented fully comp
   assert.equal(zh['channels.types.bailian_responses'], '百炼 (Responses)');
 });
 
+test('OpenCode Console exposes OpenAI, Responses, and Anthropic channel variants', () => {
+  const schema = read('features/channels/data/schema.ts');
+  const channelsConfig = read('features/channels/data/config_channels.ts');
+  const providersConfig = read('features/channels/data/config_providers.ts');
+
+  for (const type of ['opencode', 'opencode_responses', 'opencode_anthropic']) {
+    assert.match(schema, new RegExp(`'${type}'`), `channelTypeSchema should accept ${type}`);
+    assert.match(channelsConfig, new RegExp(`${type}:\\s*{`), `CHANNEL_CONFIGS should define ${type}`);
+    assert.match(providersConfig, new RegExp(`channelTypes:.*'${type}'`), `PROVIDER_CONFIGS should group ${type}`);
+  }
+  assert.match(
+    channelsConfig,
+    /opencode:\s*{[\s\S]*baseURL:\s*'https:\/\/opencode\.ai\/inference\/openai\/v1'[\s\S]*apiFormat:\s*OPENAI_CHAT_COMPLETIONS/
+  );
+  assert.match(
+    channelsConfig,
+    /opencode_responses:\s*{[\s\S]*baseURL:\s*'https:\/\/opencode\.ai\/inference\/openai\/v1'[\s\S]*apiFormat:\s*OPENAI_RESPONSES/
+  );
+  assert.match(
+    channelsConfig,
+    /opencode_anthropic:\s*{[\s\S]*baseURL:\s*'https:\/\/opencode\.ai\/inference\/anthropic'[\s\S]*apiFormat:\s*ANTHROPIC_MESSAGES/
+  );
+  assert.match(
+    channelsConfig,
+    /CHANNEL_TYPE_TO_PROVIDER[\s\S]*opencode:\s*'opencode'[\s\S]*opencode_responses:\s*'opencode'[\s\S]*opencode_anthropic:\s*'opencode'/
+  );
+  assert.match(
+    providersConfig,
+    /opencode:\s*{[\s\S]*provider:\s*'opencode'[\s\S]*channelTypes:\s*\[\s*'opencode',\s*'opencode_responses',\s*'opencode_anthropic'\s*\]/
+  );
+
+  for (const locale of ['en', 'zh-CN']) {
+    const messages = parseLocale(locale);
+    assert.equal(messages['channels.types.opencode'], 'OpenCode Console');
+    assert.equal(messages['channels.providers.opencode'], 'OpenCode Console');
+    assert.match(messages['channels.dialogs.bulkImport.supportedTypes'], /opencode, opencode_responses, opencode_anthropic/);
+  }
+});
+
 test('Cline has localized channel and provider labels', () => {
   for (const locale of ['en', 'zh-CN']) {
     const messages = parseLocale(locale);

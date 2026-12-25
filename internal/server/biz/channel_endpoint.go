@@ -228,6 +228,11 @@ var openAIChatOnlyDefaultEndpoints = []objects.ChannelEndpoint{
 	{APIFormat: llm.APIFormatOpenAIChatCompletion.String()},
 }
 
+var opencodeDefaultEndpoints = []objects.ChannelEndpoint{
+	{APIFormat: llm.APIFormatOpenAIChatCompletion.String()},
+	{APIFormat: llm.APIFormatOpenAIEmbedding.String()},
+}
+
 var mistralStudioDefaultEndpoints = []objects.ChannelEndpoint{
 	{APIFormat: llm.APIFormatOpenAIChatCompletion.String()},
 	{APIFormat: llm.APIFormatOpenAIResponse.String()},
@@ -347,18 +352,21 @@ var defaultEndpointsForChannelType = map[channel.Type][]objects.ChannelEndpoint{
 		{APIFormat: llm.APIFormatJinaRerank.String()},
 		{APIFormat: llm.APIFormatJinaEmbedding.String()},
 	},
-	channel.TypeGithub:           openAICompatibleDefaultEndpoints,
-	channel.TypeGithubCopilot:    {{APIFormat: llm.APIFormatOpenAIChatCompletion.String()}},
-	channel.TypeClaudecode:       {{APIFormat: llm.APIFormatAnthropicMessage.String()}},
-	channel.TypeCerebras:         {{APIFormat: llm.APIFormatOpenAIChatCompletion.String()}},
-	channel.TypeAntigravity:      {{APIFormat: llm.APIFormatGeminiContents.String()}},
-	channel.TypeNanogpt:          openAIFullDefaultEndpoints,
-	channel.TypeNanogptResponses: {{APIFormat: llm.APIFormatOpenAIResponse.String()}},
-	channel.TypeOpencodeGo:       openAIChatOnlyDefaultEndpoints,
-	channel.TypeOllama:           {{APIFormat: llm.APIFormatOllamaChat.String()}},
-	channel.TypeOllamaAnthropic:  {{APIFormat: llm.APIFormatAnthropicMessage.String()}},
-	channel.TypeEvolink:          openAICompatibleDefaultEndpoints,
-	channel.TypeEvolinkAnthropic: {{APIFormat: llm.APIFormatAnthropicMessage.String()}},
+	channel.TypeGithub:            openAICompatibleDefaultEndpoints,
+	channel.TypeGithubCopilot:     {{APIFormat: llm.APIFormatOpenAIChatCompletion.String()}},
+	channel.TypeClaudecode:        {{APIFormat: llm.APIFormatAnthropicMessage.String()}},
+	channel.TypeCerebras:          {{APIFormat: llm.APIFormatOpenAIChatCompletion.String()}},
+	channel.TypeAntigravity:       {{APIFormat: llm.APIFormatGeminiContents.String()}},
+	channel.TypeNanogpt:           openAIFullDefaultEndpoints,
+	channel.TypeNanogptResponses:  {{APIFormat: llm.APIFormatOpenAIResponse.String()}},
+	channel.TypeOpencodeGo:        openAIChatOnlyDefaultEndpoints,
+	channel.TypeOpencode:          opencodeDefaultEndpoints,
+	channel.TypeOpencodeResponses: {{APIFormat: llm.APIFormatOpenAIResponse.String()}},
+	channel.TypeOpencodeAnthropic: {{APIFormat: llm.APIFormatAnthropicMessage.String()}},
+	channel.TypeOllama:            {{APIFormat: llm.APIFormatOllamaChat.String()}},
+	channel.TypeOllamaAnthropic:   {{APIFormat: llm.APIFormatAnthropicMessage.String()}},
+	channel.TypeEvolink:           openAICompatibleDefaultEndpoints,
+	channel.TypeEvolinkAnthropic:  {{APIFormat: llm.APIFormatAnthropicMessage.String()}},
 	channel.TypeGroq: {
 		{APIFormat: llm.APIFormatOpenAIChatCompletion.String()},
 		{APIFormat: llm.APIFormatOpenAISpeech.String()},
