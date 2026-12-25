@@ -1142,5 +1142,20 @@
   "channels.modelPreview.sources.direct": "小写名称",
   "channels.modelPreview.sources.mapping": "别名",
   "channels.modelPreview.sources.prefix": "添加前缀",
-  "channels.modelPreview.sources.auto_trim": "去除前缀"
+  "channels.modelPreview.sources.auto_trim": "去除前缀",
+  "channels.columns.cooldownBadge": "软冷却 {{remaining}}",
+  "channels.columns.cooldownTooltip.title": "内存软冷却至 {{time}}",
+  "channels.columns.cooldownTooltip.description": "由上游 429 自动触发（仅当前实例、上限 5 分钟）。仅在负载均衡中降低该渠道优先级，不落库也不禁用凭证。",
+  "channels.dialogs.availability.softCooldownNote": "此外，任何上游 429 都会自动触发当前实例的内存软冷却（遵循 Retry-After 且上限 5 分钟，无该响应头时 20 秒），仅在负载均衡中降低优先级，不落库也不禁用凭证；如需跨实例持久禁用更长时间，请在下方规则中开启「跟随上游」。",
+  "channels.dialogs.apiKeyRules.fields.durationSource": "时长来源",
+  "channels.dialogs.apiKeyRules.fields.followRetryAfterHelp": "选择临时禁用是使用固定时长，还是在收到 429 时跟随上游返回的 Retry-After 响应头。",
+  "channels.dialogs.apiKeyRules.fields.maxRetryAfterHours": "最多禁用",
+  "channels.dialogs.apiKeyRules.fields.maxRetryAfterHoursHelp": "上限为 1–72 小时，防止上游返回异常或超长的 Retry-After 导致凭证长时间不可用。",
+  "channels.dialogs.apiKeyRules.fields.hoursUnit": "小时",
+  "channels.dialogs.apiKeyRules.fields.fallbackDuration": "回退时长",
+  "channels.dialogs.apiKeyRules.fields.fallbackDurationHelp": "当响应不是 429，或上游未提供、无法解析、已是过去时间的 Retry-After 时使用此固定时长。",
+  "channels.dialogs.apiKeyRules.fields.followRetryAfterNotice": "收到携带有效未来 Retry-After 的 429 时，会立即按上游要求的时间禁用到点，不再等待连续错误次数；触发回退时长时，仍按连续错误次数生效。",
+  "channels.dialogs.apiKeyRules.durationModes.fixed": "固定时间",
+  "channels.dialogs.apiKeyRules.durationModes.followUpstream": "跟随上游",
+  "channels.dialogs.apiKeyRules.preview.followUpstream": "跟随 Retry-After（上限 {{maxHours}} 小时，回退 {{fallbackMinutes}} 分钟）"
 }

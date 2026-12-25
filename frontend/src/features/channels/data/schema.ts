@@ -190,6 +190,8 @@ export const apiKeyAutoDisableRuleSchema = z.object({
   times: z.number().int().min(1),
   action: apiKeyAutoDisableActionSchema,
   disableDurationMinutes: z.number().int().positive().optional().nullable(),
+  followRetryAfter: z.boolean().optional().nullable(),
+  maxRetryAfterHours: z.number().int().min(1).max(72).optional().nullable(),
   disableUntilCron: z.string().optional().nullable(),
   disableUntilTimezone: z.string().optional().nullable(),
 });
@@ -204,6 +206,16 @@ export const apiKeyAutoDisableRuleFormSchema = apiKeyAutoDisableRuleSchema
     message: 'Temporary disable requires a duration',
     path: ['disableDurationMinutes'],
   })
+  .refine(
+    (rule) =>
+      rule.action !== 'temporary_disable' ||
+      !rule.followRetryAfter ||
+      ((rule.maxRetryAfterHours ?? 0) >= 1 && (rule.maxRetryAfterHours ?? 0) <= 72),
+    {
+      message: 'Max disable duration must be between 1 and 72 hours',
+      path: ['maxRetryAfterHours'],
+    }
+  )
   .refine((rule) => rule.action !== 'disable_until_cron' || (rule.disableUntilCron ?? '').trim() !== '', {
     message: 'Scheduled recovery requires a cron expression',
     path: ['disableUntilCron'],
@@ -554,6 +566,7 @@ export const channelSchema = z.object({
   remark: z.string().optional().nullable(),
   allModelEntries: z.array(channelModelEntrySchema).optional(),
   liveLimiterStats: channelLimiterStatsSchema.optional().nullable(),
+  cooldownUntil: z.coerce.date().optional().nullable(),
   endpoints: z.array(channelEndpointSchema).optional().default([]).nullable(),
   defaultEndpoints: z.array(channelEndpointSchema).optional().default([]).nullable(),
 });

@@ -83,7 +83,6 @@
   "system.storage.policy.requestBodyZstd.label": "使用 Zstd 压缩请求体",
   "system.storage.policy.requestBodyZstd.description": "压缩请求和执行记录中新增的唯一请求体分块，减少数据库占用。关闭后仍可读取已有压缩数据。",
   "system.storage.policy.requestBodyZstd.upgradeWarning": "滚动升级期间，请等到所有读取这些请求体的 AxonHub 实例都支持 Zstd 后再启用压缩。关闭压缩后，旧版实例仍无法读取已压缩的分块。",
-
   "system.storage.policy.storeResponseBody.label": "存储响应体",
   "system.storage.policy.storeResponseBody.description": "保存模型返回的最终响应全文。建议开启：关闭后将无法查看模型实际回复了什么。",
   "system.storage.policy.cleanupOptions": "清理选项",
@@ -629,5 +628,6 @@
   "quota.claude.genericReset": "额度重置",
   "quota.claude.modelWeekly": "{{model}} 周额度",
   "quota.claude.scopedWeekly": "模型周额度",
-  "quota.claude.reason.upstream": "暂时无法使用（{{reason}}）。"
+  "quota.claude.reason.upstream": "暂时无法使用（{{reason}}）。",
+  "system.retry.autoDisableChannel.softCooldownNote": "提示：任何上游 429 还会自动触发当前实例的内存软冷却（上限 5 分钟，无 Retry-After 时 20 秒），仅在负载均衡中降权、不禁用凭证；如需跨实例持久禁用更长时间，请在下方临时禁用规则中开启「跟随上游」。"
 }

@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/looplj/axonhub/internal/ent"
+	"github.com/looplj/axonhub/internal/ent/enttest"
 	"github.com/looplj/axonhub/internal/server/biz"
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
@@ -443,4 +445,73 @@ func (s *responseSliceStream) Err() error {
 
 func (s *responseSliceStream) Close() error {
 	return nil
+}
+
+func TestPerformanceRecording_OnOutboundRawError_CapturesUpstreamRetryAfter(t *testing.T) {
+	client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+	defer client.Close()
+
+	chSvc := biz.NewChannelServiceForTest(client)
+
+	runCase := func(err error) *biz.PerformanceRecord {
+		perf := &biz.PerformanceRecord{
+			ChannelID: 42,
+			StartTime: time.Now(),
+		}
+		state := &PersistenceState{
+			Perf:           perf,
+			ChannelService: chSvc,
+		}
+		middleware := &performanceRecording{
+			outbound: &PersistentOutboundTransformer{state: state},
+		}
+		middleware.OnOutboundRawError(context.Background(), err)
+		return perf
+	}
+
+	t.Run("valid 429 Retry-After seconds sets UpstreamRetryAfterExpiresAt", func(t *testing.T) {
+		perf := runCase(&httpclient.Error{
+			StatusCode: http.StatusTooManyRequests,
+			Headers:    http.Header{"Retry-After": []string{"3600"}},
+		})
+		require.NotNil(t, perf.UpstreamRetryAfterExpiresAt)
+		require.WithinDuration(t, perf.EndTime.Add(time.Hour), *perf.UpstreamRetryAfterExpiresAt, time.Second)
+	})
+
+	t.Run("huge 429 Retry-After is bounded to 72h", func(t *testing.T) {
+		perf := runCase(&httpclient.Error{
+			StatusCode: http.StatusTooManyRequests,
+			Headers:    http.Header{"Retry-After": []string{"9223372037"}},
+		})
+		require.NotNil(t, perf.UpstreamRetryAfterExpiresAt)
+		require.WithinDuration(t, perf.EndTime.Add(72*time.Hour), *perf.UpstreamRetryAfterExpiresAt, time.Second)
+	})
+
+	t.Run("missing or invalid or non-429 Retry-After leaves UpstreamRetryAfterExpiresAt nil", func(t *testing.T) {
+		for _, err := range []error{
+			&httpclient.Error{StatusCode: http.StatusTooManyRequests},
+			&httpclient.Error{StatusCode: http.StatusTooManyRequests, Headers: http.Header{"Retry-After": []string{"invalid"}}},
+			&httpclient.Error{StatusCode: http.StatusTooManyRequests, Headers: http.Header{"Retry-After": []string{"0"}}},
+			&httpclient.Error{StatusCode: http.StatusServiceUnavailable, Headers: http.Header{"Retry-After": []string{"3600"}}},
+		} {
+			perf := runCase(err)
+			require.Nil(t, perf.UpstreamRetryAfterExpiresAt)
+		}
+	})
+}
+
+func TestChannelLimiterManager_CooldownUntil(t *testing.T) {
+	var nilMgr *ChannelLimiterManager
+	_, ok := nilMgr.CooldownUntil(1)
+	require.False(t, ok)
+
+	mgr := NewChannelLimiterManager()
+	_, ok = mgr.CooldownUntil(7)
+	require.False(t, ok)
+
+	until := time.Now().Add(2 * time.Minute)
+	mgr.requestTracker.SetCooldown(7, until)
+	got, ok := mgr.CooldownUntil(7)
+	require.True(t, ok)
+	require.True(t, got.Equal(until))
 }

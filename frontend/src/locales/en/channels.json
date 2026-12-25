@@ -1142,5 +1142,20 @@
   "channels.modelPreview.sources.direct": "Lowercase name",
   "channels.modelPreview.sources.mapping": "Alias",
   "channels.modelPreview.sources.prefix": "Prefixed name",
-  "channels.modelPreview.sources.auto_trim": "Trimmed prefix"
+  "channels.modelPreview.sources.auto_trim": "Trimmed prefix",
+  "channels.columns.cooldownBadge": "Cooldown {{remaining}}",
+  "channels.columns.cooldownTooltip.title": "Soft cooldown until {{time}}",
+  "channels.columns.cooldownTooltip.description": "Triggered automatically by an upstream 429 on this instance (up to 5 minutes). The channel is deprioritized in load balancing without disabling credentials.",
+  "channels.dialogs.availability.softCooldownNote": "Separately, any upstream 429 automatically triggers a short in-memory soft cooldown on the current instance (honoring Retry-After up to 5 minutes, or 20s without the header), which only deprioritizes the channel during load balancing without persisting or disabling credentials. For longer cross-instance disables, enable Follow upstream in a rule below.",
+  "channels.dialogs.apiKeyRules.fields.durationSource": "Duration Source",
+  "channels.dialogs.apiKeyRules.fields.followRetryAfterHelp": "Choose whether temporary disable uses a fixed duration or follows the upstream Retry-After header on HTTP 429 responses.",
+  "channels.dialogs.apiKeyRules.fields.maxRetryAfterHours": "Max Disable Time",
+  "channels.dialogs.apiKeyRules.fields.maxRetryAfterHoursHelp": "Upper bound (1–72 hours) to prevent abnormally large Retry-After headers from locking out a credential for too long.",
+  "channels.dialogs.apiKeyRules.fields.hoursUnit": "hours",
+  "channels.dialogs.apiKeyRules.fields.fallbackDuration": "Fallback Duration",
+  "channels.dialogs.apiKeyRules.fields.fallbackDurationHelp": "Used when the response is not 429, or when Retry-After is missing, invalid, or already in the past.",
+  "channels.dialogs.apiKeyRules.fields.followRetryAfterNotice": "When a 429 carries a valid future Retry-After header, this rule disables the credential immediately without waiting for consecutive errors. When falling back to the fixed duration, the consecutive error threshold still applies.",
+  "channels.dialogs.apiKeyRules.durationModes.fixed": "Fixed",
+  "channels.dialogs.apiKeyRules.durationModes.followUpstream": "Follow upstream",
+  "channels.dialogs.apiKeyRules.preview.followUpstream": "Follow Retry-After (max {{maxHours}}h, fallback {{fallbackMinutes}}m)"
 }

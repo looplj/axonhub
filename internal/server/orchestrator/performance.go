@@ -142,6 +142,11 @@ func (m *performanceRecording) OnOutboundRawError(ctx context.Context, err error
 	} else {
 		errorCode := ExtractErrorCode(err)
 		perf.MarkFailedWithMessage(errorCode, extractErrorMessageForMatching(err))
+		maxCap := time.Duration(objects.MaxMaxRetryAfterHours) * time.Hour
+		if dur, status := httpclient.ParseRetryAfterDuration(err, perf.EndTime, maxCap); status == httpclient.RetryAfterOK && dur > 0 {
+			expiresAt := perf.EndTime.Add(dur)
+			perf.UpstreamRetryAfterExpiresAt = &expiresAt
+		}
 	}
 
 	m.outbound.state.ChannelService.AsyncRecordPerformance(ctx, perf)
