@@ -65,6 +65,15 @@ type MessageRequest struct {
 	// Any of "auto", "standard_only".
 	ServiceTier string `json:"service_tier,omitempty"`
 
+	// Speed is the inference speed mode for the request.
+	Speed string `json:"speed,omitempty"`
+
+	// InferenceGeo is the geographic region inferred for the request.
+	InferenceGeo string `json:"inference_geo,omitempty"`
+
+	// Diagnostics is an optional request diagnostics object forwarded verbatim.
+	Diagnostics json.RawMessage `json:"diagnostics,omitempty"`
+
 	// Custom text sequences that will cause the model to stop generating.
 	//
 	// Our models will normally stop when they have naturally completed their turn,
@@ -172,6 +181,26 @@ const TransformerMetadataKeyCacheControl = "anthropic_cache_control"
 // so outbound->unified->inbound round-trip can restore Anthropic-only blocks such as
 // server_tool_use and web_search_tool_result without expanding the unified llm schema.
 const TransformerMetadataKeyAnthropicResponseContent = "anthropic_response_content"
+
+// TransformerMetadataKeyAnthropicSpeed stores the native Anthropic request
+// `speed` value (string) so an Anthropic -> unified -> Anthropic round-trip can
+// restore it verbatim.
+const TransformerMetadataKeyAnthropicSpeed = "anthropic_speed"
+
+// TransformerMetadataKeyAnthropicInferenceGeo stores the native Anthropic
+// request `inference_geo` value (string) so an Anthropic -> unified -> Anthropic
+// round-trip can restore it verbatim.
+const TransformerMetadataKeyAnthropicInferenceGeo = "anthropic_inference_geo"
+
+// TransformerMetadataKeyAnthropicDiagnostics stores the raw JSON of the native
+// Anthropic request `diagnostics` object as a string so an Anthropic -> unified
+// -> Anthropic round-trip can restore it verbatim.
+const TransformerMetadataKeyAnthropicDiagnostics = "anthropic_diagnostics"
+
+// TransformerMetadataKeyAnthropicServiceTier stores the native Anthropic request
+// `service_tier` value (string). Only the Anthropic inbound transformer records
+// it, so an OpenAI service_tier enum is never forwarded to Anthropic.
+const TransformerMetadataKeyAnthropicServiceTier = "anthropic_service_tier"
 
 type Thinking struct {
 	Type         string `json:"type"          validate:"required,oneof=enabled disabled adaptive between_tools"`

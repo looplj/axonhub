@@ -234,6 +234,28 @@ func buildBaseRequest(chatReq *llm.Request, config *Config) *MessageRequest {
 		}
 	}
 
+	// Restore native Anthropic request fields recorded by the Anthropic inbound
+	// transformer. They are read from Anthropic-specific metadata only, so
+	// unified requests originating from other protocols (for example an OpenAI
+	// service_tier enum) are not copied into the Anthropic payload.
+	if chatReq.TransformerMetadata != nil {
+		if v, ok := chatReq.TransformerMetadata[TransformerMetadataKeyAnthropicSpeed].(string); ok && v != "" {
+			req.Speed = v
+		}
+
+		if v, ok := chatReq.TransformerMetadata[TransformerMetadataKeyAnthropicInferenceGeo].(string); ok && v != "" {
+			req.InferenceGeo = v
+		}
+
+		if v, ok := chatReq.TransformerMetadata[TransformerMetadataKeyAnthropicDiagnostics].(string); ok && v != "" && json.Valid([]byte(v)) {
+			req.Diagnostics = json.RawMessage(v)
+		}
+
+		if v, ok := chatReq.TransformerMetadata[TransformerMetadataKeyAnthropicServiceTier].(string); ok && v != "" {
+			req.ServiceTier = v
+		}
+	}
+
 	return req
 }
 
