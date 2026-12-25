@@ -57,6 +57,31 @@ type VideoRequest struct {
 
 	// Tools contains provider-native video tools as opaque JSON.
 	Tools []json.RawMessage `json:"tools,omitempty"`
+
+	// MultipartForm records whether the inbound request arrived as multipart/form-data
+	// so OpenAI-compatible outbounds can forward multipart fields and binary files directly.
+	MultipartForm bool `json:"-"`
+
+	// MultipartFields preserves raw multipart text fields in arrival order.
+	MultipartFields []VideoMultipartField `json:"-"`
+
+	// MultipartFiles preserves uploaded multipart file parts (e.g., input_reference,
+	// multiple input_references, control/audio/video references) in arrival order.
+	MultipartFiles []VideoMultipartFile `json:"-"`
+}
+
+// VideoMultipartField represents a single text form field from a multipart video request.
+type VideoMultipartField struct {
+	Name  string `json:"-"`
+	Value string `json:"-"`
+}
+
+// VideoMultipartFile represents an uploaded binary file part from a multipart video request.
+type VideoMultipartFile struct {
+	FieldName   string `json:"-"`
+	Filename    string `json:"-"`
+	ContentType string `json:"-"`
+	Data        []byte `json:"-"`
 }
 
 type VideoContent struct {

@@ -1,10 +1,15 @@
 package openai
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,13 +18,37 @@ import (
 	"github.com/looplj/axonhub/llm/transformer"
 )
 
+var (
+	multipartQuoteEscaper  = strings.NewReplacer("\\", "\\\\", `"`, `\"`, "\r", "", "\n", "")
+	multipartHeaderCleaner = strings.NewReplacer("\r", "", "\n", "")
+)
+
+type openAIVideoErrorCode string
+
+func (c *openAIVideoErrorCode) UnmarshalJSON(data []byte) error {
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" || trimmed == "null" {
+		*c = ""
+		return nil
+	}
+
+	var s string
+	if err := json.Unmarshal(data, &s); err == nil {
+		*c = openAIVideoErrorCode(s)
+		return nil
+	}
+
+	*c = openAIVideoErrorCode(trimmed)
+	return nil
+}
+
 type openAIVideoCreateResponse struct {
 	ID     string `json:"id"`
 	Object string `json:"object,omitempty"`
 	Status string `json:"status,omitempty"`
 	Error  *struct {
-		Code    string `json:"code,omitempty"`
-		Message string `json:"message,omitempty"`
+		Code    openAIVideoErrorCode `json:"code,omitempty"`
+		Message string               `json:"message,omitempty"`
 	} `json:"error,omitempty"`
 }
 
@@ -45,6 +74,10 @@ func (t *OutboundTransformer) buildVideoGenerationAPIRequest(ctx context.Context
 
 	llmReq.TransformerMetadata["video_prompt"] = prompt
 
+	if video.MultipartForm {
+		return t.buildVideoGenerationMultipartRequest(ctx, llmReq, prompt)
+	}
+
 	bodyMap := map[string]any{
 		"model":  llmReq.Model,
 		"prompt": prompt,
@@ -60,6 +93,17 @@ func (t *OutboundTransformer) buildVideoGenerationAPIRequest(ctx context.Context
 
 	if video.Size != "" {
 		bodyMap["size"] = video.Size
+	}
+
+	if len(llmReq.ExtraBody) > 0 {
+		var extra map[string]json.RawMessage
+		if err := json.Unmarshal(llmReq.ExtraBody, &extra); err == nil {
+			for k, v := range extra {
+				if _, exists := bodyMap[k]; !exists {
+					bodyMap[k] = v
+				}
+			}
+		}
 	}
 
 	body, err := json.Marshal(bodyMap)
@@ -96,6 +140,106 @@ func (t *OutboundTransformer) buildVideoGenerationAPIRequest(ctx context.Context
 
 	req.TransformerMetadata["model"] = llmReq.Model
 	req.TransformerMetadata["video_prompt"] = prompt
+
+	return req, nil
+}
+
+func (t *OutboundTransformer) buildVideoGenerationMultipartRequest(ctx context.Context, llmReq *llm.Request, prompt string) (*httpclient.Request, error) {
+	video := llmReq.Video
+	body := &bytes.Buffer{}
+	writer := multipart.NewWriter(body)
+
+	if err := writer.WriteField("model", llmReq.Model); err != nil {
+		return nil, fmt.Errorf("failed to write model field: %w", err)
+	}
+
+	hasPromptField := false
+	for _, field := range video.MultipartFields {
+		if field.Name == "model" {
+			continue
+		}
+
+		if field.Name == "prompt" {
+			hasPromptField = true
+		}
+
+		if err := writer.WriteField(field.Name, field.Value); err != nil {
+			return nil, fmt.Errorf("failed to write multipart field %q: %w", field.Name, err)
+		}
+	}
+
+	fieldsForSummary := video.MultipartFields
+	if !hasPromptField {
+		if err := writer.WriteField("prompt", prompt); err != nil {
+			return nil, fmt.Errorf("failed to write prompt field: %w", err)
+		}
+
+		fieldsForSummary = append(slices.Clone(video.MultipartFields), llm.VideoMultipartField{
+			Name:  "prompt",
+			Value: prompt,
+		})
+	}
+
+	for _, f := range video.MultipartFiles {
+		h := make(textproto.MIMEHeader)
+		h.Set("Content-Disposition", fmt.Sprintf(
+			`form-data; name="%s"; filename="%s"`,
+			multipartQuoteEscaper.Replace(f.FieldName),
+			multipartQuoteEscaper.Replace(f.Filename),
+		))
+
+		ct := strings.TrimSpace(f.ContentType)
+		if ct == "" {
+			ct = "application/octet-stream"
+		}
+
+		h.Set("Content-Type", multipartHeaderCleaner.Replace(ct))
+
+		part, err := writer.CreatePart(h)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create multipart file %q: %w", f.FieldName, err)
+		}
+
+		if _, err := io.Copy(part, bytes.NewReader(f.Data)); err != nil {
+			return nil, fmt.Errorf("failed to write multipart file %q: %w", f.FieldName, err)
+		}
+	}
+
+	if err := writer.Close(); err != nil {
+		return nil, fmt.Errorf("failed to close multipart writer: %w", err)
+	}
+
+	jsonBodyBytes, err := buildVideoMultipartJSONBody(llmReq.Model, fieldsForSummary, video.MultipartFiles)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal video multipart summary: %w", err)
+	}
+
+	contentType := writer.FormDataContentType()
+	headers := make(http.Header)
+	headers.Set("Content-Type", contentType)
+	headers.Set("Accept", "application/json")
+
+	apiKey := t.config.APIKeyProvider.Get(ctx)
+	authConfig := &httpclient.AuthConfig{
+		Type:   httpclient.AuthTypeBearer,
+		APIKey: apiKey,
+	}
+
+	req := &httpclient.Request{
+		Method:      http.MethodPost,
+		URL:         t.config.BaseURL + "/videos",
+		Headers:     headers,
+		ContentType: contentType,
+		Body:        body.Bytes(),
+		JSONBody:    jsonBodyBytes,
+		Auth:        authConfig,
+		RequestType: llm.RequestTypeVideo.String(),
+		APIFormat:   llm.APIFormatOpenAIVideo.String(),
+		TransformerMetadata: map[string]any{
+			"model":        llmReq.Model,
+			"video_prompt": prompt,
+		},
+	}
 
 	return req, nil
 }
@@ -138,7 +282,7 @@ func transformVideoResponse(httpResp *httpclient.Response) (*llm.Response, error
 		return nil, &llm.ResponseError{
 			StatusCode: http.StatusBadRequest,
 			Detail: llm.ErrorDetail{
-				Code:    createResp.Error.Code,
+				Code:    string(createResp.Error.Code),
 				Message: createResp.Error.Message,
 				Type:    "video_generation_error",
 			},
@@ -237,8 +381,8 @@ type openAIVideoGetResponse struct {
 	CompletedAt *int64   `json:"completed_at,omitempty"`
 	ExpiresAt   *int64   `json:"expires_at,omitempty"`
 	Error       *struct {
-		Code    string `json:"code,omitempty"`
-		Message string `json:"message,omitempty"`
+		Code    openAIVideoErrorCode `json:"code,omitempty"`
+		Message string               `json:"message,omitempty"`
 	} `json:"error,omitempty"`
 	Usage *struct {
 		CompletionTokens int64 `json:"completion_tokens,omitempty"`
@@ -293,7 +437,7 @@ func (t *OutboundTransformer) ParseGetVideoTaskResponse(ctx context.Context, htt
 
 	if resp.Error != nil && strings.TrimSpace(resp.Error.Message) != "" {
 		v.Error = &llm.VideoError{
-			Code:    resp.Error.Code,
+			Code:    string(resp.Error.Code),
 			Message: resp.Error.Message,
 		}
 	}

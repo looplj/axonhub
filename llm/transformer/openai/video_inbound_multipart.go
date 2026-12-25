@@ -3,6 +3,7 @@ package openai
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,16 +12,19 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/internal/pkg/xurl"
 	"github.com/looplj/axonhub/llm/transformer"
 )
 
 const (
-	maxVideoBodySize        = 20 * 1024 * 1024
-	maxVideoReferenceSize   = 4 * 1024 * 1024
-	maxVideoFieldValueSize  = 4 * 1024 * 1024
-	videoReferenceFieldName = "input_reference"
+	maxVideoBodySize         = 64 * 1024 * 1024
+	maxVideoReferenceSize    = 20 * 1024 * 1024
+	maxVideoFieldValueSize   = 4 * 1024 * 1024
+	maxVideoMultipartFiles   = 32
+	videoReferenceFieldName  = "input_reference"
+	videoReferencesFieldName = "input_references"
 )
 
 func parseVideoMultipartRequest(httpReq *httpclient.Request) (*VideoCreateRequest, error) {
@@ -47,7 +51,12 @@ func parseVideoMultipartRequest(httpReq *httpclient.Request) (*VideoCreateReques
 	reader := multipart.NewReader(bytes.NewReader(httpReq.Body), boundary)
 	fields := map[string]string{}
 
-	var referenceFile *multipartFile
+	var (
+		multipartFields []llm.VideoMultipartField
+		multipartFiles  []llm.VideoMultipartFile
+		referenceFile   *multipartFile
+		inputRefs       []string
+	)
 
 	for {
 		part, err := reader.NextPart()
@@ -63,8 +72,9 @@ func parseVideoMultipartRequest(httpReq *httpclient.Request) (*VideoCreateReques
 		filename := part.FileName()
 
 		if filename == "" {
-			value, err := io.ReadAll(io.LimitReader(part, maxVideoFieldValueSize+1))
-			if err != nil {
+			value, readErr := io.ReadAll(io.LimitReader(part, maxVideoFieldValueSize+1))
+			_ = part.Close()
+			if readErr != nil {
 				return nil, fmt.Errorf("%w: failed to read multipart field", transformer.ErrInvalidRequest)
 			}
 
@@ -72,21 +82,29 @@ func parseVideoMultipartRequest(httpReq *httpclient.Request) (*VideoCreateReques
 				return nil, fmt.Errorf("%w: multipart field too large", transformer.ErrInvalidRequest)
 			}
 
-			fields[fieldName] = string(value)
+			strVal := string(value)
+			fields[fieldName] = strVal
+			multipartFields = append(multipartFields, llm.VideoMultipartField{
+				Name:  fieldName,
+				Value: strVal,
+			})
 			continue
 		}
 
-		if fieldName != videoReferenceFieldName {
-			continue
+		if len(multipartFiles) >= maxVideoMultipartFiles {
+			_ = part.Close()
+			return nil, fmt.Errorf("%w: too many multipart files", transformer.ErrInvalidRequest)
 		}
 
-		if referenceFile != nil {
+		if fieldName == videoReferenceFieldName && referenceFile != nil {
+			_ = part.Close()
 			return nil, fmt.Errorf("%w: multiple input_reference files are not supported", transformer.ErrInvalidRequest)
 		}
 
-		contentType := strings.TrimSpace(part.Header.Get("Content-Type"))
-		data, err := io.ReadAll(io.LimitReader(part, maxVideoReferenceSize+1))
-		if err != nil {
+		partContentType := strings.TrimSpace(part.Header.Get("Content-Type"))
+		data, readErr := io.ReadAll(io.LimitReader(part, maxVideoReferenceSize+1))
+		_ = part.Close()
+		if readErr != nil {
 			return nil, fmt.Errorf("%w: failed to read multipart file", transformer.ErrInvalidRequest)
 		}
 
@@ -94,19 +112,30 @@ func parseVideoMultipartRequest(httpReq *httpclient.Request) (*VideoCreateReques
 			return nil, fmt.Errorf("%w: file too large", transformer.ErrInvalidRequest)
 		}
 
-		if contentType == "" {
+		if partContentType == "" {
 			sample := data
 			if len(sample) > 512 {
 				sample = sample[:512]
 			}
-			contentType = http.DetectContentType(sample)
+			partContentType = http.DetectContentType(sample)
 		}
 
-		if !isAllowedImageType(contentType) {
-			return nil, fmt.Errorf("%w: unsupported image type", transformer.ErrInvalidRequest)
+		if fieldName == videoReferenceFieldName {
+			if !isAllowedImageType(partContentType) {
+				return nil, fmt.Errorf("%w: unsupported image type", transformer.ErrInvalidRequest)
+			}
+
+			referenceFile = &multipartFile{ContentType: partContentType, Data: data}
+		} else if fieldName == videoReferencesFieldName && isAllowedImageType(partContentType) {
+			inputRefs = append(inputRefs, buildImageDataURL(partContentType, data))
 		}
 
-		referenceFile = &multipartFile{ContentType: contentType, Data: data}
+		multipartFiles = append(multipartFiles, llm.VideoMultipartFile{
+			FieldName:   fieldName,
+			Filename:    filename,
+			ContentType: partContentType,
+			Data:        data,
+		})
 	}
 
 	model := strings.TrimSpace(fields["model"])
@@ -124,16 +153,61 @@ func parseVideoMultipartRequest(httpReq *httpclient.Request) (*VideoCreateReques
 	}
 
 	request := &VideoCreateRequest{
-		Model:          model,
-		Prompt:         prompt,
-		InputReference: inputReference,
-		Seconds:        seconds,
-		Size:           size,
+		Model:           model,
+		Prompt:          prompt,
+		InputReference:  inputReference,
+		InputReferences: inputRefs,
+		Seconds:         seconds,
+		Size:            size,
+		MultipartForm:   true,
+		MultipartFields: multipartFields,
+		MultipartFiles:  multipartFiles,
 	}
 	if err := applyVideoMultipartExtensions(request, fields); err != nil {
 		return nil, err
 	}
+
+	if jsonBody, err := buildVideoMultipartJSONBody(model, multipartFields, multipartFiles); err == nil {
+		httpReq.JSONBody = jsonBody
+	}
+
 	return request, nil
+}
+
+func buildVideoMultipartJSONBody(model string, fields []llm.VideoMultipartField, files []llm.VideoMultipartFile) ([]byte, error) {
+	summary := make(map[string]any, len(fields)+2)
+	if model != "" {
+		summary["model"] = model
+	}
+
+	for _, f := range fields {
+		if f.Name == "model" {
+			continue
+		}
+
+		summary[f.Name] = f.Value
+	}
+
+	if len(files) > 0 {
+		fileSummaries := make([]map[string]any, 0, len(files))
+		for _, f := range files {
+			ct := strings.TrimSpace(f.ContentType)
+			if ct == "" {
+				ct = "application/octet-stream"
+			}
+
+			fileSummaries = append(fileSummaries, map[string]any{
+				"field":        f.FieldName,
+				"filename":     f.Filename,
+				"content_type": ct,
+				"size":         len(f.Data),
+			})
+		}
+
+		summary["files"] = fileSummaries
+	}
+
+	return json.Marshal(summary)
 }
 
 func buildImageDataURL(contentType string, data []byte) string {

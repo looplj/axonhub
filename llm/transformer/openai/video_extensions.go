@@ -70,11 +70,19 @@ func applyVideoMultipartExtensions(request *VideoCreateRequest, fields map[strin
 		if isKnownVideoRequestField(key) {
 			continue
 		}
+
 		raw := json.RawMessage(value)
-		if !json.Valid(raw) {
-			return fmt.Errorf("%w: native field %q must be valid JSON", transformer.ErrInvalidRequest, key)
+		if json.Valid(raw) {
+			extras[key] = raw
+			continue
 		}
-		extras[key] = raw
+
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return fmt.Errorf("%w: failed to encode native field %q: %w", transformer.ErrInvalidRequest, key, err)
+		}
+
+		extras[key] = encoded
 	}
 
 	extraBody, err := mergeVideoExtraBody(json.RawMessage(fields["extra_body"]), extras)
