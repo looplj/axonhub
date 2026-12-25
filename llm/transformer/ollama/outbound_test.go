@@ -601,3 +601,47 @@ func TestToolResultName(t *testing.T) {
 		})
 	}
 }
+
+func TestTransformRequestSendsAssistantThinkingInHistory(t *testing.T) {
+	transformer, err := NewOutboundTransformerWithConfig(&Config{
+		BaseURL: "http://localhost:11434",
+	})
+	require.NoError(t, err)
+
+	req, err := transformer.TransformRequest(context.Background(), &llm.Request{
+		Model: "qwen3",
+		Messages: []llm.Message{
+			{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("Weather in Paris?")}},
+			{
+				Role:             "assistant",
+				Content:          llm.MessageContent{Content: lo.ToPtr("")},
+				ReasoningContent: lo.ToPtr("I should call the weather tool."),
+				ToolCalls: []llm.ToolCall{
+					{
+						ID:       "call-1",
+						Type:     "function",
+						Function: llm.FunctionCall{Name: "get_current_weather", Arguments: `{"location":"Paris"}`},
+					},
+				},
+			},
+			{
+				Role:             "tool",
+				Content:          llm.MessageContent{Content: lo.ToPtr("22°C")},
+				ToolCallID:       lo.ToPtr("call-1"),
+				ReasoningContent: lo.ToPtr("not an assistant turn"),
+			},
+			{Role: "assistant", Content: llm.MessageContent{Content: lo.ToPtr("It is 22°C.")}},
+		},
+	})
+	require.NoError(t, err)
+
+	var got struct {
+		Messages []map[string]any `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal(req.Body, &got))
+	require.Len(t, got.Messages, 4)
+	require.Equal(t, "I should call the weather tool.", got.Messages[1]["thinking"])
+	require.NotContains(t, got.Messages[0], "thinking")
+	require.NotContains(t, got.Messages[2], "thinking")
+	require.NotContains(t, got.Messages[3], "thinking")
+}
