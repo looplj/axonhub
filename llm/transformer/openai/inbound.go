@@ -135,6 +135,12 @@ func (t *InboundTransformer) TransformStreamChunk(
 	// Convert to OpenAI Response format
 	oaiResp := ResponseFromLLM(chatResp)
 
+	// include_usage appends a usage-only chunk. Some providers put an empty
+	// choice in it; the OpenAI contract requires choices to be an empty array.
+	if isEmptyUsageOnlyChunk(oaiResp) {
+		oaiResp.Choices = []Choice{}
+	}
+
 	// Chat Completions clients reject chunks with no choices unless they carry
 	// usage. Outbound transformers such as Responses emit metadata-only chunks.
 	if isEmptyStreamChunk(oaiResp) {
@@ -159,6 +165,39 @@ func (t *InboundTransformer) TransformStreamChunk(
 // Completions client can consume: no choices, usage, error, or citations.
 func isEmptyStreamChunk(resp *Response) bool {
 	return len(resp.Choices) == 0 && resp.Usage == nil && resp.Error == nil && len(resp.Citations) == 0
+}
+
+// isEmptyUsageOnlyChunk reports a chunk whose only payload is usage: every
+// choice has an empty delta and no finish_reason.
+func isEmptyUsageOnlyChunk(resp *Response) bool {
+	if resp == nil || resp.Usage == nil || len(resp.Choices) == 0 {
+		return false
+	}
+
+	for _, choice := range resp.Choices {
+		if choice.FinishReason != nil || !isEmptyDelta(choice.Delta) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func isEmptyDelta(delta *Message) bool {
+	if delta == nil {
+		return true
+	}
+
+	return delta.Role == "" &&
+		(delta.Content.Content == nil || *delta.Content.Content == "") &&
+		len(delta.Content.MultipleContent) == 0 &&
+		delta.Name == nil && delta.ToolCallID == nil && delta.Refusal == "" &&
+		len(delta.ToolCalls) == 0 &&
+		(delta.ReasoningContent == nil || *delta.ReasoningContent == "") &&
+		(delta.Reasoning == nil || *delta.Reasoning == "") &&
+		(delta.ReasoningText == nil || *delta.ReasoningText == "") &&
+		(delta.ReasoningOpaque == nil || *delta.ReasoningOpaque == "") &&
+		len(delta.Annotations) == 0 && delta.Audio == nil
 }
 
 // isReasoningSignatureEvent checks if the response contains ONLY ReasoningSignature.

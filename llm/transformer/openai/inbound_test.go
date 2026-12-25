@@ -783,7 +783,7 @@ func TestInboundTransformer_TransformError(t *testing.T) {
 			},
 			expectedError: &httpclient.Error{
 				StatusCode: http.StatusInternalServerError,
-				Body:       []byte(`{"error":{"code":"internal_server_error","message":"Internal server error","type":"internal_error"}}`),
+				Body:       []byte(`{"error":{"code":"internal_server_error","message":"Internal server error","param":null,"type":"internal_error"}}`),
 			},
 		},
 		{
@@ -791,7 +791,7 @@ func TestInboundTransformer_TransformError(t *testing.T) {
 			err:  nil,
 			expectedError: &httpclient.Error{
 				StatusCode: http.StatusInternalServerError,
-				Body:       []byte(`{"error":{"message":"An unexpected error occurred","type":"unexpected_error"}}`),
+				Body:       []byte(`{"error":{"code":null,"message":"An unexpected error occurred","param":null,"type":"unexpected_error"}}`),
 			},
 		},
 		{
@@ -799,7 +799,7 @@ func TestInboundTransformer_TransformError(t *testing.T) {
 			err:  nilHTTPError,
 			expectedError: &httpclient.Error{
 				StatusCode: http.StatusInternalServerError,
-				Body:       []byte(`{"error":{"message":"An unexpected error occurred","type":"unexpected_error"}}`),
+				Body:       []byte(`{"error":{"code":null,"message":"An unexpected error occurred","param":null,"type":"unexpected_error"}}`),
 			},
 		},
 		{
@@ -812,17 +812,17 @@ func TestInboundTransformer_TransformError(t *testing.T) {
 			},
 			expectedError: &httpclient.Error{
 				StatusCode: http.StatusBadGateway,
-				Body:       []byte(`{"error":{"message":"provider temporarily unavailable","type":"provider_unavailable"}}`),
+				Body:       []byte(`{"error":{"code":null,"message":"provider temporarily unavailable","param":null,"type":"provider_unavailable"}}`),
 			},
 		},
 		{
 			name: "http error without status code",
 			err: &httpclient.Error{
-				Body: []byte(`{"error":{"message":"provider temporarily unavailable","type":"provider_unavailable"}}`),
+				Body: []byte(`{"error":{"code":null,"message":"provider temporarily unavailable","param":null,"type":"provider_unavailable"}}`),
 			},
 			expectedError: &httpclient.Error{
 				StatusCode: http.StatusBadGateway,
-				Body:       []byte(`{"error":{"message":"provider temporarily unavailable","type":"provider_unavailable"}}`),
+				Body:       []byte(`{"error":{"code":null,"message":"provider temporarily unavailable","param":null,"type":"provider_unavailable"}}`),
 			},
 		},
 	}

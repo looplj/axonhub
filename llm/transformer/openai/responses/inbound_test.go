@@ -603,7 +603,8 @@ func TestInboundTransformer_TransformRequest_RejectsHTTPStreamIDWithParam(t *tes
 		"error":{
 			"message":"Unsupported parameter: stream_id",
 			"type":"invalid_request_error",
-			"param":"stream_id"
+			"param":"stream_id",
+			"code":null
 		}
 	}`, string(httpErr.Body))
 }

@@ -132,6 +132,27 @@ type ResponseErrorDetail struct {
 	Param   string `json:"param,omitempty"`
 }
 
+// MarshalJSON always publishes the OpenAI Error fields message, type, param and
+// code; empty code and param serialize as null like the Chat Completions body.
+func (d ResponseErrorDetail) MarshalJSON() ([]byte, error) {
+	var code, param *string
+	if d.Code != "" {
+		code = &d.Code
+	}
+	if d.Param != "" {
+		param = &d.Param
+	}
+
+	return json.Marshal(struct {
+		Message string  `json:"message"`
+		Type    string  `json:"type"`
+		Param   *string `json:"param"`
+		Code    *string `json:"code"`
+	}{
+		Message: d.Message, Type: d.Type, Param: param, Code: code,
+	})
+}
+
 // TransformError transforms LLM error response to HTTP error response in Responses API format.
 func (t *InboundTransformer) TransformError(ctx context.Context, rawErr error) *httpclient.Error {
 	if rawErr == nil {

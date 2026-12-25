@@ -1094,6 +1094,29 @@ type ErrorDetail struct {
 	RequestID string `json:"request_id,omitempty"`
 }
 
+// MarshalJSON keeps the OpenAI Error contract: message, type, param and code
+// are always present, with null for an unset code or param. Existing extension
+// fields keep their previous presence rules.
+func (d ErrorDetail) MarshalJSON() ([]byte, error) {
+	var code, param *string
+	if d.Code != "" {
+		code = &d.Code
+	}
+	if d.Param != "" {
+		param = &d.Param
+	}
+
+	return json.Marshal(struct {
+		Message   string  `json:"message"`
+		Type      string  `json:"type"`
+		Param     *string `json:"param"`
+		Code      *string `json:"code"`
+		RequestID string  `json:"request_id,omitempty"`
+	}{
+		Message: d.Message, Type: d.Type, Param: param, Code: code, RequestID: d.RequestID,
+	})
+}
+
 // ModalityTokenCount Represents token counting info for a single modality.
 type ModalityTokenCount struct {
 	Modality string `json:"modality,omitempty"`
