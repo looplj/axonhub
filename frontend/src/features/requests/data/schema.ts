@@ -67,6 +67,7 @@ export const requestSchema = z.object({
   requestHeaders: z.any().nullable().optional(),
   responseHeaders: z.any().nullable().optional(),
   requestBody: z.any().nullable().optional(), // JSONRawMessage
+  requestBodySize: z.number().int().nullable().optional(),
   responseBody: z.any().nullable().optional(), // JSONRawMessage
   responseChunks: z.array(z.any()).nullable().optional(), // [JSONRawMessage!]
   status: requestStatusSchema,
@@ -108,6 +109,12 @@ export const requestSchema = z.object({
 
 export type Request = z.infer<typeof requestSchema>;
 
+export const requestBodySizeSchema = z.object({
+  requestID: z.string(),
+  requestBodySize: z.number().int().nullable().optional(),
+});
+export type RequestBodySize = z.infer<typeof requestBodySizeSchema>;
+
 // Request Connection (for pagination)
 export const requestConnectionSchema = z.object({
   edges: z.array(
@@ -118,6 +125,7 @@ export const requestConnectionSchema = z.object({
   ),
   pageInfo: pageInfoSchema,
   totalCount: z.number().optional(),
+  requestBodySizes: z.array(requestBodySizeSchema).nullable().optional(),
 });
 export type RequestConnection = z.infer<typeof requestConnectionSchema>;
 

@@ -82,7 +82,7 @@ func collectedField(ctx context.Context, path ...string) *graphql.CollectedField
 walk:
 	for _, name := range path {
 		for _, f := range graphql.CollectFields(oc, field.Selections, nil) {
-			if f.Alias == name {
+			if f.Alias == name || f.Name == name {
 				field = f
 				continue walk
 			}
@@ -100,7 +100,7 @@ func hasCollectedField(ctx context.Context, path ...string) bool {
 }
 
 const (
-	{{- range $field := list "edges" "node" "pageInfo" "totalCount" }}
+	{{- range $field := list "edges" "node" "pageInfo" "totalCount" "requestBodySizes" }}
 		{{ $field }}Field = "{{ $field }}"
 	{{- end }}
 )
@@ -629,6 +629,10 @@ func ({{ $r }} *{{ $name }}) ToEdge(order *{{ $order }}) *{{ $edge }} {
 	conn := &{{ $conn }}{Edges: []*{{ $edge }}{}}
 	ignoredEdges := !hasCollectedField(ctx, edgesField)
 {{- if eq $name "Request" }}
+	{{- /* requestBodySizes may be selected without edges; it still needs the current page. */}}
+	requestBodySizesSelected := collectedField(ctx, requestBodySizesField) != nil
+{{- end }}
+{{- if eq $name "Request" }}
 	if hasCollectedField(ctx, totalCountField) || (hasCollectedField(ctx, pageInfoField) && ignoredEdges) {
 {{- else }}
 	if hasCollectedField(ctx, totalCountField) || hasCollectedField(ctx, pageInfoField) {
@@ -646,9 +650,15 @@ func ({{ $r }} *{{ $name }}) ToEdge(order *{{ $order }}) *{{ $edge }} {
 		}
 		{{- /* TotalCount will be settled by conn.build() */}}
 	}
+	{{- if eq $name "Request" }}
+	if (ignoredEdges && !requestBodySizesSelected) || (first != nil && *first == 0) || (last != nil && *last == 0) {
+		return conn, nil
+	}
+	{{- else }}
 	if ignoredEdges || (first != nil && *first == 0) || (last != nil && *last == 0) {
 		return conn, nil
 	}
+	{{- end }}
 	if {{ $r }}, err = pager.applyCursors({{ $r }}, after, before); err != nil {
 		return nil, err
 	}
@@ -660,7 +670,14 @@ func ({{ $r }} *{{ $name }}) ToEdge(order *{{ $order }}) *{{ $edge }} {
 		if err := {{ $r }}.collectField(ctx, limit == 1, graphql.GetOperationContext(ctx), *field, []string{edgesField, nodeField}); err != nil {
 			return nil, err
 		}
+	{{- if eq $name "Request" }}
+	} else if graphql.GetFieldContext(ctx) != nil {
+		{{- /* Size-only and edge-cursor queries need IDs and cursor order fields, never the request body. */}}
+		{{ $r }}.Select({{ $node.Package }}.{{ $node.ID.Constant }})
 	}
+	{{- else }}
+	}
+	{{- end }}
 	{{ $r }} = pager.applyOrder({{ $r }})
 	nodes, err := {{ $r }}.All(ctx)
 	if err != nil {

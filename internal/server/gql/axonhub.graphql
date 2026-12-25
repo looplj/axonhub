@@ -997,6 +997,15 @@ type RequestMetadata {
   cachedTokens: Int
 }
 
+type RequestBodySize {
+  requestID: ID!
+  requestBodySize: Int
+}
+
+extend type RequestConnection {
+  requestBodySizes: [RequestBodySize!] @goField(forceResolver: true)
+}
+
 type Span {
   id: String!
   type: String!

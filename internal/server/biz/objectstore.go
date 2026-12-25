@@ -35,6 +35,10 @@ type ObjectStore interface {
 	// A missing key maps to os.ErrNotExist with no List fallback.
 	OpenObject(ctx context.Context, key string) (body io.ReadCloser, size int64, err error)
 
+	// StatObject returns the object size without reading its body.
+	// A missing key maps to os.ErrNotExist with no List fallback.
+	StatObject(ctx context.Context, key string) (size int64, err error)
+
 	// DeleteObject deletes one key. Deleting a non-existent key (including the
 	// directory-marker keys that were never created, or chunk keys when
 	// StoreChunks is off) is an idempotent no-op: a single DeleteObject with no

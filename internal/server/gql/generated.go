@@ -87,6 +87,7 @@ type ResolverRoot interface {
 	ProviderQuotaStatus() ProviderQuotaStatusResolver
 	Query() QueryResolver
 	Request() RequestResolver
+	RequestConnection() RequestConnectionResolver
 	RequestExecution() RequestExecutionResolver
 	Role() RoleResolver
 	Segment() SegmentResolver
@@ -1880,10 +1881,16 @@ type ComplexityRoot struct {
 		UserAgent                  func(childComplexity int) int
 	}
 
+	RequestBodySize struct {
+		RequestBodySize func(childComplexity int) int
+		RequestID       func(childComplexity int) int
+	}
+
 	RequestConnection struct {
-		Edges      func(childComplexity int) int
-		PageInfo   func(childComplexity int) int
-		TotalCount func(childComplexity int) int
+		Edges            func(childComplexity int) int
+		PageInfo         func(childComplexity int) int
+		RequestBodySizes func(childComplexity int) int
+		TotalCount       func(childComplexity int) int
 	}
 
 	RequestEdge struct {
@@ -2888,6 +2895,9 @@ type RequestResolver interface {
 	ChannelID(ctx context.Context, obj *ent.Request) (*objects.GUID, error)
 
 	Channel(ctx context.Context, obj *ent.Request) (*ent.Channel, error)
+}
+type RequestConnectionResolver interface {
+	RequestBodySizes(ctx context.Context, obj *ent.RequestConnection) ([]*biz.RequestBodySize, error)
 }
 type RequestExecutionResolver interface {
 	ID(ctx context.Context, obj *ent.RequestExecution) (*objects.GUID, error)
@@ -11271,6 +11281,19 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.Request.UserAgent(childComplexity), true
 
+	case "RequestBodySize.requestBodySize":
+		if e.complexity.RequestBodySize.RequestBodySize == nil {
+			break
+		}
+
+		return e.complexity.RequestBodySize.RequestBodySize(childComplexity), true
+	case "RequestBodySize.requestID":
+		if e.complexity.RequestBodySize.RequestID == nil {
+			break
+		}
+
+		return e.complexity.RequestBodySize.RequestID(childComplexity), true
+
 	case "RequestConnection.edges":
 		if e.complexity.RequestConnection.Edges == nil {
 			break
@@ -11283,6 +11306,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.RequestConnection.PageInfo(childComplexity), true
+	case "RequestConnection.requestBodySizes":
+		if e.complexity.RequestConnection.RequestBodySizes == nil {
+			break
+		}
+
+		return e.complexity.RequestConnection.RequestBodySizes(childComplexity), true
 	case "RequestConnection.totalCount":
 		if e.complexity.RequestConnection.TotalCount == nil {
 			break
@@ -18605,6 +18634,8 @@ func (ec *executionContext) fieldContext_APIKey_requests(ctx context.Context, fi
 				return ec.fieldContext_RequestConnection_pageInfo(ctx, field)
 			case "totalCount":
 				return ec.fieldContext_RequestConnection_totalCount(ctx, field)
+			case "requestBodySizes":
+				return ec.fieldContext_RequestConnection_requestBodySizes(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RequestConnection", field.Name)
 		},
@@ -25071,6 +25102,8 @@ func (ec *executionContext) fieldContext_Channel_requests(ctx context.Context, f
 				return ec.fieldContext_RequestConnection_pageInfo(ctx, field)
 			case "totalCount":
 				return ec.fieldContext_RequestConnection_totalCount(ctx, field)
+			case "requestBodySizes":
+				return ec.fieldContext_RequestConnection_requestBodySizes(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RequestConnection", field.Name)
 		},
@@ -32905,6 +32938,8 @@ func (ec *executionContext) fieldContext_DataStorage_requests(ctx context.Contex
 				return ec.fieldContext_RequestConnection_pageInfo(ctx, field)
 			case "totalCount":
 				return ec.fieldContext_RequestConnection_totalCount(ctx, field)
+			case "requestBodySizes":
+				return ec.fieldContext_RequestConnection_requestBodySizes(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RequestConnection", field.Name)
 		},
@@ -51452,6 +51487,8 @@ func (ec *executionContext) fieldContext_Project_requests(ctx context.Context, f
 				return ec.fieldContext_RequestConnection_pageInfo(ctx, field)
 			case "totalCount":
 				return ec.fieldContext_RequestConnection_totalCount(ctx, field)
+			case "requestBodySizes":
+				return ec.fieldContext_RequestConnection_requestBodySizes(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RequestConnection", field.Name)
 		},
@@ -55120,6 +55157,8 @@ func (ec *executionContext) fieldContext_Query_requests(ctx context.Context, fie
 				return ec.fieldContext_RequestConnection_pageInfo(ctx, field)
 			case "totalCount":
 				return ec.fieldContext_RequestConnection_totalCount(ctx, field)
+			case "requestBodySizes":
+				return ec.fieldContext_RequestConnection_requestBodySizes(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RequestConnection", field.Name)
 		},
@@ -55646,6 +55685,8 @@ func (ec *executionContext) fieldContext_Query_queryRequests(ctx context.Context
 				return ec.fieldContext_RequestConnection_pageInfo(ctx, field)
 			case "totalCount":
 				return ec.fieldContext_RequestConnection_totalCount(ctx, field)
+			case "requestBodySizes":
+				return ec.fieldContext_RequestConnection_requestBodySizes(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RequestConnection", field.Name)
 		},
@@ -60573,6 +60614,64 @@ func (ec *executionContext) fieldContext_Request_usageLogs(ctx context.Context, 
 	return fc, nil
 }
 
+func (ec *executionContext) _RequestBodySize_requestID(ctx context.Context, field graphql.CollectedField, obj *biz.RequestBodySize) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RequestBodySize_requestID,
+		func(ctx context.Context) (any, error) {
+			return obj.RequestID, nil
+		},
+		nil,
+		ec.marshalNID2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGUID,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RequestBodySize_requestID(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RequestBodySize",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RequestBodySize_requestBodySize(ctx context.Context, field graphql.CollectedField, obj *biz.RequestBodySize) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RequestBodySize_requestBodySize,
+		func(ctx context.Context) (any, error) {
+			return obj.RequestBodySize, nil
+		},
+		nil,
+		ec.marshalOInt2ᚖint,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_RequestBodySize_requestBodySize(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RequestBodySize",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _RequestConnection_edges(ctx context.Context, field graphql.CollectedField, obj *ent.RequestConnection) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -60671,6 +60770,41 @@ func (ec *executionContext) fieldContext_RequestConnection_totalCount(_ context.
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RequestConnection_requestBodySizes(ctx context.Context, field graphql.CollectedField, obj *ent.RequestConnection) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RequestConnection_requestBodySizes,
+		func(ctx context.Context) (any, error) {
+			return ec.resolvers.RequestConnection().RequestBodySizes(ctx, obj)
+		},
+		nil,
+		ec.marshalORequestBodySize2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐRequestBodySizeᚄ,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_RequestConnection_requestBodySizes(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RequestConnection",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "requestID":
+				return ec.fieldContext_RequestBodySize_requestID(ctx, field)
+			case "requestBodySize":
+				return ec.fieldContext_RequestBodySize_requestBodySize(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RequestBodySize", field.Name)
 		},
 	}
 	return fc, nil
@@ -68682,6 +68816,8 @@ func (ec *executionContext) fieldContext_Trace_requests(ctx context.Context, fie
 				return ec.fieldContext_RequestConnection_pageInfo(ctx, field)
 			case "totalCount":
 				return ec.fieldContext_RequestConnection_totalCount(ctx, field)
+			case "requestBodySizes":
+				return ec.fieldContext_RequestConnection_requestBodySizes(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RequestConnection", field.Name)
 		},
@@ -119653,6 +119789,47 @@ func (ec *executionContext) _Request(ctx context.Context, sel ast.SelectionSet, 
 	return out
 }
 
+var requestBodySizeImplementors = []string{"RequestBodySize"}
+
+func (ec *executionContext) _RequestBodySize(ctx context.Context, sel ast.SelectionSet, obj *biz.RequestBodySize) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, requestBodySizeImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("RequestBodySize")
+		case "requestID":
+			out.Values[i] = ec._RequestBodySize_requestID(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "requestBodySize":
+			out.Values[i] = ec._RequestBodySize_requestBodySize(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var requestConnectionImplementors = []string{"RequestConnection"}
 
 func (ec *executionContext) _RequestConnection(ctx context.Context, sel ast.SelectionSet, obj *ent.RequestConnection) graphql.Marshaler {
@@ -119669,13 +119846,46 @@ func (ec *executionContext) _RequestConnection(ctx context.Context, sel ast.Sele
 		case "pageInfo":
 			out.Values[i] = ec._RequestConnection_pageInfo(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "totalCount":
 			out.Values[i] = ec._RequestConnection_totalCount(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
+		case "requestBodySizes":
+			field := field
+
+			innerFunc := func(ctx context.Context, _ *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._RequestConnection_requestBodySizes(ctx, field, obj)
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -132302,6 +132512,16 @@ func (ec *executionContext) marshalNRequest2ᚖgithubᚗcomᚋloopljᚋaxonhub�
 	return ec._Request(ctx, sel, v)
 }
 
+func (ec *executionContext) marshalNRequestBodySize2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐRequestBodySize(ctx context.Context, sel ast.SelectionSet, v *biz.RequestBodySize) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._RequestBodySize(ctx, sel, v)
+}
+
 func (ec *executionContext) marshalNRequestConnection2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚐRequestConnection(ctx context.Context, sel ast.SelectionSet, v ent.RequestConnection) graphql.Marshaler {
 	return ec._RequestConnection(ctx, sel, &v)
 }
@@ -139295,6 +139515,53 @@ func (ec *executionContext) marshalORequest2ᚖgithubᚗcomᚋloopljᚋaxonhub�
 		return graphql.Null
 	}
 	return ec._Request(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalORequestBodySize2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐRequestBodySizeᚄ(ctx context.Context, sel ast.SelectionSet, v []*biz.RequestBodySize) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNRequestBodySize2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐRequestBodySize(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
 }
 
 func (ec *executionContext) marshalORequestEdge2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚐRequestEdge(ctx context.Context, sel ast.SelectionSet, v []*ent.RequestEdge) graphql.Marshaler {

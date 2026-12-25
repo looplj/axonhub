@@ -1031,6 +1031,39 @@ func (r *queryResolver) APIKeyQuotaUsages(ctx context.Context, apiKeyID objects.
 	return result, nil
 }
 
+// RequestBodySizes is the resolver for the requestBodySizes field.
+func (r *requestConnectionResolver) RequestBodySizes(ctx context.Context, obj *ent.RequestConnection) ([]*biz.RequestBodySize, error) {
+	if obj == nil || len(obj.Edges) == 0 {
+		return nil, nil
+	}
+
+	ids := make([]int, 0, len(obj.Edges))
+	for _, edge := range obj.Edges {
+		if edge == nil || edge.Node == nil {
+			continue
+		}
+		ids = append(ids, edge.Node.ID)
+	}
+
+	sizes, err := r.requestService.LoadRequestBodySizes(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+
+	result := make([]*biz.RequestBodySize, 0, len(ids))
+	for _, id := range ids {
+		item := &biz.RequestBodySize{
+			RequestID: objects.GUID{Type: ent.TypeRequest, ID: id},
+		}
+		if size, ok := sizes[id]; ok {
+			item.RequestBodySize = lo.ToPtr(size)
+		}
+		result = append(result, item)
+	}
+
+	return result, nil
+}
+
 // ID is the resolver for the id field.
 func (r *segmentResolver) ID(ctx context.Context, obj *biz.Segment) (*objects.GUID, error) {
 	return &objects.GUID{Type: ent.TypeRequest, ID: obj.ID}, nil
