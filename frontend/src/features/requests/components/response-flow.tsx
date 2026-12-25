@@ -1,4 +1,3 @@
-import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CopyIcon } from 'lucide-react';
 import { Reasoning, ReasoningTrigger, ReasoningContent } from '@/components/ai-elements/reasoning';
@@ -9,22 +8,17 @@ import { CodeBlock } from '@/components/ai-elements/code-block';
 import { Badge } from '@/components/ui/badge';
 import { copyTextToClipboard } from '@/lib/clipboard';
 
-import { parseResponse } from '../utils/response-parser';
+import type { ParsedResponse } from '../utils/response-parser';
 
 interface ResponseFlowProps {
-  chunks?: any[] | null;
-  body?: any;
+  parsedResponse: ParsedResponse;
   isLive?: boolean;
   reasoningDurationMs?: number | null;
 }
 
-export function ResponseFlow({ chunks, body, isLive, reasoningDurationMs }: ResponseFlowProps) {
+export function ResponseFlow({ parsedResponse, isLive, reasoningDurationMs }: ResponseFlowProps) {
   const { t } = useTranslation();
-
-  const { content, reasoning, toolCalls } = useMemo(
-    () => parseResponse(body, chunks),
-    [chunks, body]
-  );
+  const { content, reasoning, toolCalls } = parsedResponse;
 
   if (!content && !reasoning && toolCalls.length === 0) {
     if (isLive) {
