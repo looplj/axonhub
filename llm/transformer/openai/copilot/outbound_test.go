@@ -1307,6 +1307,27 @@ func TestInferCopilotInitiator(t *testing.T) {
 	}
 }
 
+func TestCopilotReplaysOpaqueAfterToolImages(t *testing.T) {
+	transformer, err := NewOutboundTransformer(OutboundTransformerParams{
+		TokenProvider: &mockTokenProvider{token: "test"},
+	})
+	require.NoError(t, err)
+	req, err := transformer.TransformRequest(t.Context(), &llm.Request{
+		Model:     "gemini-3.8-flash",
+		APIFormat: llm.APIFormatOpenAIResponseWebSocket,
+		Messages: []llm.Message{
+			{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "shot", Type: "function", Function: llm.FunctionCall{Name: "look", Arguments: "{}"}}}},
+			{Role: "tool", ToolCallID: lo.ToPtr("shot"), Content: llm.MessageContent{MultipleContent: []llm.MessageContentPart{
+				{Type: "image_url", ImageURL: &llm.ImageURL{URL: "https://example.com/a.png"}},
+			}}},
+			{Role: "assistant", Content: llm.MessageContent{Content: lo.ToPtr("done")}, ReasoningSignature: lo.ToPtr("V+l5Rhje")},
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "user", gjson.GetBytes(req.Body, "messages.2.role").String())
+	require.Equal(t, "V+l5Rhje", gjson.GetBytes(req.Body, "messages.3.reasoning_opaque").String())
+}
+
 func TestOutboundTransformer_TransformRequest_ReplaysReasoningOpaque(t *testing.T) {
 	opaque := "V+l5Rhje"
 	transformer, err := NewOutboundTransformer(OutboundTransformerParams{
