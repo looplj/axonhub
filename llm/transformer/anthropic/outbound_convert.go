@@ -1297,6 +1297,11 @@ func convertToLlmResponse(anthropicResp *Message, platformType PlatformType) *ll
 		}
 	}
 
+	// Keep the native stop_reason / stop_sequence so an Anthropic -> unified ->
+	// Anthropic round-trip can restore the exact values; cross-protocol
+	// consumers still rely on FinishReason.
+	setAnthropicStopReasonMeta(&transformerMetadata, anthropicResp.StopReason, anthropicResp.StopSequence)
+
 	choice := llm.Choice{
 		Index:        0,
 		Message:      message,

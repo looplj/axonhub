@@ -173,6 +173,73 @@ const TransformerMetadataKeyCacheControl = "anthropic_cache_control"
 // server_tool_use and web_search_tool_result without expanding the unified llm schema.
 const TransformerMetadataKeyAnthropicResponseContent = "anthropic_response_content"
 
+// TransformerMetadataKeyAnthropicStopReason stores the provider-native Anthropic
+// stop_reason so an Anthropic -> unified -> Anthropic round-trip can restore
+// values that collapse into the unified finish reason (for example
+// stop_sequence, pause_turn, and model_context_window_exceeded).
+const TransformerMetadataKeyAnthropicStopReason = "anthropic_stop_reason"
+
+// TransformerMetadataKeyAnthropicStopSequence stores the matched stop_sequence
+// reported by Anthropic so an Anthropic -> unified -> Anthropic round-trip can
+// restore it on the response.
+const TransformerMetadataKeyAnthropicStopSequence = "anthropic_stop_sequence"
+
+// anthropicStopReasonNeedsMeta reports whether a native stop_reason cannot be
+// reconstructed from the unified finish reason alone. end_turn, max_tokens,
+// tool_use, and refusal map back to themselves; every other value (including
+// stop_sequence, pause_turn, model_context_window_exceeded, and unknown
+// provider values) would otherwise change on the next inbound conversion.
+func anthropicStopReasonNeedsMeta(stopReason string) bool {
+	switch stopReason {
+	case "end_turn", "max_tokens", "tool_use", "refusal":
+		return false
+	default:
+		return true
+	}
+}
+
+func setAnthropicStopReasonMeta(dst *map[string]any, stopReason *string, stopSequence *string) {
+	storeStopReason := stopReason != nil && anthropicStopReasonNeedsMeta(*stopReason)
+	storeStopSequence := stopSequence != nil
+
+	if !storeStopReason && !storeStopSequence {
+		return
+	}
+
+	ensureMetaMap(dst)
+
+	if storeStopReason {
+		(*dst)[TransformerMetadataKeyAnthropicStopReason] = *stopReason
+	}
+
+	if storeStopSequence {
+		(*dst)[TransformerMetadataKeyAnthropicStopSequence] = *stopSequence
+	}
+}
+
+func getAnthropicStopReasonFromMetadata(metadata map[string]any) (string, bool) {
+	if len(metadata) == 0 {
+		return "", false
+	}
+
+	stopReason, ok := metadata[TransformerMetadataKeyAnthropicStopReason].(string)
+	if !ok || stopReason == "" {
+		return "", false
+	}
+
+	return stopReason, true
+}
+
+func getAnthropicStopSequenceFromMetadata(metadata map[string]any) (string, bool) {
+	if len(metadata) == 0 {
+		return "", false
+	}
+
+	stopSequence, ok := metadata[TransformerMetadataKeyAnthropicStopSequence].(string)
+
+	return stopSequence, ok
+}
+
 type Thinking struct {
 	Type         string `json:"type"          validate:"required,oneof=enabled disabled adaptive between_tools"`
 	BudgetTokens int64  `json:"budget_tokens,omitempty" validate:"required_if=Type enabled"`
