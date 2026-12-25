@@ -383,6 +383,7 @@ type MessageContentBlock struct {
 
 	// Tool result fields
 	ToolUseID *string `json:"tool_use_id,omitempty"`
+	ToolName  string  `json:"tool_name,omitempty"`
 	// The content of the tool result.
 	// Type can be "text", "image", or provider-native search result block types.
 	Content *MessageContent `json:"content,omitempty"`

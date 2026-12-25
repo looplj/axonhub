@@ -163,6 +163,77 @@ func TestUpstreamModelPipeline_NonStreaming(t *testing.T) {
 	}
 }
 
+func TestCommandCodeCompatibilityUsesFinalPassthroughModelAfterMappingAndOverride(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		selectedModel string
+		wantRole      string
+	}{
+		{name: "override selects an enabled upstream model", selectedModel: "provider/overridden", wantRole: "user"},
+		{name: "override moves the request outside the selection", selectedModel: "provider/mapped", wantRole: "system"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			body := []byte(`{"model":"client-alias","messages":[{"role":"system","content":"intermediate"}]}`)
+			outbound, err := anthropic.NewOutboundTransformerWithConfig(&anthropic.Config{
+				Type:                           anthropic.PlatformCommandCode,
+				BaseURL:                        "https://example.invalid/provider/v1",
+				CommandCodeCompatibilityModels: []string{tt.selectedModel},
+			})
+			require.NoError(t, err)
+			channel := &biz.Channel{Channel: &ent.Channel{
+				ID:   1,
+				Name: "commandcode-anthropic",
+				Settings: &objects.ChannelSettings{
+					PassThroughBody: lo.ToPtr(true),
+					BodyOverrideOperations: []objects.OverrideOperation{{
+						Op:    objects.OverrideOpSet,
+						Path:  "model",
+						Value: "provider/overridden",
+					}},
+				},
+			}, Outbound: outbound}
+			candidate := &ChannelModelsCandidate{
+				Channel:   channel,
+				APIFormat: llm.APIFormatAnthropicMessage.String(),
+				Models:    []biz.ChannelModelEntry{{RequestModel: "client-alias", ActualModel: "provider/mapped"}},
+			}
+			llmRequest := &llm.Request{
+				APIFormat: llm.APIFormatAnthropicMessage,
+				Model:     "provider/mapped",
+				RawRequest: &httpclient.Request{
+					APIFormat: llm.APIFormatAnthropicMessage.String(),
+					Body:      body,
+					Headers:   make(http.Header),
+				},
+			}
+			state := &PersistenceState{
+				OriginalModel:           "client-alias",
+				CurrentCandidate:        candidate,
+				CurrentCandidateIndex:   0,
+				ChannelModelsCandidates: []*ChannelModelsCandidate{candidate},
+				LlmRequest:              llmRequest,
+			}
+			persistent := &PersistentOutboundTransformer{state: state, wrapped: outbound}
+			request := &httpclient.Request{
+				APIFormat: llm.APIFormatAnthropicMessage.String(),
+				Body:      []byte(`{"model":"provider/mapped","messages":[{"role":"system","content":"transformed"}]}`),
+				Headers:   make(http.Header),
+			}
+
+			passedThrough, err := applyPassThroughRequestBody(persistent, nil).OnOutboundRawRequest(t.Context(), request)
+			require.NoError(t, err)
+			withOverride, err := applyOverrideRequestBody(persistent).OnOutboundRawRequest(t.Context(), passedThrough)
+			require.NoError(t, err)
+			finalized, err := finalizeTransportRequest(persistent).OnOutboundRawRequest(t.Context(), withOverride)
+			require.NoError(t, err)
+
+			require.Equal(t, "provider/overridden", gjson.GetBytes(finalized.Body, "model").String())
+			require.Equal(t, tt.wantRole, gjson.GetBytes(finalized.Body, "messages.0.role").String())
+			require.Equal(t, "system", gjson.GetBytes(body, "messages.0.role").String(), "pass-through and finalization must not mutate the client body")
+		})
+	}
+}
+
 func TestUpstreamModelPipeline_ChannelModelPricingAfterOverride(t *testing.T) {
 	ctx, db, state := newUpstreamModelPersistenceTest(t)
 	prepareModelAuditCandidate(t, ctx, db, state, llm.APIFormatOpenAIChatCompletion, false, false)
@@ -403,6 +474,146 @@ func TestUpstreamModelPersistence_ConflictsSurviveTermination(t *testing.T) {
 			saved, err = db.RequestExecution.Get(ctx, saved.ID)
 			require.NoError(t, err)
 			require.Equal(t, "a", saved.UpstreamModelID, "status-only updates preserve the recorded name")
+		})
+	}
+}
+
+func TestCommandCodeCompatibilityDistinguishesExplicitBudgetOverrides(t *testing.T) {
+	const defaultBudget = int64(15000)
+	setBudget := objects.OverrideOperation{Op: objects.OverrideOpSet, Path: "thinking.budget_tokens", Value: "15000"}
+	for _, tc := range []struct {
+		name        string
+		selected    bool
+		passThrough bool
+		override    []objects.OverrideOperation
+		wantType    string
+		wantBudget  int64
+		literalPath string
+	}{
+		{name: "implicit default becomes adaptive", selected: true, wantType: "adaptive"},
+		{name: "unselected model keeps ordinary conversion default", wantType: "enabled", wantBudget: defaultBudget},
+		{name: "explicit same value", selected: true, override: []objects.OverrideOperation{setBudget}, wantType: "enabled", wantBudget: defaultBudget},
+		{name: "explicit same value on pass-through", selected: true, passThrough: true, override: []objects.OverrideOperation{setBudget}, wantType: "enabled", wantBudget: defaultBudget},
+		{name: "pass-through without override becomes adaptive", selected: true, passThrough: true, wantType: "adaptive"},
+		{name: "false condition", selected: true, override: []objects.OverrideOperation{
+			{Op: objects.OverrideOpSet, Path: setBudget.Path, Value: setBudget.Value, Condition: "{{false}}"},
+		}, wantType: "adaptive"},
+		{name: "set if absent skips existing default", selected: true, override: []objects.OverrideOperation{
+			{Op: objects.OverrideOpSetIfAbsent, Path: setBudget.Path, Value: setBudget.Value},
+		}, wantType: "adaptive"},
+		{name: "set if absent writes on pass-through", selected: true, passThrough: true, override: []objects.OverrideOperation{
+			{Op: objects.OverrideOpSetIfAbsent, Path: setBudget.Path, Value: setBudget.Value},
+		}, wantType: "enabled", wantBudget: defaultBudget},
+		{name: "whole thinking object", selected: true, override: []objects.OverrideOperation{
+			{Op: objects.OverrideOpSet, Path: "thinking", Value: `{"type":"enabled","budget_tokens":15000}`},
+		}, wantType: "enabled", wantBudget: defaultBudget},
+		{name: "copy to budget", selected: true, override: []objects.OverrideOperation{
+			{Op: objects.OverrideOpCopy, From: "max_tokens", To: setBudget.Path},
+		}, wantType: "enabled", wantBudget: defaultBudget},
+		{name: "rename to budget", selected: true, override: []objects.OverrideOperation{
+			{Op: objects.OverrideOpSet, Path: "fixture_budget", Value: setBudget.Value},
+			{Op: objects.OverrideOpRename, From: "fixture_budget", To: setBudget.Path},
+		}, wantType: "enabled", wantBudget: defaultBudget},
+		{name: "copy missing source skips write", selected: true, override: []objects.OverrideOperation{
+			{Op: objects.OverrideOpCopy, From: "missing", To: setBudget.Path},
+		}, wantType: "adaptive"},
+		{name: "unrelated thinking display override", selected: true, override: []objects.OverrideOperation{
+			{Op: objects.OverrideOpSet, Path: "thinking.display", Value: "updates"},
+		}, wantType: "adaptive"},
+		{name: "wildcard budget path", selected: true, override: []objects.OverrideOperation{
+			{Op: objects.OverrideOpSet, Path: "thinkin*.budget_tokens", Value: setBudget.Value},
+		}, wantType: "enabled", wantBudget: defaultBudget},
+		{name: "forced budget key on simple path", selected: true, override: []objects.OverrideOperation{
+			{Op: objects.OverrideOpSet, Path: "thinking.:budget_tokens", Value: setBudget.Value},
+		}, wantType: "enabled", wantBudget: defaultBudget},
+		{name: "colon wildcard with no matching key", selected: true, override: []objects.OverrideOperation{
+			{Op: objects.OverrideOpSet, Path: "thinking.:budget_toke*", Value: "2048"},
+		}, wantType: "adaptive"},
+		{name: "colon wildcard matching literal budget key", selected: true, override: []objects.OverrideOperation{
+			{Op: objects.OverrideOpSet, Path: `thinking.\:budget_tokens`, Value: "1"},
+			{Op: objects.OverrideOpSet, Path: "thinking.:budget_toke*", Value: "2048"},
+		}, wantType: "adaptive", literalPath: "thinking.:budget_tokens"},
+		{name: "colon wildcard matching literal thinking key", selected: true, override: []objects.OverrideOperation{
+			{Op: objects.OverrideOpSet, Path: `\:thinking.budget_tokens`, Value: "1"},
+			{Op: objects.OverrideOpSet, Path: ":think*.budget_tokens", Value: "2048"},
+		}, wantType: "adaptive", literalPath: ":thinking.budget_tokens"},
+		{name: "escaped budget path", selected: true, override: []objects.OverrideOperation{
+			{Op: objects.OverrideOpSet, Path: `thinkin\g.budget_tokens`, Value: setBudget.Value},
+		}, wantType: "enabled", wantBudget: defaultBudget},
+		{name: "unrelated literal dotted key", selected: true, override: []objects.OverrideOperation{
+			{Op: objects.OverrideOpSet, Path: `thinking\.budget_tokens`, Value: setBudget.Value},
+		}, wantType: "adaptive"},
+		{name: "override sets zero", selected: true, override: []objects.OverrideOperation{
+			{Op: objects.OverrideOpSet, Path: setBudget.Path, Value: "0"},
+		}, wantType: "adaptive"},
+		{name: "override clears budget", selected: true, override: []objects.OverrideOperation{
+			setBudget,
+			{Op: objects.OverrideOpDelete, Path: setBudget.Path},
+		}, wantType: "adaptive"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			const model = "provider/model"
+			raw := &httpclient.Request{
+				APIFormat: string(llm.APIFormatAnthropicMessage),
+				Headers:   http.Header{"Content-Type": {"application/json"}},
+				Body:      []byte(`{"model":"provider/model","max_tokens":15000,"messages":[{"role":"user","content":"Test"}],"thinking":{"type":"enabled"}}`),
+			}
+			llmRequest, err := anthropic.NewInboundTransformer().TransformRequest(t.Context(), raw)
+			require.NoError(t, err)
+			llmRequest.APIFormat = llm.APIFormatAnthropicMessage
+			llmRequest.RawRequest = raw
+
+			selected := "provider/other"
+			if tc.selected {
+				selected = model
+			}
+			outbound, err := anthropic.NewOutboundTransformerWithConfig(&anthropic.Config{
+				Type:                           anthropic.PlatformCommandCode,
+				BaseURL:                        "https://example.invalid",
+				CommandCodeCompatibilityModels: []string{selected},
+			})
+			require.NoError(t, err)
+
+			candidate := &ChannelModelsCandidate{
+				Channel: &biz.Channel{
+					Channel: &ent.Channel{
+						ID: 1,
+						Settings: &objects.ChannelSettings{
+							PassThroughBody:        lo.ToPtr(tc.passThrough),
+							BodyOverrideOperations: tc.override,
+						},
+					},
+					Outbound: outbound,
+				},
+			}
+			persistent := &PersistentOutboundTransformer{
+				state:   &PersistenceState{LlmRequest: llmRequest, CurrentCandidate: candidate, OriginalModel: model},
+				wrapped: outbound,
+			}
+			request, err := outbound.TransformRequest(t.Context(), llmRequest)
+			require.NoError(t, err)
+			require.Equal(t, defaultBudget, gjson.GetBytes(request.Body, "thinking.budget_tokens").Int())
+
+			request, err = applyPassThroughRequestBody(persistent, nil).OnOutboundRawRequest(t.Context(), request)
+			require.NoError(t, err)
+			require.Equal(t, tc.passThrough, persistent.state.PassThroughApplied)
+			request, err = applyOverrideRequestBody(persistent).OnOutboundRawRequest(t.Context(), request)
+			require.NoError(t, err)
+			request, err = finalizeTransportRequest(persistent).OnOutboundRawRequest(t.Context(), request)
+			require.NoError(t, err)
+
+			require.Equal(t, tc.wantType, gjson.GetBytes(request.Body, "thinking.type").String())
+			budget := gjson.GetBytes(request.Body, "thinking.budget_tokens")
+			if tc.wantBudget == 0 {
+				require.False(t, budget.Exists())
+			} else {
+				require.Equal(t, tc.wantBudget, budget.Int())
+			}
+			if tc.literalPath != "" {
+				require.Equal(t, int64(2048), gjson.GetBytes(request.Body, tc.literalPath).Int())
+			}
 		})
 	}
 }

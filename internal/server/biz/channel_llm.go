@@ -692,10 +692,11 @@ func (svc *ChannelService) buildNonDefaultEndpointOutbound(
 		case channel.TypeCommandcode, channel.TypeCommandcodeAnthropic:
 			return withAPIKey(func(provider auth.APIKeyProvider) (transformer.Outbound, error) {
 				return anthropic.NewOutboundTransformerWithConfig(&anthropic.Config{
-					Type:           anthropic.PlatformCommandCode,
-					BaseURL:        baseURL,
-					APIKeyProvider: provider,
-					EndpointPath:   ep.Path,
+					Type:                           anthropic.PlatformCommandCode,
+					BaseURL:                        baseURL,
+					APIKeyProvider:                 provider,
+					EndpointPath:                   ep.Path,
+					CommandCodeCompatibilityModels: commandCodeCompatibilityModels(c),
 				})
 			})
 		}
@@ -874,6 +875,15 @@ func validateCommandCodeBaseURL(rawURL string) error {
 	}
 
 	return nil
+}
+
+func commandCodeCompatibilityModels(c *ent.Channel) []string {
+	if c == nil || c.Type != channel.TypeCommandcodeAnthropic || c.Settings == nil ||
+		c.Settings.CommandCodeCompatibility == nil || !c.Settings.CommandCodeCompatibility.Enabled {
+		return nil
+	}
+
+	return slices.Clone(c.Settings.CommandCodeCompatibility.Models)
 }
 
 //nolint:maintidx // Checked.
@@ -1240,9 +1250,10 @@ func (svc *ChannelService) buildChannelWithTransformer(c *ent.Channel, apiKeyOve
 			return nil, err
 		}
 		transformer, err := anthropic.NewOutboundTransformerWithConfig(&anthropic.Config{
-			Type:           anthropic.PlatformCommandCode,
-			BaseURL:        c.BaseURL,
-			APIKeyProvider: apiKeyProvider,
+			Type:                           anthropic.PlatformCommandCode,
+			BaseURL:                        c.BaseURL,
+			APIKeyProvider:                 apiKeyProvider,
+			CommandCodeCompatibilityModels: commandCodeCompatibilityModels(c),
 		})
 		if err != nil {
 			return nil, fmt.Errorf("failed to create outbound transformer: %w", err)

@@ -21,6 +21,7 @@ import (
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/pipeline"
+	"github.com/looplj/axonhub/llm/transformer/anthropic"
 )
 
 // RenderContext is the context used for rendering override templates.
@@ -190,12 +191,13 @@ func applyOverrideRequestBody(outbound *PersistentOutboundTransformer) pipeline.
 
 		// The outbound body is produced by format transformation, so a field the client
 		// sent may not survive it. set_if_absent also consults the original inbound body
-		// so such a field still counts as present (see applyBodySetIfAbsent).
+		// so such a field still counts as present (see bodyFieldAbsent).
 		var originalBody []byte
 		if llmReq.RawRequest != nil && gjson.ValidBytes(llmReq.RawRequest.Body) {
 			originalBody = llmReq.RawRequest.Body
 		}
 
+		hasGeneratedBudget := anthropic.HasCommandCodeGeneratedBudget(request)
 		for _, op := range ops {
 			if strings.EqualFold(op.Path, "stream") {
 				log.Warn(ctx, "stream override parameter ignored",
@@ -207,8 +209,9 @@ func applyOverrideRequestBody(outbound *PersistentOutboundTransformer) pipeline.
 			}
 
 			var err error
+			var writtenPath string
 
-			body, err = applyBodyOperation(ctx, body, op, renderCtx, originalBody)
+			body, writtenPath, err = applyBodyOperation(ctx, body, op, renderCtx, originalBody)
 			if err != nil {
 				log.Warn(ctx, "failed to apply override operation",
 					log.String("channel", channel.Name),
@@ -216,6 +219,13 @@ func applyOverrideRequestBody(outbound *PersistentOutboundTransformer) pipeline.
 					log.String("path", op.Path),
 					log.Cause(err),
 				)
+
+				continue
+			}
+
+			if hasGeneratedBudget && writtenPath != "" && bodyWriteIncludesThinkingBudget(body, writtenPath) {
+				anthropic.ForgetCommandCodeGeneratedBudget(request)
+				hasGeneratedBudget = false
 			}
 		}
 
@@ -277,43 +287,100 @@ func isJSONMediaType(mediaType string) bool {
 		strings.HasSuffix(mediaType, "+json")
 }
 
+// applyBodyOperation reports the destination of successful scalar or object
+// writes even if the new JSON value equals the previous one.
 func applyBodyOperation(
 	ctx context.Context,
 	body []byte,
 	op objects.OverrideOperation,
 	renderCtx RenderContext,
 	originalBody []byte,
-) ([]byte, error) {
+) (updated []byte, writtenPath string, err error) {
 	if !evaluateCondition(ctx, op.Condition, renderCtx) {
-		return body, nil
+		return body, "", nil
 	}
 
 	switch op.Op {
-	case objects.OverrideOpSet:
-		return applyBodySet(ctx, body, op, renderCtx)
-	case objects.OverrideOpSetIfAbsent:
-		return applyBodySetIfAbsent(ctx, body, op, renderCtx, originalBody)
-	case objects.OverrideOpDelete:
-		return applyBodyDelete(body, op)
-	case objects.OverrideOpRename:
-		return applyBodyRename(body, op)
-	case objects.OverrideOpCopy:
-		return applyBodyCopy(body, op)
-	case objects.OverrideOpArrayAppend:
-		return applyBodyArrayInsert(ctx, body, op, renderCtx, arrayInsertAtEnd)
-	case objects.OverrideOpArrayPrepend:
-		return applyBodyArrayInsert(ctx, body, op, renderCtx, arrayInsertAtStart)
-	case objects.OverrideOpArrayInsert:
-		return applyBodyArrayInsert(ctx, body, op, renderCtx, arrayInsertAtIndex)
-	case objects.OverrideOpArrayRemove:
-		return applyBodyArrayRemove(body, op)
-	default:
-		log.Warn(ctx, "unknown override operation",
-			log.String("op", op.Op),
-		)
+	case objects.OverrideOpSet, objects.OverrideOpSetIfAbsent:
+		if op.Op == objects.OverrideOpSetIfAbsent && !bodyFieldAbsent(body, originalBody, op.Path) {
+			return body, "", nil
+		}
+		updated, err = applyBodySet(ctx, body, op, renderCtx)
+		writtenPath = op.Path
+	case objects.OverrideOpRename, objects.OverrideOpCopy:
+		value := gjson.GetBytes(body, op.From)
+		if !value.Exists() {
+			return body, "", nil
+		}
 
-		return body, nil
+		updated = body
+		if op.Op == objects.OverrideOpRename {
+			updated, err = sjson.DeleteBytes(body, op.From)
+			if err != nil {
+				return body, "", err
+			}
+		}
+		updated, err = sjson.SetBytes(updated, op.To, value.Value())
+		writtenPath = op.To
+	case objects.OverrideOpDelete:
+		updated, err = applyBodyDelete(body, op)
+	case objects.OverrideOpArrayAppend:
+		updated, err = applyBodyArrayInsert(ctx, body, op, renderCtx, arrayInsertAtEnd)
+	case objects.OverrideOpArrayPrepend:
+		updated, err = applyBodyArrayInsert(ctx, body, op, renderCtx, arrayInsertAtStart)
+	case objects.OverrideOpArrayInsert:
+		updated, err = applyBodyArrayInsert(ctx, body, op, renderCtx, arrayInsertAtIndex)
+	case objects.OverrideOpArrayRemove:
+		updated, err = applyBodyArrayRemove(body, op)
+	default:
+		log.Warn(ctx, "unknown override operation", log.String("op", op.Op))
+		return body, "", nil
 	}
+	return updated, writtenPath, err
+}
+
+func bodyWriteIncludesThinkingBudget(body []byte, path string) bool {
+	switch path {
+	case "thinking", "thinking.budget_tokens":
+		return true
+	}
+
+	// GJSON can resolve wildcard and escaped keys. Match the destination by
+	// offset so a quoted key containing a literal dot cannot mark a budget.
+	if !strings.ContainsAny(path, `\:|*?#@`) {
+		return false
+	}
+	if strings.Contains(path, ":") && !isComplexSJSONPath(path) {
+		segments := splitPathSegments(path)
+		for i, segment := range segments {
+			segments[i] = strings.TrimPrefix(segment, ":")
+		}
+		path = strings.Join(segments, ".")
+	}
+	target := gjson.GetBytes(body, path)
+	if !target.Exists() || target.Index == 0 {
+		return false
+	}
+	for _, key := range []string{"thinking", "thinking.budget_tokens"} {
+		if gjson.GetBytes(body, key).Index == target.Index {
+			return true
+		}
+	}
+	return false
+}
+
+// SJSON treats a leading colon as an object-key prefix only on simple paths.
+// Complex paths go to GJSON with the colon intact.
+func isComplexSJSONPath(path string) bool {
+	for i := 0; i < len(path); i++ {
+		switch path[i] {
+		case '\\':
+			i++
+		case '|', '#', '@', '*', '?':
+			return true
+		}
+	}
+	return false
 }
 
 func applyBodySet(
@@ -526,30 +593,15 @@ func startsLegacyPathQuery(path string, bracket int) bool {
 	return backslashes%2 == 0
 }
 
-func applyBodySetIfAbsent(
-	ctx context.Context,
-	body []byte,
-	op objects.OverrideOperation,
-	renderCtx RenderContext,
-	originalBody []byte,
-) ([]byte, error) {
-	existing := gjson.GetBytes(body, op.Path)
+func bodyFieldAbsent(body, originalBody []byte, path string) bool {
+	existing := gjson.GetBytes(body, path)
 	if existing.Exists() || existing.Raw == "null" {
-		return body, nil
+		return false
 	}
 
-	// A field the client sent may have been dropped or remapped by format
-	// transformation, so it can be absent from the outbound body even though the
-	// client provided it. Treat a field present in the original inbound body as
-	// present, keeping set_if_absent a default that clients can override.
-	if len(originalBody) > 0 {
-		original := gjson.GetBytes(originalBody, op.Path)
-		if original.Exists() || original.Raw == "null" {
-			return body, nil
-		}
-	}
-
-	return applyBodySet(ctx, body, op, renderCtx)
+	// An inbound field can disappear during conversion. It still counts as present.
+	original := gjson.GetBytes(originalBody, path)
+	return !original.Exists() && original.Raw != "null"
 }
 
 // normalizeDeleteArrayWildcards translates standalone dot-star path components
@@ -656,29 +708,6 @@ func applyBodyDeleteNormalized(body []byte, op objects.OverrideOperation) ([]byt
 	}
 
 	return sjson.DeleteBytes(body, op.Path)
-}
-
-func applyBodyRename(body []byte, op objects.OverrideOperation) ([]byte, error) {
-	result := gjson.GetBytes(body, op.From)
-	if !result.Exists() {
-		return body, nil
-	}
-
-	body, err := sjson.DeleteBytes(body, op.From)
-	if err != nil {
-		return body, err
-	}
-
-	return sjson.SetBytes(body, op.To, result.Value())
-}
-
-func applyBodyCopy(body []byte, op objects.OverrideOperation) ([]byte, error) {
-	result := gjson.GetBytes(body, op.From)
-	if !result.Exists() {
-		return body, nil
-	}
-
-	return sjson.SetBytes(body, op.To, result.Value())
 }
 
 type arrayInsertMode int

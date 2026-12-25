@@ -248,7 +248,18 @@ type ChannelSettings {
   apiKeyStrategy: String
   apiKeyRoundRobinSwitchAfter: Int
   providerQuota: ChannelProviderQuotaSettings @goField(forceResolver: true)
+  commandCodeCompatibility: CommandCodeCompatibility
   quotaRoutingMode: ChannelQuotaRoutingMode
+}
+
+type CommandCodeCompatibility {
+  enabled: Boolean!
+  models: [String!]!
+}
+
+input CommandCodeCompatibilityInput {
+  enabled: Boolean!
+  models: [String!]!
 }
 
 enum ChannelQuotaRoutingMode {
@@ -375,6 +386,7 @@ input ChannelSettingsInput {
   apiKeyStrategy: String
   apiKeyRoundRobinSwitchAfter: Int
   providerQuota: ChannelProviderQuotaSettingsInput
+  commandCodeCompatibility: CommandCodeCompatibilityInput
   quotaRoutingMode: ChannelQuotaRoutingMode
 }
 
@@ -404,6 +416,7 @@ input UpdateChannelSettingsInput {
   apiKeyStrategy: String
   apiKeyRoundRobinSwitchAfter: Int
   providerQuota: ChannelProviderQuotaSettingsInput
+  commandCodeCompatibility: CommandCodeCompatibilityInput
   quotaRoutingMode: ChannelQuotaRoutingMode
 }
 

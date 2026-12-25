@@ -27,29 +27,30 @@ import (
 // (mergeChannelSettingsForUpdate) and makes those semantics available to
 // direct GraphQL callers.
 type UpdateChannelSettingsInput struct {
-	Realtime                    *objects.ChannelRealtimeConfig        `json:"realtime"`
-	ExtraModelPrefix            *string                               `json:"extraModelPrefix"`
-	ModelMappings               []objects.ModelMapping                `json:"modelMappings"`
-	AutoTrimedModelPrefixes     []string                              `json:"autoTrimedModelPrefixes"`
-	HideOriginalModels          *bool                                 `json:"hideOriginalModels"`
-	HideMappedModels            *bool                                 `json:"hideMappedModels"`
-	LowercaseModelID            *bool                                 `json:"lowercaseModelId"`
-	Proxy                       *httpclient.ProxyConfig               `json:"proxy"`
-	TransformOptions            *objects.TransformOptions             `json:"transformOptions"`
-	HeaderOverrideOperations    []objects.OverrideOperation           `json:"headerOverrideOperations"`
-	BodyOverrideOperations      []objects.OverrideOperation           `json:"bodyOverrideOperations"`
-	PassThroughUserAgent        *bool                                 `json:"passThroughUserAgent"`
-	SyncModelPrices             *bool                                 `json:"syncModelPrices"`
-	PreferResponsesWebSocket    *bool                                 `json:"preferResponsesWebSocket"`
-	PassThroughBody             *bool                                 `json:"passThroughBody"`
-	RateLimit                   *objects.ChannelRateLimit             `json:"rateLimit"`
-	RetryableStatusCodes        []int                                 `json:"retryableStatusCodes"`
-	RetryableErrorPatterns      []objects.RetryableErrorPattern       `json:"retryableErrorPatterns"`
-	ModelProtocols              []objects.ModelProtocol               `json:"modelProtocols"`
-	APIKeyStrategy              *string                               `json:"apiKeyStrategy"`
-	APIKeyRoundRobinSwitchAfter *int                                  `json:"apiKeyRoundRobinSwitchAfter"`
-	ProviderQuota               *objects.ChannelProviderQuotaSettings `json:"providerQuota"`
-	QuotaRoutingMode            *objects.QuotaRoutingMode             `json:"quotaRoutingMode"`
+	Realtime                    *objects.ChannelRealtimeConfig            `json:"realtime"`
+	ExtraModelPrefix            *string                                   `json:"extraModelPrefix"`
+	ModelMappings               []objects.ModelMapping                    `json:"modelMappings"`
+	AutoTrimedModelPrefixes     []string                                  `json:"autoTrimedModelPrefixes"`
+	HideOriginalModels          *bool                                     `json:"hideOriginalModels"`
+	HideMappedModels            *bool                                     `json:"hideMappedModels"`
+	LowercaseModelID            *bool                                     `json:"lowercaseModelId"`
+	Proxy                       *httpclient.ProxyConfig                   `json:"proxy"`
+	TransformOptions            *objects.TransformOptions                 `json:"transformOptions"`
+	HeaderOverrideOperations    []objects.OverrideOperation               `json:"headerOverrideOperations"`
+	BodyOverrideOperations      []objects.OverrideOperation               `json:"bodyOverrideOperations"`
+	PassThroughUserAgent        *bool                                     `json:"passThroughUserAgent"`
+	SyncModelPrices             *bool                                     `json:"syncModelPrices"`
+	PreferResponsesWebSocket    *bool                                     `json:"preferResponsesWebSocket"`
+	PassThroughBody             *bool                                     `json:"passThroughBody"`
+	RateLimit                   *objects.ChannelRateLimit                 `json:"rateLimit"`
+	RetryableStatusCodes        []int                                     `json:"retryableStatusCodes"`
+	RetryableErrorPatterns      []objects.RetryableErrorPattern           `json:"retryableErrorPatterns"`
+	ModelProtocols              []objects.ModelProtocol                   `json:"modelProtocols"`
+	APIKeyStrategy              *string                                   `json:"apiKeyStrategy"`
+	APIKeyRoundRobinSwitchAfter *int                                      `json:"apiKeyRoundRobinSwitchAfter"`
+	ProviderQuota               *objects.ChannelProviderQuotaSettings     `json:"providerQuota"`
+	CommandCodeCompatibility    *objects.CommandCodeCompatibilitySettings `json:"commandCodeCompatibility"`
+	QuotaRoutingMode            *objects.QuotaRoutingMode                 `json:"quotaRoutingMode"`
 }
 
 // Apply returns the settings that result from applying the patch to base.
@@ -130,6 +131,9 @@ func (i *UpdateChannelSettingsInput) Apply(base *objects.ChannelSettings) object
 	}
 	if i.ProviderQuota != nil {
 		merged.ProviderQuota = i.ProviderQuota
+	}
+	if i.CommandCodeCompatibility != nil {
+		merged.CommandCodeCompatibility = i.CommandCodeCompatibility
 	}
 	if i.QuotaRoutingMode != nil {
 		merged.QuotaRoutingMode = *i.QuotaRoutingMode
