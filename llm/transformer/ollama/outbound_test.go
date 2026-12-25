@@ -601,3 +601,44 @@ func TestToolResultName(t *testing.T) {
 		})
 	}
 }
+
+func TestToolCallsKeepUpstreamID(t *testing.T) {
+	ollamaTransformer, err := NewOutboundTransformerWithConfig(&Config{BaseURL: "http://localhost:11434"})
+	require.NoError(t, err)
+
+	const (
+		withID    = `{"model":"qwen3","message":{"role":"assistant","content":"","tool_calls":[{"id":"call_ab12cd34","function":{"name":"get_weather","arguments":{"location":"Paris"}}}]},"done":true,"done_reason":"stop"}`
+		withoutID = `{"model":"qwen3","message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"get_weather","arguments":{"location":"Paris"}}}]},"done":true,"done_reason":"stop"}`
+	)
+
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{name: "upstream ID", body: withID, want: "call_ab12cd34"},
+		{name: "no upstream ID", body: withoutID, want: "ollama-qwen3-0"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp, err := ollamaTransformer.TransformResponse(context.Background(), &httpclient.Response{Body: []byte(tt.body)})
+			require.NoError(t, err)
+			require.Equal(t, tt.want, resp.Choices[0].Message.ToolCalls[0].ID)
+
+			chunks := []*httpclient.StreamEvent{{Data: []byte(tt.body)}}
+
+			out, err := ollamaTransformer.TransformStream(context.Background(), nil, streams.SliceStream(chunks))
+			require.NoError(t, err)
+			require.True(t, out.Next())
+			require.Equal(t, tt.want, out.Current().Choices[0].Delta.ToolCalls[0].ID)
+
+			body, _, err := ollamaTransformer.AggregateStreamChunks(context.Background(), nil, chunks)
+			require.NoError(t, err)
+
+			var aggregated llm.Response
+			require.NoError(t, json.Unmarshal(body, &aggregated))
+			require.Equal(t, tt.want, aggregated.Choices[0].Message.ToolCalls[0].ID)
+		})
+	}
+}
