@@ -1,5 +1,6 @@
 export const DEVELOPER_IDS = [
   'deepseek',
+  'amazon',
   'alibaba',
   'tencent',
   'zai',
@@ -28,6 +29,7 @@ export const DEVELOPER_ICONS: Record<string, string> = {
   xai: 'XAI',
   zai: 'ZAI',
   deepseek: 'DeepSeek',
+  amazon: 'Aws',
   google: 'Gemini',
   anthropic: 'Claude',
   openai: 'OpenAI',

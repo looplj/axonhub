@@ -4531,6 +4531,62 @@
       ],
       "name": "alibaba"
     },
+    "amazon": {
+      "id": "amazon",
+      "models": [
+        {
+          "attachment": false,
+          "canonical_model_id": "amazon/ergo-1.0",
+          "cost": {
+            "cache_read": 0.03,
+            "cache_write": 1.25,
+            "input": 1,
+            "output": 3
+          },
+          "description": "Open-weights agentic reasoning model for software engineering and long-running professional work",
+          "display_name": "Amazon Ergo-1.0",
+          "family": "ergo",
+          "id": "amazon/ergo-1.0",
+          "knowledge": "2026-06",
+          "last_updated": "2026-12-01",
+          "limit": {
+            "context": 1048576,
+            "output": 131072
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "name": "Amazon Ergo-1.0",
+          "open_weights": true,
+          "reasoning": {
+            "default": true,
+            "supported": true
+          },
+          "reasoning_options": [
+            {
+              "type": "effort",
+              "values": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            }
+          ],
+          "release_date": "2026-12-01",
+          "structured_output": true,
+          "temperature": false,
+          "tool_call": true,
+          "type": "chat"
+        }
+      ]
+    },
     "anthropic": {
       "display_name": "Anthropic",
       "doc": "https://docs.anthropic.com/en/docs/about-claude/models",
