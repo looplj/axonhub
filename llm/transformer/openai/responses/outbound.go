@@ -424,8 +424,9 @@ func (t *OutboundTransformer) transformStandardResponse(
 		return nil, fmt.Errorf("failed to unmarshal responses api response: %w", err)
 	}
 
-	// Validate that we got a valid response
-	if resp.ID == "" && resp.Model == "" && len(resp.Output) == 0 {
+	// Validate that we got a valid response. A failed response may carry only
+	// an error object without id, model or output; it is still a valid payload.
+	if resp.ID == "" && resp.Model == "" && len(resp.Output) == 0 && resp.Error == nil {
 		return nil, fmt.Errorf("responses api returned empty response: body=%s", string(httpResp.Body))
 	}
 
@@ -483,6 +484,14 @@ func (t *OutboundTransformer) transformStandardResponse(
 	}
 
 	llmResp.Choices = append(llmResp.Choices, choice)
+
+	// Map a structured response-level error so callers classify it as the
+	// upstream failure instead of an empty response. Non-streaming responses
+	// report the HTTP 200 failure in the body, so the error status falls back to
+	// the same 502 the streaming path uses.
+	if resp.Error != nil {
+		llmResp.Error = responseFailedResponseError(resp.Error, failedResponseStatus(0))
+	}
 
 	// If no choices were created, create a default empty choice
 	if len(llmResp.Choices) == 0 {

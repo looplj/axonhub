@@ -219,6 +219,9 @@ func AggregateStreamChunks(_ context.Context, chunks []*httpclient.StreamEvent) 
 		if err := json.Unmarshal(chunk.Data, &ev); err != nil {
 			continue
 		}
+		if ev.Type == "" && (chunk.Type == string(StreamEventTypeError) || ev.Error != nil) {
+			ev.Type = StreamEventTypeError
+		}
 
 		agg.processEvent(&ev)
 	}
@@ -635,6 +638,22 @@ func (a *streamAggregator) processEvent(ev *StreamEvent) {
 		a.applyResponseSnapshot(ev.Response)
 		if ev.Response == nil || ev.Response.Status == nil {
 			a.status = "incomplete"
+		}
+
+	case StreamEventTypeError:
+		a.status = "failed"
+		if ev.Error != nil {
+			a.responseError = ev.Error
+		} else {
+			detail := &Error{
+				Code:    ev.Code,
+				Message: ev.Message,
+				Param:   lo.FromPtr(ev.Param),
+			}
+			if detail.Code == "" && detail.Message == "" && detail.Param == "" {
+				detail.Message = "stream error"
+			}
+			a.responseError = detail
 		}
 	}
 }

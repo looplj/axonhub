@@ -1790,6 +1790,73 @@ func TestResponsesOutboundStreamResponseFailedUnrelatedCode(t *testing.T) {
 	var responseErr *llm.ResponseError
 	require.ErrorAs(t, err, &responseErr)
 	require.Equal(t, "context_length_exceeded", responseErr.Detail.Code)
+	require.Equal(t, "context too long", responseErr.Detail.Message)
+	require.NotErrorIs(t, err, llm.ErrEmptyResponse)
+}
+
+func TestResponsesOutboundStreamResponseFailedMessageOnlyRemainsTerminal(t *testing.T) {
+	trans, err := NewOutboundTransformer("https://api.openai.com", "test-api-key")
+	require.NoError(t, err)
+
+	stream, err := trans.TransformStream(t.Context(), nil, streams.SliceStream([]*httpclient.StreamEvent{{
+		Type: "response.failed",
+		Data: []byte(`{"type":"response.failed","response":{"id":"resp_failed","object":"response","created_at":1700000000,"model":"gpt-5","status":"failed","output":[],"error":{"message":"provider failed"}}}`),
+	}}))
+	require.NoError(t, err)
+
+	chunks, err := streams.All(stream)
+	require.NoError(t, err)
+	require.NotEmpty(t, chunks)
+	require.Len(t, chunks[0].Choices, 1)
+	require.Equal(t, "error", lo.FromPtr(chunks[0].Choices[0].FinishReason))
+	require.NotNil(t, chunks[0].Error)
+	require.Equal(t, "provider failed", chunks[0].Error.Detail.Message)
+	require.Empty(t, chunks[0].Error.Detail.Code)
+	require.NotErrorIs(t, chunks[0].Error, llm.ErrEmptyResponse)
+
+	details, ok := chunks[0].TransformerMetadata[responsesTerminalDetailsTransformerMetadataKey].(responsesTerminalDetails)
+	require.True(t, ok)
+	require.NotNil(t, details.Error)
+	require.Equal(t, "provider failed", details.Error.Message)
+	require.Empty(t, details.Error.Code)
+}
+
+func TestResponsesOutboundStreamErrorEventWithoutType(t *testing.T) {
+	trans, err := NewOutboundTransformer("https://api.openai.com", "test-api-key")
+	require.NoError(t, err)
+
+	for _, tt := range []struct {
+		name  string
+		event *httpclient.StreamEvent
+	}{
+		{
+			name: "sse error event without payload type",
+			event: &httpclient.StreamEvent{
+				Type: "error",
+				Data: []byte(`{"error":{"type":"invalid_request_error","code":"bad_request","message":"bad request"}}`),
+			},
+		},
+		{
+			name: "top-level error without type or event name",
+			event: &httpclient.StreamEvent{
+				Data: []byte(`{"error":{"type":"invalid_request_error","code":"bad_request","message":"bad request"}}`),
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			stream, err := trans.TransformStream(t.Context(), nil, streams.SliceStream([]*httpclient.StreamEvent{tt.event}))
+			require.NoError(t, err)
+
+			_, err = streams.All(stream)
+			var responseErr *llm.ResponseError
+			require.ErrorAs(t, err, &responseErr)
+			require.Equal(t, http.StatusBadGateway, responseErr.StatusCode)
+			require.Equal(t, "invalid_request_error", responseErr.Detail.Type)
+			require.Equal(t, "bad_request", responseErr.Detail.Code)
+			require.Equal(t, "bad request", responseErr.Detail.Message)
+			require.NotErrorIs(t, err, llm.ErrEmptyResponse)
+		})
+	}
 }
 
 func TestResponsesOutboundStreamResponseFailedMalformed(t *testing.T) {

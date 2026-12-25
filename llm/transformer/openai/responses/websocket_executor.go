@@ -228,13 +228,47 @@ func newErrorEventResponseError(raw []byte, eventType string) *llm.ResponseError
 // frames keep their existing behavior.
 func isErrorFrameCandidate(raw []byte) bool {
 	var frame struct {
-		Type string `json:"type"`
+		Type  string          `json:"type"`
+		Error json.RawMessage `json:"error"`
 	}
 	if err := json.Unmarshal(raw, &frame); err == nil {
-		return frame.Type == string(StreamEventTypeError)
+		if frame.Type == string(StreamEventTypeError) {
+			return true
+		}
+
+		return isNonEmptyJSONErrorValue(frame.Error)
 	}
 
 	return strings.HasPrefix(strings.TrimSpace(string(raw)), `{"type":"error"`)
+}
+
+// isNonEmptyJSONErrorValue reports whether an error field carries a real error.
+// Providers that omit the event type still report failures as a top-level error
+// object or scalar, while null, empty strings, empty objects and empty arrays
+// carry no failure detail.
+func isNonEmptyJSONErrorValue(raw json.RawMessage) bool {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return false
+	}
+
+	var value any
+	if err := json.Unmarshal([]byte(trimmed), &value); err != nil {
+		return true
+	}
+
+	switch typed := value.(type) {
+	case nil:
+		return false
+	case string:
+		return typed != ""
+	case map[string]any:
+		return len(typed) > 0
+	case []any:
+		return len(typed) > 0
+	default:
+		return true
+	}
 }
 
 // webSocketErrorEventDetail extracts what the provider reported. Providers
@@ -1424,8 +1458,18 @@ func streamEventType(raw []byte) string {
 	var payload struct {
 		Type string `json:"type"`
 	}
-	_ = json.Unmarshal(raw, &payload)
-	return payload.Type
+	if err := json.Unmarshal(raw, &payload); err == nil && payload.Type != "" {
+		return payload.Type
+	}
+
+	// A top-level error frame may omit its type. Classify it through the same
+	// check used to parse error frames so Next() terminates and evicts the
+	// connection instead of waiting for a timeout.
+	if isErrorFrameCandidate(raw) {
+		return string(StreamEventTypeError)
+	}
+
+	return ""
 }
 
 func isTerminalWebSocketEvent(eventType string) bool {
