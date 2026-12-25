@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
+	"slices"
+	"strings"
 
 	"github.com/samber/lo"
 
@@ -17,15 +20,19 @@ func AggregateCompletionStreamChunks(ctx context.Context, chunks []*httpclient.S
 		return data, llm.ResponseMeta{}, err
 	}
 
+	type choiceAccumulator struct {
+		text         strings.Builder
+		finishReason *string
+	}
+
 	var (
-		lastChunkResponse *CompletionResponse
-		id                string
-		model             string
-		created           int64
-		usage             *llm.Usage
-		accumulatedText   string
-		finishReason      *string
+		sawResponse bool
+		id          string
+		model       string
+		created     int64
+		usage       *llm.Usage
 	)
+	choicesByIndex := make(map[int]*choiceAccumulator)
 
 	for _, chunk := range chunks {
 		if bytes.HasPrefix(chunk.Data, []byte("[DONE]")) {
@@ -37,7 +44,7 @@ func AggregateCompletionStreamChunks(ctx context.Context, chunks []*httpclient.S
 			continue
 		}
 
-		lastChunkResponse = &compResp
+		sawResponse = true
 
 		if id == "" && compResp.ID != "" {
 			id = compResp.ID
@@ -50,9 +57,15 @@ func AggregateCompletionStreamChunks(ctx context.Context, chunks []*httpclient.S
 		}
 
 		for _, choice := range compResp.Choices {
-			accumulatedText += choice.Text
+			accumulated := choicesByIndex[choice.Index]
+			if accumulated == nil {
+				accumulated = &choiceAccumulator{}
+				choicesByIndex[choice.Index] = accumulated
+			}
+
+			accumulated.text.WriteString(choice.Text)
 			if choice.FinishReason != nil {
-				finishReason = choice.FinishReason
+				accumulated.finishReason = choice.FinishReason
 			}
 		}
 
@@ -65,14 +78,26 @@ func AggregateCompletionStreamChunks(ctx context.Context, chunks []*httpclient.S
 		}
 	}
 
-	if lastChunkResponse == nil {
+	if !sawResponse {
 		data, err := json.Marshal(&llm.Response{})
 		return data, llm.ResponseMeta{}, err
 	}
 
-	completed := finishReason != nil
-	if finishReason == nil {
-		finishReason = lo.ToPtr("stop")
+	choices := make([]llm.CompletionChoice, 0, len(choicesByIndex))
+	completed := len(choicesByIndex) > 0
+	for _, index := range slices.Sorted(maps.Keys(choicesByIndex)) {
+		accumulated := choicesByIndex[index]
+		finishReason := accumulated.finishReason
+		if finishReason == nil {
+			completed = false
+			finishReason = lo.ToPtr("stop")
+		}
+
+		choices = append(choices, llm.CompletionChoice{
+			Text:         accumulated.text.String(),
+			Index:        index,
+			FinishReason: finishReason,
+		})
 	}
 
 	response := &llm.Response{
@@ -81,13 +106,7 @@ func AggregateCompletionStreamChunks(ctx context.Context, chunks []*httpclient.S
 		Object:  "text_completion",
 		Created: created,
 		Completion: &llm.CompletionResponse{
-			Choices: []llm.CompletionChoice{
-				{
-					Text:         accumulatedText,
-					Index:        0,
-					FinishReason: finishReason,
-				},
-			},
+			Choices: choices,
 		},
 		Usage:       usage,
 		RequestType: llm.RequestTypeCompletion,
