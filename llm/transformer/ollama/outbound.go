@@ -184,6 +184,12 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 			}
 		}
 
+		// Templates such as qwen3 and gpt-oss render the assistant's thinking between
+		// tool calls, so it has to go back with the history.
+		if msg.Role == "assistant" && msg.ReasoningContent != nil {
+			chatMsg.Thinking = *msg.ReasoningContent
+		}
+
 		ollamaReq.Messages = append(ollamaReq.Messages, chatMsg)
 	}
 
