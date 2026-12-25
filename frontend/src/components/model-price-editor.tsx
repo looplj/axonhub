@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
+import { PriceTierBasisSelect } from '@/components/price-tier-basis-select';
 
 const priceItemCodes = [
   'prompt_tokens',
@@ -38,6 +39,7 @@ type PriceEditorFormValues = {
           mode?: PricingMode | null;
           flatFee?: string | null;
           usagePerUnit?: string | null;
+          tierBasis?: 'item_tokens' | 'input_length' | null;
           usageTiered?: {
             tiers: Array<{
               upTo?: number | null;
@@ -52,6 +54,7 @@ type PriceEditorFormValues = {
             mode: Exclude<PricingMode, ''>;
             flatFee?: string | null;
             usagePerUnit?: string | null;
+            tierBasis?: 'item_tokens' | 'input_length' | null;
             usageTiered?: {
               tiers: Array<{
                 upTo?: number | null;
@@ -357,6 +360,12 @@ const PriceItemRow = memo(function PriceItemRow({
                 <IconPlus size={14} />
               </Button>
             </div>
+            {pricingMode === 'usage_volume' && (
+              <PriceTierBasisSelect
+                control={control}
+                name={asFieldPath(`prices.${priceIndex}.price.items.${itemIndex}.pricing.tierBasis`)}
+              />
+            )}
             {tierFields.map((field, tierIndex) => (
               <div key={field.id} className='flex items-center gap-2'>
                 <FormField
@@ -658,6 +667,12 @@ const PriceVariantRow = memo(function PriceVariantRow({
               <IconPlus size={10} />
             </Button>
           </div>
+          {pricingMode === 'usage_volume' && (
+            <PriceTierBasisSelect
+              control={control}
+              name={asFieldPath(`prices.${priceIndex}.price.items.${itemIndex}.promptWriteCacheVariants.${variantIndex}.pricing.tierBasis`)}
+            />
+          )}
           {tierFields.map((field, tierIndex) => (
             <div key={field.id} className='flex items-center gap-1'>
               <FormField

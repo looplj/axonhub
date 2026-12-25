@@ -30,6 +30,18 @@ const (
 	PricingModeVolume PricingMode = "usage_volume"
 )
 
+// TierBasis decides which token count selects the tier of a volume price.
+type TierBasis string
+
+const (
+	// TierBasisItemTokens selects the tier by the tokens of the price item itself. This is the default.
+	TierBasisItemTokens TierBasis = "item_tokens"
+
+	// TierBasisInputLength selects the tier by the whole prompt, including cached and cache-write tokens.
+	// Gemini 3.1 Pro and GPT-5.5 charge long prompts this way: one threshold moves input, output and cache rates together.
+	TierBasisInputLength TierBasis = "input_length"
+)
+
 type Pricing struct {
 	Mode PricingMode `json:"mode"`
 
@@ -43,6 +55,15 @@ type Pricing struct {
 	// Used by both UsageTiered and UsageVolume modes — they share the same data structure
 	// but differ in calculation logic.
 	UsageTiered *TieredPricing `json:"usageTiered,omitempty"`
+
+	// TierBasis selects the tier of a usage_volume price. Nil means TierBasisItemTokens,
+	// so prices saved without this field keep their cost.
+	TierBasis *TierBasis `json:"tierBasis,omitempty"`
+}
+
+// UsesInputLengthTier reports whether the whole input length selects the volume tier.
+func (p *Pricing) UsesInputLengthTier() bool {
+	return p.Mode == PricingModeVolume && p.TierBasis != nil && *p.TierBasis == TierBasisInputLength
 }
 
 func (p *Pricing) Equals(other *Pricing) bool {
@@ -72,7 +93,7 @@ func (p *Pricing) Equals(other *Pricing) bool {
 			return false
 		}
 	case PricingModeTiered, PricingModeVolume:
-		return p.UsageTiered.Equals(other.UsageTiered)
+		return p.UsesInputLengthTier() == other.UsesInputLengthTier() && p.UsageTiered.Equals(other.UsageTiered)
 	}
 
 	return true
@@ -102,6 +123,18 @@ func (p *Pricing) Validate() error {
 		}
 	default:
 		return fmt.Errorf("unknown pricing mode: %s", p.Mode)
+	}
+
+	if p.TierBasis != nil {
+		switch *p.TierBasis {
+		case TierBasisItemTokens:
+		case TierBasisInputLength:
+			if p.Mode != PricingModeVolume {
+				return fmt.Errorf("tierBasis %s requires pricing mode %s", *p.TierBasis, PricingModeVolume)
+			}
+		default:
+			return fmt.Errorf("unknown tierBasis: %s", *p.TierBasis)
+		}
 	}
 
 	return nil

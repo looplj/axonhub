@@ -578,3 +578,50 @@ func TestModelPrice_Validate(t *testing.T) {
 		assert.Contains(t, err.Error(), "mode is required")
 	})
 }
+
+func TestPricing_TierBasis(t *testing.T) {
+	pricing := func(mode PricingMode, basis *TierBasis) Pricing {
+		return Pricing{Mode: mode, TierBasis: basis, UsageTiered: &TieredPricing{Tiers: []PriceTier{
+			{UpTo: lo.ToPtr(int64(200_000)), PricePerUnit: decimal.NewFromInt(2)},
+			{PricePerUnit: decimal.NewFromInt(4)},
+		}}}
+	}
+	unset := pricing(PricingModeVolume, nil)
+	itemTokens := pricing(PricingModeVolume, lo.ToPtr(TierBasisItemTokens))
+	inputLength := pricing(PricingModeVolume, lo.ToPtr(TierBasisInputLength))
+
+	t.Run("a changed setting is a changed price", func(t *testing.T) {
+		assert.True(t, unset.Equals(&itemTokens), "an unset basis is the default")
+		assert.False(t, unset.Equals(&inputLength))
+		assert.False(t, inputLength.Equals(&itemTokens))
+
+		inVariant := func(p Pricing) ModelPrice {
+			return ModelPrice{Items: []ModelPriceItem{{
+				ItemCode:                 PriceItemCodeWriteCachedTokens,
+				PromptWriteCacheVariants: []PromptWriteCacheVariant{{VariantCode: PromptWriteCacheVariantCode5Min, Pricing: p}},
+			}}}
+		}
+		before := inVariant(unset)
+		assert.False(t, before.Equals(inVariant(inputLength)))
+
+		inSchedule := func(p Pricing) ModelPrice {
+			return ModelPrice{Schedule: &PriceSchedule{Timezone: "UTC", Overrides: []PriceOverride{{
+				Items: []ModelPriceItem{{ItemCode: PriceItemCodeUsage, Pricing: p}},
+			}}}}
+		}
+		before = inSchedule(unset)
+		assert.False(t, before.Equals(inSchedule(inputLength)))
+	})
+
+	t.Run("input length is for volume tiers only", func(t *testing.T) {
+		require.NoError(t, unset.Validate())
+		require.NoError(t, itemTokens.Validate())
+		require.NoError(t, inputLength.Validate())
+
+		segmented := pricing(PricingModeTiered, lo.ToPtr(TierBasisInputLength))
+		require.ErrorContains(t, segmented.Validate(), "requires pricing mode usage_volume")
+
+		unknown := pricing(PricingModeVolume, lo.ToPtr(TierBasis("total_tokens")))
+		require.ErrorContains(t, unknown.Validate(), "unknown tierBasis: total_tokens")
+	})
+}

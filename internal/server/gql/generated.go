@@ -1550,6 +1550,7 @@ type ComplexityRoot struct {
 	Pricing struct {
 		FlatFee      func(childComplexity int) int
 		Mode         func(childComplexity int) int
+		TierBasis    func(childComplexity int) int
 		UsagePerUnit func(childComplexity int) int
 		UsageTiered  func(childComplexity int) int
 	}
@@ -9469,6 +9470,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Pricing.Mode(childComplexity), true
+	case "Pricing.tierBasis":
+		if e.complexity.Pricing.TierBasis == nil {
+			break
+		}
+
+		return e.complexity.Pricing.TierBasis(childComplexity), true
 	case "Pricing.usagePerUnit":
 		if e.complexity.Pricing.UsagePerUnit == nil {
 			break
@@ -38031,6 +38038,8 @@ func (ec *executionContext) fieldContext_ModelPriceItem_pricing(_ context.Contex
 				return ec.fieldContext_Pricing_usagePerUnit(ctx, field)
 			case "usageTiered":
 				return ec.fieldContext_Pricing_usageTiered(ctx, field)
+			case "tierBasis":
+				return ec.fieldContext_Pricing_tierBasis(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type Pricing", field.Name)
 		},
@@ -51100,6 +51109,35 @@ func (ec *executionContext) fieldContext_Pricing_usageTiered(_ context.Context, 
 	return fc, nil
 }
 
+func (ec *executionContext) _Pricing_tierBasis(ctx context.Context, field graphql.CollectedField, obj *objects.Pricing) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Pricing_tierBasis,
+		func(ctx context.Context) (any, error) {
+			return obj.TierBasis, nil
+		},
+		nil,
+		ec.marshalOTierBasis2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐTierBasis,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_Pricing_tierBasis(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Pricing",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type TierBasis does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Project_id(ctx context.Context, field graphql.CollectedField, obj *ent.Project) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -53634,6 +53672,8 @@ func (ec *executionContext) fieldContext_PromptWriteCacheVariant_pricing(_ conte
 				return ec.fieldContext_Pricing_usagePerUnit(ctx, field)
 			case "usageTiered":
 				return ec.fieldContext_Pricing_usageTiered(ctx, field)
+			case "tierBasis":
+				return ec.fieldContext_Pricing_tierBasis(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type Pricing", field.Name)
 		},
@@ -87756,7 +87796,7 @@ func (ec *executionContext) unmarshalInputPricingInput(ctx context.Context, obj 
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"mode", "flatFee", "usagePerUnit", "usageTiered"}
+	fieldsInOrder := [...]string{"mode", "flatFee", "usagePerUnit", "usageTiered", "tierBasis"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -87791,6 +87831,13 @@ func (ec *executionContext) unmarshalInputPricingInput(ctx context.Context, obj 
 				return it, err
 			}
 			it.UsageTiered = data
+		case "tierBasis":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("tierBasis"))
+			data, err := ec.unmarshalOTierBasis2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐTierBasis(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.TierBasis = data
 		}
 	}
 
@@ -114989,6 +115036,8 @@ func (ec *executionContext) _Pricing(ctx context.Context, sel ast.SelectionSet, 
 			out.Values[i] = ec._Pricing_usagePerUnit(ctx, field, obj)
 		case "usageTiered":
 			out.Values[i] = ec._Pricing_usageTiered(ctx, field, obj)
+		case "tierBasis":
+			out.Values[i] = ec._Pricing_tierBasis(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -140640,6 +140689,25 @@ func (ec *executionContext) unmarshalOThreadWhereInput2ᚖgithubᚗcomᚋlooplj�
 	}
 	res, err := ec.unmarshalInputThreadWhereInput(ctx, v)
 	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) unmarshalOTierBasis2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐTierBasis(ctx context.Context, v any) (*objects.TierBasis, error) {
+	if v == nil {
+		return nil, nil
+	}
+	tmp, err := graphql.UnmarshalString(v)
+	res := objects.TierBasis(tmp)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalOTierBasis2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐTierBasis(ctx context.Context, sel ast.SelectionSet, v *objects.TierBasis) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	_ = sel
+	_ = ctx
+	res := graphql.MarshalString(string(*v))
+	return res
 }
 
 func (ec *executionContext) marshalOTierCost2ᚕgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐTierCostᚄ(ctx context.Context, sel ast.SelectionSet, v []objects.TierCost) graphql.Marshaler {
