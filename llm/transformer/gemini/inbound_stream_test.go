@@ -894,6 +894,9 @@ func TestInboundTransformer_StreamTransformation_WithTestData(t *testing.T) {
 		name               string
 		inputStreamFile    string
 		expectedStreamFile string
+		// partialUsageFirst marks fixtures whose first chunk carries early
+		// partial usage (for example an Anthropic message_start).
+		partialUsageFirst  bool
 		expectedAggregated func(t *testing.T, result *GenerateContentResponse)
 	}{
 		{
@@ -987,6 +990,7 @@ func TestInboundTransformer_StreamTransformation_WithTestData(t *testing.T) {
 			name:               "stream transformation with text and parallel aggregated tool call deltas",
 			inputStreamFile:    "llm-tool-parallel.stream.jsonl",
 			expectedStreamFile: "gemini-tool-parallel.stream.jsonl",
+			partialUsageFirst:  true,
 			expectedAggregated: func(t *testing.T, result *GenerateContentResponse) {
 				t.Helper()
 				require.Equal(t, "msg_bdrk_01UJYyE5HVJvdHL9cSvFeFg2", result.ResponseID)
@@ -1084,6 +1088,10 @@ func TestInboundTransformer_StreamTransformation_WithTestData(t *testing.T) {
 			// Load LLM format responses
 			llmResponses, err := xtest.LoadLlmResponses(t, tt.inputStreamFile)
 			require.NoError(t, err)
+
+			if tt.partialUsageFirst && len(llmResponses) > 0 {
+				llmResponses[0].UsageEvidence = llm.AccountingEvidenceUnavailable
+			}
 
 			// Load expected events from the expected stream file
 			expectedEvents, err := xtest.LoadStreamChunks(t, tt.expectedStreamFile)

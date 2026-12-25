@@ -711,6 +711,9 @@ type Response struct {
 	// For streaming chat requests, it will only be present in the last chunk when stream_options: {"include_usage": true} is set.
 	Usage *Usage `json:"usage,omitempty"`
 
+	// UsageEvidence distinguishes an explicitly final zero from partial stream usage.
+	UsageEvidence AccountingEvidence `json:"-"`
+
 	// This fingerprint represents the backend configuration that the model runs with.
 	//
 	// Can be used in conjunction with the `seed` request parameter to understand when
