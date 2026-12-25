@@ -216,6 +216,66 @@ func TestVideoInboundTransformer_TransformResponse_JSON(t *testing.T) {
 	assert.JSONEq(t, `{"video_url":"https://example.com/video.mp4","last_frame_url":"https://example.com/last.jpg","provider_metadata":{"request_id":"native-1"}}`, string(oaiResp.Content))
 }
 
+func TestVideoInboundTransformer_TransformRequest_Multipart_WithExtraParamsAndMultipleInputReferences(t *testing.T) {
+	inbound := NewVideoInboundTransformer()
+
+	body := &bytes.Buffer{}
+	writer := multipart.NewWriter(body)
+
+	require.NoError(t, writer.WriteField("model", "video-alias"))
+	require.NoError(t, writer.WriteField("prompt", "smooth transition between two frames"))
+	require.NoError(t, writer.WriteField("seconds", "4"))
+	require.NoError(t, writer.WriteField("size", "832x480"))
+	require.NoError(t, writer.WriteField("negative_prompt", "blurry, low quality"))
+	require.NoError(t, writer.WriteField("extra_params", `{"task":"fl2va","frame_indices":[0,-1]}`))
+
+	addFilePartVideo(t, writer, "input_references", "first.png", "image/png", []byte("png-first"))
+	addFilePartVideo(t, writer, "input_references", "last.png", "image/jpeg", []byte("jpg-last"))
+	addFilePartVideo(t, writer, "source_audio", "guide.wav", "audio/wav", []byte("RIFFwav"))
+	require.NoError(t, writer.Close())
+
+	httpReq := &httpclient.Request{
+		Method:  http.MethodPost,
+		URL:     "http://localhost/v1/videos",
+		Headers: http.Header{"Content-Type": []string{writer.FormDataContentType()}},
+		Body:    body.Bytes(),
+	}
+
+	llmReq, err := inbound.TransformRequest(t.Context(), httpReq)
+	require.NoError(t, err)
+	require.NotNil(t, llmReq.Video)
+
+	assert.True(t, llmReq.Video.MultipartForm)
+	assert.JSONEq(t, `{"extra_params":{"task":"fl2va","frame_indices":[0,-1]},"negative_prompt":"blurry, low quality"}`, string(llmReq.ExtraBody))
+	require.NotEmpty(t, httpReq.JSONBody)
+	assert.True(t, json.Valid(httpReq.JSONBody))
+	assert.NotContains(t, string(httpReq.JSONBody), "png-first")
+
+	require.Len(t, llmReq.Video.MultipartFiles, 3)
+	assert.Equal(t, "input_references", llmReq.Video.MultipartFiles[0].FieldName)
+	assert.Equal(t, "first.png", llmReq.Video.MultipartFiles[0].Filename)
+	assert.Equal(t, "image/png", llmReq.Video.MultipartFiles[0].ContentType)
+	assert.Equal(t, []byte("png-first"), llmReq.Video.MultipartFiles[0].Data)
+
+	assert.Equal(t, "input_references", llmReq.Video.MultipartFiles[1].FieldName)
+	assert.Equal(t, "last.png", llmReq.Video.MultipartFiles[1].Filename)
+	assert.Equal(t, "image/jpeg", llmReq.Video.MultipartFiles[1].ContentType)
+	assert.Equal(t, []byte("jpg-last"), llmReq.Video.MultipartFiles[1].Data)
+
+	assert.Equal(t, "source_audio", llmReq.Video.MultipartFiles[2].FieldName)
+	assert.Equal(t, "guide.wav", llmReq.Video.MultipartFiles[2].Filename)
+	assert.Equal(t, "audio/wav", llmReq.Video.MultipartFiles[2].ContentType)
+	assert.Equal(t, []byte("RIFFwav"), llmReq.Video.MultipartFiles[2].Data)
+
+	// Image references are also surfaced in Content for downstream consumers.
+	require.Len(t, llmReq.Video.Content, 3)
+	assert.Equal(t, "text", llmReq.Video.Content[0].Type)
+	assert.Equal(t, "image_url", llmReq.Video.Content[1].Type)
+	assert.Contains(t, llmReq.Video.Content[1].ImageURL.URL, "data:image/png;base64,")
+	assert.Equal(t, "image_url", llmReq.Video.Content[2].Type)
+	assert.Contains(t, llmReq.Video.Content[2].ImageURL.URL, "data:image/jpeg;base64,")
+}
+
 func TestVideoInboundTransformer_TransformRequest_rejects_non_object_extra_body(t *testing.T) {
 	// Given
 	inbound := NewVideoInboundTransformer()

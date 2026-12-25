@@ -17,20 +17,24 @@ import (
 )
 
 type VideoCreateRequest struct {
-	Model                 string             `json:"model"`
-	Prompt                string             `json:"prompt"`
-	InputReference        string             `json:"input_reference,omitempty"`
-	Content               []llm.VideoContent `json:"content,omitempty"`
-	Seconds               *string            `json:"seconds,omitempty"`
-	Size                  string             `json:"size,omitempty"`
-	Ratio                 string             `json:"ratio,omitempty"`
-	Resolution            string             `json:"resolution,omitempty"`
-	ServiceTier           string             `json:"service_tier,omitempty"`
-	ExecutionExpiresAfter *int64             `json:"execution_expires_after,omitempty"`
-	CallbackURL           string             `json:"callback_url,omitempty"`
-	ReturnLastFrame       *bool              `json:"return_last_frame,omitempty"`
-	Tools                 []json.RawMessage  `json:"tools,omitempty"`
-	ExtraBody             json.RawMessage    `json:"extra_body,omitempty"`
+	Model                 string                    `json:"model"`
+	Prompt                string                    `json:"prompt"`
+	InputReference        string                    `json:"input_reference,omitempty"`
+	InputReferences       []string                  `json:"-"`
+	Content               []llm.VideoContent        `json:"content,omitempty"`
+	Seconds               *string                   `json:"seconds,omitempty"`
+	Size                  string                    `json:"size,omitempty"`
+	Ratio                 string                    `json:"ratio,omitempty"`
+	Resolution            string                    `json:"resolution,omitempty"`
+	ServiceTier           string                    `json:"service_tier,omitempty"`
+	ExecutionExpiresAfter *int64                    `json:"execution_expires_after,omitempty"`
+	CallbackURL           string                    `json:"callback_url,omitempty"`
+	ReturnLastFrame       *bool                     `json:"return_last_frame,omitempty"`
+	Tools                 []json.RawMessage         `json:"tools,omitempty"`
+	ExtraBody             json.RawMessage           `json:"extra_body,omitempty"`
+	MultipartForm         bool                      `json:"-"`
+	MultipartFields       []llm.VideoMultipartField `json:"-"`
+	MultipartFiles        []llm.VideoMultipartFile  `json:"-"`
 }
 
 type VideoInboundTransformer struct{}
@@ -96,6 +100,16 @@ func (t *VideoInboundTransformer) TransformRequest(ctx context.Context, httpReq 
 				Role:     "first_frame",
 			})
 		}
+
+		for _, ref := range req.InputReferences {
+			if strings.TrimSpace(ref) != "" {
+				content = append(content, llm.VideoContent{
+					Type:     "image_url",
+					ImageURL: &llm.VideoImageURL{URL: ref},
+					Role:     "reference_image",
+				})
+			}
+		}
 	}
 
 	videoReq := &llm.VideoRequest{
@@ -110,6 +124,9 @@ func (t *VideoInboundTransformer) TransformRequest(ctx context.Context, httpReq 
 		CallbackURL:           req.CallbackURL,
 		ReturnLastFrame:       req.ReturnLastFrame,
 		Tools:                 req.Tools,
+		MultipartForm:         req.MultipartForm,
+		MultipartFields:       req.MultipartFields,
+		MultipartFiles:        req.MultipartFiles,
 	}
 
 	return &llm.Request{
