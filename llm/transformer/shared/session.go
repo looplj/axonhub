@@ -31,6 +31,25 @@ func GetSessionID(ctx context.Context) (string, bool) {
 	return sessionID, ok
 }
 
+// promptCacheSessionContextKey stores a session identity derived from the
+// request's prompt_cache_key.
+type promptCacheSessionContextKey struct{}
+
+// WithPromptCacheSessionID records a stable session identity derived from the
+// request's prompt_cache_key. Transformers may send it as an upstream session
+// header when the client supplied none. It is not a connection or
+// continuation key: parallel requests that share a prompt_cache_key must not
+// be serialized onto one upstream connection.
+func WithPromptCacheSessionID(ctx context.Context, sessionID string) context.Context {
+	return context.WithValue(ctx, promptCacheSessionContextKey{}, sessionID)
+}
+
+// GetPromptCacheSessionID retrieves the session identity derived from prompt_cache_key.
+func GetPromptCacheSessionID(ctx context.Context) (string, bool) {
+	sessionID, ok := ctx.Value(promptCacheSessionContextKey{}).(string)
+	return sessionID, ok && sessionID != ""
+}
+
 // WithSessionScope sets a trusted server-side namespace for session-scoped upstream state.
 func WithSessionScope(ctx context.Context, scope string) context.Context {
 	return context.WithValue(ctx, sessionScopeContextKey{}, scope)

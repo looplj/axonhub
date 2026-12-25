@@ -452,3 +452,98 @@ func TestResponsesSessionStoreWrapStreamPreservesResponseHeaders(t *testing.T) {
 
 	require.Equal(t, headers, httpclient.GetResponseHeaders(wrapped))
 }
+
+func TestResponsesRequestSessionDerivesStableIDFromPromptCacheKey(t *testing.T) {
+	store := newResponsesSessionStore()
+	callerA := shared.WithSessionScope(shared.WithResponsesAPI(context.Background()), "api_key:1:project:1")
+	callerB := shared.WithSessionScope(shared.WithResponsesAPI(context.Background()), "api_key:2:project:1")
+	keyOne := []byte(`{"model":"gpt-5","prompt_cache_key":"019bee14-2f1c-7d70-9c43-111111111111","input":"hi"}`)
+	keyTwo := []byte(`{"model":"gpt-5","prompt_cache_key":"019bee14-2f1c-7d70-9c43-222222222222","input":"hi"}`)
+
+	derived := func(ctx context.Context, body []byte) string {
+		t.Helper()
+		id, ok := shared.GetPromptCacheSessionID(store.withRequestSession(ctx, "", body))
+		require.True(t, ok)
+		return id
+	}
+
+	first := derived(callerA, keyOne)
+	require.Regexp(t, `^responses-[0-9a-f-]{36}$`, first)
+	require.Equal(t, first, derived(callerA, keyOne), "same caller and key must reuse the session")
+	require.NotEqual(t, first, derived(callerA, keyTwo), "a different key is a different session")
+	require.NotEqual(t, first, derived(callerB, keyOne), "callers must not share a derived session")
+}
+
+func TestResponsesRequestSessionKeepsConnectionSessionPerRequest(t *testing.T) {
+	store := newResponsesSessionStore()
+	ctx := shared.WithSessionScope(shared.WithResponsesAPI(context.Background()), "api_key:1:project:1")
+	body := []byte(`{"model":"gpt-5","prompt_cache_key":"cache-key","input":"hi"}`)
+
+	// The context session keys pooled upstream connections, so independent
+	// requests that share a prompt_cache_key must not share it.
+	first, _ := shared.GetSessionID(store.withRequestSession(ctx, "", body))
+	second, _ := shared.GetSessionID(store.withRequestSession(ctx, "", body))
+	require.Regexp(t, `^responses-[0-9a-f-]{36}$`, first)
+	require.NotEqual(t, first, second)
+
+	// A continuation still reuses the recorded session and the derived identity.
+	recordCtx := store.withRequestSession(ctx, "", body)
+	recorded, _ := shared.GetSessionID(recordCtx)
+	store.record(recordCtx,
+		[]byte(`{"model":"gpt-5","prompt_cache_key":"cache-key","input":"hello"}`),
+		[]byte(`{"id":"resp_prev","status":"completed","output":[]}`),
+	)
+	continued := store.withRequestSession(ctx, "resp_prev", body)
+	continuedID, _ := shared.GetSessionID(continued)
+	require.Equal(t, recorded, continuedID)
+	continuedDerived, _ := shared.GetPromptCacheSessionID(continued)
+	firstDerived, _ := shared.GetPromptCacheSessionID(recordCtx)
+	require.Equal(t, firstDerived, continuedDerived)
+
+	// A continuation that omits or changes prompt_cache_key keeps the identity
+	// of the turn it continues, so it reaches the same upstream connection.
+	for _, next := range [][]byte{
+		[]byte(`{"model":"gpt-5","previous_response_id":"resp_prev","input":"again"}`),
+		[]byte(`{"model":"gpt-5","previous_response_id":"resp_prev","prompt_cache_key":"other-key","input":"again"}`),
+	} {
+		restored, ok := shared.GetPromptCacheSessionID(store.withRequestSession(ctx, "resp_prev", next))
+		require.True(t, ok)
+		require.Equal(t, firstDerived, restored)
+	}
+}
+
+func TestResponsesRequestSessionClientSessionSkipsDerivedID(t *testing.T) {
+	store := newResponsesSessionStore()
+	ctx := shared.WithSessionID(shared.WithSessionScope(shared.WithResponsesAPI(context.Background()), "api_key:1:project:1"), "client-session")
+
+	prepared := store.withRequestSession(ctx, "", []byte(`{"model":"gpt-5","prompt_cache_key":"cache-key"}`))
+	sessionID, _ := shared.GetSessionID(prepared)
+	require.Equal(t, "client-session", sessionID)
+	_, ok := shared.GetPromptCacheSessionID(prepared)
+	require.False(t, ok)
+}
+
+func TestResponsesRequestSessionSkipsDerivedIDWithoutStableInput(t *testing.T) {
+	store := newResponsesSessionStore()
+	scoped := shared.WithSessionScope(shared.WithResponsesAPI(context.Background()), "api_key:1:project:1")
+	unscoped := shared.WithResponsesAPI(context.Background())
+
+	for name, tc := range map[string]struct {
+		ctx  context.Context
+		body []byte
+	}{
+		"no scope":          {unscoped, []byte(`{"prompt_cache_key":"cache-key"}`)},
+		"no key":            {scoped, []byte(`{"model":"gpt-5"}`)},
+		"blank key":         {scoped, []byte(`{"prompt_cache_key":"  "}`)},
+		"non-string key":    {scoped, []byte(`{"prompt_cache_key":42}`)},
+		"invalid json body": {scoped, []byte(`not json`)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			prepared := store.withRequestSession(tc.ctx, "", tc.body)
+			_, ok := shared.GetPromptCacheSessionID(prepared)
+			require.False(t, ok)
+			sessionID, _ := shared.GetSessionID(prepared)
+			require.Regexp(t, `^responses-[0-9a-f-]{36}$`, sessionID)
+		})
+	}
+}
