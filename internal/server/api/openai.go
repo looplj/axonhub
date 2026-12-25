@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -558,6 +559,99 @@ func (handlers *OpenAIHandlers) GetVideo(c *gin.Context) {
 		contentType = ct
 	}
 	c.Data(httpResp.StatusCode, contentType, httpResp.Body)
+}
+
+var videoContentResponseHeaders = []string{
+	"Content-Type",
+	"Content-Length",
+	"Content-Disposition",
+	"Accept-Ranges",
+	"Content-Range",
+	"ETag",
+	"Last-Modified",
+	"Cache-Control",
+}
+
+var videoContentErrorHeaders = []string{
+	"Accept-Ranges",
+	"Content-Range",
+	"Retry-After",
+	"Cache-Control",
+}
+
+func (handlers *OpenAIHandlers) GetVideoContent(c *gin.Context) {
+	ctx := c.Request.Context()
+
+	externalID := c.Param("id")
+	if externalID == "" {
+		JSONError(c, http.StatusBadRequest, errors.New("invalid id"))
+		return
+	}
+
+	resp, err := handlers.VideoService.GetContentByExternalID(ctx, externalID, biz.VideoContentOptions{
+		Method:  c.Request.Method,
+		Variant: c.Query("variant"),
+		Headers: c.Request.Header,
+	})
+	if err != nil {
+		switch {
+		case ent.IsNotFound(err):
+			JSONError(c, http.StatusNotFound, errors.New("video not found"))
+		case errors.Is(err, biz.ErrVideoContentUnsupported):
+			JSONError(c, http.StatusNotImplemented, err)
+		default:
+			if httpErr, ok := errors.AsType[*httpclient.Error](err); ok && httpErr.StatusCode >= http.StatusBadRequest {
+				dstHeader := c.Writer.Header()
+				for _, key := range videoContentErrorHeaders {
+					if val := httpErr.Headers.Get(key); val != "" {
+						dstHeader.Set(key, val)
+					}
+				}
+				if len(httpErr.Body) > 0 && json.Valid(httpErr.Body) {
+					contentType := "application/json"
+					if ct := httpErr.Headers.Get("Content-Type"); ct != "" {
+						contentType = ct
+					}
+					c.Data(httpErr.StatusCode, contentType, httpErr.Body)
+					return
+				}
+				JSONError(c, httpErr.StatusCode, httpErr)
+				return
+			}
+			JSONError(c, http.StatusInternalServerError, err)
+		}
+		return
+	}
+
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			log.Warn(ctx, "Failed to close video content response body", log.Cause(closeErr))
+		}
+	}()
+
+	dstHeader := c.Writer.Header()
+	for _, key := range videoContentResponseHeaders {
+		if val := resp.Header.Get(key); val != "" {
+			dstHeader.Set(key, val)
+		}
+	}
+
+	if dstHeader.Get("Content-Type") == "" {
+		dstHeader.Set("Content-Type", "application/octet-stream")
+	}
+
+	c.Status(resp.StatusCode)
+	if c.Request.Method == http.MethodHead {
+		c.Writer.WriteHeaderNow()
+		return
+	}
+
+	if _, err := io.Copy(c.Writer, resp.Body); err != nil {
+		if !errors.Is(err, context.Canceled) {
+			log.Warn(ctx, "Failed to stream video content response", log.Cause(err))
+		}
+		panic(http.ErrAbortHandler)
+	}
 }
 
 func (handlers *OpenAIHandlers) DeleteVideo(c *gin.Context) {

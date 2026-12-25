@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/looplj/axonhub/internal/contexts"
@@ -105,6 +106,73 @@ func (s *VideoService) GetTaskByExternalID(ctx context.Context, externalID strin
 	}
 
 	return s.GetTask(ctx, task.ID)
+}
+
+// ErrVideoContentUnsupported indicates that the video task's channel outbound transformer
+// does not implement a dedicated video content download endpoint.
+var ErrVideoContentUnsupported = errors.New("video content download is not supported by this channel")
+
+// VideoContentOptions configures a video content download request.
+type VideoContentOptions struct {
+	Method  string
+	Variant string
+	Headers http.Header
+}
+
+var videoContentPassThroughRequestHeaders = []string{
+	"Range",
+	"If-Range",
+	"If-None-Match",
+	"If-Modified-Since",
+}
+
+// GetContentByExternalID downloads the generated video content for a video task
+// identified by its external (provider) task ID within the caller's project scope.
+// Callers are responsible for closing the returned response body.
+func (s *VideoService) GetContentByExternalID(ctx context.Context, externalID string, opts VideoContentOptions) (*http.Response, error) {
+	task, err := findVideoTask(ctx, externalID)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.GetContent(ctx, task.ID, opts)
+}
+
+// GetContent downloads the generated video content for a video task by AxonHub request ID.
+// Callers are responsible for closing the returned response body.
+func (s *VideoService) GetContent(ctx context.Context, requestID int, opts VideoContentOptions) (*http.Response, error) {
+	task, ch, outbound, err := s.loadTask(ctx, requestID)
+	if err != nil {
+		return nil, err
+	}
+
+	contentOutbound, ok := outbound.(transformer.VideoContentOutbound)
+	if !ok {
+		return nil, ErrVideoContentUnsupported
+	}
+
+	httpReq, err := contentOutbound.BuildGetVideoContentRequest(ctx, videoProviderID(task), opts.Variant)
+	if err != nil {
+		return nil, err
+	}
+
+	if opts.Method == http.MethodHead {
+		httpReq.Method = http.MethodHead
+	}
+
+	if len(opts.Headers) > 0 {
+		if httpReq.Headers == nil {
+			httpReq.Headers = make(http.Header)
+		}
+
+		for _, key := range videoContentPassThroughRequestHeaders {
+			if val := opts.Headers.Get(key); val != "" {
+				httpReq.Headers.Set(key, val)
+			}
+		}
+	}
+
+	return ch.HTTPClient.DoRaw(ctx, httpReq)
 }
 
 // DeleteTaskByExternalID deletes a video task by the provider's task ID (external_id).

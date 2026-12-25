@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -64,6 +65,32 @@ func TestRecovery(t *testing.T) {
 
 		if w.Code != 500 {
 			t.Errorf("expected status 500, got %d", w.Code)
+		}
+	})
+
+	t.Run("re-panics http.ErrAbortHandler", func(t *testing.T) {
+		router := gin.New()
+		router.Use(Recovery())
+
+		router.GET("/abort", func(c *gin.Context) {
+			c.Status(http.StatusOK)
+			_, _ = c.Writer.Write([]byte("partial"))
+			panic(http.ErrAbortHandler)
+		})
+
+		req := httptest.NewRequest(http.MethodGet, "/abort", nil)
+		w := httptest.NewRecorder()
+
+		var recovered any
+		func() {
+			defer func() {
+				recovered = recover()
+			}()
+			router.ServeHTTP(w, req)
+		}()
+
+		if recoveredErr, ok := recovered.(error); !ok || !errors.Is(recoveredErr, http.ErrAbortHandler) {
+			t.Fatalf("expected http.ErrAbortHandler to propagate, got %v", recovered)
 		}
 	})
 }
