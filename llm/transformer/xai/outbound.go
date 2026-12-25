@@ -109,17 +109,19 @@ func (t *OutboundTransformer) TransformRequest(
 		return nil, fmt.Errorf("%w: messages are required", transformer.ErrInvalidRequest)
 	}
 
+	req := *chatReq
+
 	switch {
-	case chatReq.Model == "grok-4":
-		chatReq.ReasoningEffort = ""
-		stripUnsupportedReasoningParams(chatReq)
-	case isReasoningOnlyModel(chatReq.Model):
-		stripUnsupportedReasoningParams(chatReq)
+	case req.Model == "grok-4":
+		req.ReasoningEffort = ""
+		stripUnsupportedReasoningParams(&req)
+	case isReasoningOnlyModel(req.Model):
+		stripUnsupportedReasoningParams(&req)
 	default:
 		// Do nothing
 	}
 
-	return t.Outbound.TransformRequest(ctx, chatReq)
+	return t.Outbound.TransformRequest(ctx, &req)
 }
 
 // isReasoningOnlyModel reports whether the model rejects presence_penalty,
