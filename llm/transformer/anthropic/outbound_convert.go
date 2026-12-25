@@ -100,14 +100,51 @@ func shouldDecodeAnthropicSignature(config *Config) bool {
 	}
 }
 
-func prepareAnthropicReasoning(reasoningContent, reasoningSignature *string, config *Config) (*string, *string) {
+// requiresVerifiedAnthropicSignature reports whether the target outbound
+// requires cryptographic Anthropic signatures and rejects unsigned thinking
+// blocks. PlatformDirect is shared by official Anthropic API and third-party
+// Anthropic-compatible channels (Bailian, Volcengine, Minimax, Zenmux,
+// AIHubMix, custom gateways serving DeepSeek/Qwen/GLM/MiniMax/Kimi), so on
+// PlatformDirect only Claude/Anthropic models (or empty model names) require
+// verified signatures.
+func requiresVerifiedAnthropicSignature(model string, config *Config) bool {
+	if config != nil {
+		switch config.Type {
+		case PlatformClaudeCode, PlatformVertex, PlatformBedrock, PlatformCommandCode:
+			return true
+		case "", PlatformDirect:
+			// Disambiguate using the target model name below.
+		default:
+			return false
+		}
+	}
+
+	lower := strings.ToLower(strings.TrimSpace(model))
+	return lower == "" ||
+		strings.Contains(lower, "claude") ||
+		strings.Contains(lower, "anthropic")
+}
+
+func prepareAnthropicReasoning(reasoningContent, reasoningSignature *string, model string, config *Config) (*string, *string) {
 	if reasoningSignature == nil || *reasoningSignature == "" {
 		return reasoningContent, reasoningSignature
+	}
+
+	if isGeneratedPlaceholderSignature(*reasoningSignature) {
+		if requiresVerifiedAnthropicSignature(model, config) {
+			return nil, nil
+		}
+
+		return reasoningContent, nil
 	}
 
 	if shouldDecodeAnthropicSignature(config) {
 		if decoded := shared.DecodeAnthropicSignature(reasoningSignature); decoded != nil {
 			return reasoningContent, decoded
+		}
+
+		if !requiresVerifiedAnthropicSignature(model, config) {
+			return reasoningContent, nil
 		}
 
 		return nil, nil
@@ -504,7 +541,7 @@ func convertMessages(chatReq *llm.Request, config *Config) []MessageParam {
 			}
 		case "assistant":
 			// Convert the assistant message.
-			if assistantMsg, ok := convertAssistantMessage(msg, config); ok {
+			if assistantMsg, ok := convertAssistantMessage(msg, chatReq.Model, config); ok {
 				messages = append(messages, assistantMsg...)
 			}
 
@@ -677,7 +714,7 @@ func extractUserContentBlocks(msg llm.Message) []MessageContentBlock {
 
 // convertUserMessage handles user message conversion.
 func convertUserMessage(msg llm.Message) ([]MessageParam, bool) {
-	content, ok := buildMessageContent(msg, nil)
+	content, ok := buildMessageContent(msg, "", nil)
 	if !ok {
 		return nil, false
 	}
@@ -686,13 +723,13 @@ func convertUserMessage(msg llm.Message) ([]MessageParam, bool) {
 }
 
 // convertAssistantMessage handles assistant message conversion.
-func convertAssistantMessage(msg llm.Message, config *Config) ([]MessageParam, bool) {
-	return convertAssistantWithToolCalls(msg, config)
+func convertAssistantMessage(msg llm.Message, model string, config *Config) ([]MessageParam, bool) {
+	return convertAssistantWithToolCalls(msg, model, config)
 }
 
 // convertAssistantWithToolCalls handles assistant messages that have tool calls.
-func convertAssistantWithToolCalls(msg llm.Message, config *Config) ([]MessageParam, bool) {
-	preBlocks := buildPreBlocks(msg, config)
+func convertAssistantWithToolCalls(msg llm.Message, model string, config *Config) ([]MessageParam, bool) {
+	preBlocks := buildPreBlocks(msg, model, config)
 	toolContent, hasToolContent := convertMultiplePartContent(msg)
 
 	switch {
@@ -710,10 +747,10 @@ func convertAssistantWithToolCalls(msg llm.Message, config *Config) ([]MessagePa
 }
 
 // buildPreBlocks creates thinking and text blocks that precede tool use.
-func buildPreBlocks(msg llm.Message, config *Config) []MessageContentBlock {
+func buildPreBlocks(msg llm.Message, model string, config *Config) []MessageContentBlock {
 	var blocks []MessageContentBlock
 
-	blocks = append(blocks, buildThinkingBlocks(msg, config)...)
+	blocks = append(blocks, buildThinkingBlocks(msg, model, config)...)
 
 	if block := buildRedactedThinkingBlock(msg.RedactedReasoningContent); block != nil {
 		blocks = append(blocks, *block)
@@ -740,11 +777,11 @@ func buildContentFromBlocks(blocks []MessageContentBlock) MessageContent {
 }
 
 // buildMessageContent creates message content with optional thinking block.
-func buildMessageContent(msg llm.Message, config *Config) (MessageContent, bool) {
+func buildMessageContent(msg llm.Message, model string, config *Config) (MessageContent, bool) {
 	// Handle simple string content
 	if msg.Content.Content != nil {
 		if msg.CacheControl != nil || hasThinkingContent(msg) {
-			return buildMultipleContentWithThinking(msg, config), true
+			return buildMultipleContentWithThinking(msg, model, config), true
 		}
 
 		return MessageContent{Content: msg.Content.Content}, true
@@ -753,7 +790,7 @@ func buildMessageContent(msg llm.Message, config *Config) (MessageContent, bool)
 	var blocks []MessageContentBlock
 
 	if hasThinkingContent(msg) {
-		blocks = append(blocks, buildThinkingBlocks(msg, config)...)
+		blocks = append(blocks, buildThinkingBlocks(msg, model, config)...)
 
 		if block := buildRedactedThinkingBlock(msg.RedactedReasoningContent); block != nil {
 			blocks = append(blocks, *block)
@@ -782,10 +819,10 @@ func hasThinkingContent(msg llm.Message) bool {
 }
 
 // buildMultipleContentWithThinking creates content blocks including thinking.
-func buildMultipleContentWithThinking(msg llm.Message, config *Config) MessageContent {
+func buildMultipleContentWithThinking(msg llm.Message, model string, config *Config) MessageContent {
 	blocks := make([]MessageContentBlock, 0, 3)
 
-	blocks = append(blocks, buildThinkingBlocks(msg, config)...)
+	blocks = append(blocks, buildThinkingBlocks(msg, model, config)...)
 
 	if block := buildRedactedThinkingBlock(msg.RedactedReasoningContent); block != nil {
 		blocks = append(blocks, *block)
@@ -803,7 +840,7 @@ func buildMultipleContentWithThinking(msg llm.Message, config *Config) MessageCo
 // buildThinkingBlocks keeps every reasoning item in its own Anthropic thinking
 // block. The scalar reasoning fields are only a compatibility fallback for
 // messages created before ReasoningItems was introduced.
-func buildThinkingBlocks(msg llm.Message, config *Config) []MessageContentBlock {
+func buildThinkingBlocks(msg llm.Message, model string, config *Config) []MessageContentBlock {
 	reasoningItems := msg.ReasoningItems
 	if len(reasoningItems) == 0 {
 		reasoningItems = []llm.ReasoningItem{{
@@ -820,7 +857,7 @@ func buildThinkingBlocks(msg llm.Message, config *Config) []MessageContentBlock 
 			reasoningSignature = lo.ToPtr(reasoningItem.Signature)
 		}
 
-		reasoningContent, reasoningSignature = prepareAnthropicReasoning(reasoningContent, reasoningSignature, config)
+		reasoningContent, reasoningSignature = prepareAnthropicReasoning(reasoningContent, reasoningSignature, model, config)
 		if block := buildThinkingBlock(reasoningContent, reasoningSignature); block != nil {
 			blocks = append(blocks, *block)
 		}
