@@ -27,7 +27,11 @@ jobs:
         id: pin
         run: |
           git fetch --tags --force --depth=1
-          BASE_VERSION=$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n1)
+          # Sort legacy rc2-style tags as rc.2. Use ~ to put prereleases before stable tags.
+          BASE_VERSION=$(git tag --list 'v[0-9]*' |
+            sed -E 's/.*/& &/; s/^([^ ]*-(alpha|beta|rc))([0-9]+) /\1.\3 /; s/^([^ -]+)-/\1~/' |
+            LC_ALL=C sort -k1,1Vr |
+            awk 'NR == 1 { print $2 }')
           if [ -z "$BASE_VERSION" ]; then
             BASE_VERSION=$(cat internal/build/VERSION 2>/dev/null || true)
           fi

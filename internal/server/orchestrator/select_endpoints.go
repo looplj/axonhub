@@ -23,12 +23,10 @@ func SelectAPIFormat(endpoints []objects.ChannelEndpoint, req *llm.Request) stri
 	return selectAPIFormat(endpoints, req, true)
 }
 
-// selectForcedAPIFormat selects from endpoints already narrowed and ordered by
-// ModelProtocols. The configured order is authoritative: use an exact inbound match when
-// present, otherwise the first capable configured format. Implicit Responses transport
-// upgrades must not reorder an explicit operator configuration.
+// selectForcedAPIFormat applies the usual protocol preferences to endpoints
+// already filtered and ordered by ModelProtocols.
 func selectForcedAPIFormat(endpoints []objects.ChannelEndpoint, req *llm.Request) string {
-	return selectAPIFormat(endpoints, req, false)
+	return SelectAPIFormat(endpoints, req)
 }
 
 func selectEndpointAPIFormat(
