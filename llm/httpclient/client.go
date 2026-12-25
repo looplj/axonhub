@@ -77,6 +77,7 @@ func NewHttpClientWithProxy(proxyConfig *ProxyConfig, opts ...ClientOption) *Htt
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 	}
+	applyHTTP2HealthCheck(transport)
 
 	if options.insecureSkipVerify {
 		transport.TLSClientConfig = &tls.Config{
@@ -215,6 +216,18 @@ func getProxyFunc(config *ProxyConfig) func(*http.Request) (*url.URL, error) {
 	}
 }
 
+// applyHTTP2HealthCheck enables HTTP/2 ping health checks. net/http disables
+// them by default, so a connection blackholed by a NAT or route change keeps
+// serving new streams instead of being replaced.
+func applyHTTP2HealthCheck(transport *http.Transport) {
+	if transport.HTTP2 == nil {
+		transport.HTTP2 = &http.HTTP2Config{}
+	}
+
+	transport.HTTP2.SendPingTimeout = 30 * time.Second
+	transport.HTTP2.PingTimeout = 15 * time.Second
+}
+
 // NewHttpClient creates a new HTTP client.
 func NewHttpClient(opts ...ClientOption) *HttpClient {
 	var options clientOptions
@@ -222,28 +235,10 @@ func NewHttpClient(opts ...ClientOption) *HttpClient {
 		opt(&options)
 	}
 
-	client := &http.Client{}
+	transport := defaultHTTPTransport()
+	applyHTTP2HealthCheck(transport)
 
 	if options.insecureSkipVerify {
-		var transport *http.Transport
-		if defaultTransport, ok := http.DefaultTransport.(*http.Transport); ok {
-			transport = defaultTransport.Clone()
-		} else {
-			// Fall back to a transport close to http.DefaultTransport when it has been replaced.
-			transport = (&http.Transport{
-				Proxy: getProxyFunc(nil),
-				DialContext: (&net.Dialer{
-					Timeout:   30 * time.Second,
-					KeepAlive: 30 * time.Second,
-				}).DialContext,
-				ForceAttemptHTTP2:     true,
-				MaxIdleConns:          100,
-				IdleConnTimeout:       90 * time.Second,
-				TLSHandshakeTimeout:   10 * time.Second,
-				ExpectContinueTimeout: 1 * time.Second,
-			})
-		}
-
 		if transport.TLSClientConfig == nil {
 			transport.TLSClientConfig = &tls.Config{}
 		} else {
@@ -251,12 +246,31 @@ func NewHttpClient(opts ...ClientOption) *HttpClient {
 		}
 
 		transport.TLSClientConfig.InsecureSkipVerify = true //nolint:gosec // User-configured option for self-signed certificates
-		client.Transport = transport
 	}
 
 	return &HttpClient{
-		client: client,
+		client: &http.Client{Transport: transport},
 		opts:   opts,
+	}
+}
+
+func defaultHTTPTransport() *http.Transport {
+	if defaultTransport, ok := http.DefaultTransport.(*http.Transport); ok {
+		return defaultTransport.Clone()
+	}
+
+	// Fall back to a transport close to http.DefaultTransport when it has been replaced.
+	return &http.Transport{
+		Proxy: getProxyFunc(nil),
+		DialContext: (&net.Dialer{
+			Timeout:   30 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
 	}
 }
 
