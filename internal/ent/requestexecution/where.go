@@ -120,6 +120,11 @@ func ChannelAPIKeySuffix(v string) predicate.RequestExecution {
 	return predicate.RequestExecution(sql.FieldEQ(FieldChannelAPIKeySuffix, v))
 }
 
+// ChannelAPIKeyName applies equality check predicate on the "channel_api_key_name" field. It's identical to ChannelAPIKeyNameEQ.
+func ChannelAPIKeyName(v string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldEQ(FieldChannelAPIKeyName, v))
+}
+
 // RequestBodyChunked applies equality check predicate on the "request_body_chunked" field. It's identical to RequestBodyChunkedEQ.
 func RequestBodyChunked(v bool) predicate.RequestExecution {
 	return predicate.RequestExecution(sql.FieldEQ(FieldRequestBodyChunked, v))
@@ -843,6 +848,81 @@ func ChannelAPIKeySuffixEqualFold(v string) predicate.RequestExecution {
 // ChannelAPIKeySuffixContainsFold applies the ContainsFold predicate on the "channel_api_key_suffix" field.
 func ChannelAPIKeySuffixContainsFold(v string) predicate.RequestExecution {
 	return predicate.RequestExecution(sql.FieldContainsFold(FieldChannelAPIKeySuffix, v))
+}
+
+// ChannelAPIKeyNameEQ applies the EQ predicate on the "channel_api_key_name" field.
+func ChannelAPIKeyNameEQ(v string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldEQ(FieldChannelAPIKeyName, v))
+}
+
+// ChannelAPIKeyNameNEQ applies the NEQ predicate on the "channel_api_key_name" field.
+func ChannelAPIKeyNameNEQ(v string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldNEQ(FieldChannelAPIKeyName, v))
+}
+
+// ChannelAPIKeyNameIn applies the In predicate on the "channel_api_key_name" field.
+func ChannelAPIKeyNameIn(vs ...string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldIn(FieldChannelAPIKeyName, vs...))
+}
+
+// ChannelAPIKeyNameNotIn applies the NotIn predicate on the "channel_api_key_name" field.
+func ChannelAPIKeyNameNotIn(vs ...string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldNotIn(FieldChannelAPIKeyName, vs...))
+}
+
+// ChannelAPIKeyNameGT applies the GT predicate on the "channel_api_key_name" field.
+func ChannelAPIKeyNameGT(v string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldGT(FieldChannelAPIKeyName, v))
+}
+
+// ChannelAPIKeyNameGTE applies the GTE predicate on the "channel_api_key_name" field.
+func ChannelAPIKeyNameGTE(v string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldGTE(FieldChannelAPIKeyName, v))
+}
+
+// ChannelAPIKeyNameLT applies the LT predicate on the "channel_api_key_name" field.
+func ChannelAPIKeyNameLT(v string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldLT(FieldChannelAPIKeyName, v))
+}
+
+// ChannelAPIKeyNameLTE applies the LTE predicate on the "channel_api_key_name" field.
+func ChannelAPIKeyNameLTE(v string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldLTE(FieldChannelAPIKeyName, v))
+}
+
+// ChannelAPIKeyNameContains applies the Contains predicate on the "channel_api_key_name" field.
+func ChannelAPIKeyNameContains(v string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldContains(FieldChannelAPIKeyName, v))
+}
+
+// ChannelAPIKeyNameHasPrefix applies the HasPrefix predicate on the "channel_api_key_name" field.
+func ChannelAPIKeyNameHasPrefix(v string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldHasPrefix(FieldChannelAPIKeyName, v))
+}
+
+// ChannelAPIKeyNameHasSuffix applies the HasSuffix predicate on the "channel_api_key_name" field.
+func ChannelAPIKeyNameHasSuffix(v string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldHasSuffix(FieldChannelAPIKeyName, v))
+}
+
+// ChannelAPIKeyNameIsNil applies the IsNil predicate on the "channel_api_key_name" field.
+func ChannelAPIKeyNameIsNil() predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldIsNull(FieldChannelAPIKeyName))
+}
+
+// ChannelAPIKeyNameNotNil applies the NotNil predicate on the "channel_api_key_name" field.
+func ChannelAPIKeyNameNotNil() predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldNotNull(FieldChannelAPIKeyName))
+}
+
+// ChannelAPIKeyNameEqualFold applies the EqualFold predicate on the "channel_api_key_name" field.
+func ChannelAPIKeyNameEqualFold(v string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldEqualFold(FieldChannelAPIKeyName, v))
+}
+
+// ChannelAPIKeyNameContainsFold applies the ContainsFold predicate on the "channel_api_key_name" field.
+func ChannelAPIKeyNameContainsFold(v string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldContainsFold(FieldChannelAPIKeyName, v))
 }
 
 // RequestBodyChunkedEQ applies the EQ predicate on the "request_body_chunked" field.

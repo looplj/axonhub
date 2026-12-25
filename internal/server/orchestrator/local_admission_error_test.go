@@ -119,7 +119,7 @@ func TestLocalAdmissionDoesNotAdvanceCredentialDisableRules(t *testing.T) {
 	ctx, client, state := newUpstreamModelPersistenceTest(t)
 	entity, err := client.Channel.Get(ctx, state.Request.ChannelID)
 	require.NoError(t, err)
-	entity, err = entity.Update().SetCredentials(objects.ChannelCredentials{APIKeys: []string{"key1", "key2"}}).
+	entity, err = entity.Update().SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("key1", "key2")}).
 		SetPolicies(objects.ChannelPolicies{
 			APIKeyAutoDisableMode:  objects.APIKeyAutoDisableModeCustom,
 			APIKeyAutoDisableRules: []objects.APIKeyAutoDisableRule{{StatusCodes: []int{429}, Times: 2, Action: objects.APIKeyAutoDisableActionTemporary, DisableDurationMinutes: lo.ToPtr(30)}},

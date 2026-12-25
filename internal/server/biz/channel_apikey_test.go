@@ -22,7 +22,7 @@ func TestTraceStickyKeyProvider_MultipleKeys_NoTrace(t *testing.T) {
 	ch := &Channel{
 		Channel: &ent.Channel{
 			Credentials: objects.ChannelCredentials{
-				APIKeys: keys,
+				APIKeys: objects.NewChannelAPIKeys(keys...),
 			},
 		},
 		cachedEnabledAPIKeys: keys,
@@ -40,7 +40,7 @@ func TestTraceStickyKeyProvider_MultipleKeys_WithTrace_Sticky(t *testing.T) {
 	ch := &Channel{
 		Channel: &ent.Channel{
 			Credentials: objects.ChannelCredentials{
-				APIKeys: keys,
+				APIKeys: objects.NewChannelAPIKeys(keys...),
 			},
 		},
 		cachedEnabledAPIKeys: keys,
@@ -65,7 +65,7 @@ func TestTraceStickyKeyProvider_DifferentTraces_MaySelectDifferentKeys(t *testin
 	ch := &Channel{
 		Channel: &ent.Channel{
 			Credentials: objects.ChannelCredentials{
-				APIKeys: keys,
+				APIKeys: objects.NewChannelAPIKeys(keys...),
 			},
 		},
 		cachedEnabledAPIKeys: keys,
@@ -89,7 +89,7 @@ func TestTraceStickyKeyProvider_EmptyEnabledKeys_ReturnsEmpty(t *testing.T) {
 	ch := &Channel{
 		Channel: &ent.Channel{
 			Credentials: objects.ChannelCredentials{
-				APIKeys: []string{"fallback-key"},
+				APIKeys: objects.NewChannelAPIKeys("fallback-key"),
 			},
 		},
 		cachedEnabledAPIKeys: []string{},
@@ -107,7 +107,7 @@ func TestTraceStickyKeyProvider_AddKey_MinimalRemapping(t *testing.T) {
 	ch := &Channel{
 		Channel: &ent.Channel{
 			Credentials: objects.ChannelCredentials{
-				APIKeys: originalKeys,
+				APIKeys: objects.NewChannelAPIKeys(originalKeys...),
 			},
 		},
 		cachedEnabledAPIKeys: originalKeys,
@@ -129,7 +129,7 @@ func TestTraceStickyKeyProvider_AddKey_MinimalRemapping(t *testing.T) {
 
 	newKeys := []string{"key-1", "key-2", "key-3", "key-4"}
 	ch.cachedEnabledAPIKeys = newKeys
-	ch.Credentials.APIKeys = newKeys
+	ch.Credentials.APIKeys = objects.NewChannelAPIKeys(newKeys...)
 
 	remappedCount := 0
 
@@ -151,7 +151,7 @@ func TestTraceStickyKeyProvider_RemoveKey_MinimalRemapping(t *testing.T) {
 	ch := &Channel{
 		Channel: &ent.Channel{
 			Credentials: objects.ChannelCredentials{
-				APIKeys: originalKeys,
+				APIKeys: objects.NewChannelAPIKeys(originalKeys...),
 			},
 		},
 		cachedEnabledAPIKeys: originalKeys,
@@ -173,7 +173,7 @@ func TestTraceStickyKeyProvider_RemoveKey_MinimalRemapping(t *testing.T) {
 
 	newKeys := []string{"key-1", "key-2", "key-4"}
 	ch.cachedEnabledAPIKeys = newKeys
-	ch.Credentials.APIKeys = newKeys
+	ch.Credentials.APIKeys = objects.NewChannelAPIKeys(newKeys...)
 
 	unaffectedCount := 0
 
@@ -206,7 +206,7 @@ func TestTraceStickyKeyProvider_RemoveKey_Stable(t *testing.T) {
 	ch := &Channel{
 		Channel: &ent.Channel{
 			Credentials: objects.ChannelCredentials{
-				APIKeys: originalKeys,
+				APIKeys: objects.NewChannelAPIKeys(originalKeys...),
 			},
 		},
 		cachedEnabledAPIKeys: originalKeys,
@@ -229,7 +229,7 @@ func TestTraceStickyKeyProvider_RemoveKey_Stable(t *testing.T) {
 			return k != keyToRemove
 		})
 		ch.cachedEnabledAPIKeys = newKeys
-		ch.Credentials.APIKeys = newKeys
+		ch.Credentials.APIKeys = objects.NewChannelAPIKeys(newKeys...)
 
 		selectedKey2 := provider.Get(ctx)
 		require.Equal(t, selectedKey1, selectedKey2, "removing a non-selected key should not change the selection")
@@ -241,7 +241,7 @@ func TestTraceStickyKeyProvider_AddKey_Stable(t *testing.T) {
 	ch := &Channel{
 		Channel: &ent.Channel{
 			Credentials: objects.ChannelCredentials{
-				APIKeys: originalKeys,
+				APIKeys: objects.NewChannelAPIKeys(originalKeys...),
 			},
 		},
 		cachedEnabledAPIKeys: originalKeys,
@@ -257,7 +257,7 @@ func TestTraceStickyKeyProvider_AddKey_Stable(t *testing.T) {
 	newKey := "key-new"
 	newKeys := append(originalKeys, newKey)
 	ch.cachedEnabledAPIKeys = newKeys
-	ch.Credentials.APIKeys = newKeys
+	ch.Credentials.APIKeys = objects.NewChannelAPIKeys(newKeys...)
 
 	selectedKey2 := provider.Get(ctx)
 
@@ -269,7 +269,7 @@ func TestTraceStickyKeyProvider_DisableKey_SimulatedByRemoval(t *testing.T) {
 	ch := &Channel{
 		Channel: &ent.Channel{
 			Credentials: objects.ChannelCredentials{
-				APIKeys: allKeys,
+				APIKeys: objects.NewChannelAPIKeys(allKeys...),
 			},
 		},
 		cachedEnabledAPIKeys: allKeys,
@@ -286,7 +286,7 @@ func TestTraceStickyKeyProvider_DisableKey_SimulatedByRemoval(t *testing.T) {
 	ch2 := &Channel{
 		Channel: &ent.Channel{
 			Credentials: objects.ChannelCredentials{
-				APIKeys: allKeys,
+				APIKeys: objects.NewChannelAPIKeys(allKeys...),
 			},
 		},
 		cachedEnabledAPIKeys: []string{"key-1", "key-3"},
@@ -308,7 +308,7 @@ func TestTraceStickyKeyProvider_EnableKey_AfterDisable(t *testing.T) {
 	ch := &Channel{
 		Channel: &ent.Channel{
 			Credentials: objects.ChannelCredentials{
-				APIKeys: allKeys,
+				APIKeys: objects.NewChannelAPIKeys(allKeys...),
 			},
 		},
 		cachedEnabledAPIKeys: []string{"key-1", "key-3"},
@@ -331,7 +331,7 @@ func TestTraceStickyKeyProvider_AllKeysDisabled_ReturnsEmpty(t *testing.T) {
 	ch := &Channel{
 		Channel: &ent.Channel{
 			Credentials: objects.ChannelCredentials{
-				APIKeys: []string{"key-1", "key-2"},
+				APIKeys: objects.NewChannelAPIKeys("key-1", "key-2"),
 			},
 		},
 		cachedEnabledAPIKeys: []string{},
@@ -458,7 +458,7 @@ func TestTraceStickyKeyProvider_MixedLegacyAndNewKeys(t *testing.T) {
 		Channel: &ent.Channel{
 			Credentials: objects.ChannelCredentials{
 				APIKey:  "legacy-key",
-				APIKeys: []string{"new-key-1", "new-key-2"},
+				APIKeys: objects.NewChannelAPIKeys("new-key-1", "new-key-2"),
 			},
 		},
 		cachedEnabledAPIKeys: keys,
@@ -479,14 +479,14 @@ func TestTraceStickyKeyProvider_KeyOrderIndependence(t *testing.T) {
 
 	ch1 := &Channel{
 		Channel: &ent.Channel{
-			Credentials: objects.ChannelCredentials{APIKeys: keys1},
+			Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys(keys1...)},
 		},
 		cachedEnabledAPIKeys: keys1,
 	}
 
 	ch2 := &Channel{
 		Channel: &ent.Channel{
-			Credentials: objects.ChannelCredentials{APIKeys: keys2},
+			Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys(keys2...)},
 		},
 		cachedEnabledAPIKeys: keys2,
 	}
@@ -518,7 +518,9 @@ func TestChannelService_DeleteDisabledAPIKeys_SingleKey(t *testing.T) {
 		SetName("Test Channel").
 		SetBaseURL("https://api.openai.com/v1").
 		SetCredentials(objects.ChannelCredentials{
-			APIKeys: []string{"key1", "key2", "key3"},
+			APIKeys: objects.ChannelAPIKeys{
+				{Key: "key1", Name: "主账号"}, {Key: "key2", Name: "已禁用"}, {Key: "key3", Name: "备用账号"},
+			},
 		}).
 		SetSupportedModels([]string{"gpt-4"}).
 		SetDefaultTestModel("gpt-4").
@@ -539,10 +541,43 @@ func TestChannelService_DeleteDisabledAPIKeys_SingleKey(t *testing.T) {
 	updatedCh, err := client.Channel.Get(ctx, ch.ID)
 	require.NoError(t, err)
 	require.Len(t, updatedCh.DisabledAPIKeys, 0)
-	require.Len(t, updatedCh.Credentials.APIKeys, 2)
-	require.NotContains(t, updatedCh.Credentials.APIKeys, "key2")
-	require.Contains(t, updatedCh.Credentials.APIKeys, "key1")
-	require.Contains(t, updatedCh.Credentials.APIKeys, "key3")
+	require.Equal(t, objects.ChannelAPIKeys{{Key: "key1", Name: "主账号"}, {Key: "key3", Name: "备用账号"}}, updatedCh.Credentials.APIKeys)
+}
+
+func TestChannelService_DeleteDisabledAPIKeys_PreservesExactStoredKeys(t *testing.T) {
+	svc, client := setupTestChannelService(t)
+	t.Cleanup(func() { client.Close() })
+	ctx := authz.WithTestBypass(ent.NewContext(t.Context(), client))
+
+	ch, err := client.Channel.Create().
+		SetType(channel.TypeOpenai).
+		SetName("Test Channel").
+		SetBaseURL("https://api.openai.com/v1").
+		SetCredentials(objects.ChannelCredentials{
+			APIKeys: objects.ChannelAPIKeys{
+				{Key: "sk-A", Name: "Old"},
+				{Key: " sk-A "},
+				{Key: "sk-B", Name: "Keep"},
+			},
+		}).
+		SetSupportedModels([]string{"gpt-4"}).
+		SetDefaultTestModel("gpt-4").
+		SetDisabledAPIKeys([]objects.DisabledAPIKey{{Key: "sk-A"}}).
+		Save(ctx)
+	require.NoError(t, err)
+
+	result, err := svc.DeleteDisabledAPIKeys(ctx, ch.ID, []string{"sk-A"})
+	require.NoError(t, err)
+	require.True(t, result.Success)
+
+	updatedCh, err := client.Channel.Get(ctx, ch.ID)
+	require.NoError(t, err)
+	require.Empty(t, updatedCh.DisabledAPIKeys)
+	require.Equal(t, objects.ChannelAPIKeys{
+		{Key: " sk-A "},
+		{Key: "sk-B", Name: "Keep"},
+	}, updatedCh.Credentials.APIKeys)
+	require.NotContains(t, updatedCh.Credentials.GetAllAPIKeys(), "sk-A")
 }
 
 func TestChannelService_DeleteDisabledAPIKeys_MultipleKeys(t *testing.T) {
@@ -559,7 +594,7 @@ func TestChannelService_DeleteDisabledAPIKeys_MultipleKeys(t *testing.T) {
 		SetName("Test Channel").
 		SetBaseURL("https://api.openai.com/v1").
 		SetCredentials(objects.ChannelCredentials{
-			APIKeys: []string{"key1", "key2", "key3", "key4"},
+			APIKeys: objects.NewChannelAPIKeys("key1", "key2", "key3", "key4"),
 		}).
 		SetSupportedModels([]string{"gpt-4"}).
 		SetDefaultTestModel("gpt-4").
@@ -581,10 +616,10 @@ func TestChannelService_DeleteDisabledAPIKeys_MultipleKeys(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, updatedCh.DisabledAPIKeys, 0)
 	require.Len(t, updatedCh.Credentials.APIKeys, 2)
-	require.Contains(t, updatedCh.Credentials.APIKeys, "key1")
-	require.Contains(t, updatedCh.Credentials.APIKeys, "key3")
-	require.NotContains(t, updatedCh.Credentials.APIKeys, "key2")
-	require.NotContains(t, updatedCh.Credentials.APIKeys, "key4")
+	require.Contains(t, updatedCh.Credentials.APIKeys, objects.ChannelAPIKey{Key: "key1"})
+	require.Contains(t, updatedCh.Credentials.APIKeys, objects.ChannelAPIKey{Key: "key3"})
+	require.NotContains(t, updatedCh.Credentials.APIKeys, objects.ChannelAPIKey{Key: "key2"})
+	require.NotContains(t, updatedCh.Credentials.APIKeys, objects.ChannelAPIKey{Key: "key4"})
 }
 
 func TestChannelService_DeleteDisabledAPIKeys_OAuthChannel(t *testing.T) {
@@ -631,7 +666,7 @@ func TestChannelService_DeleteDisabledAPIKeys_PreserveAtLeastOneKey(t *testing.T
 		SetName("Test Channel").
 		SetBaseURL("https://api.openai.com/v1").
 		SetCredentials(objects.ChannelCredentials{
-			APIKeys: []string{"only-key"},
+			APIKeys: objects.NewChannelAPIKeys("only-key"),
 		}).
 		SetSupportedModels([]string{"gpt-4"}).
 		SetDefaultTestModel("gpt-4").
@@ -652,7 +687,7 @@ func TestChannelService_DeleteDisabledAPIKeys_PreserveAtLeastOneKey(t *testing.T
 	updatedCh, err := client.Channel.Get(ctx, ch.ID)
 	require.NoError(t, err)
 	require.Len(t, updatedCh.Credentials.APIKeys, 1)
-	require.Contains(t, updatedCh.Credentials.APIKeys, "only-key")
+	require.Contains(t, updatedCh.Credentials.APIKeys, objects.ChannelAPIKey{Key: "only-key"})
 	// The key should be removed from disabled list since it's the only one
 	require.Len(t, updatedCh.DisabledAPIKeys, 0)
 }
@@ -672,7 +707,7 @@ func TestChannelService_DeleteDisabledAPIKeys_WithLegacyAPIKey(t *testing.T) {
 		SetBaseURL("https://api.openai.com/v1").
 		SetCredentials(objects.ChannelCredentials{
 			APIKey:  "legacy-key",
-			APIKeys: []string{"new-key-1", "new-key-2"},
+			APIKeys: objects.NewChannelAPIKeys("new-key-1", "new-key-2"),
 		}).
 		SetSupportedModels([]string{"gpt-4"}).
 		SetDefaultTestModel("gpt-4").
@@ -709,7 +744,7 @@ func TestChannelService_DeleteDisabledAPIKeys_PartialKeysNotInDisabledList(t *te
 		SetName("Test Channel").
 		SetBaseURL("https://api.openai.com/v1").
 		SetCredentials(objects.ChannelCredentials{
-			APIKeys: []string{"key1", "key2", "key3"},
+			APIKeys: objects.NewChannelAPIKeys("key1", "key2", "key3"),
 		}).
 		SetSupportedModels([]string{"gpt-4"}).
 		SetDefaultTestModel("gpt-4").
@@ -730,9 +765,9 @@ func TestChannelService_DeleteDisabledAPIKeys_PartialKeysNotInDisabledList(t *te
 	require.NoError(t, err)
 	require.Len(t, updatedCh.DisabledAPIKeys, 0)
 	require.Len(t, updatedCh.Credentials.APIKeys, 1)
-	require.Contains(t, updatedCh.Credentials.APIKeys, "key1")
-	require.NotContains(t, updatedCh.Credentials.APIKeys, "key2")
-	require.NotContains(t, updatedCh.Credentials.APIKeys, "key3")
+	require.Contains(t, updatedCh.Credentials.APIKeys, objects.ChannelAPIKey{Key: "key1"})
+	require.NotContains(t, updatedCh.Credentials.APIKeys, objects.ChannelAPIKey{Key: "key2"})
+	require.NotContains(t, updatedCh.Credentials.APIKeys, objects.ChannelAPIKey{Key: "key3"})
 }
 
 func TestChannelService_DeleteDisabledAPIKeys_NoDisabledKeys(t *testing.T) {
@@ -749,7 +784,7 @@ func TestChannelService_DeleteDisabledAPIKeys_NoDisabledKeys(t *testing.T) {
 		SetName("Test Channel").
 		SetBaseURL("https://api.openai.com/v1").
 		SetCredentials(objects.ChannelCredentials{
-			APIKeys: []string{"key1", "key2"},
+			APIKeys: objects.NewChannelAPIKeys("key1", "key2"),
 		}).
 		SetSupportedModels([]string{"gpt-4"}).
 		SetDefaultTestModel("gpt-4").
@@ -766,8 +801,8 @@ func TestChannelService_DeleteDisabledAPIKeys_NoDisabledKeys(t *testing.T) {
 	updatedCh, err := client.Channel.Get(ctx, ch.ID)
 	require.NoError(t, err)
 	require.Len(t, updatedCh.Credentials.APIKeys, 1)
-	require.Contains(t, updatedCh.Credentials.APIKeys, "key2")
-	require.NotContains(t, updatedCh.Credentials.APIKeys, "key1")
+	require.Contains(t, updatedCh.Credentials.APIKeys, objects.ChannelAPIKey{Key: "key2"})
+	require.NotContains(t, updatedCh.Credentials.APIKeys, objects.ChannelAPIKey{Key: "key1"})
 }
 
 func TestChannelAPIKeyContextProviderSetsSelectedKey(t *testing.T) {
@@ -790,7 +825,7 @@ func TestCleanupExpiredDisabledAPIKeysReenablesAutoDisabledChannel(t *testing.T)
 		SetType(channel.TypeOpenai).
 		SetName("expired-temporary-disable").
 		SetBaseURL("https://api.openai.com/v1").
-		SetCredentials(objects.ChannelCredentials{APIKeys: []string{"only-key"}}).
+		SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("only-key")}).
 		SetSupportedModels([]string{"gpt-4"}).
 		SetDefaultTestModel("gpt-4").
 		SetStatus(channel.StatusDisabled).
@@ -821,7 +856,7 @@ func TestCleanupExpiredDisabledAPIKeysKeepsManualDisable(t *testing.T) {
 		SetType(channel.TypeOpenai).
 		SetName("manual-disable").
 		SetBaseURL("https://api.openai.com/v1").
-		SetCredentials(objects.ChannelCredentials{APIKeys: []string{"only-key"}}).
+		SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("only-key")}).
 		SetSupportedModels([]string{"gpt-4"}).
 		SetDefaultTestModel("gpt-4").
 		SetStatus(channel.StatusDisabled).

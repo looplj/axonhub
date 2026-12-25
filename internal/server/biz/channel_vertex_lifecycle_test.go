@@ -74,7 +74,7 @@ func TestVertexCredentialDisableAndRecovery(t *testing.T) {
 	defer client.Close()
 	ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
 	account := objects.GCPCredential{JSONData: `{"client_email":"synthetic@example.invalid","private_key_id":"key"}`}
-	credentials := objects.ChannelCredentials{APIKeys: []string{"synthetic-key"}, VertexServiceAccounts: []objects.GCPCredential{account}}
+	credentials := objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("synthetic-key"), VertexServiceAccounts: []objects.GCPCredential{account}}
 	ch, err := client.Channel.Create().SetName("mixed lifecycle").SetType(channel.TypeGeminiVertex).
 		SetPolicies(objects.ChannelPolicies{APIKeyAutoDisableRules: []objects.APIKeyAutoDisableRule{{StatusCodes: []int{401}, Times: 1, Action: objects.APIKeyAutoDisableActionPermanent}}}).
 		SetCredentials(credentials).SetSupportedModels([]string{"test-model"}).SetDefaultTestModel("test-model").SetStatus(channel.StatusEnabled).Save(ctx)

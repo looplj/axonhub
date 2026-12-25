@@ -15,6 +15,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/looplj/axonhub/internal/authz"
+	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
 	entchannel "github.com/looplj/axonhub/internal/ent/channel"
 	"github.com/looplj/axonhub/internal/ent/enttest"
@@ -419,12 +420,15 @@ func TestPersistentOutboundTransformer_PrepareForRetry(t *testing.T) {
 
 		// Execute PrepareForRetry
 		// It should reset RequestExec and do not increase the CurrentModelIndex
-		err := processor.PrepareForRetry(ctx)
+		attemptCtx := contexts.WithChannelAPIKey(contexts.EnsureContainer(ctx), "sk-first-1111")
+		err := processor.PrepareForRetry(attemptCtx)
 
 		// Assert
 		require.NoError(t, err)
 		require.Zero(t, processor.state.CurrentModelIndex)
 		require.Nil(t, processor.state.RequestExec)
+		_, hasKey := contexts.GetChannelAPIKey(attemptCtx)
+		require.False(t, hasKey)
 		require.False(t, processor.state.StreamCompleted)
 		require.Equal(t, streamTerminalNone, processor.state.OutboundStreamTerminal)
 	})

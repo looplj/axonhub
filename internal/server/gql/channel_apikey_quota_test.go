@@ -97,7 +97,7 @@ func TestDisabledAPIKeyQuotaOwnershipGraphQL(t *testing.T) {
 		SetName("OpenCode Go").
 		SetType(channel.TypeOpencodeGo).
 		SetBaseURL("https://opencode.ai/zen/go/v1").
-		SetCredentials(objects.ChannelCredentials{APIKeys: []string{configuredKey}}).
+		SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys(configuredKey)}).
 		SetSupportedModels([]string{"test-model"}).
 		SetDefaultTestModel("test-model").
 		SetStatus(channel.StatusEnabled).

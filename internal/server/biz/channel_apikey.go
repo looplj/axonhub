@@ -372,10 +372,10 @@ func (svc *ChannelService) DeleteDisabledAPIKeys(ctx context.Context, channelID 
 	}
 	newCredentials := ch.Credentials
 	if len(newCredentials.APIKeys) > 0 {
-		filteredKeys := make([]string, 0, len(newCredentials.APIKeys))
-		for _, k := range newCredentials.APIKeys {
-			if _, found := keysToDelete[k]; !found {
-				filteredKeys = append(filteredKeys, k)
+		filteredKeys := make(objects.ChannelAPIKeys, 0, len(newCredentials.APIKeys))
+		for _, entry := range newCredentials.APIKeys {
+			if _, found := keysToDelete[entry.Key]; !found {
+				filteredKeys = append(filteredKeys, entry)
 			}
 		}
 
@@ -410,11 +410,15 @@ func (svc *ChannelService) DeleteDisabledAPIKeys(ctx context.Context, channelID 
 	})
 
 	update := svc.entFromContext(ctx).Channel.UpdateOneID(channelID).
+		Where(channel.UpdatedAtEQ(ch.UpdatedAt)).
 		SetDisabledAPIKeys(newDisabledKeys).
 		SetCredentials(newCredentials)
 	update = applyRecoveredChannelStatus(ctx, update, ch, newCredentials, newDisabledKeys)
 
 	if _, err := update.Save(ctx); err != nil {
+		if ent.IsNotFound(err) {
+			return nil, ErrChannelUpdatedConcurrently
+		}
 		return nil, fmt.Errorf("failed to delete disabled api keys: %w", err)
 	}
 

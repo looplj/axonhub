@@ -78,18 +78,7 @@ func (r *channelResolver) Credentials(ctx context.Context, obj *ent.Channel) (*o
 	// A non-Vertex channel exposes neither form. Legacy rows can still carry a
 	// binding, and leaking it would offer a Google-project key to an unrelated
 	// provider; the key is dropped from apiKeys for the same reason.
-	apiKeys := creds.GetAllAPIKeys()
-	if len(creds.VertexAPIKeys) > 0 {
-		vertexKeys := make(map[string]struct{}, len(creds.VertexAPIKeys))
-		for _, credential := range creds.VertexAPIKeys {
-			vertexKeys[credential.APIKey] = struct{}{}
-		}
-
-		apiKeys = lo.Filter(apiKeys, func(key string, _ int) bool {
-			_, isVertex := vertexKeys[key]
-			return !isVertex
-		})
-	}
+	apiKeys := creds.GetFlatAPIKeyEntries()
 
 	if obj.Type != channel.TypeGeminiVertex {
 		creds.VertexAPIKeys = nil

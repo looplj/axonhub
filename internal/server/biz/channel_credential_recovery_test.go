@@ -89,7 +89,7 @@ func TestChannelCredentials_OAuthCountsAsOneCredential(t *testing.T) {
 	disabled := []objects.DisabledAPIKey{{Key: objects.OAuthCredentialRef, DisabledAt: time.Now()}}
 	require.Empty(t, oauthCreds.GetEnabledCredentialRefs(disabled))
 
-	keyCreds := objects.ChannelCredentials{APIKeys: []string{"key1", "key2"}}
+	keyCreds := objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("key1", "key2")}
 	require.Equal(t, []string{"key1", "key2"}, keyCreds.GetAllCredentialRefs())
 	require.Equal(t,
 		[]string{"key2"},
@@ -233,7 +233,7 @@ func TestChannelService_OAuthPermanentRuleDegradesToDisable(t *testing.T) {
 	require.Equal(t, channel.StatusDisabled, updated.Status)
 
 	// The sentinel is bookkeeping only and must never reach real credentials.
-	require.NotContains(t, updated.Credentials.APIKeys, objects.OAuthCredentialRef)
+	require.NotContains(t, updated.Credentials.APIKeys, objects.ChannelAPIKey{Key: objects.OAuthCredentialRef})
 	require.Empty(t, updated.Credentials.GetAllAPIKeys())
 	require.NotNil(t, updated.Credentials.OAuth)
 }

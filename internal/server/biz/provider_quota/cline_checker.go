@@ -383,7 +383,7 @@ func clineAPIKey(ch *ent.Channel) string {
 	}
 
 	for _, candidate := range ch.Credentials.APIKeys {
-		if trimmed := strings.TrimSpace(candidate); trimmed != "" {
+		if trimmed := strings.TrimSpace(candidate.Key); trimmed != "" {
 			return trimmed
 		}
 	}

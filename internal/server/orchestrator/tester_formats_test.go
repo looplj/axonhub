@@ -107,7 +107,7 @@ func TestChannelTestRequestFormats(t *testing.T) {
 				policies.Stream = objects.CapabilityPolicyRequire
 			}
 			ch, err := client.Channel.Create().SetType(tt.channelType).SetName(tt.name).
-				SetBaseURL(baseURL).SetCredentials(objects.ChannelCredentials{APIKeys: []string{"test-key-1", "test-key-2"}}).
+				SetBaseURL(baseURL).SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("test-key-1", "test-key-2")}).
 				SetSupportedModels([]string{"test-model"}).SetDefaultTestModel("test-model").SetPolicies(policies).Save(ctx)
 			require.NoError(t, err)
 			if tt.forcedFormat != "" {
@@ -178,7 +178,7 @@ func TestChannelTestRejectsSystemOneStreamPolicy(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	ch, err := client.Channel.Create().SetType(channel.TypeTypesafe).SetName("System One stream policy").
-		SetBaseURL(server.URL + "/v1").SetCredentials(objects.ChannelCredentials{APIKeys: []string{"test-key-1", "test-key-2"}}).
+		SetBaseURL(server.URL + "/v1").SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("test-key-1", "test-key-2")}).
 		SetSupportedModels([]string{"test-model"}).SetDefaultTestModel("test-model").
 		SetPolicies(objects.ChannelPolicies{Stream: objects.CapabilityPolicyRequire}).Save(ctx)
 	require.NoError(t, err)
@@ -250,7 +250,7 @@ func TestChannelTestEmbeddingModel(t *testing.T) {
 			t.Cleanup(server.Close)
 
 			ch, err := client.Channel.Create().SetType(channel.TypeOpenai).SetName(tt.name).
-				SetBaseURL(server.URL + "/v1").SetCredentials(objects.ChannelCredentials{APIKeys: []string{"test-key-1"}}).
+				SetBaseURL(server.URL + "/v1").SetCredentials(objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("test-key-1")}).
 				SetSupportedModels([]string{"test-model"}).SetDefaultTestModel("test-model").
 				SetSettings(&objects.ChannelSettings{ModelProtocols: []objects.ModelProtocol{
 					{Model: "test-model", APIFormats: []string{llm.APIFormatOpenAIEmbedding.String()}},

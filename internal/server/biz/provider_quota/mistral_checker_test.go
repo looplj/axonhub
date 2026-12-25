@@ -89,7 +89,7 @@ func mistralTestChannel(keys ...string) *ent.Channel {
 	return &ent.Channel{
 		Type:        channel.TypeMistralVibe,
 		BaseURL:     "https://api.mistral.ai/v1",
-		Credentials: objects.ChannelCredentials{APIKeys: keys},
+		Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys(keys...)},
 	}
 }
 
@@ -97,7 +97,7 @@ func mistralStudioTestChannel(keys ...string) *ent.Channel {
 	return &ent.Channel{
 		Type:        channel.TypeMistralStudio,
 		BaseURL:     "https://api.mistral.ai/v1",
-		Credentials: objects.ChannelCredentials{APIKeys: keys},
+		Credentials: objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys(keys...)},
 	}
 }
 

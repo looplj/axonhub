@@ -970,7 +970,6 @@ func (p *PersistentOutboundTransformer) NextChannel(ctx context.Context) error {
 	if lifecycleOwner := streamLifecycleFromContext(ctx); lifecycleOwner != nil {
 		lifecycleOwner.closeAttempt()
 	}
-
 	// Remember the channel being left before the index moves. The event is
 	// published only after the switch succeeds.
 	leftChannel, leftModel, attempt := p.channelBeingLeft()
@@ -983,6 +982,7 @@ func (p *PersistentOutboundTransformer) NextChannel(ctx context.Context) error {
 	if p.state.CurrentCandidateIndex >= len(p.state.ChannelModelsCandidates) {
 		return errors.New("no more candidates available for retry")
 	}
+	contexts.ClearChannelAPIKey(ctx)
 
 	// Reset request execution for the new candidate
 	p.state.RequestExec = nil
@@ -1105,7 +1105,6 @@ func (p *PersistentOutboundTransformer) PrepareForRetry(ctx context.Context) err
 	if lifecycleOwner := streamLifecycleFromContext(ctx); lifecycleOwner != nil {
 		lifecycleOwner.closeAttempt()
 	}
-
 	// fork: re-read the channel state so a credential disabled mid-request is
 	// picked up before the next same-channel attempt, and so a channel that has
 	// left service ends the retry instead of burning the remaining budget
@@ -1113,6 +1112,7 @@ func (p *PersistentOutboundTransformer) PrepareForRetry(ctx context.Context) err
 	if err := p.refreshChannelBeforeRetry(ctx); err != nil {
 		return err
 	}
+	contexts.ClearChannelAPIKey(ctx)
 
 	candidate := p.state.CurrentCandidate
 

@@ -4070,6 +4070,11 @@ func (_q *RequestExecutionQuery) collectField(ctx context.Context, oneNode bool,
 				selectedFields = append(selectedFields, requestexecution.FieldChannelAPIKeySuffix)
 				fieldSeen[requestexecution.FieldChannelAPIKeySuffix] = struct{}{}
 			}
+		case "channelAPIKeyName":
+			if _, ok := fieldSeen[requestexecution.FieldChannelAPIKeyName]; !ok {
+				selectedFields = append(selectedFields, requestexecution.FieldChannelAPIKeyName)
+				fieldSeen[requestexecution.FieldChannelAPIKeyName] = struct{}{}
+			}
 		case "requestBody":
 			if _, ok := fieldSeen[requestexecution.FieldRequestBody]; !ok {
 				selectedFields = append(selectedFields, requestexecution.FieldRequestBody)

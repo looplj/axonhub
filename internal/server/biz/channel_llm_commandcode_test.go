@@ -165,7 +165,7 @@ func TestCommandCodeOutboundRouting(t *testing.T) {
 			Name:            "cc-disabled-key",
 			Type:            channel.TypeCommandcode,
 			BaseURL:         base,
-			Credentials:     objects.ChannelCredentials{APIKeys: []string{"disabled-key"}},
+			Credentials:     objects.ChannelCredentials{APIKeys: objects.NewChannelAPIKeys("disabled-key")},
 			DisabledAPIKeys: []objects.DisabledAPIKey{{Key: "disabled-key"}},
 		}
 

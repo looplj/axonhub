@@ -646,7 +646,7 @@ func TestApertis_CheckQuota_APIKeysFallback(t *testing.T) {
 
 	quota, err := checker.CheckQuota(context.Background(), &ent.Channel{
 		Credentials: objects.ChannelCredentials{
-			APIKeys: []string{"fallback-key"},
+			APIKeys: objects.NewChannelAPIKeys("fallback-key"),
 		},
 	})
 	require.NoError(t, err)

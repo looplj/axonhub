@@ -10,7 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useChannels } from '../context/channels-context';
-import { OAUTH_CREDENTIAL_REF } from '../data/schema';
+import { Channel, OAUTH_CREDENTIAL_REF } from '../data/schema';
 import {
   useChannelDisabledAPIKeys,
   useEnableChannelAPIKey,
@@ -20,6 +20,7 @@ import {
 } from '../data/channels';
 
 interface ChannelsDisabledAPIKeysDialogProps {
+  currentRow: Channel;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
@@ -31,9 +32,9 @@ function formatDuration(expiresAt: Date, language: string): string {
   });
 }
 
-export function ChannelsDisabledAPIKeysDialog({ open, onOpenChange }: ChannelsDisabledAPIKeysDialogProps) {
+export function ChannelsDisabledAPIKeysDialog({ currentRow, open, onOpenChange }: ChannelsDisabledAPIKeysDialogProps) {
   const { t, i18n } = useTranslation();
-  const { currentRow, setOpen } = useChannels();
+  const { setOpen } = useChannels();
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [confirmPopoverKey, setConfirmPopoverKey] = useState<string | null>(null);
   const [confirmDeletePopoverKey, setConfirmDeletePopoverKey] = useState<string | null>(null);
@@ -50,9 +51,11 @@ export function ChannelsDisabledAPIKeysDialog({ open, onOpenChange }: ChannelsDi
     return () => window.clearInterval(timer);
   }, [open]);
 
-  const { data: disabledKeys = [], isLoading } = useChannelDisabledAPIKeys(currentRow?.id || '', {
-    enabled: open && !!currentRow?.id,
-  });
+  const { data: disabledKeys = [], isLoading } = useChannelDisabledAPIKeys(currentRow.id, { enabled: open });
+  const keyNames = useMemo(
+    () => new Map(currentRow.credentials?.apiKeys?.map(({ key, name }) => [key, name?.trim()])),
+    [currentRow.credentials?.apiKeys]
+  );
 
   const enableAPIKey = useEnableChannelAPIKey();
   const enableAllAPIKeys = useEnableAllChannelAPIKeys();
@@ -74,7 +77,6 @@ export function ChannelsDisabledAPIKeysDialog({ open, onOpenChange }: ChannelsDi
   };
 
   const handleEnableKey = async (key: string) => {
-    if (!currentRow) return;
     try {
       await enableAPIKey.mutateAsync({ channelID: currentRow.id, key });
       setConfirmPopoverKey(null);
@@ -89,7 +91,6 @@ export function ChannelsDisabledAPIKeysDialog({ open, onOpenChange }: ChannelsDi
   };
 
   const handleDeleteKey = async (key: string) => {
-    if (!currentRow) return;
     try {
       await deleteDisabledAPIKeys.mutateAsync({ channelID: currentRow.id, keys: [key] });
       setConfirmDeletePopoverKey(null);
@@ -104,7 +105,6 @@ export function ChannelsDisabledAPIKeysDialog({ open, onOpenChange }: ChannelsDi
   };
 
   const handleEnableAll = async () => {
-    if (!currentRow) return;
     try {
       await enableAllAPIKeys.mutateAsync({ channelID: currentRow.id });
       setConfirmEnableAll(false);
@@ -115,7 +115,7 @@ export function ChannelsDisabledAPIKeysDialog({ open, onOpenChange }: ChannelsDi
   };
 
   const handleEnableSelected = async () => {
-    if (!currentRow || selectedKeys.size === 0) return;
+    if (selectedKeys.size === 0) return;
     try {
       await enableSelectedAPIKeys.mutateAsync({
         channelID: currentRow.id,
@@ -129,7 +129,7 @@ export function ChannelsDisabledAPIKeysDialog({ open, onOpenChange }: ChannelsDi
   };
 
   const handleDeleteSelected = async () => {
-    if (!currentRow || selectedKeys.size === 0) return;
+    if (selectedKeys.size === 0) return;
     try {
       await deleteDisabledAPIKeys.mutateAsync({
         channelID: currentRow.id,
@@ -159,10 +159,6 @@ export function ChannelsDisabledAPIKeysDialog({ open, onOpenChange }: ChannelsDi
     () => selectedKeys.size > 0 && selectedKeys.size < disabledKeys.length,
     [disabledKeys.length, selectedKeys.size]
   );
-
-  if (!currentRow) {
-    return null;
-  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -288,6 +284,7 @@ export function ChannelsDisabledAPIKeysDialog({ open, onOpenChange }: ChannelsDi
                             ) : (
                               <code className='bg-muted rounded px-2 py-0.5 font-mono text-sm'>****{dk.key.slice(-4)}</code>
                             )}
+                            {keyNames.get(dk.key) && <span className='text-sm font-medium'>{keyNames.get(dk.key)}</span>}
                             <Tooltip>
                               <TooltipTrigger asChild>
                                 <span className='text-destructive flex items-center gap-1 text-xs'>
