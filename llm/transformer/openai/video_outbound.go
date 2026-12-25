@@ -18,7 +18,10 @@ import (
 	"github.com/looplj/axonhub/llm/transformer"
 )
 
-var multipartQuoteEscaper = strings.NewReplacer("\\", "\\\\", `"`, `\"`, "\r", "", "\n", "")
+var (
+	multipartQuoteEscaper  = strings.NewReplacer("\\", "\\\\", `"`, `\"`, "\r", "", "\n", "")
+	multipartHeaderCleaner = strings.NewReplacer("\r", "", "\n", "")
+)
 
 type openAIVideoErrorCode string
 
@@ -93,7 +96,7 @@ func (t *OutboundTransformer) buildVideoGenerationAPIRequest(ctx context.Context
 	}
 
 	if len(llmReq.ExtraBody) > 0 {
-		var extra map[string]any
+		var extra map[string]json.RawMessage
 		if err := json.Unmarshal(llmReq.ExtraBody, &extra); err == nil {
 			for k, v := range extra {
 				if _, exists := bodyMap[k]; !exists {
@@ -190,7 +193,7 @@ func (t *OutboundTransformer) buildVideoGenerationMultipartRequest(ctx context.C
 			ct = "application/octet-stream"
 		}
 
-		h.Set("Content-Type", multipartQuoteEscaper.Replace(ct))
+		h.Set("Content-Type", multipartHeaderCleaner.Replace(ct))
 
 		part, err := writer.CreatePart(h)
 		if err != nil {
