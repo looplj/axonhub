@@ -390,6 +390,50 @@ func GenerateExecutionRequestDirKey(projectID, requestID, executionID int) strin
 	return fmt.Sprintf("/%d/requests/%d/executions/%d", projectID, requestID, executionID)
 }
 
+// runChunkedTransaction runs a chunked body save in a transaction. When the
+// caller does not already own a transaction, the transaction context is
+// detached from client cancellation: pgx can report the canceled request
+// context after PostgreSQL has already committed, leaving a permanent
+// processing row and orphaned chunks. The detached context keeps request
+// values and adds a bounded timeout. An outer transaction keeps the caller's
+// context so its rollback semantics stay intact.
+func (s *RequestService) runChunkedTransaction(ctx context.Context, create func(context.Context) error) (bool, error) {
+	txCtx := ctx
+	detached := !s.hasOuterTransaction(ctx)
+	if detached {
+		// A caller that is already gone must not start a transaction. Earlier
+		// reads (notably the storage policy) fall back to defaults when the
+		// context is canceled, so detaching here could persist a body the
+		// configured policy forbids.
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+
+		var cancel context.CancelFunc
+		txCtx, cancel = xcontext.DetachWithTimeout(ctx, 10*time.Second)
+		defer cancel()
+	}
+
+	if err := s.RunInTransaction(txCtx, create); err != nil {
+		return false, err
+	}
+
+	return detached, nil
+}
+
+// hasOuterTransaction matches AbstractService.RunInTransaction's reuse checks:
+// either an ent.Tx is attached to the context or the context client is already
+// transactional.
+func (s *RequestService) hasOuterTransaction(ctx context.Context) bool {
+	if ent.TxFromContext(ctx) != nil {
+		return true
+	}
+
+	_, ok := s.entFromContext(ctx).Driver().(dialect.Tx)
+
+	return ok
+}
+
 // CreateRequest creates a new request record.
 func (s *RequestService) CreateRequest(
 	ctx context.Context,
@@ -524,9 +568,9 @@ func (s *RequestService) CreateRequest(
 		return nil
 	}
 	if chunked != nil {
-		_, existingTransaction := s.entFromContext(ctx).Driver().(dialect.Tx)
-		err = s.RunInTransaction(ctx, create)
-		if err == nil && !existingTransaction {
+		var unwrap bool
+		unwrap, err = s.runChunkedTransaction(ctx, create)
+		if err == nil && unwrap {
 			req.Unwrap()
 		}
 	} else {
@@ -713,9 +757,9 @@ func (s *RequestService) CreateRequestExecution(
 	}
 	var err error
 	if chunked != nil {
-		_, existingTransaction := s.entFromContext(ctx).Driver().(dialect.Tx)
-		err = s.RunInTransaction(ctx, create)
-		if err == nil && !existingTransaction {
+		var unwrap bool
+		unwrap, err = s.runChunkedTransaction(ctx, create)
+		if err == nil && unwrap {
 			execution.Unwrap()
 		}
 	} else {
