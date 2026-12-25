@@ -875,26 +875,24 @@ func ParseOverrideOperations(raw string) ([]OverrideOperation, error) {
 		return ops, nil
 	}
 
-	var legacy map[string]any
+	var legacy map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(raw), &legacy); err != nil {
 		return nil, fmt.Errorf("invalid override parameters: %w", err)
 	}
 
 	ops := make([]OverrideOperation, 0, len(legacy))
 	for key, value := range legacy {
-		if strVal, ok := value.(string); ok && strVal == "__AXONHUB_CLEAR__" {
+		// Objects, arrays, numbers, booleans and null stay JSON, which is how set reads its value.
+		strValue := string(value)
+		if value[0] == '"' {
+			if err := json.Unmarshal(value, &strValue); err != nil {
+				return nil, fmt.Errorf("invalid override parameters: %w", err)
+			}
+		}
+
+		if strValue == "__AXONHUB_CLEAR__" {
 			ops = append(ops, OverrideOperation{Op: OverrideOpDelete, Path: key})
 		} else {
-			// Convert value to string
-			var strValue string
-
-			switch v := value.(type) {
-			case string:
-				strValue = v
-			default:
-				strValue = fmt.Sprintf("%v", value)
-			}
-
 			ops = append(ops, OverrideOperation{Op: OverrideOpSet, Path: key, Value: strValue})
 		}
 	}

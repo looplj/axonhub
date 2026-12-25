@@ -1934,7 +1934,8 @@ func TestOverrideLegacyFormatCompatibility(t *testing.T) {
 			ID:   1,
 			Name: "legacy-test",
 			Settings: &objects.ChannelSettings{
-				OverrideParameters: `{"temperature": 0.7, "max_tokens": 2000, "remove_me": "__AXONHUB_CLEAR__"}`,
+				OverrideParameters: `{"temperature": 0.7, "max_tokens": 2000, "remove_me": "__AXONHUB_CLEAR__", ` +
+					`"response_format": {"type": "json_object"}, "stop": ["Human:", "Assistant:"], "user": null}`,
 			},
 		},
 		Outbound: &mockTransformer{},
@@ -1962,6 +1963,9 @@ func TestOverrideLegacyFormatCompatibility(t *testing.T) {
 	require.Equal(t, int64(2000), gjson.Get(bodyStr, "max_tokens").Int())
 	require.False(t, gjson.Get(bodyStr, "remove_me").Exists())
 	require.Equal(t, "yes", gjson.Get(bodyStr, "keep").String())
+	require.JSONEq(t, `{"type":"json_object"}`, gjson.Get(bodyStr, "response_format").Raw)
+	require.JSONEq(t, `["Human:","Assistant:"]`, gjson.Get(bodyStr, "stop").Raw)
+	require.Equal(t, "null", gjson.Get(bodyStr, "user").Raw)
 }
 
 func TestOverrideBodySetIfAbsent(t *testing.T) {
@@ -2222,6 +2226,22 @@ func TestParseOverrideOperations(t *testing.T) {
 
 		require.True(t, setFound)
 		require.True(t, deleteFound)
+	})
+
+	t.Run("legacy map format values", func(t *testing.T) {
+		for value, want := range map[string]string{
+			`"plain text"`:             "plain text",
+			`"{{.Model}}"`:             "{{.Model}}",
+			`1000000`:                  "1000000",
+			`true`:                     "true",
+			`null`:                     "null",
+			`["a","b"]`:                `["a","b"]`,
+			`{"type":"enabled","n":1}`: `{"type":"enabled","n":1}`,
+		} {
+			ops, err := objects.ParseOverrideOperations(`{"field": ` + value + `}`)
+			require.NoError(t, err)
+			require.Equal(t, []objects.OverrideOperation{{Op: objects.OverrideOpSet, Path: "field", Value: want}}, ops)
+		}
 	})
 
 	t.Run("invalid JSON", func(t *testing.T) {
