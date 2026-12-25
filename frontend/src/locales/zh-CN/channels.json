@@ -661,6 +661,7 @@
   "channels.dialogs.proxy.fields.type.placeholder": "选择代理类型",
   "channels.dialogs.proxy.fields.url.label": "代理 URL",
   "channels.dialogs.proxy.fields.url.placeholder": "http://proxy.example.com:8080",
+  "channels.dialogs.proxy.fields.url.required": "请输入代理 URL 或选择其他代理类型",
   "channels.dialogs.proxy.fields.username.label": "用户名（可选）",
   "channels.dialogs.proxy.fields.username.placeholder": "输入代理用户名",
   "channels.dialogs.proxy.fields.password.label": "密码（可选）",
