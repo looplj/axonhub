@@ -702,10 +702,11 @@ func (svc *ChannelService) buildNonDefaultEndpointOutbound(
 
 		return withAPIKey(func(provider auth.APIKeyProvider) (transformer.Outbound, error) {
 			return anthropic.NewOutboundTransformerWithConfig(&anthropic.Config{
-				Type:           anthropic.PlatformDirect,
-				BaseURL:        baseURL,
-				APIKeyProvider: provider,
-				EndpointPath:   ep.Path,
+				Type:                         anthropic.PlatformDirect,
+				BaseURL:                      baseURL,
+				APIKeyProvider:               provider,
+				EndpointPath:                 ep.Path,
+				OmitImplicitBudgetWithEffort: isBailianChannelType(c.Type),
 			})
 		})
 	case llm.APIFormatGeminiInteractions.String():
@@ -823,6 +824,10 @@ func newProviderChatOutbound(
 	default:
 		return nil, false, nil
 	}
+}
+
+func isBailianChannelType(typ channel.Type) bool {
+	return typ == channel.TypeBailian || typ == channel.TypeBailianAnthropic || typ == channel.TypeBailianResponses
 }
 
 func isMistralSupportedNonChatFormat(apiFormat string) bool {
@@ -1544,9 +1549,10 @@ func (svc *ChannelService) buildChannelWithTransformer(c *ent.Channel, apiKeyOve
 			return nil, err
 		}
 		transformer, err := anthropic.NewOutboundTransformerWithConfig(&anthropic.Config{
-			Type:           anthropic.PlatformDirect,
-			BaseURL:        c.BaseURL,
-			APIKeyProvider: apiKeyProvider,
+			Type:                         anthropic.PlatformDirect,
+			BaseURL:                      c.BaseURL,
+			APIKeyProvider:               apiKeyProvider,
+			OmitImplicitBudgetWithEffort: isBailianChannelType(c.Type),
 		})
 		if err != nil {
 			return nil, fmt.Errorf("failed to create outbound transformer: %w", err)

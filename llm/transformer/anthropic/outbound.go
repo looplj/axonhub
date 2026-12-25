@@ -66,6 +66,10 @@ type Config struct {
 	// Thinking configuration
 	// Maps ReasoningEffort values to Anthropic thinking budget tokens
 	ReasoningEffortToBudget map[string]int64 `json:"reasoning_effort_to_budget,omitempty"`
+
+	// OmitImplicitBudgetWithEffort keeps native output_config.effort without
+	// adding a conflicting budget_tokens on providers such as Bailian.
+	OmitImplicitBudgetWithEffort bool `json:"omit_implicit_budget_with_effort,omitempty"`
 }
 
 // OutboundTransformer implements transformer.Outbound for Anthropic format.
