@@ -48,8 +48,31 @@ func EvaluateQuotaRouting(
 	limitType QuotaLimitType,
 	now time.Time,
 ) (RoutingState, string) {
+	return EvaluateQuotaRoutingWithReset(limits, overallStatus, nil, "", limitType, now)
+}
+
+// EvaluateQuotaRoutingWithReset evaluates routing for one channel.
+//
+// The overall reset time is accepted for callers that carry it, but it is
+// deliberately not used to clear overall exhaustion: normalization records the
+// earliest observed reset across windows, and account-level exhaustion (banned,
+// suspended, inactive) does not clear when a window resets. Only an exhausted
+// periodic window whose own trusted reset time has elapsed may recover by time;
+// every other provider keeps the pre-existing behavior and stays exhausted
+// until a quota poll observes recovery.
+func EvaluateQuotaRoutingWithReset(
+	limits []QuotaLimitStatus,
+	overallStatus string,
+	_ *time.Time,
+	providerType string,
+	limitType QuotaLimitType,
+	now time.Time,
+) (RoutingState, string) {
 	if overallStatus == routingStatusExhausted {
-		return RoutingExhausted, ""
+		if !routingExhaustionExpired(limits, providerType, now) {
+			return RoutingExhausted, ""
+		}
+		overallStatus = routingStatusAvailable
 	}
 
 	groups := routingGroups(limits, limitType)
@@ -62,34 +85,50 @@ func EvaluateQuotaRouting(
 
 	allGroupsExhausted := true
 	hasWindow := false
-	allWindowsExhausted := true
+	subscriptionAvailable := false
 	balanceAvailable := false
 	for _, group := range groups {
-		groupAvailable := len(group) > 0 && group[0].AvailabilityGroup == ""
+		grouped := group[0].AvailabilityGroup != ""
+		groupAvailable := len(group) > 0 && !grouped
+		// Ungrouped windows are ANDed: the subscription capacity is available
+		// only when every ungrouped window is. Grouped capacity is ORed across
+		// the group's non-balance members. Balance limits never count as
+		// subscription capacity.
+		groupWindowAvailable := !grouped
+		hasGroupWindow := false
 		for _, limit := range group {
-			if group[0].AvailabilityGroup == "" {
-				if routingLimitExhausted(limit) {
+			exhausted := routingLimitExhausted(limit, providerType, now)
+			if !grouped {
+				if exhausted {
 					groupAvailable = false
 				}
-			} else if !routingLimitExhausted(limit) {
+			} else if !exhausted {
 				groupAvailable = true
 			}
 
 			if IsBalanceLimit(limit) {
-				if !routingLimitExhausted(limit) {
+				if !exhausted {
 					balanceAvailable = true
 				}
 				continue
 			}
 
 			hasWindow = true
-			if !routingLimitExhausted(limit) {
-				allWindowsExhausted = false
+			hasGroupWindow = true
+			if grouped {
+				if !exhausted {
+					groupWindowAvailable = true
+				}
+			} else if exhausted {
+				groupWindowAvailable = false
 			}
 		}
 
 		if groupAvailable {
 			allGroupsExhausted = false
+		}
+		if hasGroupWindow && groupWindowAvailable {
+			subscriptionAvailable = true
 		}
 	}
 
@@ -97,7 +136,7 @@ func EvaluateQuotaRouting(
 		return RoutingExhausted, ""
 	}
 
-	if hasWindow && allWindowsExhausted && balanceAvailable {
+	if hasWindow && !subscriptionAvailable && balanceAvailable {
 		return RoutingStickyOnly, "window_exhausted_balance_fallback"
 	}
 
@@ -108,7 +147,7 @@ func EvaluateQuotaRouting(
 		// stay ANDed, per the pre-existing per-limit rule.
 		if group[0].AvailabilityGroup == "" {
 			for _, limit := range group {
-				if IsBalanceLimit(limit) || routingLimitExhausted(limit) {
+				if IsBalanceLimit(limit) || routingLimitExhausted(limit, providerType, now) {
 					continue
 				}
 				elapsedRatio, ok := ElapsedRatio(limit, now)
@@ -122,7 +161,7 @@ func EvaluateQuotaRouting(
 		groupHasOpen := false
 		groupAhead := false
 		for _, limit := range group {
-			if IsBalanceLimit(limit) || routingLimitExhausted(limit) {
+			if IsBalanceLimit(limit) || routingLimitExhausted(limit, providerType, now) {
 				continue
 			}
 			elapsedRatio, ok := ElapsedRatio(limit, now)
@@ -140,8 +179,64 @@ func EvaluateQuotaRouting(
 	return RoutingOpen, ""
 }
 
-func routingLimitExhausted(limit QuotaLimitStatus) bool {
+func routingExhaustionExpired(limits []QuotaLimitStatus, providerType string, now time.Time) bool {
+	exhaustedWindowCount := 0
+	for _, limit := range limits {
+		if IsDisplayOnlyLimit(limit) || IsBalanceLimit(limit) || !routingLimitStatusExhausted(limit) {
+			continue
+		}
+
+		exhaustedWindowCount++
+		if !routingLimitResetElapsed(limit, providerType, now) {
+			return false
+		}
+	}
+
+	return exhaustedWindowCount > 0
+}
+
+func routingLimitExhausted(limit QuotaLimitStatus, providerType string, now time.Time) bool {
+	return routingLimitStatusExhausted(limit) && !routingLimitResetElapsed(limit, providerType, now)
+}
+
+func routingLimitStatusExhausted(limit QuotaLimitStatus) bool {
 	return limit.Status == routingStatusExhausted || limit.UsageRatio >= 1
+}
+
+func routingLimitResetElapsed(limit QuotaLimitStatus, providerType string, now time.Time) bool {
+	return !IsBalanceLimit(limit) &&
+		routingResetExpiryTrusted(providerType, limit) &&
+		limit.NextResetAt != nil &&
+		!limit.NextResetAt.After(now)
+}
+
+// routingResetExpiryTrusted reports whether an exhausted window's reset time is
+// reliable evidence that the window's capacity returns. Only providers whose
+// contract has genuinely periodic windows and whose checker reports that same
+// window's own reset are allowlisted. Other providers keep the pre-existing
+// behavior: a reset timestamp is never used to clear their exhaustion, so
+// account states (ZenMux banned/suspended, NanoGPT inactive, Apertis suspended)
+// and borrowed window times (CommandCode monthly) cannot release them.
+func routingResetExpiryTrusted(providerType string, limit QuotaLimitStatus) bool {
+	switch providerType {
+	case "codex":
+		switch limit.Window {
+		case QuotaWindow5h, QuotaWindow7d, QuotaWindowPrimary, QuotaWindowSecondary:
+			return true
+		}
+	case "claudecode":
+		switch limit.Window {
+		case QuotaWindow5h, QuotaWindow7d:
+			return true
+		}
+	case "ollama":
+		switch limit.Window {
+		case QuotaWindow5h, QuotaWindowWeekly:
+			return true
+		}
+	}
+
+	return false
 }
 
 func routingGroups(limits []QuotaLimitStatus, limitType QuotaLimitType) [][]QuotaLimitStatus {
