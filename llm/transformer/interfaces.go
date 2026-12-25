@@ -30,6 +30,14 @@ type Inbound interface {
 	AggregateStreamChunks(ctx context.Context, chunks []*httpclient.StreamEvent) ([]byte, llm.ResponseMeta, error)
 }
 
+// RawNonStreamToStreamTransformer optionally converts a same-format non-streaming
+// provider HTTP response directly into a client event stream without lossy
+// round-trip conversion (for example, Gemini generateContent -> single SSE frame).
+// Returning (nil, nil) signals the caller to fall back to the unified stream path.
+type RawNonStreamToStreamTransformer interface {
+	TransformRawNonStreamToStream(ctx context.Context, response *httpclient.Response) (streams.Stream[*httpclient.StreamEvent], error)
+}
+
 // Outbound represents a transformer that convert the unified Request to the undering provider format.
 // And transform the response from the undering provider format to unified Response format.
 type Outbound interface {
