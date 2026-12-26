@@ -116,6 +116,8 @@ func (Channel) Fields() []ent.Field {
 				"opencode",
 				"opencode_responses",
 				"opencode_anthropic",
+				"trustedrouter",
+				"trustedrouter_anthropic",
 			).
 			Annotations(
 				entgql.OrderField("TYPE"),
