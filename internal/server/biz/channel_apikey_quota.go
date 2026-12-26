@@ -162,7 +162,10 @@ func (svc *ChannelService) ReconcileQuotaKeys(
 
 	now := time.Now()
 	result := reconcileQuotaKeyDisables(ch, accounts, collecting, now)
-	if !result.changed {
+	// A key added next to the exhausted ones changes no record, yet it gives a
+	// channel that quota had emptied something to serve with again.
+	refilled := channelIsAllKeysDisabled(ch) && !result.leavesEmpty && hasActiveQuotaOwnedRecord(ch.DisabledAPIKeys)
+	if !result.changed && !refilled {
 		return ch, nil
 	}
 

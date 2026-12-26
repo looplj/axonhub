@@ -1262,6 +1262,7 @@ func (svc *ChannelService) UpdateChannel(ctx context.Context, id int, input *ent
 
 	var updated *ent.Channel
 	providerIdentityChanged := false
+	apiKeysChanged, apiKeysReplaced := false, false
 	clearStaleQuotaSettings := input.Settings == nil && input.Type != nil &&
 		!isCommandCodeChannelType(*input.Type)
 	err = svc.RunInTransaction(ctx, func(ctx context.Context) error {
@@ -1341,6 +1342,7 @@ func (svc *ChannelService) UpdateChannel(ctx context.Context, id int, input *ent
 				return err
 			}
 			if input.Credentials != nil {
+				apiKeysChanged, apiKeysReplaced = compareQuotaKeys(existing.Credentials, credentials)
 				mut.SetCredentials(credentials)
 				if len(existing.Credentials.VertexServiceAccounts) > 0 || len(credentials.VertexServiceAccounts) > 0 {
 					refs := credentials.GetAllCredentialRefs()
@@ -1411,6 +1413,11 @@ func (svc *ChannelService) UpdateChannel(ctx context.Context, id int, input *ent
 			svc.invalidateProviderQuota(ctx, id)
 		})
 	}
+	if apiKeysChanged {
+		runAfterCommit(ctx, func(ctx context.Context) {
+			svc.refreshProviderQuota(ctx, id, apiKeysReplaced)
+		})
+	}
 
 	// Intentionally NO forgetLimiter call: ChannelLimiterManager.GetOrCreate
 	// already detects rate-limit changes via cfg equality and rebuilds on the
@@ -1420,6 +1427,24 @@ func (svc *ChannelService) UpdateChannel(ctx context.Context, id int, input *ent
 	svc.reloadChannelsAfterCommit(ctx)
 
 	return updated, nil
+}
+
+// compareQuotaKeys reports whether an edit changed the keys a provider quota is
+// collected with, and whether none of the previous keys survived it.
+func compareQuotaKeys(previous, next objects.ChannelCredentials) (changed, replaced bool) {
+	quotaKeys := func(c objects.ChannelCredentials) []string {
+		keys := c.GetAllAPIKeys()
+		if c.ManagementAPIKey != "" {
+			keys = append(keys, c.ManagementAPIKey)
+		}
+
+		return lo.Uniq(keys)
+	}
+
+	before, after := quotaKeys(previous), quotaKeys(next)
+	removed, added := lo.Difference(before, after)
+
+	return len(removed) > 0 || len(added) > 0, len(before) > 0 && len(removed) == len(before)
 }
 
 func isZenmuxChannelType(channelType channel.Type) bool {

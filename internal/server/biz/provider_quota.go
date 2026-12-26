@@ -699,6 +699,31 @@ func (svc *ProviderQuotaService) ManualCheck(ctx context.Context) {
 	svc.runQuotaCheckForce(ctx)
 }
 
+// RefreshChannelQuota forces an immediate quota check for one channel. Disables
+// owned by keys the channel no longer holds are released first, so that the
+// check does not start from a snapshot the release has made stale.
+func (svc *ProviderQuotaService) RefreshChannelQuota(ctx context.Context, channelID int) error {
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+
+	_, err := authz.RunAsHost(ctx, svc.db, "provider-quota-channel-refresh", func(ctx context.Context) (struct{}, error) {
+		ch, err := svc.db.Channel.Query().
+			Where(channel.IDEQ(channelID)).
+			WithProviderQuotaStatus().
+			Only(ctx)
+		if err != nil {
+			return struct{}{}, fmt.Errorf("failed to load channel for quota refresh: %w", err)
+		}
+
+		svc.releaseQuotaKeyDisables(ctx, []*ent.Channel{ch})
+		svc.runQuotaCheck(ctx, true, channelID)
+
+		return struct{}{}, nil
+	})
+
+	return err
+}
+
 // ListResets returns the reset capability and available resets for a channel.
 // Providers that do not implement Resetter report Supported=false without an
 // error so callers can treat resetting as an optional capability.
@@ -831,7 +856,8 @@ func (svc *ProviderQuotaService) runQuotaCheckForce(ctx context.Context) {
 	svc.runQuotaCheck(ctx, true)
 }
 
-func (svc *ProviderQuotaService) runQuotaCheck(ctx context.Context, force bool) {
+// runQuotaCheck polls every relevant channel, or only channelIDs when given.
+func (svc *ProviderQuotaService) runQuotaCheck(ctx context.Context, force bool, channelIDs ...int) {
 	ctx = ent.NewContext(ctx, svc.db)
 	settings := svc.SystemService.ProviderQuotaCollectionSettingsOrDefault(ctx)
 
@@ -847,10 +873,13 @@ func (svc *ProviderQuotaService) runQuotaCheck(ctx context.Context, force bool) 
 	// to drop only the disables this service owns, without a provider request.
 	// The supported-type filter is deliberately not applied here, because a
 	// channel may have changed to an unsupported provider since it was polled.
-	channels, err := svc.db.Channel.Query().
-		Where(channel.StatusIn(channel.StatusEnabled, channel.StatusDisabled)).
-		WithProviderQuotaStatus().
-		All(ctx)
+	query := svc.db.Channel.Query().
+		Where(channel.StatusIn(channel.StatusEnabled, channel.StatusDisabled))
+	if len(channelIDs) > 0 {
+		query.Where(channel.IDIn(channelIDs...))
+	}
+
+	channels, err := query.WithProviderQuotaStatus().All(ctx)
 	if err != nil {
 		log.Error(ctx, "Failed to query channels for quota check", log.Cause(err))
 		return

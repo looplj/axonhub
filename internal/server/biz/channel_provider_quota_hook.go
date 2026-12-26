@@ -12,22 +12,54 @@
 // 注意事项:
 //
 //	回调由额度服务在持有自身互斥锁时调用，实现方不得回调 ProviderQuotaService。
+//	换 key 后的刷新在后台执行：它要等额度互斥锁并请求提供商，不能阻塞渠道保存。
 
 package biz
 
 import (
 	"context"
+	"time"
 
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/log"
+	"github.com/looplj/axonhub/internal/pkg/xcontext"
 	"github.com/looplj/axonhub/internal/server/biz/provider_quota"
 )
 
 // ChannelProviderQuotaInvalidator lets ChannelService discard quota state when
-// a channel's provider identity changes. It lives in biz to avoid coupling the
+// a channel's provider identity changes, and collect it again after its keys
+// change. It lives in biz to avoid coupling the
 // channel service to a concrete quota implementation.
 type ChannelProviderQuotaInvalidator interface {
 	InvalidateChannelQuota(ctx context.Context, channelID int) error
+	RefreshChannelQuota(ctx context.Context, channelID int) error
+}
+
+// refreshProviderQuota collects a channel's quota again after its keys changed,
+// without waiting for the next scheduled check. When no previous key survived,
+// the stored state is discarded first, so it cannot describe the new keys even
+// if the check fails; otherwise the surviving keys keep their quota disables.
+func (svc *ChannelService) refreshProviderQuota(ctx context.Context, channelID int, replaced bool) {
+	if svc.providerQuotaInvalidator == nil {
+		return
+	}
+
+	go func() {
+		// Generous, because the deadline also covers waiting for a scheduled
+		// pass to release the quota mutex.
+		ctx, cancel := xcontext.DetachWithTimeout(ctx, 5*time.Minute)
+		defer cancel()
+
+		if replaced {
+			svc.invalidateProviderQuota(ctx, channelID)
+		}
+
+		if err := svc.providerQuotaInvalidator.RefreshChannelQuota(ctx, channelID); err != nil {
+			log.Warn(ctx, "failed to refresh provider quota after channel key change",
+				log.Int("channel_id", channelID),
+				log.Cause(err))
+		}
+	}()
 }
 
 // ChannelQuotaKeyReconciler lets the provider quota service align quota-owned
