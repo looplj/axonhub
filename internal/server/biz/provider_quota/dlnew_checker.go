@@ -39,6 +39,23 @@ type dlNewModel struct {
 	CountedUsed  *float64 `json:"countedUsed"`
 }
 
+// dlNewModelUsage derives the display fields shared by normalized limits and
+// the raw model rows consumed by the quota popover.
+func (m *dlNewModel) usage() (percent float64, status string, ok bool) {
+	if m.CountedLimit == nil || m.CountedUsed == nil || *m.CountedLimit <= 0 {
+		return 0, "", false
+	}
+	percent = *m.CountedUsed / *m.CountedLimit * 100
+	status = "ok"
+	if percent >= 80 {
+		status = "warning"
+	}
+	if percent >= 100 {
+		status = "used_up"
+	}
+	return percent, status, true
+}
+
 type dlNewTotals struct {
 	Requests      *float64 `json:"requests"`
 	CountedTokens *float64 `json:"countedTokens"`
@@ -122,18 +139,21 @@ func (c *DLNewQuotaChecker) parseResponse(body []byte) (QuotaData, error) {
 	// Models outside the plan have no countedLimit and keep usage-only rows.
 	var limits []QuotaLimitStatus
 	for i := range response.Models {
-		model := response.Models[i]
-		if model.Model == nil || *model.Model == "" || model.CountedLimit == nil ||
-			model.CountedUsed == nil || *model.CountedLimit <= 0 {
+		model := &response.Models[i]
+		if model.Model == nil || *model.Model == "" {
+			continue
+		}
+		percent, providerStatus, ok := model.usage()
+		if !ok {
 			continue
 		}
 
-		usageRatio := *model.CountedUsed / *model.CountedLimit
+		usageRatio := percent / 100
 		limitStatus := "available"
-		if usageRatio >= 0.8 {
+		switch providerStatus {
+		case "warning":
 			limitStatus = "warning"
-		}
-		if usageRatio >= 1 {
+		case "used_up":
 			limitStatus = "exhausted"
 		}
 
@@ -197,8 +217,9 @@ func (c *DLNewQuotaChecker) parseResponse(body []byte) (QuotaData, error) {
 			if model.CountedLimit != nil {
 				modelMap["counted_tokens_per_week"] = *model.CountedLimit
 			}
-			if model.CountedUsed != nil && model.CountedLimit != nil && *model.CountedLimit > 0 {
-				modelMap["percent"] = *model.CountedUsed / *model.CountedLimit * 100
+			if percent, providerStatus, ok := model.usage(); ok {
+				modelMap["percent"] = percent
+				modelMap["state"] = providerStatus
 			}
 			if model.CountedUsed != nil {
 				modelMap["counted_used"] = *model.CountedUsed
