@@ -32,13 +32,13 @@ import (
 // channel service to a concrete quota implementation.
 type ChannelProviderQuotaInvalidator interface {
 	InvalidateChannelQuota(ctx context.Context, channelID int) error
-	RefreshChannelQuota(ctx context.Context, channelID int) error
+	RefreshChannelQuota(ctx context.Context, channelID int, replaced bool) error
 }
 
 // refreshProviderQuota collects a channel's quota again after its keys changed,
-// without waiting for the next scheduled check. When no previous key survived,
-// the stored state is discarded first, so it cannot describe the new keys even
-// if the check fails; otherwise the surviving keys keep their quota disables.
+// without waiting for the next scheduled check. When replaced, the stored state
+// is discarded first, so it cannot describe the new keys even if the check
+// fails; otherwise the surviving keys keep their quota disables.
 func (svc *ChannelService) refreshProviderQuota(ctx context.Context, channelID int, replaced bool) {
 	if svc.providerQuotaInvalidator == nil {
 		return
@@ -50,11 +50,7 @@ func (svc *ChannelService) refreshProviderQuota(ctx context.Context, channelID i
 		ctx, cancel := xcontext.DetachWithTimeout(ctx, 5*time.Minute)
 		defer cancel()
 
-		if replaced {
-			svc.invalidateProviderQuota(ctx, channelID)
-		}
-
-		if err := svc.providerQuotaInvalidator.RefreshChannelQuota(ctx, channelID); err != nil {
+		if err := svc.providerQuotaInvalidator.RefreshChannelQuota(ctx, channelID, replaced); err != nil {
 			log.Warn(ctx, "failed to refresh provider quota after channel key change",
 				log.Int("channel_id", channelID),
 				log.Cause(err))

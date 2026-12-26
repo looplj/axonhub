@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/providerquotastatus"
 	"github.com/looplj/axonhub/internal/ent/schema/schematype"
 	"github.com/looplj/axonhub/internal/log"
+	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/server/biz/provider_quota"
 	"github.com/looplj/axonhub/internal/server/scheduler"
 	"github.com/looplj/axonhub/llm/httpclient"
@@ -699,20 +701,38 @@ func (svc *ProviderQuotaService) ManualCheck(ctx context.Context) {
 	svc.runQuotaCheckForce(ctx)
 }
 
-// RefreshChannelQuota forces an immediate quota check for one channel. Disables
-// owned by keys the channel no longer holds are released first, so that the
-// check does not start from a snapshot the release has made stale.
-func (svc *ProviderQuotaService) RefreshChannelQuota(ctx context.Context, channelID int) error {
+// RefreshChannelQuota forces an immediate quota check for one channel. When
+// replaced, the stored state is discarded first, unless a current key already
+// has a quota disable: a check then ran after the edit and its result is kept.
+// Disables owned by keys the channel no longer holds are released before the
+// check, so that it does not start from a snapshot the release has made stale.
+func (svc *ProviderQuotaService) RefreshChannelQuota(ctx context.Context, channelID int, replaced bool) error {
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
 
 	_, err := authz.RunAsHost(ctx, svc.db, "provider-quota-channel-refresh", func(ctx context.Context) (struct{}, error) {
+		// The context can still carry the committed edit's transaction client.
+		ctx = ent.NewContext(ctx, svc.db)
+
 		ch, err := svc.db.Channel.Query().
 			Where(channel.IDEQ(channelID)).
 			WithProviderQuotaStatus().
 			Only(ctx)
 		if err != nil {
 			return struct{}{}, fmt.Errorf("failed to load channel for quota refresh: %w", err)
+		}
+
+		keys := ch.Credentials.GetAllAPIKeys()
+		observed := slices.ContainsFunc(ch.DisabledAPIKeys, func(k objects.DisabledAPIKey) bool {
+			return k.QuotaDisabled && !k.IsExpired() && slices.Contains(keys, k.Key)
+		})
+
+		if replaced && !observed {
+			if err := svc.invalidateChannelQuotaLocked(ctx, channelID); err != nil {
+				return struct{}{}, err
+			}
+
+			ch.Edges.ProviderQuotaStatus = nil
 		}
 
 		svc.releaseQuotaKeyDisables(ctx, []*ent.Channel{ch})

@@ -1430,7 +1430,9 @@ func (svc *ChannelService) UpdateChannel(ctx context.Context, id int, input *ent
 }
 
 // compareQuotaKeys reports whether an edit changed the keys a provider quota is
-// collected with, and whether none of the previous keys survived it.
+// collected with, and whether the stored quota no longer describes them: none of
+// the previous keys survived, or the management key (the account ZenMux quota is
+// read from) is no longer the same.
 func compareQuotaKeys(previous, next objects.ChannelCredentials) (changed, replaced bool) {
 	quotaKeys := func(c objects.ChannelCredentials) []string {
 		keys := c.GetAllAPIKeys()
@@ -1444,7 +1446,10 @@ func compareQuotaKeys(previous, next objects.ChannelCredentials) (changed, repla
 	before, after := quotaKeys(previous), quotaKeys(next)
 	removed, added := lo.Difference(before, after)
 
-	return len(removed) > 0 || len(added) > 0, len(before) > 0 && len(removed) == len(before)
+	replaced = len(before) > 0 && len(removed) == len(before) ||
+		previous.ManagementAPIKey != "" && previous.ManagementAPIKey != next.ManagementAPIKey
+
+	return len(removed) > 0 || len(added) > 0, replaced
 }
 
 func isZenmuxChannelType(channelType channel.Type) bool {

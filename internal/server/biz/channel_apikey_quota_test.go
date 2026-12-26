@@ -1026,6 +1026,50 @@ func TestQuotaKey_ReplacingTheKeyDropsOldStateEvenWhenTheCheckFails(t *testing.T
 	require.NotEqual(t, providerquotastatus.StatusExhausted, status.Status)
 }
 
+// A scheduled pass can check the new key between the edit and the background
+// refresh; what it recorded must survive the refresh.
+func TestQuotaKey_RefreshAfterReplacementKeepsANewerDisable(t *testing.T) {
+	env := setupQuotaKeyTestEnv(t)
+	ch := env.createOpenCodeChannel(t, quotaTestKeyB)
+
+	env.server.usage(quotaTestKeyB, 100, 10, 10)
+	env.poll(t)
+	require.Equal(t, []string{quotaTestKeyB}, quotaOwnedKeys(env.reload(t, ch.ID)))
+
+	env.server.fail(quotaTestKeyB)
+	before := env.server.requestCount()
+	env.channels.refreshProviderQuota(env.ctx, ch.ID, true)
+	env.waitRefreshed(t, before+1)
+
+	require.Equal(t, []string{quotaTestKeyB}, quotaOwnedKeys(env.reload(t, ch.ID)))
+}
+
+func TestQuotaKey_GraphqlTransactionContextRefreshReleasesReplacedKey(t *testing.T) {
+	env := setupQuotaKeyTestEnv(t)
+	ch := env.createOpenCodeChannel(t, quotaTestKeyA)
+
+	env.server.usage(quotaTestKeyA, 100, 10, 10)
+	env.poll(t)
+
+	tx, err := env.client.Tx(env.ctx)
+	require.NoError(t, err)
+	gqlCtx := ent.NewContext(ent.NewTxContext(env.ctx, tx), tx.Client())
+	_, err = tx.Channel.UpdateOneID(ch.ID).
+		SetCredentials(objects.ChannelCredentials{APIKeys: []string{quotaTestKeyB}}).
+		Save(gqlCtx)
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit())
+
+	env.server.fail(quotaTestKeyB)
+	before := env.server.requestCount()
+	env.channels.refreshProviderQuota(gqlCtx, ch.ID, true)
+	env.waitRefreshed(t, before+1)
+
+	updated := env.reload(t, ch.ID)
+	require.Empty(t, quotaOwnedKeys(updated))
+	require.Equal(t, channel.StatusEnabled, updated.Status)
+}
+
 func TestCompareQuotaKeys(t *testing.T) {
 	keys := func(k ...string) objects.ChannelCredentials { return objects.ChannelCredentials{APIKeys: k} }
 
@@ -1042,6 +1086,12 @@ func TestCompareQuotaKeys(t *testing.T) {
 		{name: "replaced", previous: keys("a"), next: keys("b"), changed: true, replaced: true},
 		{name: "first key", previous: keys(), next: keys("a"), changed: true},
 		{name: "management key", previous: keys("a"), next: objects.ChannelCredentials{APIKeys: []string{"a"}, ManagementAPIKey: "m"}, changed: true},
+		{
+			name:     "management key replaced",
+			previous: objects.ChannelCredentials{APIKeys: []string{"a"}, ManagementAPIKey: "m"},
+			next:     objects.ChannelCredentials{APIKeys: []string{"a"}, ManagementAPIKey: "n"},
+			changed:  true, replaced: true,
+		},
 	} {
 		changed, replaced := compareQuotaKeys(tc.previous, tc.next)
 		require.Equal(t, tc.changed, changed, tc.name)
