@@ -66,3 +66,14 @@ test('the inline-switch warning is translated in both locales', () => {
     assert.match(messages['price.apply.modelNotInProvider'] ?? '', /\{\{modelId\}\}/, `${locale} modelNotInProvider missing`);
   }
 });
+
+test('items, cache-write variants and schedule overrides load and save the tier basis', () => {
+  const load = between('function mapPriceToForm(', 'function mapServerPricesToFormData(');
+  assert.equal(load.match(/tierBasis: (item|v)\.pricing\.tierBasis,/g)?.length, 3);
+
+  const save = between('const onSubmit = useCallback(', 'const addPrice = useCallback(');
+  assert.equal(save.match(/tierBasis: toTierBasisInput\((item|v)\.pricing\),/g)?.length, 3);
+
+  const form = between('const createPriceFormSchema =', '.superRefine(');
+  assert.equal(form.match(/tierBasis: tierBasisSchema/g)?.length, 3);
+});
