@@ -21,7 +21,10 @@ import { IconBan, IconCheck, IconX, IconTrash, IconChevronDown, IconChevronRight
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import { DataTableFacetedFilter } from '@/components/data-table-faceted-filter';
+import { hasArchivedStatus, withArchivedStatus } from '@/lib/archive-visibility';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { TableSkeleton } from '@/components/ui/table-skeleton';
 import { PermissionGuard } from '@/components/permission-guard';
@@ -49,9 +52,11 @@ interface ModelsTableProps {
   loading?: boolean;
   totalCount?: number;
   nameFilter: string;
+  statusFilter: string[];
   sorting: SortingState;
   onSortingChange: (updater: SortingState | ((prev: SortingState) => SortingState)) => void;
   onNameFilterChange: (filter: string) => void;
+  onStatusFilterChange: (filters: string[]) => void;
   canWrite?: boolean;
 }
 
@@ -61,9 +66,11 @@ export function ModelsTable({
   loading,
   totalCount,
   nameFilter,
+  statusFilter,
   sorting,
   onSortingChange,
   onNameFilterChange,
+  onStatusFilterChange,
   canWrite = true,
 }: ModelsTableProps) {
   const { t } = useTranslation();
@@ -82,8 +89,11 @@ export function ModelsTable({
     if (nameFilter) {
       newColumnFilters.push({ id: 'name', value: nameFilter });
     }
+    if (statusFilter.length > 0) {
+      newColumnFilters.push({ id: 'status', value: statusFilter });
+    }
     setColumnFilters(newColumnFilters);
-  }, [nameFilter]);
+  }, [nameFilter, statusFilter]);
 
   const handleColumnFiltersChange = (updater: ColumnFiltersState | ((prev: ColumnFiltersState) => ColumnFiltersState)) => {
     const newFilters = typeof updater === 'function' ? updater(columnFilters) : updater;
@@ -91,9 +101,14 @@ export function ModelsTable({
 
     const nameFilterValue = newFilters.find((filter) => filter.id === 'name')?.value as string;
     const newNameFilter = nameFilterValue || '';
-
     if (newNameFilter !== nameFilter) {
       onNameFilterChange(newNameFilter);
+    }
+
+    const statusFilterValue = newFilters.find((filter) => filter.id === 'status')?.value;
+    const newStatusFilter = Array.isArray(statusFilterValue) ? statusFilterValue.filter((value): value is string => typeof value === 'string') : [];
+    if (JSON.stringify([...newStatusFilter].sort()) !== JSON.stringify([...statusFilter].sort())) {
+      onStatusFilterChange(newStatusFilter);
     }
   };
 
@@ -168,6 +183,28 @@ export function ModelsTable({
 
   const selectedCount = filteredSelectedRows.length;
 
+  const stopPropagation = (event: React.SyntheticEvent) => event.stopPropagation();
+  const statusColumn = table.getColumn('status');
+  const rawStatusFilter = statusColumn?.getFilterValue();
+  const currentStatuses = Array.isArray(rawStatusFilter)
+    ? rawStatusFilter.filter((value): value is string => typeof value === 'string')
+    : [];
+  const archivedFooter = (
+    <div className='flex items-center space-x-2 px-2 py-1.5' onPointerDown={stopPropagation} onClick={stopPropagation}>
+      <Checkbox
+        id='show-archived-models'
+        data-testid='show-archived-models'
+        checked={hasArchivedStatus(currentStatuses)}
+        onCheckedChange={(checked) => statusColumn?.setFilterValue(withArchivedStatus(currentStatuses, checked === true))}
+        onPointerDown={stopPropagation}
+        onClick={stopPropagation}
+      />
+      <label htmlFor='show-archived-models' className='cursor-pointer text-sm' onClick={stopPropagation}>
+        {t('common.showArchived')}
+      </label>
+    </div>
+  );
+
   useEffect(() => {
     const resetFn = () => {
       setRowSelection({});
@@ -208,6 +245,18 @@ export function ModelsTable({
             onChange={(event) => table.getColumn('name')?.setFilterValue(event.target.value)}
             className='h-8 w-[150px] lg:w-[250px]'
           />
+          {statusColumn && (
+            <DataTableFacetedFilter
+              column={statusColumn}
+              title={t('common.columns.status')}
+              options={[
+                { value: 'enabled', label: t('channels.status.enabled') },
+                { value: 'disabled', label: t('channels.status.disabled') },
+                { value: 'archived', label: t('common.status.archived') },
+              ]}
+              footer={archivedFooter}
+            />
+          )}
         </div>
         <div className='flex items-center gap-2'>
           {!loading && data.length > 0 && (

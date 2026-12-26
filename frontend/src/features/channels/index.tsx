@@ -24,6 +24,7 @@ import {
 import { useQuotaRoutingSettings } from '@/features/system/data/system';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '@/stores/authStore';
+import { DEFAULT_STATUSES } from '@/lib/archive-visibility';
 
 const ChannelsDialogs = lazy(() => import('./components/channels-dialogs').then((m) => ({ default: m.ChannelsDialogs })));
 
@@ -91,7 +92,8 @@ function ChannelsContent() {
   }, [showTypeTabs, selectedTypeTab, resetCursor]);
 
   // Fetch channel types for tabs
-  const { data: channelTypeCounts = [] } = useChannelTypes(statusFilter.length > 0 ? statusFilter : ['enabled', 'disabled']);
+  const resolvedStatusFilter = useMemo(() => (statusFilter.length > 0 ? statusFilter : [...DEFAULT_STATUSES]), [statusFilter]);
+  const { data: channelTypeCounts = [] } = useChannelTypes(resolvedStatusFilter);
 
   // Fetch error channels count independently
   const { data: errorCount = 0 } = useErrorChannelsCount();
@@ -123,12 +125,7 @@ function ChannelsContent() {
     if (combinedTypeFilter.length > 0) {
       where.typeIn = Array.from(new Set(combinedTypeFilter)); // Remove duplicates
     }
-    if (statusFilter.length > 0) {
-      where.statusIn = statusFilter;
-    } else {
-      // By default, exclude archived channels when no status filter is applied
-      where.statusIn = ['enabled', 'disabled'];
-    }
+    where.statusIn = resolvedStatusFilter;
     if (showErrorOnly) {
       where.errorMessageNotNil = true;
     }
