@@ -436,16 +436,16 @@ func convertLLMToolResultToGeminiContent(msg *llm.Message, contents []*Content) 
 		Role: "user", // Function responses come from user role in Gemini
 	}
 
+	resultText := toolResultText(msg.Content)
+
 	var responseData map[string]any
-	if msg.Content.Content != nil {
-		_ = json.Unmarshal([]byte(*msg.Content.Content), &responseData)
-	}
+	_ = json.Unmarshal([]byte(resultText), &responseData)
 
 	if responseData == nil || geminiFunctionResponseContainsRef(responseData) {
 		// Keep the original text when it is not a JSON object, or when it
 		// contains "$ref". Gemini only treats an object key named "$ref" as a
 		// media-part pointer, so the schema reference stays intact inside a string.
-		responseData = map[string]any{"result": lo.FromPtrOr(msg.Content.Content, "")}
+		responseData = map[string]any{"result": resultText}
 	}
 
 	toolCallID := lo.FromPtr(msg.ToolCallID)
@@ -467,6 +467,25 @@ func convertLLMToolResultToGeminiContent(msg *llm.Message, contents []*Content) 
 	}
 
 	return content
+}
+
+// toolResultText returns the text of a tool result. Clients may send it either
+// as a plain string or as a list of content parts, whose text is joined by
+// newlines.
+func toolResultText(content llm.MessageContent) string {
+	if content.Content != nil {
+		return *content.Content
+	}
+
+	var texts []string
+
+	for _, part := range content.MultipleContent {
+		if part.Type == "text" && part.Text != nil && *part.Text != "" {
+			texts = append(texts, *part.Text)
+		}
+	}
+
+	return strings.Join(texts, "\n")
 }
 
 func findToolNameByToolCallID(contents []*Content, id string) string {
