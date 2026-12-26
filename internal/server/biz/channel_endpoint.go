@@ -367,6 +367,13 @@ var defaultEndpointsForChannelType = map[channel.Type][]objects.ChannelEndpoint{
 	channel.TypeOllamaAnthropic:   {{APIFormat: llm.APIFormatAnthropicMessage.String()}},
 	channel.TypeEvolink:           openAICompatibleDefaultEndpoints,
 	channel.TypeEvolinkAnthropic:  {{APIFormat: llm.APIFormatAnthropicMessage.String()}},
+	channel.TypeTrustedrouter: {
+		{APIFormat: llm.APIFormatOpenAIChatCompletion.String()},
+		{APIFormat: llm.APIFormatOpenAIEmbedding.String()},
+		{APIFormat: llm.APIFormatOpenAISpeech.String()},
+		{APIFormat: llm.APIFormatOpenAITranscription.String()},
+	},
+	channel.TypeTrustedrouterAnthropic: {{APIFormat: llm.APIFormatAnthropicMessage.String()}},
 	channel.TypeGroq: {
 		{APIFormat: llm.APIFormatOpenAIChatCompletion.String()},
 		{APIFormat: llm.APIFormatOpenAISpeech.String()},

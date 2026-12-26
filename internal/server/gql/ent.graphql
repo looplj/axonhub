@@ -1331,6 +1331,8 @@ enum ChannelType @goModel(model: "github.com/looplj/axonhub/internal/ent/channel
   opencode
   opencode_responses
   opencode_anthropic
+  trustedrouter
+  trustedrouter_anthropic
 }
 """
 ChannelWhereInput is used for filtering Channel objects.
