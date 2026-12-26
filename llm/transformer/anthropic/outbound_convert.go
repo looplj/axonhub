@@ -662,12 +662,19 @@ func extractUserContentBlocks(msg llm.Message) []MessageContentBlock {
 		})
 	} else if len(msg.Content.MultipleContent) > 0 {
 		for _, part := range msg.Content.MultipleContent {
-			if part.Type == "text" && part.Text != nil && *part.Text != "" {
-				blocks = append(blocks, MessageContentBlock{
-					Type:         "text",
-					Text:         part.Text,
-					CacheControl: convertToAnthropicCacheControl(part.CacheControl),
-				})
+			switch part.Type {
+			case "text":
+				if part.Text != nil && *part.Text != "" {
+					blocks = append(blocks, MessageContentBlock{
+						Type:         "text",
+						Text:         part.Text,
+						CacheControl: convertToAnthropicCacheControl(part.CacheControl),
+					})
+				}
+			case "image_url":
+				if block, ok := convertImageURLToAnthropicBlock(part); ok {
+					blocks = append(blocks, block)
+				}
 			}
 		}
 	}
