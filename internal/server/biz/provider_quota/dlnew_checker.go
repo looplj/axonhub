@@ -33,22 +33,10 @@ const (
 	dlNewDefaultBaseURL = "https://api.dl.new"
 )
 
-type dlNewModelLimit struct {
-	CountedTokensPerWeek *float64 `json:"countedTokensPerWeek"`
-	CountedUsed          *float64 `json:"countedUsed"`
-	Percent              *float64 `json:"percent"`
-	ResetsAt             *string  `json:"resetsAt"`
-	State                *string  `json:"state"`
-}
-
 type dlNewModel struct {
-	Model *string          `json:"model"`
-	Limit *dlNewModelLimit `json:"limit"`
-}
-
-type dlNewWeek struct {
-	Start    *string `json:"start"`
-	ResetsAt *string `json:"resetsAt"`
+	Model        *string  `json:"model"`
+	CountedLimit *float64 `json:"countedLimit"`
+	CountedUsed  *float64 `json:"countedUsed"`
 }
 
 type dlNewTotals struct {
@@ -58,12 +46,12 @@ type dlNewTotals struct {
 }
 
 type dlNewUsageResponse struct {
-	Week              *dlNewWeek   `json:"week"`
-	Totals            *dlNewTotals `json:"totals"`
-	Models            []dlNewModel `json:"models"`
-	Plan              *string      `json:"plan"`
-	PlansEnforced     *bool        `json:"plansEnforced"`
-	CachedTokenWeight *float64     `json:"cachedTokenWeight"`
+	WeekStart     *string      `json:"weekStart"`
+	ResetsAt      *string      `json:"resetsAt"`
+	Totals        *dlNewTotals `json:"totals"`
+	Models        []dlNewModel `json:"models"`
+	Plan          *string      `json:"plan"`
+	PlansEnforced *bool        `json:"plansEnforced"`
 }
 
 type DLNewQuotaChecker struct {
@@ -124,38 +112,29 @@ func (c *DLNewQuotaChecker) parseResponse(body []byte) (QuotaData, error) {
 	normalizedStatus := "available"
 
 	var nextResetAt *time.Time
-	if response.Week != nil && response.Week.ResetsAt != nil {
-		if t, err := time.Parse(time.RFC3339, *response.Week.ResetsAt); err == nil {
+	if response.ResetsAt != nil {
+		if t, err := time.Parse(time.RFC3339, *response.ResetsAt); err == nil {
 			nextResetAt = &t
 		}
 	}
 
-	// Per-model display-only limits. Skip a row when any field the normalized
-	// limit needs is missing: a partial row must not panic and must not invent
-	// 0% usage.
+	// /v1/usage returns countedLimit/countedUsed directly on each model row.
+	// Models outside the plan have no countedLimit and keep usage-only rows.
 	var limits []QuotaLimitStatus
 	for i := range response.Models {
 		model := response.Models[i]
-		if model.Model == nil || *model.Model == "" || model.Limit == nil || model.Limit.Percent == nil {
+		if model.Model == nil || *model.Model == "" || model.CountedLimit == nil ||
+			model.CountedUsed == nil || *model.CountedLimit <= 0 {
 			continue
 		}
 
-		limit := model.Limit
+		usageRatio := *model.CountedUsed / *model.CountedLimit
 		limitStatus := "available"
-		if limit.State != nil {
-			switch *limit.State {
-			case "warning":
-				limitStatus = "warning"
-			case "used_up":
-				limitStatus = "exhausted"
-			}
+		if usageRatio >= 0.8 {
+			limitStatus = "warning"
 		}
-
-		var modelResetAt *time.Time
-		if limit.ResetsAt != nil {
-			if t, err := time.Parse(time.RFC3339, *limit.ResetsAt); err == nil {
-				modelResetAt = &t
-			}
+		if usageRatio >= 1 {
+			limitStatus = "exhausted"
 		}
 
 		// The model id is the row identity; model ids are unique, so
@@ -166,9 +145,9 @@ func (c *DLNewQuotaChecker) parseResponse(body []byte) (QuotaData, error) {
 		limits = append(limits, QuotaLimitStatus{
 			Type:        QuotaLimitTypeModelLimit,
 			Status:      limitStatus,
-			UsageRatio:  *limit.Percent / 100,
+			UsageRatio:  usageRatio,
 			Ready:       IsReadyStatus(limitStatus),
-			NextResetAt: modelResetAt,
+			NextResetAt: nextResetAt,
 			Window:      *model.Model,
 		})
 	}
@@ -181,18 +160,14 @@ func (c *DLNewQuotaChecker) parseResponse(body []byte) (QuotaData, error) {
 	if response.PlansEnforced != nil {
 		rawData["plans_enforced"] = *response.PlansEnforced
 	}
-	if response.CachedTokenWeight != nil {
-		rawData["cached_token_weight"] = *response.CachedTokenWeight
+	weekMap := map[string]any{}
+	if response.WeekStart != nil {
+		weekMap["start"] = *response.WeekStart
 	}
-
-	if response.Week != nil {
-		weekMap := map[string]any{}
-		if response.Week.Start != nil {
-			weekMap["start"] = *response.Week.Start
-		}
-		if response.Week.ResetsAt != nil {
-			weekMap["resets_at"] = *response.Week.ResetsAt
-		}
+	if response.ResetsAt != nil {
+		weekMap["resets_at"] = *response.ResetsAt
+	}
+	if len(weekMap) > 0 {
 		rawData["week"] = weekMap
 	}
 
@@ -210,32 +185,26 @@ func (c *DLNewQuotaChecker) parseResponse(body []byte) (QuotaData, error) {
 		rawData["totals"] = totalsMap
 	}
 
-	// Keep the full models array (including rows whose normalized limit was
-	// skipped) so the popover can show absolute counted_used /
-	// counted_tokens_per_week figures.
+	// Keep models without a limit so the popover can show their usage.
 	if len(response.Models) > 0 {
 		models := make([]map[string]any, 0, len(response.Models))
-		for _, model := range response.Models {
+		for i := range response.Models {
+			model := &response.Models[i]
 			modelMap := map[string]any{}
 			if model.Model != nil {
 				modelMap["model"] = *model.Model
 			}
-			if model.Limit != nil {
-				if model.Limit.CountedTokensPerWeek != nil {
-					modelMap["counted_tokens_per_week"] = *model.Limit.CountedTokensPerWeek
-				}
-				if model.Limit.CountedUsed != nil {
-					modelMap["counted_used"] = *model.Limit.CountedUsed
-				}
-				if model.Limit.Percent != nil {
-					modelMap["percent"] = *model.Limit.Percent
-				}
-				if model.Limit.ResetsAt != nil {
-					modelMap["resets_at"] = *model.Limit.ResetsAt
-				}
-				if model.Limit.State != nil {
-					modelMap["state"] = *model.Limit.State
-				}
+			if model.CountedLimit != nil {
+				modelMap["counted_tokens_per_week"] = *model.CountedLimit
+			}
+			if model.CountedUsed != nil && model.CountedLimit != nil && *model.CountedLimit > 0 {
+				modelMap["percent"] = *model.CountedUsed / *model.CountedLimit * 100
+			}
+			if model.CountedUsed != nil {
+				modelMap["counted_used"] = *model.CountedUsed
+			}
+			if response.ResetsAt != nil {
+				modelMap["resets_at"] = *response.ResetsAt
 			}
 			models = append(models, modelMap)
 		}

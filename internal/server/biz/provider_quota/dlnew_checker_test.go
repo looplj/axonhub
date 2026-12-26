@@ -23,16 +23,17 @@ import (
 
 // All reset timestamps are future-dated: normalization discards past resets.
 const dlNewHappyPathBody = `{
-	"week": {"start": "2100-01-01T00:00:00Z", "resetsAt": "2100-02-01T00:00:00Z"},
-	"totals": {"requests": 42, "counted_tokens": 12345, "output": 6789},
+	"weekStart": "2100-01-01T00:00:00Z",
+	"resetsAt": "2100-02-01T00:00:00Z",
+	"totals": {"requests": 42, "countedTokens": 12345, "output": 6789},
 	"models": [
-		{"model": "model-a", "limit": {"countedTokensPerWeek": 1000, "countedUsed": 310, "percent": 31, "resetsAt": "2100-02-01T00:00:00Z", "state": "ok"}},
-		{"model": "model-b", "limit": {"countedTokensPerWeek": 2000, "countedUsed": 1700, "percent": 85, "resetsAt": "2100-01-25T00:00:00Z", "state": "warning"}},
-		{"model": "model-c", "limit": {"countedTokensPerWeek": 500, "countedUsed": 500, "percent": 100, "resetsAt": "2100-02-01T00:00:00Z", "state": "used_up"}}
+		{"model": "model-a", "countedLimit": 1000, "countedUsed": 310},
+		{"model": "model-b", "countedLimit": 2000, "countedUsed": 1700},
+		{"model": "model-c", "countedLimit": 500, "countedUsed": 500},
+		{"model": "model-outside-plan", "countedUsed": 25}
 	],
-	"plan": "pro",
-	"plansEnforced": true,
-	"cachedTokenWeight": 0.5
+	"plan": "max",
+	"plansEnforced": true
 }`
 
 func dlNewCheckerClient(t *testing.T, body string) *DLNewQuotaChecker {
@@ -89,20 +90,33 @@ func TestDLNew_CheckQuota_HappyPath(t *testing.T) {
 	require.Equal(t, weeklyReset, *quota.NextResetAt)
 
 	require.Contains(t, quota.RawData, "plan")
-	require.Equal(t, "pro", quota.RawData["plan"])
+	require.Equal(t, "max", quota.RawData["plan"])
+
+	week, ok := quota.RawData["week"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "2100-01-01T00:00:00Z", week["start"])
+	require.Equal(t, "2100-02-01T00:00:00Z", week["resets_at"])
 
 	models, ok := quota.RawData["models"].([]map[string]any)
 	require.True(t, ok)
-	require.Len(t, models, 3)
+	require.Len(t, models, 4)
 	require.Equal(t, "model-a", models[0]["model"])
+	require.Equal(t, float64(1000), models[0]["counted_tokens_per_week"])
+	require.Equal(t, float64(310), models[0]["counted_used"])
+	require.InDelta(t, 31, models[0]["percent"], 1e-9)
+	require.Equal(t, "2100-02-01T00:00:00Z", models[0]["resets_at"])
+	require.Equal(t, "model-outside-plan", models[3]["model"])
+	require.Equal(t, float64(25), models[3]["counted_used"])
+	require.NotContains(t, models[3], "percent")
 }
 
-func TestDLNew_CheckQuota_PartialModelRowSkipped(t *testing.T) {
+func TestDLNew_CheckQuota_ModelWithoutLimitKeepsUsage(t *testing.T) {
 	body := `{
-		"week": {"start": "2100-01-01T00:00:00Z", "resetsAt": "2100-02-01T00:00:00Z"},
+		"weekStart": "2100-01-01T00:00:00Z",
+		"resetsAt": "2100-02-01T00:00:00Z",
 		"models": [
-			{"model": "example", "limit": {"state": "ok"}},
-			{"model": "model-a", "limit": {"percent": 31, "state": "ok", "resetsAt": "2100-02-01T00:00:00Z"}}
+			{"model": "outside-plan", "countedUsed": 25},
+			{"model": "model-a", "countedLimit": 1000, "countedUsed": 310}
 		]
 	}`
 	// (Timestamps are future-dated; see dlNewHappyPathBody.)
@@ -114,16 +128,16 @@ func TestDLNew_CheckQuota_PartialModelRowSkipped(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "available", quota.Status)
 
-	// The partial row (no percent) is skipped; the usable row still parses.
 	require.Len(t, quota.Limits, 1)
 	require.Equal(t, "model-a", quota.Limits[0].Window)
 	require.InDelta(t, 0.31, quota.Limits[0].UsageRatio, 1e-9)
 
-	// The raw models array keeps both rows, including the partial one.
 	models, ok := quota.RawData["models"].([]map[string]any)
 	require.True(t, ok)
 	require.Len(t, models, 2)
-	require.Equal(t, "example", models[0]["model"])
+	require.Equal(t, "outside-plan", models[0]["model"])
+	require.Equal(t, float64(25), models[0]["counted_used"])
+	require.NotContains(t, models[0], "percent")
 }
 
 func TestDLNew_CheckQuota_MissingCredentials(t *testing.T) {
