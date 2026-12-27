@@ -14,14 +14,20 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/looplj/axonhub/internal/scopes"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/looplj/axonhub/internal/authz"
+	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
+	"github.com/looplj/axonhub/internal/ent/apikey"
 	"github.com/looplj/axonhub/internal/ent/organization"
 	"github.com/looplj/axonhub/internal/ent/organizationproject"
 	"github.com/looplj/axonhub/internal/ent/organizationreservation"
+	"github.com/looplj/axonhub/internal/ent/project"
+	"github.com/looplj/axonhub/internal/ent/user"
 	"github.com/looplj/axonhub/internal/ent/userproject"
 	"github.com/looplj/axonhub/internal/pkg/xerrors"
 )
@@ -36,9 +42,10 @@ type MemberLimit struct {
 	Limit   int64  `json:"limit"`
 }
 type BillingPolicy struct {
-	Tariffs      map[string]int64 `json:"tariffs"`
-	Groups       []AccessGroup    `json:"accessGroups"`
-	MemberLimits []MemberLimit    `json:"memberLimits"`
+	OrganizationLimit int64            `json:"organizationLimit,omitempty"`
+	Tariffs           map[string]int64 `json:"tariffs"`
+	Groups            []AccessGroup    `json:"accessGroups"`
+	MemberLimits      []MemberLimit    `json:"memberLimits"`
 }
 type ReservationInput struct {
 	OrganizationID, ProjectID, UserID, APIKeyID int
@@ -46,6 +53,9 @@ type ReservationInput struct {
 }
 
 func normalizePolicy(p BillingPolicy) (BillingPolicy, error) {
+	if p.OrganizationLimit < 0 || p.OrganizationLimit > 1<<53-1 {
+		return BillingPolicy{}, xerrors.ValidationError("invalid organization limit")
+	}
 	if p.Tariffs == nil {
 		p.Tariffs = map[string]int64{}
 	}
@@ -155,6 +165,27 @@ func reservationByID(ctx context.Context, db *ent.Client, org int, id string) (*
 }
 
 func verifyMember(ctx context.Context, db *ent.Client, in ReservationInput) error {
+	if _, err := db.Project.Query().Where(project.IDEQ(in.ProjectID), project.StatusEQ(project.StatusActive)).OnlyID(ctx); err != nil {
+		return err
+	}
+	actor, err := db.User.Query().Where(user.IDEQ(in.UserID), user.StatusEQ(user.StatusActivated)).WithProjectUsers().WithRoles().Only(ctx)
+	if err != nil {
+		return err
+	}
+	if in.Principal != "service_account" && !scopes.EffectiveProjectScope(ctx, actor, in.ProjectID, scopes.ScopeWriteRequests) && !scopes.EffectiveSystemScope(ctx, actor, scopes.ScopeWriteRequests) {
+		return xerrors.ForbiddenError("request permission required")
+	}
+	if in.APIKeyID != 0 {
+		key, err := db.APIKey.Query().Where(apikey.IDEQ(in.APIKeyID), apikey.ProjectIDEQ(in.ProjectID), apikey.UserIDEQ(in.UserID), apikey.StatusEQ(apikey.StatusEnabled)).Select(apikey.FieldID, apikey.FieldType, apikey.FieldScopes).Only(ctx)
+		if err != nil {
+			return err
+		}
+		if string(key.Type) != in.Principal || key.Type == apikey.TypeNoauth || !slices.Contains(key.Scopes, string(scopes.ScopeWriteRequests)) {
+			return xerrors.ForbiddenError("invalid key attribution")
+		}
+	} else if in.Principal != "user" {
+		return xerrors.ForbiddenError("missing key")
+	}
 	linked, err := db.OrganizationProject.Query().Where(organizationproject.OrganizationIDEQ(in.OrganizationID), organizationproject.ProjectIDEQ(in.ProjectID)).Exist(ctx)
 	if err != nil {
 		return err
@@ -215,49 +246,17 @@ func (s *OrganizationService) reserveForUser(ctx context.Context, in Reservation
 		if rate <= 0 || rate > o.Balance-o.HeldBalance {
 			return xerrors.ValidationError("missing tariff or insufficient units")
 		}
-		var limit int64
-		allowed := len(p.Groups) == 0
-		for _, m := range p.MemberLimits {
-			if m.UserID != in.UserID {
-				continue
-			}
-			limit = m.Limit
-			for _, g := range p.Groups {
-				if g.ID == m.GroupID {
-					for _, model := range g.Models {
-						if model == in.Model {
-							allowed = true
-						}
-					}
-				}
-			}
+		if err := checkQuota(host, db, in, p, rate); err != nil {
+			return err
 		}
-		if !allowed {
-			return xerrors.ForbiddenError("model access denied")
-		}
-		if limit > 0 {
-			rows, err := db.OrganizationReservation.Query().Where(organizationreservation.OrganizationIDEQ(o.ID), organizationreservation.MemberIDEQ(in.UserID), organizationreservation.StatusNEQ(organizationreservation.StatusReleased)).All(host)
-			if err != nil {
-				return err
-			}
-			for _, r := range rows {
-				charge := r.Amount
-				if r.Status == organizationreservation.StatusSettled {
-					charge = r.SettledAmount
-				}
-				if charge > limit {
-					return xerrors.ValidationError("quota exceeded")
-				}
-				limit -= charge
-			}
-			if rate > limit {
-				return xerrors.ValidationError("quota exceeded")
-			}
+		scope := "member"
+		if p.OrganizationLimit > 0 {
+			scope = "organization+member"
 		}
 		if err := db.Organization.UpdateOneID(o.ID).AddHeldBalance(rate).Exec(host); err != nil {
 			return err
 		}
-		row, err = db.OrganizationReservation.Create().SetOrganizationID(o.ID).SetReservationID(in.ReservationID).SetProjectID(in.ProjectID).SetMemberID(in.UserID).SetAPIKeyID(in.APIKeyID).SetPrincipal(in.Principal).SetModel(in.Model).SetOperation(in.Operation).SetQuotaScope("member").SetPriceSnapshot(rate).SetAmount(rate).SetDispatchBefore(time.Now().UTC().Add(time.Minute)).Save(host)
+		row, err = db.OrganizationReservation.Create().SetOrganizationID(o.ID).SetReservationID(in.ReservationID).SetProjectID(in.ProjectID).SetMemberID(in.UserID).SetAPIKeyID(in.APIKeyID).SetPrincipal(in.Principal).SetModel(in.Model).SetOperation(in.Operation).SetQuotaScope(scope).SetPriceSnapshot(rate).SetAmount(rate).SetDispatchBefore(time.Now().UTC().Add(time.Minute)).Save(host)
 		return err
 	})
 	if err != nil {
@@ -276,6 +275,16 @@ func (s *OrganizationService) StartReservation(ctx context.Context, in Reservati
 			return xerrors.ForbiddenError("dispatch denied")
 		}
 		if err := verifyMember(host, db, in); err != nil {
+			return err
+		}
+		var current BillingPolicy
+		if err := decodeBillingPolicy(o.BillingPolicy, &current); err != nil {
+			return err
+		}
+		if current.Tariffs[in.Model] <= 0 {
+			return xerrors.ForbiddenError("tariff removed")
+		}
+		if err := checkQuota(host, db, in, current, 0); err != nil {
 			return err
 		}
 		return db.OrganizationReservation.UpdateOne(r).Where(organizationreservation.StatusEQ(organizationreservation.StatusPending)).SetStatus(organizationreservation.StatusStarted).Exec(host)
@@ -327,4 +336,78 @@ func (s *OrganizationService) finishReservation(ctx context.Context, org int, id
 		digest := sha256.Sum256([]byte(id))
 		return db.OrganizationEntry.Create().SetOrganizationID(org).SetActorID(r.MemberID).SetReference("reservation:" + hex.EncodeToString(digest[:])).SetKind("debit").SetAmount(amount).SetBalance(o.Balance - amount).Exec(host)
 	})
+}
+
+// ReserveForKey derives both member and service-account ownership from the authenticated key.
+func (s *OrganizationService) ReserveForKey(ctx context.Context, in ReservationInput) (*ent.OrganizationReservation, error) {
+	key, ok := contexts.GetAPIKey(ctx)
+	pid, selected := contexts.GetProjectID(ctx)
+	principal, authenticated := authz.GetPrincipal(ctx)
+	if !authenticated || !principal.IsAPIKey() || principal.APIKeyID == nil || !ok || key == nil || *principal.APIKeyID != key.ID || (principal.ProjectID != nil && *principal.ProjectID != pid) || key.ID <= 0 || !selected || pid != in.ProjectID || key.ProjectID != pid {
+		return nil, xerrors.ForbiddenError("invalid project key")
+	}
+	in.APIKeyID, in.UserID, in.Principal = key.ID, key.UserID, string(key.Type)
+	return s.reserveForUser(ctx, in)
+}
+
+// Admission includes the new hold. At dispatch it is already in the aggregate.
+func checkQuota(host context.Context, db *ent.Client, in ReservationInput, p BillingPolicy, rate int64) error {
+	var limit int64
+	allowed := len(p.Groups) == 0
+	for _, m := range p.MemberLimits {
+		if m.UserID != in.UserID {
+			continue
+		}
+		limit = m.Limit
+		for _, g := range p.Groups {
+			if g.ID == m.GroupID {
+				for _, model := range g.Models {
+					if model == in.Model {
+						allowed = true
+					}
+				}
+			}
+		}
+	}
+	if !allowed {
+		return xerrors.ForbiddenError("model access denied")
+	}
+
+	if limit == 0 && p.OrganizationLimit == 0 {
+		return nil
+	}
+	q := db.OrganizationReservation.Query().Where(organizationreservation.OrganizationIDEQ(in.OrganizationID), organizationreservation.StatusNEQ(organizationreservation.StatusReleased))
+	if p.OrganizationLimit == 0 {
+		q.Where(organizationreservation.MemberIDEQ(in.UserID))
+	}
+	rows, err := q.Select(organizationreservation.FieldMemberID, organizationreservation.FieldAmount, organizationreservation.FieldStatus, organizationreservation.FieldSettledAmount).All(host)
+	if err != nil {
+		return err
+	}
+	orgRemaining, memberRemaining := p.OrganizationLimit, limit
+	for _, row := range rows {
+		charge := row.Amount
+		if row.Status == organizationreservation.StatusSettled {
+			charge = row.SettledAmount
+		}
+		if charge < 0 {
+			return xerrors.ValidationError("invalid charge")
+		}
+		if p.OrganizationLimit > 0 {
+			if charge > orgRemaining {
+				return xerrors.ValidationError("organization quota exceeded")
+			}
+			orgRemaining -= charge
+		}
+		if limit > 0 && row.MemberID == in.UserID {
+			if charge > memberRemaining {
+				return xerrors.ValidationError("member quota exceeded")
+			}
+			memberRemaining -= charge
+		}
+	}
+	if (p.OrganizationLimit > 0 && rate > orgRemaining) || (limit > 0 && rate > memberRemaining) {
+		return xerrors.ValidationError("quota exceeded")
+	}
+	return nil
 }

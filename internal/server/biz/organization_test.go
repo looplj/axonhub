@@ -18,6 +18,7 @@ import (
 	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
+	"github.com/looplj/axonhub/internal/ent/apikey"
 	"github.com/looplj/axonhub/internal/ent/organizationentry"
 	"github.com/looplj/axonhub/internal/ent/organizationreservation"
 	"github.com/looplj/axonhub/internal/ent/role"
@@ -51,7 +52,7 @@ func setupOrganizations(t *testing.T) organizationFixture {
 	for _, pid := range []int{first, second} {
 		db.UserProject.Create().SetUserID(admin.ID).SetProjectID(pid).SetIsOwner(true).SaveX(setup)
 	}
-	db.UserProject.Create().SetUserID(member.ID).SetProjectID(first).SaveX(setup)
+	db.UserProject.Create().SetUserID(member.ID).SetProjectID(first).SetScopes([]string{"write_requests"}).SaveX(setup)
 	s := NewOrganizationService(db, users)
 	id, err := s.Create(owner, "Team", []int{first, second})
 	require.NoError(t, err)
@@ -312,4 +313,72 @@ func TestOrganizationInterruptedDispatch(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOrganizationKeyAttribution(t *testing.T) {
+	for _, kind := range []apikey.Type{apikey.TypePersonal, apikey.TypeServiceAccount, apikey.TypeUser} {
+		t.Run(string(kind), func(t *testing.T) {
+			f, in := setupReservation(t)
+			key := f.db.APIKey.Create().SetProjectID(f.first).SetUserID(f.target).SetType(kind).SetName(t.Name()).SetKey(t.Name()).SaveX(f.setup)
+			ctx := contexts.WithProjectID(contexts.WithAPIKey(authz.NewAPIKeyContext(ent.NewContext(t.Context(), f.db), key.ID, f.first), key), f.first)
+			_, err := f.service.ReserveForKey(contexts.WithProjectID(ctx, f.other), in)
+			require.Error(t, err)
+			ctx = contexts.WithProjectID(ctx, f.first)
+			in.UserID = f.manager
+			row, err := f.service.ReserveForKey(ctx, in)
+			require.NoError(t, err)
+			require.Equal(t, f.target, row.MemberID)
+			require.Equal(t, string(kind), row.Principal)
+			require.Equal(t, key.ID, row.APIKeyID)
+			in.UserID, in.APIKeyID, in.Principal = f.target, key.ID, string(kind)
+			f.db.APIKey.UpdateOne(key).SetStatus(apikey.StatusDisabled).ExecX(f.setup)
+			require.Error(t, f.service.StartReservation(ctx, in))
+			require.NoError(t, f.service.Release(ctx, f.org, in.ReservationID))
+		})
+	}
+}
+
+func TestOrganizationQuotaAndAccessChanges(t *testing.T) {
+	f, in := setupReservation(t)
+	require.NoError(t, f.service.SetBillingPolicy(f.owner, f.org, BillingPolicy{Tariffs: map[string]int64{"model": 12}, OrganizationLimit: 20}))
+	_, err := f.service.Reserve(f.member, in)
+	require.NoError(t, err)
+	other := in
+	other.ReservationID = "other"
+	_, err = f.service.Reserve(f.admin, other)
+	require.ErrorContains(t, err, "quota")
+	require.NoError(t, f.service.SetArchived(f.owner, f.org, true))
+	require.Error(t, f.service.StartReservation(f.member, in))
+	require.NoError(t, f.service.SetArchived(f.owner, f.org, false))
+	require.NoError(t, f.service.RemoveMember(f.owner, f.org, f.target))
+	require.Error(t, f.service.StartReservation(f.member, in))
+	require.NoError(t, f.service.Release(f.member, f.org, in.ReservationID))
+}
+
+func TestOrganizationConcurrentSettlement(t *testing.T) {
+	f, in := setupReservation(t)
+	s := f.service
+	_, err := s.Reserve(f.member, in)
+	require.NoError(t, err)
+	require.NoError(t, s.StartReservation(f.member, in))
+	require.NoError(t, s.checkpoint(f.member, f.org, in.ReservationID, "success", "response", false))
+	t.Run("writers", func(t *testing.T) {
+		for range 2 {
+			t.Run("settle", func(t *testing.T) {
+				t.Parallel()
+				require.NoError(t, s.Settle(f.member, f.org, in.ReservationID))
+			})
+		}
+	})
+	require.Equal(t, int64(88), f.db.Organization.GetX(f.setup, f.org).Balance)
+	require.Equal(t, 2, f.db.OrganizationEntry.Query().CountX(f.setup))
+}
+
+func TestOrganizationDispatchRechecksPermission(t *testing.T) {
+	f, in := setupReservation(t)
+	_, err := f.service.Reserve(f.member, in)
+	require.NoError(t, err)
+	f.db.UserProject.Update().Where(userproject.UserIDEQ(f.target), userproject.ProjectIDEQ(f.first)).SetScopes([]string{}).ExecX(f.setup)
+	require.Error(t, f.service.StartReservation(f.member, in))
+	require.NoError(t, f.service.Release(f.member, f.org, in.ReservationID))
 }
