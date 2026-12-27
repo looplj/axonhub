@@ -19,6 +19,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/project"
 	"github.com/looplj/axonhub/internal/ent/role"
 	"github.com/looplj/axonhub/internal/ent/user"
+	"github.com/looplj/axonhub/internal/pkg/xerrors"
 	"github.com/looplj/axonhub/internal/scopes"
 )
 
@@ -122,6 +123,24 @@ func (s *InvitationService) CreateInvitation(ctx context.Context, projectID, rol
 	}, nil
 }
 
+// RevokeInvitation invalidates a project invitation without affecting registered members.
+func (s *InvitationService) RevokeInvitation(ctx context.Context, projectID int, token string) error {
+	if err := s.canInvite(ctx, projectID); err != nil {
+		return xerrors.ForbiddenError(err.Error())
+	}
+
+	_, err := authz.RunAsHost(ctx, s.entFromContext(ctx), "invitation-revoke", func(ctx context.Context) (int, error) {
+		return s.entFromContext(ctx).Invitation.Delete().Where(
+			invitation.ProjectIDEQ(projectID),
+			invitation.TokenHashEQ(hashInvitationToken(token)),
+		).Exec(ctx)
+	})
+	if err != nil {
+		return fmt.Errorf("failed to revoke invitation: %w", err)
+	}
+	return nil
+}
+
 // GetInvitation returns valid invitation metadata for a token.
 func (s *InvitationService) GetInvitation(ctx context.Context, token string) (*InvitationInfo, error) {
 	row, err := authz.RunWithSystemBypass(ctx, "invitation-read", func(ctx context.Context) (*ent.Invitation, error) {
@@ -184,40 +203,21 @@ func (s *InvitationService) RegisterInvitation(ctx context.Context, token, email
 			}
 
 			now := time.Now()
-			expiryPredicate := invitation.Or(
-				invitation.ExpiresAtIsNil(),
-				invitation.ExpiresAtGT(now),
+			// Recheck revocation and expiry when claiming a use, after the initial lookup.
+			claim := client.Invitation.Update().Where(
+				invitation.IDEQ(invitationRow.ID),
+				invitation.DeletedAtEQ(0),
+				invitation.Or(invitation.ExpiresAtIsNil(), invitation.ExpiresAtGT(now)),
 			)
-
 			if invitationRow.MaxUses > 0 {
-				updated, err := client.Invitation.Update().
-					Where(
-						invitation.IDEQ(invitationRow.ID),
-						invitation.UsedCountLT(invitationRow.MaxUses),
-						expiryPredicate,
-					).
-					AddUsedCount(1).
-					Save(ctx)
-				if err != nil {
-					return fmt.Errorf("failed to use invitation: %w", err)
-				}
-				if updated != 1 {
-					return fmt.Errorf("invitation is no longer valid")
-				}
-			} else {
-				updated, err := client.Invitation.Update().
-					Where(
-						invitation.IDEQ(invitationRow.ID),
-						expiryPredicate,
-					).
-					AddUsedCount(1).
-					Save(ctx)
-				if err != nil {
-					return fmt.Errorf("failed to use invitation: %w", err)
-				}
-				if updated != 1 {
-					return fmt.Errorf("invitation is no longer valid")
-				}
+				claim.Where(invitation.UsedCountLT(invitationRow.MaxUses))
+			}
+			updated, err := claim.AddUsedCount(1).Save(ctx)
+			if err != nil {
+				return fmt.Errorf("failed to use invitation: %w", err)
+			}
+			if updated != 1 {
+				return fmt.Errorf("invitation is no longer valid")
 			}
 
 			hashedPassword, err := HashPassword(password)
