@@ -9,6 +9,7 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/zap"
 
+	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/apikey"
@@ -365,7 +366,9 @@ func (s *ProjectService) DeleteProject(ctx context.Context, id int) error {
 		}
 
 		// 4. Remove organization links before soft deleting the project.
-		if _, err = client.OrganizationProject.Delete().Where(organizationproject.ProjectIDEQ(id)).Exec(ctx); err != nil {
+		if _, err = authz.RunAsHost(ctx, client, "project-delete-organization-links", func(hostCtx context.Context) (int, error) {
+			return client.OrganizationProject.Delete().Where(organizationproject.ProjectIDEQ(id)).Exec(hostCtx)
+		}); err != nil {
 			return fmt.Errorf("failed to delete organization links: %w", err)
 		}
 
