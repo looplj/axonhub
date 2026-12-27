@@ -447,6 +447,30 @@ func (f OrganizationProjectMutationRuleFunc) EvalMutation(ctx context.Context, m
 	return Denyf("ent/privacy: unexpected mutation type %T, expect *ent.OrganizationProjectMutation", m)
 }
 
+// The OrganizationReservationQueryRuleFunc type is an adapter to allow the use of ordinary
+// functions as a query rule.
+type OrganizationReservationQueryRuleFunc func(context.Context, *ent.OrganizationReservationQuery) error
+
+// EvalQuery return f(ctx, q).
+func (f OrganizationReservationQueryRuleFunc) EvalQuery(ctx context.Context, q ent.Query) error {
+	if q, ok := q.(*ent.OrganizationReservationQuery); ok {
+		return f(ctx, q)
+	}
+	return Denyf("ent/privacy: unexpected query type %T, expect *ent.OrganizationReservationQuery", q)
+}
+
+// The OrganizationReservationMutationRuleFunc type is an adapter to allow the use of ordinary
+// functions as a mutation rule.
+type OrganizationReservationMutationRuleFunc func(context.Context, *ent.OrganizationReservationMutation) error
+
+// EvalMutation calls f(ctx, m).
+func (f OrganizationReservationMutationRuleFunc) EvalMutation(ctx context.Context, m ent.Mutation) error {
+	if m, ok := m.(*ent.OrganizationReservationMutation); ok {
+		return f(ctx, m)
+	}
+	return Denyf("ent/privacy: unexpected mutation type %T, expect *ent.OrganizationReservationMutation", m)
+}
+
 // The PluginQueryRuleFunc type is an adapter to allow the use of ordinary
 // functions as a query rule.
 type PluginQueryRuleFunc func(context.Context, *ent.PluginQuery) error
@@ -1038,6 +1062,8 @@ func queryFilter(q ent.Query) (Filter, error) {
 		return q.Filter(), nil
 	case *ent.OrganizationProjectQuery:
 		return q.Filter(), nil
+	case *ent.OrganizationReservationQuery:
+		return q.Filter(), nil
 	case *ent.PluginQuery:
 		return q.Filter(), nil
 	case *ent.PluginScheduleQuery:
@@ -1116,6 +1142,8 @@ func mutationFilter(m ent.Mutation) (Filter, error) {
 	case *ent.OrganizationEntryMutation:
 		return m.Filter(), nil
 	case *ent.OrganizationProjectMutation:
+		return m.Filter(), nil
+	case *ent.OrganizationReservationMutation:
 		return m.Filter(), nil
 	case *ent.PluginMutation:
 		return m.Filter(), nil

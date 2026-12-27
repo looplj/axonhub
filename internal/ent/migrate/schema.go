@@ -406,6 +406,8 @@ var (
 		{Name: "name", Type: field.TypeString, Size: 100},
 		{Name: "archived", Type: field.TypeBool, Default: false},
 		{Name: "balance", Type: field.TypeInt64, Default: 0},
+		{Name: "held_balance", Type: field.TypeInt64, Default: 0},
+		{Name: "billing_policy", Type: field.TypeJSON},
 	}
 	// OrganizationsTable holds the schema information for the "organizations" table.
 	OrganizationsTable = &schema.Table{
@@ -473,6 +475,46 @@ var (
 				Name:    "organization_projects_by_organization",
 				Unique:  false,
 				Columns: []*schema.Column{OrganizationProjectsColumns[3]},
+			},
+		},
+	}
+	// OrganizationReservationsColumns holds the columns for the "organization_reservations" table.
+	OrganizationReservationsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "created_at", Type: field.TypeTime, Default: schema.Expr("CURRENT_TIMESTAMP")},
+		{Name: "updated_at", Type: field.TypeTime, Default: schema.Expr("CURRENT_TIMESTAMP")},
+		{Name: "reservation_id", Type: field.TypeString, Size: 128},
+		{Name: "organization_id", Type: field.TypeInt},
+		{Name: "member_id", Type: field.TypeInt},
+		{Name: "project_id", Type: field.TypeInt},
+		{Name: "model", Type: field.TypeString, Size: 200},
+		{Name: "amount", Type: field.TypeInt64},
+		{Name: "api_key_id", Type: field.TypeInt, Nullable: true},
+		{Name: "principal", Type: field.TypeString, Nullable: true, Size: 32},
+		{Name: "operation", Type: field.TypeString, Nullable: true, Size: 64},
+		{Name: "quota_scope", Type: field.TypeString, Nullable: true, Size: 32},
+		{Name: "price_snapshot", Type: field.TypeInt64, Nullable: true},
+		{Name: "provider_evidence", Type: field.TypeString, Nullable: true, Size: 128},
+		{Name: "outcome", Type: field.TypeString, Nullable: true, Size: 32},
+		{Name: "dispatch_before", Type: field.TypeTime, Nullable: true},
+		{Name: "settled_amount", Type: field.TypeInt64, Default: 0},
+		{Name: "status", Type: field.TypeEnum, Enums: []string{"pending", "started", "settled", "released", "review"}, Default: "pending"},
+	}
+	// OrganizationReservationsTable holds the schema information for the "organization_reservations" table.
+	OrganizationReservationsTable = &schema.Table{
+		Name:       "organization_reservations",
+		Columns:    OrganizationReservationsColumns,
+		PrimaryKey: []*schema.Column{OrganizationReservationsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "organization_reservations_by_id",
+				Unique:  true,
+				Columns: []*schema.Column{OrganizationReservationsColumns[4], OrganizationReservationsColumns[3]},
+			},
+			{
+				Name:    "organization_reservations_by_member",
+				Unique:  false,
+				Columns: []*schema.Column{OrganizationReservationsColumns[4], OrganizationReservationsColumns[5], OrganizationReservationsColumns[18]},
 			},
 		},
 	}
@@ -1384,6 +1426,7 @@ var (
 		OrganizationsTable,
 		OrganizationEntriesTable,
 		OrganizationProjectsTable,
+		OrganizationReservationsTable,
 		PluginsTable,
 		PluginSchedulesTable,
 		PluginScheduleRunsTable,

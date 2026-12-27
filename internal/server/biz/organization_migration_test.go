@@ -25,7 +25,7 @@ func TestOrganizationMigration(t *testing.T) {
 	var previous []*schema.Table
 	for _, table := range migrate.Tables {
 		switch table.Name {
-		case "organizations", "organization_projects", "organization_entries":
+		case "organizations", "organization_projects", "organization_entries", "organization_reservations":
 			continue
 		}
 		previous = append(previous, table)

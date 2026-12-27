@@ -84,6 +84,26 @@ func (_c *OrganizationCreate) SetNillableBalance(v *int64) *OrganizationCreate {
 	return _c
 }
 
+// SetHeldBalance sets the "held_balance" field.
+func (_c *OrganizationCreate) SetHeldBalance(v int64) *OrganizationCreate {
+	_c.mutation.SetHeldBalance(v)
+	return _c
+}
+
+// SetNillableHeldBalance sets the "held_balance" field if the given value is not nil.
+func (_c *OrganizationCreate) SetNillableHeldBalance(v *int64) *OrganizationCreate {
+	if v != nil {
+		_c.SetHeldBalance(*v)
+	}
+	return _c
+}
+
+// SetBillingPolicy sets the "billing_policy" field.
+func (_c *OrganizationCreate) SetBillingPolicy(v map[string]interface{}) *OrganizationCreate {
+	_c.mutation.SetBillingPolicy(v)
+	return _c
+}
+
 // Mutation returns the OrganizationMutation object of the builder.
 func (_c *OrganizationCreate) Mutation() *OrganizationMutation {
 	return _c.mutation
@@ -143,6 +163,14 @@ func (_c *OrganizationCreate) defaults() error {
 		v := organization.DefaultBalance
 		_c.mutation.SetBalance(v)
 	}
+	if _, ok := _c.mutation.HeldBalance(); !ok {
+		v := organization.DefaultHeldBalance
+		_c.mutation.SetHeldBalance(v)
+	}
+	if _, ok := _c.mutation.BillingPolicy(); !ok {
+		v := organization.DefaultBillingPolicy
+		_c.mutation.SetBillingPolicy(v)
+	}
 	return nil
 }
 
@@ -166,6 +194,17 @@ func (_c *OrganizationCreate) check() error {
 		if err := organization.BalanceValidator(v); err != nil {
 			return &ValidationError{Name: "balance", err: fmt.Errorf(`ent: validator failed for field "Organization.balance": %w`, err)}
 		}
+	}
+	if _, ok := _c.mutation.HeldBalance(); !ok {
+		return &ValidationError{Name: "held_balance", err: errors.New(`ent: missing required field "Organization.held_balance"`)}
+	}
+	if v, ok := _c.mutation.HeldBalance(); ok {
+		if err := organization.HeldBalanceValidator(v); err != nil {
+			return &ValidationError{Name: "held_balance", err: fmt.Errorf(`ent: validator failed for field "Organization.held_balance": %w`, err)}
+		}
+	}
+	if _, ok := _c.mutation.BillingPolicy(); !ok {
+		return &ValidationError{Name: "billing_policy", err: errors.New(`ent: missing required field "Organization.billing_policy"`)}
 	}
 	return nil
 }
@@ -213,6 +252,14 @@ func (_c *OrganizationCreate) createSpec() (*Organization, *sqlgraph.CreateSpec)
 	if value, ok := _c.mutation.Balance(); ok {
 		_spec.SetField(organization.FieldBalance, field.TypeInt64, value)
 		_node.Balance = value
+	}
+	if value, ok := _c.mutation.HeldBalance(); ok {
+		_spec.SetField(organization.FieldHeldBalance, field.TypeInt64, value)
+		_node.HeldBalance = value
+	}
+	if value, ok := _c.mutation.BillingPolicy(); ok {
+		_spec.SetField(organization.FieldBillingPolicy, field.TypeJSON, value)
+		_node.BillingPolicy = value
 	}
 	return _node, _spec
 }
@@ -305,6 +352,36 @@ func (u *OrganizationUpsert) UpdateBalance() *OrganizationUpsert {
 // AddBalance adds v to the "balance" field.
 func (u *OrganizationUpsert) AddBalance(v int64) *OrganizationUpsert {
 	u.Add(organization.FieldBalance, v)
+	return u
+}
+
+// SetHeldBalance sets the "held_balance" field.
+func (u *OrganizationUpsert) SetHeldBalance(v int64) *OrganizationUpsert {
+	u.Set(organization.FieldHeldBalance, v)
+	return u
+}
+
+// UpdateHeldBalance sets the "held_balance" field to the value that was provided on create.
+func (u *OrganizationUpsert) UpdateHeldBalance() *OrganizationUpsert {
+	u.SetExcluded(organization.FieldHeldBalance)
+	return u
+}
+
+// AddHeldBalance adds v to the "held_balance" field.
+func (u *OrganizationUpsert) AddHeldBalance(v int64) *OrganizationUpsert {
+	u.Add(organization.FieldHeldBalance, v)
+	return u
+}
+
+// SetBillingPolicy sets the "billing_policy" field.
+func (u *OrganizationUpsert) SetBillingPolicy(v map[string]interface{}) *OrganizationUpsert {
+	u.Set(organization.FieldBillingPolicy, v)
+	return u
+}
+
+// UpdateBillingPolicy sets the "billing_policy" field to the value that was provided on create.
+func (u *OrganizationUpsert) UpdateBillingPolicy() *OrganizationUpsert {
+	u.SetExcluded(organization.FieldBillingPolicy)
 	return u
 }
 
@@ -402,6 +479,41 @@ func (u *OrganizationUpsertOne) AddBalance(v int64) *OrganizationUpsertOne {
 func (u *OrganizationUpsertOne) UpdateBalance() *OrganizationUpsertOne {
 	return u.Update(func(s *OrganizationUpsert) {
 		s.UpdateBalance()
+	})
+}
+
+// SetHeldBalance sets the "held_balance" field.
+func (u *OrganizationUpsertOne) SetHeldBalance(v int64) *OrganizationUpsertOne {
+	return u.Update(func(s *OrganizationUpsert) {
+		s.SetHeldBalance(v)
+	})
+}
+
+// AddHeldBalance adds v to the "held_balance" field.
+func (u *OrganizationUpsertOne) AddHeldBalance(v int64) *OrganizationUpsertOne {
+	return u.Update(func(s *OrganizationUpsert) {
+		s.AddHeldBalance(v)
+	})
+}
+
+// UpdateHeldBalance sets the "held_balance" field to the value that was provided on create.
+func (u *OrganizationUpsertOne) UpdateHeldBalance() *OrganizationUpsertOne {
+	return u.Update(func(s *OrganizationUpsert) {
+		s.UpdateHeldBalance()
+	})
+}
+
+// SetBillingPolicy sets the "billing_policy" field.
+func (u *OrganizationUpsertOne) SetBillingPolicy(v map[string]interface{}) *OrganizationUpsertOne {
+	return u.Update(func(s *OrganizationUpsert) {
+		s.SetBillingPolicy(v)
+	})
+}
+
+// UpdateBillingPolicy sets the "billing_policy" field to the value that was provided on create.
+func (u *OrganizationUpsertOne) UpdateBillingPolicy() *OrganizationUpsertOne {
+	return u.Update(func(s *OrganizationUpsert) {
+		s.UpdateBillingPolicy()
 	})
 }
 
@@ -665,6 +777,41 @@ func (u *OrganizationUpsertBulk) AddBalance(v int64) *OrganizationUpsertBulk {
 func (u *OrganizationUpsertBulk) UpdateBalance() *OrganizationUpsertBulk {
 	return u.Update(func(s *OrganizationUpsert) {
 		s.UpdateBalance()
+	})
+}
+
+// SetHeldBalance sets the "held_balance" field.
+func (u *OrganizationUpsertBulk) SetHeldBalance(v int64) *OrganizationUpsertBulk {
+	return u.Update(func(s *OrganizationUpsert) {
+		s.SetHeldBalance(v)
+	})
+}
+
+// AddHeldBalance adds v to the "held_balance" field.
+func (u *OrganizationUpsertBulk) AddHeldBalance(v int64) *OrganizationUpsertBulk {
+	return u.Update(func(s *OrganizationUpsert) {
+		s.AddHeldBalance(v)
+	})
+}
+
+// UpdateHeldBalance sets the "held_balance" field to the value that was provided on create.
+func (u *OrganizationUpsertBulk) UpdateHeldBalance() *OrganizationUpsertBulk {
+	return u.Update(func(s *OrganizationUpsert) {
+		s.UpdateHeldBalance()
+	})
+}
+
+// SetBillingPolicy sets the "billing_policy" field.
+func (u *OrganizationUpsertBulk) SetBillingPolicy(v map[string]interface{}) *OrganizationUpsertBulk {
+	return u.Update(func(s *OrganizationUpsert) {
+		s.SetBillingPolicy(v)
+	})
+}
+
+// UpdateBillingPolicy sets the "billing_policy" field to the value that was provided on create.
+func (u *OrganizationUpsertBulk) UpdateBillingPolicy() *OrganizationUpsertBulk {
+	return u.Update(func(s *OrganizationUpsert) {
+		s.UpdateBillingPolicy()
 	})
 }
 

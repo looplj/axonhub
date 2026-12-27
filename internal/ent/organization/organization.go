@@ -24,6 +24,10 @@ const (
 	FieldArchived = "archived"
 	// FieldBalance holds the string denoting the balance field in the database.
 	FieldBalance = "balance"
+	// FieldHeldBalance holds the string denoting the held_balance field in the database.
+	FieldHeldBalance = "held_balance"
+	// FieldBillingPolicy holds the string denoting the billing_policy field in the database.
+	FieldBillingPolicy = "billing_policy"
 	// Table holds the table name of the organization in the database.
 	Table = "organizations"
 )
@@ -36,6 +40,8 @@ var Columns = []string{
 	FieldName,
 	FieldArchived,
 	FieldBalance,
+	FieldHeldBalance,
+	FieldBillingPolicy,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -70,6 +76,12 @@ var (
 	DefaultBalance int64
 	// BalanceValidator is a validator for the "balance" field. It is called by the builders before save.
 	BalanceValidator func(int64) error
+	// DefaultHeldBalance holds the default value on creation for the "held_balance" field.
+	DefaultHeldBalance int64
+	// HeldBalanceValidator is a validator for the "held_balance" field. It is called by the builders before save.
+	HeldBalanceValidator func(int64) error
+	// DefaultBillingPolicy holds the default value on creation for the "billing_policy" field.
+	DefaultBillingPolicy map[string]interface{}
 )
 
 // OrderOption defines the ordering options for the Organization queries.
@@ -103,4 +115,9 @@ func ByArchived(opts ...sql.OrderTermOption) OrderOption {
 // ByBalance orders the results by the balance field.
 func ByBalance(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldBalance, opts...).ToFunc()
+}
+
+// ByHeldBalance orders the results by the held_balance field.
+func ByHeldBalance(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldHeldBalance, opts...).ToFunc()
 }

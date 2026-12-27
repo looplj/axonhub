@@ -215,3 +215,57 @@ func TestOrganizationConcurrentDebits(t *testing.T) {
 	require.Equal(t, int64(2), f.db.Organization.GetX(f.setup, f.org).Balance)
 	require.Equal(t, 2, f.db.OrganizationEntry.Query().CountX(f.setup))
 }
+
+func setupReservation(t *testing.T) (organizationFixture, ReservationInput) {
+	t.Helper()
+	f := setupOrganizations(t)
+	_, err := f.service.RecordPayment(f.owner, f.org, UnitPayment{"initial", "credit", 100})
+	require.NoError(t, err)
+	require.NoError(t, f.service.SetBillingPolicy(f.owner, f.org, BillingPolicy{Tariffs: map[string]int64{"model": 12}, MemberLimits: []MemberLimit{{UserID: f.target, Limit: 20}}}))
+	return f, ReservationInput{OrganizationID: f.org, ProjectID: f.first, UserID: f.target, Principal: "user", Model: "model", ReservationID: "request-1", Operation: "chat"}
+}
+
+func TestOrganizationDispatchFence(t *testing.T) {
+	f, in := setupReservation(t)
+	s := f.service
+	r, err := s.Reserve(f.member, in)
+	require.NoError(t, err)
+	require.Equal(t, int64(12), r.PriceSnapshot)
+	_, err = s.RecordPayment(f.owner, f.org, UnitPayment{"held", "debit", 90})
+	require.Error(t, err)
+	bad := in
+	bad.ProjectID = f.second
+	_, err = s.Reserve(f.member, bad)
+	require.Error(t, err)
+	bad = in
+	bad.ReservationID = "second"
+	_, err = s.Reserve(f.member, bad)
+	require.Error(t, err)
+	bad = in
+	bad.Model = "other"
+	require.Error(t, s.StartReservation(f.member, bad))
+	require.NoError(t, s.StartReservation(f.member, in))
+	require.Error(t, s.StartReservation(f.member, in))
+	require.Error(t, s.Release(f.member, f.org, in.ReservationID))
+	require.Error(t, s.Settle(f.member, f.org, in.ReservationID))
+	require.NoError(t, s.SetBillingPolicy(f.owner, f.org, BillingPolicy{Tariffs: map[string]int64{"model": 50}}))
+	f.db.OrganizationReservation.UpdateOneID(r.ID).SetProviderEvidence("response").SetOutcome("success").ExecX(f.setup)
+	require.NoError(t, s.Settle(f.member, f.org, in.ReservationID))
+	require.NoError(t, s.Settle(f.member, f.org, in.ReservationID))
+	o := f.db.Organization.GetX(f.setup, f.org)
+	require.Equal(t, int64(88), o.Balance)
+	require.Zero(t, o.HeldBalance)
+	require.Equal(t, 2, f.db.OrganizationEntry.Query().CountX(f.setup))
+}
+
+func TestOrganizationCancelPending(t *testing.T) {
+	f, in := setupReservation(t)
+	_, err := f.service.Reserve(f.member, in)
+	require.NoError(t, err)
+	require.Error(t, f.service.Release(f.member, f.foreign, in.ReservationID))
+	for range 2 {
+		require.NoError(t, f.service.Release(f.member, f.org, in.ReservationID))
+	}
+	require.Error(t, f.service.StartReservation(f.member, in))
+	require.Zero(t, f.db.Organization.GetX(f.setup, f.org).HeldBalance)
+}

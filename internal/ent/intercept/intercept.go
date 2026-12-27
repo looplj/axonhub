@@ -22,6 +22,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/organization"
 	"github.com/looplj/axonhub/internal/ent/organizationentry"
 	"github.com/looplj/axonhub/internal/ent/organizationproject"
+	"github.com/looplj/axonhub/internal/ent/organizationreservation"
 	"github.com/looplj/axonhub/internal/ent/plugin"
 	"github.com/looplj/axonhub/internal/ent/pluginschedule"
 	"github.com/looplj/axonhub/internal/ent/pluginschedulerun"
@@ -479,6 +480,33 @@ func (f TraverseOrganizationProject) Traverse(ctx context.Context, q ent.Query) 
 		return f(ctx, q)
 	}
 	return fmt.Errorf("unexpected query type %T. expect *ent.OrganizationProjectQuery", q)
+}
+
+// The OrganizationReservationFunc type is an adapter to allow the use of ordinary function as a Querier.
+type OrganizationReservationFunc func(context.Context, *ent.OrganizationReservationQuery) (ent.Value, error)
+
+// Query calls f(ctx, q).
+func (f OrganizationReservationFunc) Query(ctx context.Context, q ent.Query) (ent.Value, error) {
+	if q, ok := q.(*ent.OrganizationReservationQuery); ok {
+		return f(ctx, q)
+	}
+	return nil, fmt.Errorf("unexpected query type %T. expect *ent.OrganizationReservationQuery", q)
+}
+
+// The TraverseOrganizationReservation type is an adapter to allow the use of ordinary function as Traverser.
+type TraverseOrganizationReservation func(context.Context, *ent.OrganizationReservationQuery) error
+
+// Intercept is a dummy implementation of Intercept that returns the next Querier in the pipeline.
+func (f TraverseOrganizationReservation) Intercept(next ent.Querier) ent.Querier {
+	return next
+}
+
+// Traverse calls f(ctx, q).
+func (f TraverseOrganizationReservation) Traverse(ctx context.Context, q ent.Query) error {
+	if q, ok := q.(*ent.OrganizationReservationQuery); ok {
+		return f(ctx, q)
+	}
+	return fmt.Errorf("unexpected query type %T. expect *ent.OrganizationReservationQuery", q)
 }
 
 // The PluginFunc type is an adapter to allow the use of ordinary function as a Querier.
@@ -1106,6 +1134,8 @@ func NewQuery(q ent.Query) (Query, error) {
 		return &query[*ent.OrganizationEntryQuery, predicate.OrganizationEntry, organizationentry.OrderOption]{typ: ent.TypeOrganizationEntry, tq: q}, nil
 	case *ent.OrganizationProjectQuery:
 		return &query[*ent.OrganizationProjectQuery, predicate.OrganizationProject, organizationproject.OrderOption]{typ: ent.TypeOrganizationProject, tq: q}, nil
+	case *ent.OrganizationReservationQuery:
+		return &query[*ent.OrganizationReservationQuery, predicate.OrganizationReservation, organizationreservation.OrderOption]{typ: ent.TypeOrganizationReservation, tq: q}, nil
 	case *ent.PluginQuery:
 		return &query[*ent.PluginQuery, predicate.Plugin, plugin.OrderOption]{typ: ent.TypePlugin, tq: q}, nil
 	case *ent.PluginScheduleQuery:

@@ -64,7 +64,7 @@ func (s *OrganizationService) RecordPayment(ctx context.Context, id int, in Unit
 			}
 			balance := org.Balance
 			if in.Kind == organizationentry.KindDebit {
-				if in.Amount > balance {
+				if in.Amount > balance-org.HeldBalance {
 					return nil, xerrors.ValidationError("insufficient unit balance")
 				}
 				balance -= in.Amount
@@ -74,7 +74,7 @@ func (s *OrganizationService) RecordPayment(ctx context.Context, id int, in Unit
 				}
 				balance += in.Amount
 			}
-			n, err := db.Organization.Update().Where(organization.IDEQ(id), organization.ArchivedEQ(false), organization.BalanceEQ(org.Balance)).SetBalance(balance).Save(host)
+			n, err := db.Organization.Update().Where(organization.IDEQ(id), organization.ArchivedEQ(false), organization.HeldBalanceEQ(org.HeldBalance), organization.BalanceEQ(org.Balance)).SetBalance(balance).Save(host)
 			if err != nil {
 				return nil, err
 			}

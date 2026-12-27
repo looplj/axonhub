@@ -107,6 +107,18 @@ func RegisterOrganizationRoutes(group *gin.RouterGroup, service *biz.Organizatio
 		usage, err := service.Usage(c.Request.Context(), organizationID(c), in.From, in.To)
 		organizationResponse(c, http.StatusOK, usage, err)
 	})
+	org.GET("/billing", func(c *gin.Context) {
+		policy, err := service.BillingPolicy(c.Request.Context(), organizationID(c))
+		organizationResponse(c, http.StatusOK, policy, err)
+	})
+	org.PUT("/billing", func(c *gin.Context) {
+		var in biz.BillingPolicy
+		if !organizationBody(c, &in) {
+			return
+		}
+		err := service.SetBillingPolicy(c.Request.Context(), organizationID(c), in)
+		organizationResponse(c, http.StatusNoContent, nil, err)
+	})
 	org.GET("/wallet", func(c *gin.Context) {
 		var in struct {
 			Before int `form:"before" binding:"min=0"`
