@@ -23,6 +23,9 @@ import (
 	"github.com/looplj/axonhub/internal/ent/invitation"
 	"github.com/looplj/axonhub/internal/ent/model"
 	"github.com/looplj/axonhub/internal/ent/oidcidentity"
+	"github.com/looplj/axonhub/internal/ent/organization"
+	"github.com/looplj/axonhub/internal/ent/organizationentry"
+	"github.com/looplj/axonhub/internal/ent/organizationproject"
 	"github.com/looplj/axonhub/internal/ent/plugin"
 	"github.com/looplj/axonhub/internal/ent/pluginschedule"
 	"github.com/looplj/axonhub/internal/ent/pluginschedulerun"
@@ -116,6 +119,9 @@ func checkColumn(t, c string) error {
 			invitation.Table:               invitation.ValidColumn,
 			model.Table:                    model.ValidColumn,
 			oidcidentity.Table:             oidcidentity.ValidColumn,
+			organization.Table:             organization.ValidColumn,
+			organizationentry.Table:        organizationentry.ValidColumn,
+			organizationproject.Table:      organizationproject.ValidColumn,
 			plugin.Table:                   plugin.ValidColumn,
 			pluginschedule.Table:           pluginschedule.ValidColumn,
 			pluginschedulerun.Table:        pluginschedulerun.ValidColumn,
