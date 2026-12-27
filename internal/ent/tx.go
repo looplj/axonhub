@@ -36,6 +36,8 @@ type Tx struct {
 	OIDCIdentity *OIDCIdentityClient
 	// Organization is the client for interacting with the Organization builders.
 	Organization *OrganizationClient
+	// OrganizationEntry is the client for interacting with the OrganizationEntry builders.
+	OrganizationEntry *OrganizationEntryClient
 	// OrganizationProject is the client for interacting with the OrganizationProject builders.
 	OrganizationProject *OrganizationProjectClient
 	// Plugin is the client for interacting with the Plugin builders.
@@ -225,6 +227,7 @@ func (tx *Tx) init() {
 	tx.Model = NewModelClient(tx.config)
 	tx.OIDCIdentity = NewOIDCIdentityClient(tx.config)
 	tx.Organization = NewOrganizationClient(tx.config)
+	tx.OrganizationEntry = NewOrganizationEntryClient(tx.config)
 	tx.OrganizationProject = NewOrganizationProjectClient(tx.config)
 	tx.Plugin = NewPluginClient(tx.config)
 	tx.PluginSchedule = NewPluginScheduleClient(tx.config)

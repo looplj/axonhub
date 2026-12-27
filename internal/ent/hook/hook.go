@@ -153,6 +153,18 @@ func (f OrganizationFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.OrganizationMutation", m)
 }
 
+// The OrganizationEntryFunc type is an adapter to allow the use of ordinary
+// function as OrganizationEntry mutator.
+type OrganizationEntryFunc func(context.Context, *ent.OrganizationEntryMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f OrganizationEntryFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.OrganizationEntryMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.OrganizationEntryMutation", m)
+}
+
 // The OrganizationProjectFunc type is an adapter to allow the use of ordinary
 // function as OrganizationProject mutator.
 type OrganizationProjectFunc func(context.Context, *ent.OrganizationProjectMutation) (ent.Value, error)

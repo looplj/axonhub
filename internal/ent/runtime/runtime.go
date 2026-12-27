@@ -17,6 +17,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/model"
 	"github.com/looplj/axonhub/internal/ent/oidcidentity"
 	"github.com/looplj/axonhub/internal/ent/organization"
+	"github.com/looplj/axonhub/internal/ent/organizationentry"
 	"github.com/looplj/axonhub/internal/ent/organizationproject"
 	"github.com/looplj/axonhub/internal/ent/plugin"
 	"github.com/looplj/axonhub/internal/ent/pluginschedule"
@@ -528,6 +529,70 @@ func init() {
 	organizationDescArchived := organizationFields[1].Descriptor()
 	// organization.DefaultArchived holds the default value on creation for the archived field.
 	organization.DefaultArchived = organizationDescArchived.Default.(bool)
+	// organizationDescBalance is the schema descriptor for balance field.
+	organizationDescBalance := organizationFields[2].Descriptor()
+	// organization.DefaultBalance holds the default value on creation for the balance field.
+	organization.DefaultBalance = organizationDescBalance.Default.(int64)
+	// organization.BalanceValidator is a validator for the "balance" field. It is called by the builders before save.
+	organization.BalanceValidator = organizationDescBalance.Validators[0].(func(int64) error)
+	organizationentryMixin := schema.OrganizationEntry{}.Mixin()
+	organizationentry.Policy = privacy.NewPolicies(schema.OrganizationEntry{})
+	organizationentry.Hooks[0] = func(next ent.Mutator) ent.Mutator {
+		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+			if err := organizationentry.Policy.EvalMutation(ctx, m); err != nil {
+				return nil, err
+			}
+			return next.Mutate(ctx, m)
+		})
+	}
+	organizationentryMixinFields0 := organizationentryMixin[0].Fields()
+	_ = organizationentryMixinFields0
+	organizationentryFields := schema.OrganizationEntry{}.Fields()
+	_ = organizationentryFields
+	// organizationentryDescCreatedAt is the schema descriptor for created_at field.
+	organizationentryDescCreatedAt := organizationentryMixinFields0[0].Descriptor()
+	// organizationentry.DefaultCreatedAt holds the default value on creation for the created_at field.
+	organizationentry.DefaultCreatedAt = organizationentryDescCreatedAt.Default.(func() time.Time)
+	// organizationentryDescUpdatedAt is the schema descriptor for updated_at field.
+	organizationentryDescUpdatedAt := organizationentryMixinFields0[1].Descriptor()
+	// organizationentry.DefaultUpdatedAt holds the default value on creation for the updated_at field.
+	organizationentry.DefaultUpdatedAt = organizationentryDescUpdatedAt.Default.(func() time.Time)
+	// organizationentry.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
+	organizationentry.UpdateDefaultUpdatedAt = organizationentryDescUpdatedAt.UpdateDefault.(func() time.Time)
+	// organizationentryDescOrganizationID is the schema descriptor for organization_id field.
+	organizationentryDescOrganizationID := organizationentryFields[0].Descriptor()
+	// organizationentry.OrganizationIDValidator is a validator for the "organization_id" field. It is called by the builders before save.
+	organizationentry.OrganizationIDValidator = organizationentryDescOrganizationID.Validators[0].(func(int) error)
+	// organizationentryDescActorID is the schema descriptor for actor_id field.
+	organizationentryDescActorID := organizationentryFields[1].Descriptor()
+	// organizationentry.ActorIDValidator is a validator for the "actor_id" field. It is called by the builders before save.
+	organizationentry.ActorIDValidator = organizationentryDescActorID.Validators[0].(func(int) error)
+	// organizationentryDescReference is the schema descriptor for reference field.
+	organizationentryDescReference := organizationentryFields[3].Descriptor()
+	// organizationentry.ReferenceValidator is a validator for the "reference" field. It is called by the builders before save.
+	organizationentry.ReferenceValidator = func() func(string) error {
+		validators := organizationentryDescReference.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(reference string) error {
+			for _, fn := range fns {
+				if err := fn(reference); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// organizationentryDescAmount is the schema descriptor for amount field.
+	organizationentryDescAmount := organizationentryFields[4].Descriptor()
+	// organizationentry.AmountValidator is a validator for the "amount" field. It is called by the builders before save.
+	organizationentry.AmountValidator = organizationentryDescAmount.Validators[0].(func(int64) error)
+	// organizationentryDescBalance is the schema descriptor for balance field.
+	organizationentryDescBalance := organizationentryFields[5].Descriptor()
+	// organizationentry.BalanceValidator is a validator for the "balance" field. It is called by the builders before save.
+	organizationentry.BalanceValidator = organizationentryDescBalance.Validators[0].(func(int64) error)
 	organizationprojectMixin := schema.OrganizationProject{}.Mixin()
 	organizationproject.Policy = privacy.NewPolicies(schema.OrganizationProject{})
 	organizationproject.Hooks[0] = func(next ent.Mutator) ent.Mutator {

@@ -1,12 +1,15 @@
-// 职责: 验证组织权限、项目隔离、成员事务。
+// 职责: 验证组织权限、项目隔离、成员事务与整数收支。
 // 关联文件:
 //   internal/server/biz/organization.go
 //   internal/server/biz/organization_report.go
+//   internal/server/biz/organization_wallet.go
 
 package biz
 
 import (
 	"context"
+	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -15,6 +18,7 @@ import (
 	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
+	"github.com/looplj/axonhub/internal/ent/organizationentry"
 	"github.com/looplj/axonhub/internal/ent/role"
 	"github.com/looplj/axonhub/internal/ent/user"
 	"github.com/looplj/axonhub/internal/ent/userproject"
@@ -63,7 +67,7 @@ func TestOrganizationIsolation(t *testing.T) {
 	require.Equal(t, []OrganizationAccess{{ID: f.org, Name: "Team", ProjectIDs: []int{f.first}}}, list)
 	_, err = s.Members(f.member, f.org, 0)
 	require.Error(t, err)
-	_, err = s.Members(f.admin, f.foreign, 0)
+	_, err = s.Wallet(f.admin, f.foreign, 0)
 	require.Error(t, err)
 	_, err = s.Create(f.admin, "forbidden", []int{f.first})
 	require.Error(t, err)
@@ -147,4 +151,67 @@ func TestOrganizationUsage(t *testing.T) {
 	require.Error(t, err)
 	_, err = f.service.Usage(f.admin, f.foreign, now, now.Add(time.Hour))
 	require.Error(t, err)
+}
+
+func TestOrganizationPayments(t *testing.T) {
+	f := setupOrganizations(t)
+	s := f.service
+	credit := UnitPayment{"payment-1", organizationentry.KindCredit, 100}
+	_, err := s.RecordPayment(f.admin, f.org, credit)
+	require.Error(t, err)
+	first, err := s.RecordPayment(f.owner, f.org, credit)
+	require.NoError(t, err)
+	require.Equal(t, int64(100), first.Balance)
+	require.Equal(t, "unit", first.Unit)
+	_, err = s.RecordPayment(f.owner, f.foreign, credit)
+	require.NoError(t, err)
+	debit := UnitPayment{"payment-2", organizationentry.KindDebit, 75}
+	receipt, err := s.RecordPayment(f.owner, f.org, debit)
+	require.NoError(t, err)
+	require.Equal(t, int64(25), receipt.Balance)
+	replay, err := s.RecordPayment(f.owner, f.org, credit)
+	require.NoError(t, err)
+	require.Equal(t, first, replay)
+	for _, bad := range []UnitPayment{
+		{"payment-1", "credit", 101}, {"payment-1", "debit", 100}, {"overdraw", "debit", 26}, {"overflow", "credit", math.MaxInt64}, {"negative", "credit", -1}, {"", "debit", 1}, {"unsafe", "unknown", 1}, {"reservation:reserved", "credit", 1},
+	} {
+		_, err = s.RecordPayment(f.owner, f.org, bad)
+		require.Error(t, err)
+	}
+	wallet, err := s.Wallet(f.admin, f.org, 0)
+	require.NoError(t, err)
+	require.Equal(t, int64(25), wallet.Balance)
+	require.Len(t, wallet.Entries, 2)
+	require.Equal(t, receipt.ID, wallet.Entries[0].ID)
+	for _, entry := range wallet.Entries {
+		require.Equal(t, f.org, entry.OrganizationID)
+		require.Empty(t, entry.Reference)
+		require.Zero(t, entry.ActorID)
+	}
+	_, err = s.Wallet(f.member, f.org, 0)
+	require.Error(t, err)
+	f.db.OrganizationEntry.Use(func(next ent.Mutator) ent.Mutator {
+		return ent.MutateFunc(func(context.Context, ent.Mutation) (ent.Value, error) { return nil, errors.New("write failed") })
+	})
+	_, err = s.RecordPayment(f.owner, f.org, UnitPayment{"failed", "credit", 10})
+	require.Error(t, err)
+	require.Equal(t, int64(25), f.db.Organization.GetX(f.setup, f.org).Balance)
+}
+
+func TestOrganizationConcurrentDebits(t *testing.T) {
+	f := setupOrganizations(t)
+	_, err := f.service.RecordPayment(f.owner, f.org, UnitPayment{"initial", "credit", 10})
+	require.NoError(t, err)
+	var result [2]error
+	t.Run("last units", func(t *testing.T) {
+		for i, ref := range []string{"first", "second"} {
+			t.Run(ref, func(t *testing.T) {
+				t.Parallel()
+				_, result[i] = f.service.RecordPayment(f.owner, f.org, UnitPayment{ref, "debit", 8})
+			})
+		}
+	})
+	require.NotEqual(t, result[0] == nil, result[1] == nil)
+	require.Equal(t, int64(2), f.db.Organization.GetX(f.setup, f.org).Balance)
+	require.Equal(t, 2, f.db.OrganizationEntry.Query().CountX(f.setup))
 }

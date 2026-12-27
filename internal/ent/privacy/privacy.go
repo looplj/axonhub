@@ -399,6 +399,30 @@ func (f OrganizationMutationRuleFunc) EvalMutation(ctx context.Context, m ent.Mu
 	return Denyf("ent/privacy: unexpected mutation type %T, expect *ent.OrganizationMutation", m)
 }
 
+// The OrganizationEntryQueryRuleFunc type is an adapter to allow the use of ordinary
+// functions as a query rule.
+type OrganizationEntryQueryRuleFunc func(context.Context, *ent.OrganizationEntryQuery) error
+
+// EvalQuery return f(ctx, q).
+func (f OrganizationEntryQueryRuleFunc) EvalQuery(ctx context.Context, q ent.Query) error {
+	if q, ok := q.(*ent.OrganizationEntryQuery); ok {
+		return f(ctx, q)
+	}
+	return Denyf("ent/privacy: unexpected query type %T, expect *ent.OrganizationEntryQuery", q)
+}
+
+// The OrganizationEntryMutationRuleFunc type is an adapter to allow the use of ordinary
+// functions as a mutation rule.
+type OrganizationEntryMutationRuleFunc func(context.Context, *ent.OrganizationEntryMutation) error
+
+// EvalMutation calls f(ctx, m).
+func (f OrganizationEntryMutationRuleFunc) EvalMutation(ctx context.Context, m ent.Mutation) error {
+	if m, ok := m.(*ent.OrganizationEntryMutation); ok {
+		return f(ctx, m)
+	}
+	return Denyf("ent/privacy: unexpected mutation type %T, expect *ent.OrganizationEntryMutation", m)
+}
+
 // The OrganizationProjectQueryRuleFunc type is an adapter to allow the use of ordinary
 // functions as a query rule.
 type OrganizationProjectQueryRuleFunc func(context.Context, *ent.OrganizationProjectQuery) error
@@ -1010,6 +1034,8 @@ func queryFilter(q ent.Query) (Filter, error) {
 		return q.Filter(), nil
 	case *ent.OrganizationQuery:
 		return q.Filter(), nil
+	case *ent.OrganizationEntryQuery:
+		return q.Filter(), nil
 	case *ent.OrganizationProjectQuery:
 		return q.Filter(), nil
 	case *ent.PluginQuery:
@@ -1086,6 +1112,8 @@ func mutationFilter(m ent.Mutation) (Filter, error) {
 	case *ent.OIDCIdentityMutation:
 		return m.Filter(), nil
 	case *ent.OrganizationMutation:
+		return m.Filter(), nil
+	case *ent.OrganizationEntryMutation:
 		return m.Filter(), nil
 	case *ent.OrganizationProjectMutation:
 		return m.Filter(), nil

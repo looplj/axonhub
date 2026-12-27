@@ -20,6 +20,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/model"
 	"github.com/looplj/axonhub/internal/ent/oidcidentity"
 	"github.com/looplj/axonhub/internal/ent/organization"
+	"github.com/looplj/axonhub/internal/ent/organizationentry"
 	"github.com/looplj/axonhub/internal/ent/organizationproject"
 	"github.com/looplj/axonhub/internal/ent/plugin"
 	"github.com/looplj/axonhub/internal/ent/pluginschedule"
@@ -424,6 +425,33 @@ func (f TraverseOrganization) Traverse(ctx context.Context, q ent.Query) error {
 		return f(ctx, q)
 	}
 	return fmt.Errorf("unexpected query type %T. expect *ent.OrganizationQuery", q)
+}
+
+// The OrganizationEntryFunc type is an adapter to allow the use of ordinary function as a Querier.
+type OrganizationEntryFunc func(context.Context, *ent.OrganizationEntryQuery) (ent.Value, error)
+
+// Query calls f(ctx, q).
+func (f OrganizationEntryFunc) Query(ctx context.Context, q ent.Query) (ent.Value, error) {
+	if q, ok := q.(*ent.OrganizationEntryQuery); ok {
+		return f(ctx, q)
+	}
+	return nil, fmt.Errorf("unexpected query type %T. expect *ent.OrganizationEntryQuery", q)
+}
+
+// The TraverseOrganizationEntry type is an adapter to allow the use of ordinary function as Traverser.
+type TraverseOrganizationEntry func(context.Context, *ent.OrganizationEntryQuery) error
+
+// Intercept is a dummy implementation of Intercept that returns the next Querier in the pipeline.
+func (f TraverseOrganizationEntry) Intercept(next ent.Querier) ent.Querier {
+	return next
+}
+
+// Traverse calls f(ctx, q).
+func (f TraverseOrganizationEntry) Traverse(ctx context.Context, q ent.Query) error {
+	if q, ok := q.(*ent.OrganizationEntryQuery); ok {
+		return f(ctx, q)
+	}
+	return fmt.Errorf("unexpected query type %T. expect *ent.OrganizationEntryQuery", q)
 }
 
 // The OrganizationProjectFunc type is an adapter to allow the use of ordinary function as a Querier.
@@ -1074,6 +1102,8 @@ func NewQuery(q ent.Query) (Query, error) {
 		return &query[*ent.OIDCIdentityQuery, predicate.OIDCIdentity, oidcidentity.OrderOption]{typ: ent.TypeOIDCIdentity, tq: q}, nil
 	case *ent.OrganizationQuery:
 		return &query[*ent.OrganizationQuery, predicate.Organization, organization.OrderOption]{typ: ent.TypeOrganization, tq: q}, nil
+	case *ent.OrganizationEntryQuery:
+		return &query[*ent.OrganizationEntryQuery, predicate.OrganizationEntry, organizationentry.OrderOption]{typ: ent.TypeOrganizationEntry, tq: q}, nil
 	case *ent.OrganizationProjectQuery:
 		return &query[*ent.OrganizationProjectQuery, predicate.OrganizationProject, organizationproject.OrderOption]{typ: ent.TypeOrganizationProject, tq: q}, nil
 	case *ent.PluginQuery:

@@ -49,6 +49,27 @@ func (_u *OrganizationUpdate) SetNillableArchived(v *bool) *OrganizationUpdate {
 	return _u
 }
 
+// SetBalance sets the "balance" field.
+func (_u *OrganizationUpdate) SetBalance(v int64) *OrganizationUpdate {
+	_u.mutation.ResetBalance()
+	_u.mutation.SetBalance(v)
+	return _u
+}
+
+// SetNillableBalance sets the "balance" field if the given value is not nil.
+func (_u *OrganizationUpdate) SetNillableBalance(v *int64) *OrganizationUpdate {
+	if v != nil {
+		_u.SetBalance(*v)
+	}
+	return _u
+}
+
+// AddBalance adds value to the "balance" field.
+func (_u *OrganizationUpdate) AddBalance(v int64) *OrganizationUpdate {
+	_u.mutation.AddBalance(v)
+	return _u
+}
+
 // Mutation returns the OrganizationMutation object of the builder.
 func (_u *OrganizationUpdate) Mutation() *OrganizationMutation {
 	return _u.mutation
@@ -96,6 +117,16 @@ func (_u *OrganizationUpdate) defaults() error {
 	return nil
 }
 
+// check runs all checks and user-defined validators on the builder.
+func (_u *OrganizationUpdate) check() error {
+	if v, ok := _u.mutation.Balance(); ok {
+		if err := organization.BalanceValidator(v); err != nil {
+			return &ValidationError{Name: "balance", err: fmt.Errorf(`ent: validator failed for field "Organization.balance": %w`, err)}
+		}
+	}
+	return nil
+}
+
 // Modify adds a statement modifier for attaching custom logic to the UPDATE statement.
 func (_u *OrganizationUpdate) Modify(modifiers ...func(u *sql.UpdateBuilder)) *OrganizationUpdate {
 	_u.modifiers = append(_u.modifiers, modifiers...)
@@ -103,6 +134,9 @@ func (_u *OrganizationUpdate) Modify(modifiers ...func(u *sql.UpdateBuilder)) *O
 }
 
 func (_u *OrganizationUpdate) sqlSave(ctx context.Context) (_node int, err error) {
+	if err := _u.check(); err != nil {
+		return _node, err
+	}
 	_spec := sqlgraph.NewUpdateSpec(organization.Table, organization.Columns, sqlgraph.NewFieldSpec(organization.FieldID, field.TypeInt))
 	if ps := _u.mutation.predicates; len(ps) > 0 {
 		_spec.Predicate = func(selector *sql.Selector) {
@@ -116,6 +150,12 @@ func (_u *OrganizationUpdate) sqlSave(ctx context.Context) (_node int, err error
 	}
 	if value, ok := _u.mutation.Archived(); ok {
 		_spec.SetField(organization.FieldArchived, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.Balance(); ok {
+		_spec.SetField(organization.FieldBalance, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedBalance(); ok {
+		_spec.AddField(organization.FieldBalance, field.TypeInt64, value)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
@@ -156,6 +196,27 @@ func (_u *OrganizationUpdateOne) SetNillableArchived(v *bool) *OrganizationUpdat
 	if v != nil {
 		_u.SetArchived(*v)
 	}
+	return _u
+}
+
+// SetBalance sets the "balance" field.
+func (_u *OrganizationUpdateOne) SetBalance(v int64) *OrganizationUpdateOne {
+	_u.mutation.ResetBalance()
+	_u.mutation.SetBalance(v)
+	return _u
+}
+
+// SetNillableBalance sets the "balance" field if the given value is not nil.
+func (_u *OrganizationUpdateOne) SetNillableBalance(v *int64) *OrganizationUpdateOne {
+	if v != nil {
+		_u.SetBalance(*v)
+	}
+	return _u
+}
+
+// AddBalance adds value to the "balance" field.
+func (_u *OrganizationUpdateOne) AddBalance(v int64) *OrganizationUpdateOne {
+	_u.mutation.AddBalance(v)
 	return _u
 }
 
@@ -219,6 +280,16 @@ func (_u *OrganizationUpdateOne) defaults() error {
 	return nil
 }
 
+// check runs all checks and user-defined validators on the builder.
+func (_u *OrganizationUpdateOne) check() error {
+	if v, ok := _u.mutation.Balance(); ok {
+		if err := organization.BalanceValidator(v); err != nil {
+			return &ValidationError{Name: "balance", err: fmt.Errorf(`ent: validator failed for field "Organization.balance": %w`, err)}
+		}
+	}
+	return nil
+}
+
 // Modify adds a statement modifier for attaching custom logic to the UPDATE statement.
 func (_u *OrganizationUpdateOne) Modify(modifiers ...func(u *sql.UpdateBuilder)) *OrganizationUpdateOne {
 	_u.modifiers = append(_u.modifiers, modifiers...)
@@ -226,6 +297,9 @@ func (_u *OrganizationUpdateOne) Modify(modifiers ...func(u *sql.UpdateBuilder))
 }
 
 func (_u *OrganizationUpdateOne) sqlSave(ctx context.Context) (_node *Organization, err error) {
+	if err := _u.check(); err != nil {
+		return _node, err
+	}
 	_spec := sqlgraph.NewUpdateSpec(organization.Table, organization.Columns, sqlgraph.NewFieldSpec(organization.FieldID, field.TypeInt))
 	id, ok := _u.mutation.ID()
 	if !ok {
@@ -256,6 +330,12 @@ func (_u *OrganizationUpdateOne) sqlSave(ctx context.Context) (_node *Organizati
 	}
 	if value, ok := _u.mutation.Archived(); ok {
 		_spec.SetField(organization.FieldArchived, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.Balance(); ok {
+		_spec.SetField(organization.FieldBalance, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedBalance(); ok {
+		_spec.AddField(organization.FieldBalance, field.TypeInt64, value)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	_node = &Organization{config: _u.config}

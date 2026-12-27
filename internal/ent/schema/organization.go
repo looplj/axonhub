@@ -1,4 +1,4 @@
-// 职责: 保存组织名称与归档状态。
+// 职责: 保存组织名称、归档状态与整数余额。
 // 关联文件:
 //   internal/server/biz/organization.go
 //   internal/server/api/organization.go
@@ -24,6 +24,7 @@ func (Organization) Fields() []ent.Field {
 	return []ent.Field{
 		field.String("name").NotEmpty().MaxLen(100).Immutable(),
 		field.Bool("archived").Default(false),
+		field.Int64("balance").NonNegative().Default(0),
 	}
 }
 

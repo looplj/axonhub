@@ -70,6 +70,20 @@ func (_c *OrganizationCreate) SetNillableArchived(v *bool) *OrganizationCreate {
 	return _c
 }
 
+// SetBalance sets the "balance" field.
+func (_c *OrganizationCreate) SetBalance(v int64) *OrganizationCreate {
+	_c.mutation.SetBalance(v)
+	return _c
+}
+
+// SetNillableBalance sets the "balance" field if the given value is not nil.
+func (_c *OrganizationCreate) SetNillableBalance(v *int64) *OrganizationCreate {
+	if v != nil {
+		_c.SetBalance(*v)
+	}
+	return _c
+}
+
 // Mutation returns the OrganizationMutation object of the builder.
 func (_c *OrganizationCreate) Mutation() *OrganizationMutation {
 	return _c.mutation
@@ -125,6 +139,10 @@ func (_c *OrganizationCreate) defaults() error {
 		v := organization.DefaultArchived
 		_c.mutation.SetArchived(v)
 	}
+	if _, ok := _c.mutation.Balance(); !ok {
+		v := organization.DefaultBalance
+		_c.mutation.SetBalance(v)
+	}
 	return nil
 }
 
@@ -140,6 +158,14 @@ func (_c *OrganizationCreate) check() error {
 	}
 	if _, ok := _c.mutation.Archived(); !ok {
 		return &ValidationError{Name: "archived", err: errors.New(`ent: missing required field "Organization.archived"`)}
+	}
+	if _, ok := _c.mutation.Balance(); !ok {
+		return &ValidationError{Name: "balance", err: errors.New(`ent: missing required field "Organization.balance"`)}
+	}
+	if v, ok := _c.mutation.Balance(); ok {
+		if err := organization.BalanceValidator(v); err != nil {
+			return &ValidationError{Name: "balance", err: fmt.Errorf(`ent: validator failed for field "Organization.balance": %w`, err)}
+		}
 	}
 	return nil
 }
@@ -183,6 +209,10 @@ func (_c *OrganizationCreate) createSpec() (*Organization, *sqlgraph.CreateSpec)
 	if value, ok := _c.mutation.Archived(); ok {
 		_spec.SetField(organization.FieldArchived, field.TypeBool, value)
 		_node.Archived = value
+	}
+	if value, ok := _c.mutation.Balance(); ok {
+		_spec.SetField(organization.FieldBalance, field.TypeInt64, value)
+		_node.Balance = value
 	}
 	return _node, _spec
 }
@@ -260,6 +290,24 @@ func (u *OrganizationUpsert) UpdateArchived() *OrganizationUpsert {
 	return u
 }
 
+// SetBalance sets the "balance" field.
+func (u *OrganizationUpsert) SetBalance(v int64) *OrganizationUpsert {
+	u.Set(organization.FieldBalance, v)
+	return u
+}
+
+// UpdateBalance sets the "balance" field to the value that was provided on create.
+func (u *OrganizationUpsert) UpdateBalance() *OrganizationUpsert {
+	u.SetExcluded(organization.FieldBalance)
+	return u
+}
+
+// AddBalance adds v to the "balance" field.
+func (u *OrganizationUpsert) AddBalance(v int64) *OrganizationUpsert {
+	u.Add(organization.FieldBalance, v)
+	return u
+}
+
 // UpdateNewValues updates the mutable fields using the new values that were set on create.
 // Using this option is equivalent to using:
 //
@@ -333,6 +381,27 @@ func (u *OrganizationUpsertOne) SetArchived(v bool) *OrganizationUpsertOne {
 func (u *OrganizationUpsertOne) UpdateArchived() *OrganizationUpsertOne {
 	return u.Update(func(s *OrganizationUpsert) {
 		s.UpdateArchived()
+	})
+}
+
+// SetBalance sets the "balance" field.
+func (u *OrganizationUpsertOne) SetBalance(v int64) *OrganizationUpsertOne {
+	return u.Update(func(s *OrganizationUpsert) {
+		s.SetBalance(v)
+	})
+}
+
+// AddBalance adds v to the "balance" field.
+func (u *OrganizationUpsertOne) AddBalance(v int64) *OrganizationUpsertOne {
+	return u.Update(func(s *OrganizationUpsert) {
+		s.AddBalance(v)
+	})
+}
+
+// UpdateBalance sets the "balance" field to the value that was provided on create.
+func (u *OrganizationUpsertOne) UpdateBalance() *OrganizationUpsertOne {
+	return u.Update(func(s *OrganizationUpsert) {
+		s.UpdateBalance()
 	})
 }
 
@@ -575,6 +644,27 @@ func (u *OrganizationUpsertBulk) SetArchived(v bool) *OrganizationUpsertBulk {
 func (u *OrganizationUpsertBulk) UpdateArchived() *OrganizationUpsertBulk {
 	return u.Update(func(s *OrganizationUpsert) {
 		s.UpdateArchived()
+	})
+}
+
+// SetBalance sets the "balance" field.
+func (u *OrganizationUpsertBulk) SetBalance(v int64) *OrganizationUpsertBulk {
+	return u.Update(func(s *OrganizationUpsert) {
+		s.SetBalance(v)
+	})
+}
+
+// AddBalance adds v to the "balance" field.
+func (u *OrganizationUpsertBulk) AddBalance(v int64) *OrganizationUpsertBulk {
+	return u.Update(func(s *OrganizationUpsert) {
+		s.AddBalance(v)
+	})
+}
+
+// UpdateBalance sets the "balance" field to the value that was provided on create.
+func (u *OrganizationUpsertBulk) UpdateBalance() *OrganizationUpsertBulk {
+	return u.Update(func(s *OrganizationUpsert) {
+		s.UpdateBalance()
 	})
 }
 

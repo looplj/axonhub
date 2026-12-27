@@ -1,7 +1,8 @@
-// 职责: 提供组织成员管理和用量的管理接口。
+// 职责: 提供组织成员管理、用量和整数收支的管理接口。
 // 关联文件:
 //   internal/server/routes.go
 //   internal/server/biz/organization.go
+//   internal/server/biz/organization_wallet.go
 //   internal/server/biz/organization_report.go
 // 注意事项: 路由仅接受用户 JWT，组织内的项目范围由服务端确定。
 
@@ -105,6 +106,25 @@ func RegisterOrganizationRoutes(group *gin.RouterGroup, service *biz.Organizatio
 		}
 		usage, err := service.Usage(c.Request.Context(), organizationID(c), in.From, in.To)
 		organizationResponse(c, http.StatusOK, usage, err)
+	})
+	org.GET("/wallet", func(c *gin.Context) {
+		var in struct {
+			Before int `form:"before" binding:"min=0"`
+		}
+		if err := c.ShouldBindQuery(&in); err != nil {
+			JSONError(c, http.StatusBadRequest, errors.New("invalid cursor"))
+			return
+		}
+		wallet, err := service.Wallet(c.Request.Context(), organizationID(c), in.Before)
+		organizationResponse(c, http.StatusOK, wallet, err)
+	})
+	org.POST("/payments", func(c *gin.Context) {
+		var in biz.UnitPayment
+		if !organizationBody(c, &in) {
+			return
+		}
+		receipt, err := service.RecordPayment(c.Request.Context(), organizationID(c), in)
+		organizationResponse(c, http.StatusOK, receipt, err)
 	})
 }
 

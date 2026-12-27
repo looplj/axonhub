@@ -405,6 +405,7 @@ var (
 		{Name: "updated_at", Type: field.TypeTime, Default: schema.Expr("CURRENT_TIMESTAMP")},
 		{Name: "name", Type: field.TypeString, Size: 100},
 		{Name: "archived", Type: field.TypeBool, Default: false},
+		{Name: "balance", Type: field.TypeInt64, Default: 0},
 	}
 	// OrganizationsTable holds the schema information for the "organizations" table.
 	OrganizationsTable = &schema.Table{
@@ -416,6 +417,36 @@ var (
 				Name:    "organizations_by_name",
 				Unique:  true,
 				Columns: []*schema.Column{OrganizationsColumns[3]},
+			},
+		},
+	}
+	// OrganizationEntriesColumns holds the columns for the "organization_entries" table.
+	OrganizationEntriesColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "created_at", Type: field.TypeTime, Default: schema.Expr("CURRENT_TIMESTAMP")},
+		{Name: "updated_at", Type: field.TypeTime, Default: schema.Expr("CURRENT_TIMESTAMP")},
+		{Name: "organization_id", Type: field.TypeInt},
+		{Name: "actor_id", Type: field.TypeInt},
+		{Name: "kind", Type: field.TypeEnum, Enums: []string{"credit", "debit"}},
+		{Name: "reference", Type: field.TypeString, Size: 96},
+		{Name: "amount", Type: field.TypeInt64},
+		{Name: "balance", Type: field.TypeInt64},
+	}
+	// OrganizationEntriesTable holds the schema information for the "organization_entries" table.
+	OrganizationEntriesTable = &schema.Table{
+		Name:       "organization_entries",
+		Columns:    OrganizationEntriesColumns,
+		PrimaryKey: []*schema.Column{OrganizationEntriesColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "organization_entries_by_reference",
+				Unique:  true,
+				Columns: []*schema.Column{OrganizationEntriesColumns[3], OrganizationEntriesColumns[6]},
+			},
+			{
+				Name:    "organization_entries_by_organization_id",
+				Unique:  false,
+				Columns: []*schema.Column{OrganizationEntriesColumns[3], OrganizationEntriesColumns[0]},
 			},
 		},
 	}
@@ -1351,6 +1382,7 @@ var (
 		ModelsTable,
 		OidcIdentitiesTable,
 		OrganizationsTable,
+		OrganizationEntriesTable,
 		OrganizationProjectsTable,
 		PluginsTable,
 		PluginSchedulesTable,

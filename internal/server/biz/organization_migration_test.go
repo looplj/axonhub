@@ -2,6 +2,7 @@
 // 关联文件:
 //   internal/ent/schema/organization.go
 //   internal/ent/schema/organization_project.go
+//   internal/ent/schema/organization_entry.go
 
 package biz
 
@@ -24,7 +25,7 @@ func TestOrganizationMigration(t *testing.T) {
 	var previous []*schema.Table
 	for _, table := range migrate.Tables {
 		switch table.Name {
-		case "organizations", "organization_projects":
+		case "organizations", "organization_projects", "organization_entries":
 			continue
 		}
 		previous = append(previous, table)
@@ -35,6 +36,7 @@ func TestOrganizationMigration(t *testing.T) {
 		require.NoError(t, db.Schema.Create(ctx, migrate.WithForeignKeys(false)))
 		require.Equal(t, p.Name, db.Project.GetX(ctx, p.ID).Name)
 		require.Zero(t, db.Organization.Query().CountX(ctx))
+		require.Zero(t, db.OrganizationEntry.Query().CountX(ctx))
 		require.Zero(t, db.OrganizationProject.Query().CountX(ctx))
 	}
 }

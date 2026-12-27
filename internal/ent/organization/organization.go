@@ -22,6 +22,8 @@ const (
 	FieldName = "name"
 	// FieldArchived holds the string denoting the archived field in the database.
 	FieldArchived = "archived"
+	// FieldBalance holds the string denoting the balance field in the database.
+	FieldBalance = "balance"
 	// Table holds the table name of the organization in the database.
 	Table = "organizations"
 )
@@ -33,6 +35,7 @@ var Columns = []string{
 	FieldUpdatedAt,
 	FieldName,
 	FieldArchived,
+	FieldBalance,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -63,6 +66,10 @@ var (
 	NameValidator func(string) error
 	// DefaultArchived holds the default value on creation for the "archived" field.
 	DefaultArchived bool
+	// DefaultBalance holds the default value on creation for the "balance" field.
+	DefaultBalance int64
+	// BalanceValidator is a validator for the "balance" field. It is called by the builders before save.
+	BalanceValidator func(int64) error
 )
 
 // OrderOption defines the ordering options for the Organization queries.
@@ -91,4 +98,9 @@ func ByName(opts ...sql.OrderTermOption) OrderOption {
 // ByArchived orders the results by the archived field.
 func ByArchived(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldArchived, opts...).ToFunc()
+}
+
+// ByBalance orders the results by the balance field.
+func ByBalance(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldBalance, opts...).ToFunc()
 }
