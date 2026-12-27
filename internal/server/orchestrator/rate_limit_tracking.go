@@ -41,13 +41,22 @@ func (m *rateLimitTracking) Name() string {
 
 func (m *rateLimitTracking) OnOutboundLlmResponse(ctx context.Context, response *llm.Response) (*llm.Response, error) {
 	channel := m.outbound.GetCurrentChannel()
-	if channel == nil || response == nil || response.Usage == nil {
+	if channel == nil {
+		return response, nil
+	}
+
+	reservedChannel, reserved := m.outbound.takeReservedTokens()
+	if response == nil || response.Usage == nil {
 		return response, nil
 	}
 
 	totalTokens := response.Usage.TotalTokens
 	if totalTokens > 0 {
-		m.tracker.AddTokens(channel.ID, totalTokens)
+		delta := totalTokens
+		if reserved > 0 && reservedChannel == channel.ID {
+			delta = totalTokens - reserved
+		}
+		m.tracker.AdjustTokens(channel.ID, delta)
 
 		if log.DebugEnabled(ctx) {
 			log.Debug(ctx, "Incremented rate limit token count",
@@ -98,6 +107,15 @@ func (m *rateLimitTracking) OnOutboundRawError(ctx context.Context, err error) {
 	// Only cool down a channel on upstream rate limiting. The Retry-After
 	// header takes precedence when present; otherwise fall back to a short
 	// default so headerless 429s still route around the hot channel.
+	// This attempt produced no billable response, so release its TPM
+	// reservation before any cooldown handling.
+	if reservedChannel, reserved := m.outbound.takeReservedTokens(); reserved > 0 {
+		if reservedChannel == 0 {
+			reservedChannel = channel.ID
+		}
+		m.tracker.AdjustTokens(reservedChannel, -reserved)
+	}
+
 	if ExtractStatusCodeFromError(err) != http.StatusTooManyRequests {
 		return
 	}
@@ -142,7 +160,12 @@ func (s *rateLimitTrackingStream) Current() *llm.Response {
 	if event.Usage != nil && event.Usage.TotalTokens > 0 {
 		channel := s.outbound.GetCurrentChannel()
 		if channel != nil {
-			s.tracker.AddTokens(channel.ID, event.Usage.TotalTokens)
+			reservedChannel, reserved := s.outbound.takeReservedTokens()
+			delta := event.Usage.TotalTokens
+			if reserved > 0 && reservedChannel == channel.ID {
+				delta -= reserved
+			}
+			s.tracker.AdjustTokens(channel.ID, delta)
 
 			if log.DebugEnabled(s.ctx) {
 				log.Debug(s.ctx, "Incremented rate limit token count from stream",

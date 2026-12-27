@@ -63,6 +63,49 @@ func (t *ChannelRequestTracker) TryAcquireRequest(channelID int, limit int64) bo
 	return true
 }
 
+// TryAcquireTokens atomically checks that a token reservation fits in the
+// channel's TPM limit for the current fixed minute bucket and adds it to the
+// counter. A non-positive limit means no TPM limit is configured, so no
+// reservation is made. A reservation that would push the counter past the
+// limit is rejected, which keeps concurrent admissions inside the limit.
+func (t *ChannelRequestTracker) TryAcquireTokens(channelID int, tokens, limit int64) bool {
+	if limit <= 0 {
+		return true
+	}
+	if tokens < 0 {
+		tokens = 0
+	}
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	w := t.getOrResetWindow(channelID)
+	if w.tokens >= limit || w.tokens+tokens > limit {
+		return false
+	}
+
+	w.tokens += tokens
+
+	return true
+}
+
+// AdjustTokens adds a signed delta to a channel's token count, used to settle
+// a reservation against the actual usage. The count never drops below zero.
+func (t *ChannelRequestTracker) AdjustTokens(channelID int, delta int64) {
+	if delta == 0 {
+		return
+	}
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	w := t.getOrResetWindow(channelID)
+	w.tokens += delta
+	if w.tokens < 0 {
+		w.tokens = 0
+	}
+}
+
 // AddTokens adds token count for a channel.
 func (t *ChannelRequestTracker) AddTokens(channelID int, tokens int64) {
 	if tokens <= 0 {

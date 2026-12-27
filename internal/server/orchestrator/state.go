@@ -120,6 +120,12 @@ type PersistenceState struct {
 	// It is copied from the orchestrator; it is not stored on context.Context.
 	EventBus *events.Bus
 
+	// ReservedTokens is the token estimate reserved in the channel TPM tracker
+	// for the current outbound attempt, settled against actual usage when the
+	// response completes. ReservedTokensChannelID is the channel it belongs to.
+	ReservedTokens          int64
+	ReservedTokensChannelID int
+
 	// OutboundAttempt is the 1-based count of outbound attempts started for this
 	// request, including same-channel retries. Zero means no attempt has started.
 	OutboundAttempt int
