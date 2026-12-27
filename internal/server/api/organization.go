@@ -128,6 +128,20 @@ func RegisterOrganizationRoutes(group *gin.RouterGroup, service *biz.Organizatio
 		result, err := service.Reserve(c.Request.Context(), in)
 		organizationResponse(c, http.StatusCreated, result, err)
 	})
+	org.POST("/reservations/:reservation/settle", func(c *gin.Context) {
+		var in struct {
+			Amount int64 `json:"amount" binding:"gt=0"`
+		}
+		if !organizationBody(c, &in) {
+			return
+		}
+		err := service.FinishForUser(c.Request.Context(), c.Param("reservation"), in.Amount, false)
+		organizationResponse(c, http.StatusNoContent, nil, err)
+	})
+	org.DELETE("/reservations/:reservation", func(c *gin.Context) {
+		err := service.FinishForUser(c.Request.Context(), c.Param("reservation"), 0, true)
+		organizationResponse(c, http.StatusNoContent, nil, err)
+	})
 	org.GET("/wallet", func(c *gin.Context) {
 		var in struct {
 			Before int `form:"before" binding:"min=0"`

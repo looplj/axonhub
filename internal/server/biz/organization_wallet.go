@@ -11,6 +11,7 @@ import (
 	"context"
 	"math"
 	"regexp"
+	"strings"
 
 	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/contexts"
@@ -40,7 +41,7 @@ func (s *OrganizationService) RecordPayment(ctx context.Context, id int, in Unit
 	if err != nil {
 		return UnitReceipt{}, err
 	}
-	if in.Amount <= 0 || !unitReference.MatchString(in.Reference) || organizationentry.KindValidator(in.Kind) != nil {
+	if in.Amount <= 0 || strings.HasPrefix(in.Reference, "reservation:") || !unitReference.MatchString(in.Reference) || organizationentry.KindValidator(in.Kind) != nil {
 		return UnitReceipt{}, xerrors.ValidationError("invalid payment kind, amount or reference")
 	}
 	var receipt UnitReceipt
@@ -63,7 +64,7 @@ func (s *OrganizationService) RecordPayment(ctx context.Context, id int, in Unit
 			}
 			balance := org.Balance
 			if in.Kind == organizationentry.KindDebit {
-				if in.Amount > balance {
+				if in.Amount > balance-org.HeldBalance {
 					return nil, xerrors.ValidationError("insufficient unit balance")
 				}
 				balance -= in.Amount
@@ -73,7 +74,7 @@ func (s *OrganizationService) RecordPayment(ctx context.Context, id int, in Unit
 				}
 				balance += in.Amount
 			}
-			n, err := db.Organization.Update().Where(organization.IDEQ(id), organization.ArchivedEQ(false), organization.BalanceEQ(org.Balance)).SetBalance(balance).Save(host)
+			n, err := db.Organization.Update().Where(organization.IDEQ(id), organization.ArchivedEQ(false), organization.BalanceEQ(org.Balance), organization.HeldBalanceEQ(org.HeldBalance)).SetBalance(balance).Save(host)
 			if err != nil {
 				return nil, err
 			}

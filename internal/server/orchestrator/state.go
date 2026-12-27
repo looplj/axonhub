@@ -33,6 +33,7 @@ type PersistenceState struct {
 
 	// OriginalModel is the model after API key profile mapping, used for channel selection
 	OriginalModel         string
+	ClientModel           string
 	RawRequest            *httpclient.Request
 	LlmRequest            *llm.Request
 	ResponsesContinuation *responsesContinuation

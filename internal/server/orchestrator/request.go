@@ -53,12 +53,21 @@ func (m *persistRequestMiddleware) OnInboundLlmRequest(ctx context.Context, llmR
 	}
 
 	m.inbound.state.Request = request
-	if err := m.inbound.state.RequestService.ReserveOrganizationRequest(ctx, request, llmRequest.Model); err != nil {
+	if err := m.inbound.state.RequestService.ReserveOrganizationRequest(ctx, request, firstNonEmpty(m.inbound.state.ClientModel, llmRequest.Model)); err != nil {
 		_ = m.inbound.state.RequestService.UpdateRequestStatusFromError(context.WithoutCancel(ctx), request, err, nil)
 		return nil, err
 	}
 
 	return llmRequest, nil
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 // persistedRequestAPIFormat distinguishes the downstream WebSocket protocol in

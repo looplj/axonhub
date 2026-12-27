@@ -133,7 +133,7 @@ func (s *RequestService) ReserveOrganizationRequest(ctx context.Context, req *en
 		if !ok || amount <= 0 {
 			return struct{}{}, xerrors.ForbiddenError("model has no configured organization tariff")
 		}
-		_, err = s.OrganizationService.ReserveForUser(host, ReservationInput{OrganizationID: org.ID, ReservationID: fmt.Sprintf("request:%d", req.ID), UserID: key.UserID, ProjectID: req.ProjectID, Model: model, Amount: amount})
+		_, err = s.OrganizationService.ReserveForUser(host, ReservationInput{OrganizationID: org.ID, ReservationID: fmt.Sprintf("gateway:request:%d", req.ID), UserID: key.UserID, ProjectID: req.ProjectID, Model: model, Amount: amount})
 		return struct{}{}, err
 	})
 	return runErr
@@ -147,7 +147,7 @@ func (s *RequestService) FinishOrganizationRequest(ctx context.Context, req *ent
 	if status != request.StatusCompleted && status != request.StatusFailed && status != request.StatusCanceled {
 		return nil
 	}
-	reservationID := fmt.Sprintf("request:%d", req.ID)
+	reservationID := fmt.Sprintf("gateway:request:%d", req.ID)
 	if status == request.StatusCompleted {
 		return s.OrganizationService.Settle(ctx, reservationID, -1)
 	}
@@ -1260,6 +1260,9 @@ func (s *RequestService) UpdateRequestCompletedWithAudio(
 	}
 
 	s.recordChatRequestMetrics(ctx, req, request.StatusCompleted, metrics)
+	if err := s.FinishOrganizationRequest(ctx, req, request.StatusCompleted); err != nil {
+		return err
+	}
 
 	return nil
 }
@@ -1342,6 +1345,9 @@ func (s *RequestService) UpdateRequestStatusExternalIDAndResponseBody(
 	}
 
 	s.recordChatRequestMetrics(ctx, req, status, metrics)
+	if err := s.FinishOrganizationRequest(ctx, req, status); err != nil {
+		return err
+	}
 
 	return nil
 }
