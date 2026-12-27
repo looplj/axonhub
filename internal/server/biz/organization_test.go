@@ -19,6 +19,7 @@ import (
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/organizationentry"
+	"github.com/looplj/axonhub/internal/ent/organizationreservation"
 	"github.com/looplj/axonhub/internal/ent/role"
 	"github.com/looplj/axonhub/internal/ent/user"
 	"github.com/looplj/axonhub/internal/ent/userproject"
@@ -268,4 +269,47 @@ func TestOrganizationCancelPending(t *testing.T) {
 	}
 	require.Error(t, f.service.StartReservation(f.member, in))
 	require.Zero(t, f.db.Organization.GetX(f.setup, f.org).HeldBalance)
+}
+
+func TestOrganizationInterruptedDispatch(t *testing.T) {
+	for _, state := range []string{"pending", "started", "success", "conflict", "unbilled"} {
+		t.Run(state, func(t *testing.T) {
+			f, in := setupReservation(t)
+			s := f.service
+			ctx := f.member
+			id := in.ReservationID
+			if state == "pending" || state == "started" {
+				f.db.Organization.UpdateOneID(f.org).SetHeldBalance(12).ExecX(f.setup)
+				f.db.OrganizationReservation.Create().SetOrganizationID(f.org).SetReservationID(id).SetMemberID(f.target).SetProjectID(f.first).SetAmount(12).SetModel(in.Model).SetPriceSnapshot(12).SetStatus(organizationreservation.Status(state)).SetDispatchBefore(time.Now().UTC().Add(-time.Hour)).SaveX(f.setup)
+			} else {
+				_, err := s.Reserve(ctx, in)
+				require.NoError(t, err)
+				require.NoError(t, s.StartReservation(ctx, in))
+				outcome := "success"
+				if state == "unbilled" {
+					outcome = state
+				}
+				require.NoError(t, s.checkpoint(ctx, f.org, id, outcome, "response", false))
+				if state == "conflict" {
+					require.Error(t, s.checkpoint(ctx, f.org, id, "unbilled", "other", false))
+				}
+			}
+			restarted := NewOrganizationService(f.db, s.users)
+			for range 2 {
+				require.NoError(t, restarted.RecoverReservation(ctx, f.org, id))
+			}
+			if state == "started" || state == "conflict" {
+				require.Equal(t, int64(12), f.db.Organization.GetX(f.setup, f.org).HeldBalance)
+				require.Error(t, s.ResolveReservation(ctx, f.org, id, "unbilled", "review"))
+				require.NoError(t, s.ResolveReservation(f.owner, f.org, id, "unbilled", "review"))
+			}
+			o := f.db.Organization.GetX(f.setup, f.org)
+			require.Zero(t, o.HeldBalance)
+			if state == "success" {
+				require.Equal(t, int64(88), o.Balance)
+			} else {
+				require.Equal(t, int64(100), o.Balance)
+			}
+		})
+	}
 }

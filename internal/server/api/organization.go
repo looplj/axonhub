@@ -107,6 +107,27 @@ func RegisterOrganizationRoutes(group *gin.RouterGroup, service *biz.Organizatio
 		usage, err := service.Usage(c.Request.Context(), organizationID(c), in.From, in.To)
 		organizationResponse(c, http.StatusOK, usage, err)
 	})
+	org.POST("/reconcile", func(c *gin.Context) {
+		var in struct {
+			After int `json:"after" binding:"min=0"`
+		}
+		if !organizationBody(c, &in) {
+			return
+		}
+		cursor, err := service.ReconcileOrganization(c.Request.Context(), organizationID(c), in.After)
+		organizationResponse(c, http.StatusOK, gin.H{"cursor": cursor}, err)
+	})
+	org.POST("/reservations/:reservation/review", func(c *gin.Context) {
+		var in struct {
+			Outcome  string `json:"outcome"`
+			Evidence string `json:"evidence"`
+		}
+		if !organizationBody(c, &in) {
+			return
+		}
+		err := service.ResolveReservation(c.Request.Context(), organizationID(c), c.Param("reservation"), in.Outcome, in.Evidence)
+		organizationResponse(c, http.StatusNoContent, nil, err)
+	})
 	org.GET("/billing", func(c *gin.Context) {
 		policy, err := service.BillingPolicy(c.Request.Context(), organizationID(c))
 		organizationResponse(c, http.StatusOK, policy, err)

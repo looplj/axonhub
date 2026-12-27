@@ -1,0 +1,121 @@
+// 职责: 保存请求凭据摘要并在中断后恢复组织预留。
+// 关联文件:
+//   internal/server/biz/organization_billing.go
+//   internal/ent/schema/organization_reservation.go
+// 注意事项: 无法确定上游结果时保留冻结额度，禁止再次派发。
+
+package biz
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"strings"
+	"time"
+
+	"github.com/looplj/axonhub/internal/authz"
+	"github.com/looplj/axonhub/internal/ent"
+	r "github.com/looplj/axonhub/internal/ent/organizationreservation"
+	"github.com/looplj/axonhub/internal/pkg/xerrors"
+)
+
+// checkpoint runs only for evidence verified by the gateway or a system owner.
+func (s *OrganizationService) checkpoint(ctx context.Context, org int, id, outcome, proof string, operator bool) error {
+	if strings.TrimSpace(proof) == "" || (outcome != "success" && outcome != "unbilled") {
+		return xerrors.ValidationError("invalid evidence")
+	}
+	digest := sha256.Sum256([]byte(proof))
+	fingerprint := hex.EncodeToString(digest[:])
+	conflict := false
+	err := s.withWallet(ctx, org, func(host context.Context, db *ent.Client, _ *ent.Organization) error {
+		row, err := reservationByID(host, db, org, id)
+		if err != nil {
+			return err
+		}
+		if row.ProviderEvidence == fingerprint && row.Outcome == outcome && row.Status != r.StatusReview {
+			return nil
+		}
+		if operator && row.Status == r.StatusReview {
+			return db.OrganizationReservation.UpdateOne(row).SetStatus(r.StatusStarted).SetProviderEvidence(fingerprint).SetOutcome(outcome).Exec(host)
+		}
+		if row.Status != r.StatusStarted || operator {
+			return xerrors.ValidationError("unexpected evidence state")
+		}
+		if row.ProviderEvidence != "" {
+			conflict = true
+			return db.OrganizationReservation.UpdateOne(row).SetStatus(r.StatusReview).Exec(host)
+		}
+		return db.OrganizationReservation.UpdateOne(row).SetProviderEvidence(fingerprint).SetOutcome(outcome).Exec(host)
+	})
+	if err == nil && conflict {
+		return xerrors.ValidationError("conflicting evidence")
+	}
+	return err
+}
+
+func (s *OrganizationService) ResolveReservation(ctx context.Context, org int, id, outcome, proof string) error {
+	if _, err := s.owner(ctx); err != nil {
+		return err
+	}
+	if err := s.checkpoint(ctx, org, id, outcome, proof, true); err != nil {
+		return err
+	}
+	return s.RecoverReservation(ctx, org, id)
+}
+
+// RecoverReservation never sends provider traffic. Call again after transient errors.
+func (s *OrganizationService) RecoverReservation(ctx context.Context, org int, id string) error {
+	return s.withWallet(ctx, org, func(host context.Context, db *ent.Client, _ *ent.Organization) error {
+		row, err := reservationByID(host, db, org, id)
+		if err != nil {
+			return err
+		}
+		switch row.Status {
+		case r.StatusSettled, r.StatusReleased, r.StatusReview:
+			return nil
+		case r.StatusPending:
+			if row.DispatchBefore != nil {
+				if time.Now().Before(*row.DispatchBefore) {
+					return nil
+				}
+				if row.PriceSnapshot == row.Amount && row.Amount > 0 {
+					return s.Release(host, org, id)
+				}
+			}
+		case r.StatusStarted:
+			if row.ProviderEvidence != "" {
+				switch row.Outcome {
+				case "success":
+					return s.Settle(host, org, id)
+				case "unbilled":
+					return s.Release(host, org, id)
+				}
+			}
+			if row.DispatchBefore != nil && time.Now().Before(*row.DispatchBefore) {
+				return nil
+			}
+		}
+		return db.OrganizationReservation.UpdateOne(row).SetStatus(r.StatusReview).Exec(host)
+	})
+}
+
+// ReconcileOrganization processes one bounded page. Restart at zero for a new pass.
+func (s *OrganizationService) ReconcileOrganization(ctx context.Context, org, after int) (int, error) {
+	if _, err := s.owner(ctx); err != nil {
+		return 0, err
+	}
+	db := s.entFromContext(ctx)
+	rows, err := authz.RunAsHost(ctx, db, "organization-reconciliation", func(host context.Context) ([]*ent.OrganizationReservation, error) {
+		return db.OrganizationReservation.Query().Where(r.OrganizationIDEQ(org), r.IDGT(after), r.StatusIn(r.StatusPending, r.StatusStarted)).Order(ent.Asc(r.FieldID)).Limit(100).All(host)
+	})
+	if err != nil {
+		return 0, err
+	}
+	for _, row := range rows {
+		if err := s.RecoverReservation(ctx, org, row.ReservationID); err != nil {
+			return after, err
+		}
+		after = row.ID
+	}
+	return after, nil
+}
