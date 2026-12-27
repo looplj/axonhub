@@ -36,6 +36,9 @@ type StreamWriter func(c *gin.Context, stream streams.Stream[*httpclient.StreamE
 type SSEKeepAliveConfig struct {
 	Enabled  bool
 	Interval time.Duration
+	// BeforeFirstToken starts heartbeats before the orchestrator returns the
+	// upstream stream, so a slow prefill still produces downstream bytes.
+	BeforeFirstToken bool
 }
 
 type sseHeartbeatFormat uint8
@@ -129,9 +132,22 @@ func (handlers *ChatCompletionHandlers) ChatCompletionWithRequest(c *gin.Context
 		processCtx, abortUpstream = context.WithCancel(ctx)
 		defer abortUpstream()
 	}
+	var preHeartbeat *preStreamHeartbeat
+	if handlers.preFirstTokenHeartbeatEnabled(genericReq) {
+		preHeartbeat = startPreStreamHeartbeat(processCtx, c, handlers.sseKeepAlive.Interval, handlers.sseHeartbeatFormat)
+		defer preHeartbeat.Stop()
+	}
+
 	result, err := handlers.ChatCompletionOrchestrator.Process(processCtx, genericReq)
+	responseStarted := preHeartbeat.Stop()
 	if err != nil {
 		log.Error(ctx, "Error processing chat completion", log.Cause(err))
+
+		if responseStarted {
+			handlers.writePreStreamHeartbeatError(c, err)
+
+			return
+		}
 
 		httpErr := transformOrchestratorError(ctx, err, handlers.ChatCompletionOrchestrator)
 		c.JSON(httpErr.StatusCode, json.RawMessage(httpErr.Body))
@@ -139,9 +155,17 @@ func (handlers *ChatCompletionHandlers) ChatCompletionWithRequest(c *gin.Context
 		return
 	}
 
-	writeForwardResponseHeaders(c, genericReq, result)
+	if !responseStarted {
+		writeForwardResponseHeaders(c, genericReq, result)
+	}
 
 	if result.ChatCompletion != nil {
+		if responseStarted {
+			handlers.writePreStreamHeartbeatError(c, errors.New("upstream returned a non-streaming response after an SSE heartbeat was sent"))
+
+			return
+		}
+
 		resp := result.ChatCompletion
 		copyCodexTurnStateHeader(c.Writer.Header(), resp.Headers)
 
@@ -173,12 +197,14 @@ func (handlers *ChatCompletionHandlers) ChatCompletionWithRequest(c *gin.Context
 			}
 		}()
 
-		c.Header("Access-Control-Allow-Origin", "*")
+		if !responseStarted {
+			c.Header("Access-Control-Allow-Origin", "*")
+		}
 
 		source := wrapAnthropicInputUsage(result.ChatCompletionStream, genericReq, newInputUsageCalibration(ctx, handlers.inputUsageCache, result.Route, started))
 		source = wrapSafeguardsStream(ctx, source, evaluator, abortUpstream, result.ReleaseChannelAdmission)
 		stream := newUpstreamErrorStream(ctx, source, handlers.ChatCompletionOrchestrator.SystemService)
-		if strings.HasSuffix(genericReq.Path, "/responses") {
+		if !responseStarted && strings.HasSuffix(genericReq.Path, "/responses") {
 			stream = primeCodexTurnStateHeader(c.Writer.Header(), stream)
 		}
 		if handlers.StreamWriter != nil {
@@ -186,7 +212,34 @@ func (handlers *ChatCompletionHandlers) ChatCompletionWithRequest(c *gin.Context
 			return
 		}
 
-		handlers.writeSSEStream(c, stream)
+		handlers.writeSSEStreamWithResponse(c, stream, responseStarted)
+	}
+}
+
+// preFirstTokenHeartbeatEnabled reports whether heartbeats may be sent while
+// the orchestrator still waits for the first upstream event.
+func (handlers *ChatCompletionHandlers) preFirstTokenHeartbeatEnabled(request *httpclient.Request) bool {
+	return handlers.StreamWriter == nil &&
+		handlers.sseKeepAlive.Enabled &&
+		handlers.sseKeepAlive.BeforeFirstToken &&
+		handlers.sseKeepAlive.Interval > 0 &&
+		handlers.sseHeartbeatFormat != sseHeartbeatNone &&
+		requestStreams(request)
+}
+
+// writePreStreamHeartbeatError reports an error after a pre-stream heartbeat
+// already committed the SSE response headers.
+func (handlers *ChatCompletionHandlers) writePreStreamHeartbeatError(c *gin.Context, err error) {
+	ctx := c.Request.Context()
+	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+		log.Warn(ctx, "Stream error after client disconnected", log.Cause(err))
+
+		return
+	}
+
+	log.Error(ctx, "Error in stream before first event", log.Cause(err))
+	if writeErr := writeSSEErrorEvent(ctx, c.Writer, encodeStreamError(FormatStreamError), err); writeErr != nil {
+		log.Warn(ctx, "Failed to write SSE stream error", log.Cause(writeErr))
 	}
 }
 
@@ -305,15 +358,34 @@ func writeEncodedSSEStream(
 	keepAlive SSEKeepAliveConfig,
 	heartbeatFormat sseHeartbeatFormat,
 ) {
+	writeEncodedSSEStreamWithResponse(c, stream, encodeErr, keepAlive, heartbeatFormat, false)
+}
+
+// writeEncodedSSEStreamWithResponse writes the stream to a response that may
+// already have sent its SSE headers, for example after a pre-stream heartbeat.
+func writeEncodedSSEStreamWithResponse(
+	c *gin.Context,
+	stream streams.Stream[*httpclient.StreamEvent],
+	encodeErr StreamErrorEncoder,
+	keepAlive SSEKeepAliveConfig,
+	heartbeatFormat sseHeartbeatFormat,
+	responseStarted bool,
+) {
 	if !keepAlive.Enabled || keepAlive.Interval <= 0 || heartbeatFormat == sseHeartbeatNone {
-		writeSSEStreamWithoutHeartbeat(c, stream, encodeErr)
+		writeSSEStreamWithoutHeartbeat(c, stream, encodeErr, responseStarted)
+
 		return
 	}
 
-	writeEncodedSSEStreamWithHeartbeat(c, stream, encodeErr, keepAlive.Interval, heartbeatFormat)
+	writeEncodedSSEStreamWithHeartbeatWithResponse(c, stream, encodeErr, keepAlive.Interval, heartbeatFormat, responseStarted)
 }
 
-func writeSSEStreamWithoutHeartbeat(c *gin.Context, stream streams.Stream[*httpclient.StreamEvent], formatErr StreamErrorEncoder) {
+func writeSSEStreamWithoutHeartbeat(
+	c *gin.Context,
+	stream streams.Stream[*httpclient.StreamEvent],
+	formatErr StreamErrorEncoder,
+	responseStarted bool,
+) {
 	ctx := c.Request.Context()
 	clientDisconnected := false
 
@@ -324,13 +396,14 @@ func writeSSEStreamWithoutHeartbeat(c *gin.Context, stream streams.Stream[*httpc
 		}
 	}()
 
-	// Set SSE headers
-	setSSEHeaders(c)
-	if err := flushSSE(ctx, c.Writer); err != nil {
-		clientDisconnected = true
-		log.Warn(ctx, "Failed to flush SSE headers", log.Cause(err))
+	if !responseStarted {
+		setSSEHeaders(c)
+		if err := flushSSE(ctx, c.Writer); err != nil {
+			clientDisconnected = true
+			log.Warn(ctx, "Failed to flush SSE headers", log.Cause(err))
 
-		return
+			return
+		}
 	}
 
 	// Do not pre-check ctx.Done() before Next(). If the client disconnects right
@@ -405,6 +478,17 @@ func writeEncodedSSEStreamWithHeartbeat(
 	interval time.Duration,
 	heartbeatFormat sseHeartbeatFormat,
 ) {
+	writeEncodedSSEStreamWithHeartbeatWithResponse(c, stream, formatErr, interval, heartbeatFormat, false)
+}
+
+func writeEncodedSSEStreamWithHeartbeatWithResponse(
+	c *gin.Context,
+	stream streams.Stream[*httpclient.StreamEvent],
+	formatErr StreamErrorEncoder,
+	interval time.Duration,
+	heartbeatFormat sseHeartbeatFormat,
+	responseStarted bool,
+) {
 	ctx := c.Request.Context()
 	clientDisconnected := false
 
@@ -415,12 +499,14 @@ func writeEncodedSSEStreamWithHeartbeat(
 		}
 	}()
 
-	setSSEHeaders(c)
-	if err := flushSSE(ctx, c.Writer); err != nil {
-		clientDisconnected = true
-		log.Warn(ctx, "Failed to flush SSE headers", log.Cause(err))
+	if !responseStarted {
+		setSSEHeaders(c)
+		if err := flushSSE(ctx, c.Writer); err != nil {
+			clientDisconnected = true
+			log.Warn(ctx, "Failed to flush SSE headers", log.Cause(err))
 
-		return
+			return
+		}
 	}
 
 	reader := newSSEStreamReader(ctx, stream)
