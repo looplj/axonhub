@@ -361,6 +361,21 @@ func TestDetachModifiedTemplateProfiles(t *testing.T) {
 	require.Empty(t, modified.Profiles[0].TemplateName)
 }
 
+func TestResolveProfileNameConflictMatchesValidation(t *testing.T) {
+	existing := []objects.APIKeyProfile{{Name: "PRODUCTION "}, {Name: " production (1)"}, {Name: "Production (3)"}}
+	for _, tt := range []struct{ name, want string }{
+		{"Production", "Production (2)"},
+		{"  ProDuctIon  ", "ProDuctIon (2)"},
+		{"Staging", "Staging"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := resolveProfileNameConflict(existing, tt.name)
+			require.Equal(t, tt.want, got)
+			require.NoError(t, validateProfileNames(append(existing, objects.APIKeyProfile{Name: got})))
+		})
+	}
+}
+
 // TestLoadTemplate_NameConflict tests loading a template where profile name already exists.
 // Auto-rename with suffix " (1)".
 func TestLoadTemplate_NameConflict(t *testing.T) {
