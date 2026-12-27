@@ -155,6 +155,33 @@ func TestInvitationService_RejectsDeletedInvitationRole(t *testing.T) {
 	require.ErrorContains(t, err, "invitation role is no longer available")
 }
 
+func TestInvitationService_ExpiringInvitationRoundTrip(t *testing.T) {
+	service, client, setup := setupInvitationService(t)
+	defer client.Close()
+	project := client.Project.Create().SetName("expiring").SaveX(setup)
+	role := createInvitationRole(t, client, setup, project.ID)
+	owner := client.User.Create().SetEmail("owner@example.com").SetPassword("password").SetIsOwner(true).SaveX(setup)
+	ctx := ent.NewContext(context.Background(), client)
+	manager := contexts.WithUser(authz.NewUserContext(ctx, owner.ID), owner)
+	hour := 1
+	created, err := service.CreateInvitation(manager, project.ID, role.ID, &hour, 1)
+	require.NoError(t, err)
+	info, err := service.GetInvitation(ctx, created.Token)
+	require.NoError(t, err)
+	require.NotNil(t, info.ExpiresAt)
+	require.True(t, info.ExpiresAt.Equal(*created.Info.ExpiresAt))
+	require.Equal(t, time.UTC, created.Info.ExpiresAt.Location())
+	_, err = service.RegisterInvitation(ctx, created.Token, "new@example.com", "password", "New", "Member")
+	require.NoError(t, err)
+
+	// Older installations stored local wall time. This link is still valid for an hour.
+	legacyExpiry := time.Now().In(time.FixedZone("EST", -5*60*60)).Add(time.Hour)
+	client.Invitation.Create().SetProjectID(project.ID).SetRoleID(role.ID).
+		SetTokenHash(hashInvitationToken("legacy")).SetExpiresAt(legacyExpiry).SaveX(setup)
+	_, err = service.RegisterInvitation(ctx, "legacy", "legacy@example.com", "password", "Legacy", "Member")
+	require.NoError(t, err)
+}
+
 func TestInvitationService_ExpiredInvitation(t *testing.T) {
 	service, client, ctx := setupInvitationService(t)
 	defer client.Close()
@@ -170,7 +197,7 @@ func TestInvitationService_ExpiredInvitation(t *testing.T) {
 
 	invitation, err := client.Invitation.Query().Only(ctx)
 	require.NoError(t, err)
-	require.NoError(t, client.Invitation.UpdateOneID(invitation.ID).SetExpiresAt(time.Now().Add(-time.Hour)).Exec(ctx))
+	require.NoError(t, client.Invitation.UpdateOneID(invitation.ID).SetExpiresAt(time.Now().UTC().Add(-time.Hour)).Exec(ctx))
 
 	_, err = service.GetInvitation(ctx, created.Token)
 	require.Error(t, err)

@@ -20,6 +20,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/role"
 	"github.com/looplj/axonhub/internal/ent/user"
 	"github.com/looplj/axonhub/internal/pkg/xerrors"
+	"github.com/looplj/axonhub/internal/pkg/xtime"
 	"github.com/looplj/axonhub/internal/scopes"
 )
 
@@ -202,7 +203,11 @@ func (s *InvitationService) RegisterInvitation(ctx context.Context, token, email
 				return fmt.Errorf("a user with this email already exists")
 			}
 
-			now := time.Now()
+			now := xtime.UTCNow()
+			if invitationRow.ExpiresAt != nil {
+				// SQLite compares timestamp text. Match the zone of invitations stored before UTC normalization.
+				now = now.In(invitationRow.ExpiresAt.Location())
+			}
 			// Recheck revocation and expiry when claiming a use, after the initial lookup.
 			claim := client.Invitation.Update().Where(
 				invitation.IDEQ(invitationRow.ID),
@@ -273,7 +278,7 @@ func (s *InvitationService) canInvite(ctx context.Context, projectID int) error 
 
 func invitationExpiry(hours *int) (*time.Time, error) {
 	if hours == nil {
-		expiresAt := time.Now().Add(defaultInvitationLifetime)
+		expiresAt := xtime.UTCNow().Add(defaultInvitationLifetime)
 		return &expiresAt, nil
 	}
 	if *hours < 0 {
@@ -285,7 +290,7 @@ func invitationExpiry(hours *int) (*time.Time, error) {
 	if *hours > 100000 {
 		return nil, fmt.Errorf("expiration hours exceed maximum limit")
 	}
-	expiresAt := time.Now().Add(time.Duration(*hours) * time.Hour)
+	expiresAt := xtime.UTCNow().Add(time.Duration(*hours) * time.Hour)
 	return &expiresAt, nil
 }
 
