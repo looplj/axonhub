@@ -71,10 +71,15 @@ func normalizePolicy(p BillingPolicy) (BillingPolicy, error) {
 		}
 		seen[g.ID] = true
 	}
+	memberLimitUsers := map[int]bool{}
 	for _, m := range p.MemberLimits {
 		if m.UserID <= 0 || m.Limit < 0 || (m.GroupID != "" && !seen[m.GroupID]) {
 			return BillingPolicy{}, xerrors.ValidationError("invalid member limit")
 		}
+		if memberLimitUsers[m.UserID] {
+			return BillingPolicy{}, xerrors.ValidationError("member limits must have unique users")
+		}
+		memberLimitUsers[m.UserID] = true
 	}
 	return p, nil
 }
@@ -282,6 +287,9 @@ func (s *OrganizationService) FinishForUser(ctx context.Context, reservationID s
 	if err != nil {
 		return err
 	}
+	if strings.HasPrefix(reservationID, "gateway:") {
+		return xerrors.ForbiddenError("gateway reservations can only be finished by the gateway")
+	}
 	db := s.entFromContext(ctx)
 	reservation, err := authz.RunAsHost(ctx, db, "organization-reservation-owner", func(host context.Context) (*ent.OrganizationReservation, error) {
 		return db.OrganizationReservation.Query().Where(organizationreservation.ReservationIDEQ(reservationID)).Only(host)
@@ -341,19 +349,19 @@ func (s *OrganizationService) finishReservationOnce(ctx context.Context, id stri
 			if status == organizationreservation.StatusSettled && amount > o.Balance {
 				return struct{}{}, xerrors.ValidationError("settlement exceeds available balance")
 			}
-			update := db.Organization.UpdateOneID(o.ID).Where(organization.HeldBalanceEQ(o.HeldBalance), organization.BalanceEQ(o.Balance)).SetHeldBalance(o.HeldBalance - r.Amount)
-			if status == organizationreservation.StatusSettled && amount > 0 {
-				update.SetBalance(o.Balance - amount)
-			}
-			if _, e = update.Save(host); e != nil {
-				return struct{}{}, e
-			}
 			n, e := db.OrganizationReservation.Update().Where(organizationreservation.IDEQ(r.ID), organizationreservation.StatusEQ(organizationreservation.StatusPending)).SetStatus(status).SetSettledAmount(amount).Save(host)
 			if e != nil {
 				return struct{}{}, e
 			}
 			if n != 1 {
 				return struct{}{}, nil
+			}
+			update := db.Organization.UpdateOneID(o.ID).Where(organization.HeldBalanceEQ(o.HeldBalance), organization.BalanceEQ(o.Balance)).SetHeldBalance(o.HeldBalance - r.Amount)
+			if status == organizationreservation.StatusSettled && amount > 0 {
+				update.SetBalance(o.Balance - amount)
+			}
+			if _, e = update.Save(host); e != nil {
+				return struct{}{}, e
 			}
 			if status == organizationreservation.StatusSettled && amount > 0 {
 				_, e = db.OrganizationEntry.Create().SetOrganizationID(o.ID).SetActorID(r.MemberID).SetReference(reservationReference(r.ReservationID)).SetKind("debit").SetAmount(amount).SetBalance(o.Balance - amount).Save(host)

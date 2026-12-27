@@ -242,4 +242,7 @@ func TestOrganizationBillingReservationLifecycle(t *testing.T) {
 	require.Equal(t, int64(0), wallet.HeldBalance)
 	require.Equal(t, 2, f.db.OrganizationEntry.Query().Where(organizationentry.OrganizationIDEQ(f.org)).CountX(f.setup))
 	require.NoError(t, f.service.Release(f.member, "req-1"))
+	require.Error(t, f.service.SetBillingPolicy(f.owner, f.org, BillingPolicy{
+		MemberLimits: []MemberLimit{{UserID: f.target, Limit: 10}, {UserID: f.target, Limit: 20}},
+	}))
 }
