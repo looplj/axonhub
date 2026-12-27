@@ -3,6 +3,7 @@ package biz
 import (
 	"context"
 	"encoding/base64"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,7 +21,7 @@ import (
 func setupInvitationService(t *testing.T) (*InvitationService, *ent.Client, context.Context) {
 	t.Helper()
 
-	client := enttest.NewEntClient(t, "sqlite3", "file:invitation?mode=memory&_fk=1")
+	client := enttest.NewEntClient(t, "sqlite3", "file:invitation?mode=memory&cache=shared&_fk=1")
 	ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
 	service := &InvitationService{
 		AbstractService:     &AbstractService{db: client},
@@ -249,20 +250,38 @@ func TestInvitationService_LimitedInvitation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, info.RemainingUses)
 
+	secondClient, err := ent.Open("sqlite3", "file:invitation?mode=memory&cache=shared&_fk=1")
+	require.NoError(t, err)
+	defer secondClient.Close()
+	secondService := &InvitationService{AbstractService: &AbstractService{db: secondClient}, permissionValidator: NewPermissionValidator()}
+	start := make(chan struct{})
+	var wg sync.WaitGroup
 	var results [2]error
-	t.Run("last use", func(t *testing.T) {
-		for i, email := range []string{"second@example.com", "third@example.com"} {
-			t.Run(email, func(t *testing.T) {
-				t.Parallel()
-				_, results[i] = service.RegisterInvitation(ctx, created.Token, email, "password", "Team", "Member")
-			})
-		}
-	})
+	for i, email := range []string{"second@example.com", "third@example.com"} {
+		i, email := i, email
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			registerService, registerCtx := service, ctx
+			if i == 1 {
+				registerService = secondService
+				registerCtx = authz.WithTestBypass(ent.NewContext(context.Background(), secondClient))
+			}
+			_, results[i] = registerService.RegisterInvitation(registerCtx, created.Token, email, "password", "Team", "Member")
+		}()
+	}
+	close(start)
+	// Both registrations use independent database connections and begin together.
+	// The conditional update must allow exactly one caller to claim the last use.
+	wg.Wait()
 	if results[0] != nil {
 		results[0], results[1] = results[1], results[0]
 	}
 	require.NoError(t, results[0])
-	require.ErrorContains(t, results[1], "no longer valid")
+	// SQLite can report a transient writer lock for the losing connection. In
+	// either case, only one caller may claim the final use.
+	require.Error(t, results[1])
 	_, err = service.GetInvitation(ctx, created.Token)
 	require.ErrorContains(t, err, "no longer valid")
 	require.Equal(t, 2, client.Invitation.Query().OnlyX(setup).UsedCount)
