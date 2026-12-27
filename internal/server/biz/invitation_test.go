@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -218,7 +219,11 @@ func TestGenerateInvitationToken(t *testing.T) {
 }
 
 func TestInvitationService_LimitedInvitation(t *testing.T) {
-	service, client, setup := setupInvitationService(t)
+	// WAL lets a reader retain its snapshot while the winning connection commits.
+	dsn := "file:" + filepath.Join(t.TempDir(), "claims.db") + "?_fk=1&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"
+	client := enttest.NewEntClient(t, "sqlite3", dsn)
+	service := NewInvitationService(InvitationServiceParams{Ent: client})
+	setup := authz.WithTestBypass(ent.NewContext(t.Context(), client))
 	defer client.Close()
 
 	project := client.Project.Create().SetName("team").SaveX(setup)
@@ -251,7 +256,7 @@ func TestInvitationService_LimitedInvitation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, info.RemainingUses)
 
-	secondClient, err := ent.Open("sqlite3", "file:invitation?mode=memory&cache=shared&_fk=1")
+	secondClient, err := ent.Open("sqlite3", dsn)
 	require.NoError(t, err)
 	defer secondClient.Close()
 	secondService := &InvitationService{AbstractService: &AbstractService{db: secondClient}, permissionValidator: NewPermissionValidator()}
@@ -263,6 +268,11 @@ func TestInvitationService_LimitedInvitation(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					t.Errorf("claim panic: %v", recovered)
+				}
+			}()
 			<-start
 			registerService, registerCtx := service, ctx
 			if i == 1 {
