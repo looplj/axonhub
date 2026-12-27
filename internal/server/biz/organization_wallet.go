@@ -12,6 +12,9 @@ import (
 	"math"
 	"regexp"
 
+	"entgo.io/ent/dialect"
+	"entgo.io/ent/dialect/sql"
+
 	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
@@ -113,7 +116,11 @@ func (s *OrganizationService) Wallet(ctx context.Context, id, before int) (Organ
 		db := s.entFromContext(txctx)
 		var err error
 		wallet, err = authz.RunAsHost(txctx, db, "organization-wallet", func(host context.Context) (OrganizationWallet, error) {
-			org, err := db.Organization.Get(host, id)
+			// READ COMMITTED can change snapshots between statements. Writers
+			// update this row before appending entries in the same transaction.
+			balance := db.Organization.Query().Where(organization.IDEQ(id))
+			balance.Modify(lockWalletBalance)
+			org, err := balance.Only(host)
 			if err != nil {
 				return OrganizationWallet{}, err
 			}
@@ -130,4 +137,10 @@ func (s *OrganizationService) Wallet(ctx context.Context, id, before int) (Organ
 		return err
 	})
 	return wallet, err
+}
+
+func lockWalletBalance(q *sql.Selector) {
+	if q.Dialect() != dialect.SQLite {
+		q.ForUpdate()
+	}
 }
