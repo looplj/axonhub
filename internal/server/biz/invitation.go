@@ -70,8 +70,8 @@ func (s *InvitationService) CreateInvitation(ctx context.Context, projectID, rol
 		return nil, fmt.Errorf("project role is required")
 	}
 
-	if maxUses != 0 && maxUses != 1 {
-		return nil, fmt.Errorf("max uses must be 1 or 0")
+	if maxUses < 0 {
+		return nil, fmt.Errorf("max uses cannot be negative")
 	}
 
 	expiresAt, err := invitationExpiry(expiresInHours)

@@ -187,3 +187,56 @@ func TestGenerateInvitationToken(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, bytes, 6)
 }
+
+func TestInvitationService_LimitedInvitation(t *testing.T) {
+	service, client, setup := setupInvitationService(t)
+	defer client.Close()
+
+	project := client.Project.Create().SetName("team").SaveX(setup)
+	projectRole := createInvitationRole(t, client, setup, project.ID)
+	member := client.User.Create().SetEmail("manager@example.com").SetPassword("password").SaveX(setup)
+	client.UserProject.Create().SetUserID(member.ID).SetProjectID(project.ID).SetScopes([]string{"write_users", "write_requests"}).SaveX(setup)
+	member = client.User.Query().Where(user.IDEQ(member.ID)).WithProjectUsers().WithRoles().OnlyX(setup)
+	ctx := ent.NewContext(context.Background(), client)
+	manager := contexts.WithUser(authz.NewUserContext(ctx, member.ID), member)
+
+	_, err := service.CreateInvitation(manager, project.ID, projectRole.ID, nil, -1)
+	require.Error(t, err)
+	neverExpires := 0
+	created, err := service.CreateInvitation(manager, project.ID, projectRole.ID, &neverExpires, 2)
+	require.NoError(t, err)
+	require.Equal(t, 2, created.Info.RemainingUses)
+
+	first, err := service.RegisterInvitation(ctx, created.Token, "first@example.com", "password", "First", "Member")
+	require.NoError(t, err)
+	require.False(t, first.IsOwner)
+	require.Len(t, first.Edges.ProjectUsers, 1)
+	require.Equal(t, project.ID, first.Edges.ProjectUsers[0].ProjectID)
+	require.False(t, first.Edges.ProjectUsers[0].IsOwner)
+	require.Len(t, first.Edges.Roles, 1)
+	require.Equal(t, projectRole.ID, first.Edges.Roles[0].ID)
+
+	_, err = service.RegisterInvitation(ctx, created.Token, first.Email, "password", "First", "Member")
+	require.ErrorContains(t, err, "already exists")
+	info, err := service.GetInvitation(ctx, created.Token)
+	require.NoError(t, err)
+	require.Equal(t, 1, info.RemainingUses)
+
+	var results [2]error
+	t.Run("last use", func(t *testing.T) {
+		for i, email := range []string{"second@example.com", "third@example.com"} {
+			t.Run(email, func(t *testing.T) {
+				t.Parallel()
+				_, results[i] = service.RegisterInvitation(ctx, created.Token, email, "password", "Team", "Member")
+			})
+		}
+	})
+	if results[0] != nil {
+		results[0], results[1] = results[1], results[0]
+	}
+	require.NoError(t, results[0])
+	require.ErrorContains(t, results[1], "no longer valid")
+	_, err = service.GetInvitation(ctx, created.Token)
+	require.ErrorContains(t, err, "no longer valid")
+	require.Equal(t, 2, client.Invitation.Query().OnlyX(setup).UsedCount)
+}
