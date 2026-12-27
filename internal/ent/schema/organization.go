@@ -25,6 +25,8 @@ func (Organization) Fields() []ent.Field {
 		field.String("name").NotEmpty().MaxLen(100).Immutable(),
 		field.Bool("archived").Default(false),
 		field.Int64("balance").NonNegative().Default(0),
+		field.Int64("held_balance").NonNegative().Default(0),
+		field.JSON("billing_policy", map[string]any{}).Default(map[string]any{}),
 	}
 }
 

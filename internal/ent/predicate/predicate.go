@@ -48,6 +48,9 @@ type OrganizationEntry func(*sql.Selector)
 // OrganizationProject is the predicate function for organizationproject builders.
 type OrganizationProject func(*sql.Selector)
 
+// OrganizationReservation is the predicate function for organizationreservation builders.
+type OrganizationReservation func(*sql.Selector)
+
 // Plugin is the predicate function for plugin builders.
 type Plugin func(*sql.Selector)
 

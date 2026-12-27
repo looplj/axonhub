@@ -215,3 +215,31 @@ func TestOrganizationConcurrentDebits(t *testing.T) {
 	require.Equal(t, int64(2), f.db.Organization.GetX(f.setup, f.org).Balance)
 	require.Equal(t, 2, f.db.OrganizationEntry.Query().CountX(f.setup))
 }
+
+func TestOrganizationBillingReservationLifecycle(t *testing.T) {
+	f := setupOrganizations(t)
+	_, err := f.service.RecordPayment(f.owner, f.org, UnitPayment{"billing-credit", organizationentry.KindCredit, 100})
+	require.NoError(t, err)
+	require.NoError(t, f.service.SetBillingPolicy(f.owner, f.org, BillingPolicy{
+		Tariffs:      map[string]int64{"gpt-public": 10},
+		Groups:       []AccessGroup{{ID: "standard", Models: []string{"gpt-public"}}},
+		MemberLimits: []MemberLimit{{UserID: f.target, GroupID: "standard", Limit: 30}},
+	}))
+	reservation, err := f.service.Reserve(f.member, ReservationInput{OrganizationID: f.org, ReservationID: "req-1", UserID: f.target, ProjectID: f.first, Model: "gpt-public", Amount: 20})
+	require.NoError(t, err)
+	require.Equal(t, "pending", reservation.Status)
+	wallet := f.db.Organization.GetX(f.setup, f.org)
+	require.Equal(t, int64(100), wallet.Balance)
+	require.Equal(t, int64(20), wallet.HeldBalance)
+	replay, err := f.service.Reserve(f.member, ReservationInput{OrganizationID: f.org, ReservationID: "req-1", UserID: f.target, ProjectID: f.first, Model: "gpt-public", Amount: 20})
+	require.NoError(t, err)
+	require.Equal(t, reservation, replay)
+	_, err = f.service.Reserve(f.member, ReservationInput{OrganizationID: f.org, ReservationID: "req-2", UserID: f.target, ProjectID: f.first, Model: "gpt-public", Amount: 20})
+	require.Error(t, err)
+	require.NoError(t, f.service.Settle(f.member, "req-1", 15))
+	wallet = f.db.Organization.GetX(f.setup, f.org)
+	require.Equal(t, int64(85), wallet.Balance)
+	require.Equal(t, int64(0), wallet.HeldBalance)
+	require.Equal(t, 2, f.db.OrganizationEntry.Query().Where(organizationentry.OrganizationIDEQ(f.org)).CountX(f.setup))
+	require.NoError(t, f.service.Release(f.member, "req-1"))
+}

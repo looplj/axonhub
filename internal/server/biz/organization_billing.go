@@ -1,0 +1,294 @@
+// 职责: 为组织提供 unit 额度策略、成员访问组和请求级预留结算。
+// 关联文件:
+//   internal/ent/schema/organization.go
+//   internal/ent/schema/organization_reservation.go
+//   internal/server/biz/organization_wallet.go
+//   internal/server/api/organization.go
+// 注意事项: 预留先占用 held_balance，只有结算才写入收支流水。所有金额均为非负整数 unit。
+
+package biz
+
+import (
+	"context"
+	"encoding/json"
+	"math"
+	"strings"
+
+	"github.com/looplj/axonhub/internal/authz"
+	"github.com/looplj/axonhub/internal/ent"
+	"github.com/looplj/axonhub/internal/ent/organization"
+	"github.com/looplj/axonhub/internal/ent/organizationproject"
+	"github.com/looplj/axonhub/internal/ent/organizationreservation"
+	"github.com/looplj/axonhub/internal/pkg/xerrors"
+)
+
+type AccessGroup struct {
+	ID     string   `json:"id"`
+	Models []string `json:"models,omitempty"`
+}
+type MemberLimit struct {
+	UserID  int    `json:"userID"`
+	GroupID string `json:"groupID"`
+	Limit   int64  `json:"limit"`
+}
+type BillingPolicy struct {
+	Tariffs      map[string]int64 `json:"tariffs"`
+	Groups       []AccessGroup    `json:"accessGroups"`
+	MemberLimits []MemberLimit    `json:"memberLimits"`
+}
+type ReservationInput struct {
+	OrganizationID int    `json:"-"`
+	ReservationID  string `json:"reservationID"`
+	UserID         int    `json:"userID"`
+	ProjectID      int    `json:"projectID"`
+	Model          string `json:"model"`
+	Amount         int64  `json:"amount"`
+}
+type ReservationResult struct {
+	ID     string `json:"reservationID"`
+	Status string `json:"status"`
+	Amount int64  `json:"amount"`
+	Unit   string `json:"unit"`
+}
+
+func normalizePolicy(p BillingPolicy) (BillingPolicy, error) {
+	if p.Tariffs == nil {
+		p.Tariffs = map[string]int64{}
+	}
+	seen := map[string]bool{}
+	for id, amount := range p.Tariffs {
+		if strings.TrimSpace(id) == "" || amount < 0 {
+			return BillingPolicy{}, xerrors.ValidationError("tariffs must have non-negative unit amounts")
+		}
+	}
+	for _, g := range p.Groups {
+		if g.ID == "" || seen[g.ID] {
+			return BillingPolicy{}, xerrors.ValidationError("access group IDs must be unique")
+		}
+		seen[g.ID] = true
+	}
+	for _, m := range p.MemberLimits {
+		if m.UserID <= 0 || m.Limit < 0 || (m.GroupID != "" && !seen[m.GroupID]) {
+			return BillingPolicy{}, xerrors.ValidationError("invalid member limit")
+		}
+	}
+	return p, nil
+}
+func (s *OrganizationService) BillingPolicy(ctx context.Context, id int) (BillingPolicy, error) {
+	if _, err := s.admin(ctx, id); err != nil {
+		return BillingPolicy{}, err
+	}
+	db := s.entFromContext(ctx)
+	org, err := authz.RunAsHost(ctx, db, "organization-billing-read", func(host context.Context) (*ent.Organization, error) { return db.Organization.Get(host, id) })
+	if err != nil {
+		return BillingPolicy{}, err
+	}
+	var p BillingPolicy
+	if len(org.BillingPolicy) > 0 {
+		if err := decodeBillingPolicy(org.BillingPolicy, &p); err != nil {
+			return BillingPolicy{}, xerrors.ValidationError("invalid billing policy")
+		}
+	}
+	return normalizePolicy(p)
+}
+func decodeBillingPolicy(raw map[string]interface{}, out *BillingPolicy) error {
+	b, err := jsonMarshal(raw)
+	if err != nil {
+		return err
+	}
+	return jsonUnmarshal(b, out)
+}
+func (s *OrganizationService) SetBillingPolicy(ctx context.Context, id int, p BillingPolicy) error {
+	if _, err := s.owner(ctx); err != nil {
+		return err
+	}
+	p, err := normalizePolicy(p)
+	if err != nil {
+		return err
+	}
+	return s.RunInTransaction(ctx, func(ctx context.Context) error {
+		db := s.entFromContext(ctx)
+		_, runErr := authz.RunAsHost(ctx, db, "organization-billing-write", func(host context.Context) (struct{}, error) {
+			org, err := db.Organization.Get(host, id)
+			if err != nil {
+				return struct{}{}, err
+			}
+			_ = org
+			raw, err := mapBillingPolicy(p)
+			if err != nil {
+				return struct{}{}, err
+			}
+			_, err = db.Organization.UpdateOneID(id).SetBillingPolicy(raw).Save(host)
+			return struct{}{}, err
+		})
+		return runErr
+	})
+}
+func mapBillingPolicy(p BillingPolicy) (map[string]interface{}, error) {
+	b, err := jsonMarshal(p)
+	if err != nil {
+		return nil, err
+	}
+	var raw map[string]interface{}
+	err = jsonUnmarshal(b, &raw)
+	return raw, err
+}
+
+func (s *OrganizationService) Reserve(ctx context.Context, in ReservationInput) (ReservationResult, error) {
+	actor, err := s.actor(ctx)
+	if err != nil {
+		return ReservationResult{}, err
+	}
+	if in.UserID == 0 {
+		in.UserID = actor.ID
+	}
+	if in.UserID != actor.ID {
+		return ReservationResult{}, xerrors.ForbiddenError("a user may reserve only their own member quota")
+	}
+	if in.OrganizationID <= 0 || in.ReservationID == "" || in.ProjectID <= 0 || strings.TrimSpace(in.Model) == "" || in.Amount <= 0 {
+		return ReservationResult{}, xerrors.ValidationError("invalid reservation")
+	}
+	var out ReservationResult
+	err = s.RunInTransaction(ctx, func(ctx context.Context) error {
+		db := s.entFromContext(ctx)
+		_, runErr := authz.RunAsHost(ctx, db, "organization-reserve", func(host context.Context) (struct{}, error) {
+			existing, e := db.OrganizationReservation.Query().Where(organizationreservation.ReservationIDEQ(in.ReservationID)).Only(host)
+			if e == nil {
+				if existing.OrganizationID != in.OrganizationID || existing.MemberID != in.UserID || existing.ProjectID != in.ProjectID || existing.Model != in.Model || existing.Amount != in.Amount {
+					return struct{}{}, xerrors.AlreadyExistsError("reservation ID with different terms")
+				}
+				out = ReservationResult{existing.ReservationID, string(existing.Status), existing.Amount, "unit"}
+				return struct{}{}, nil
+			}
+			if !ent.IsNotFound(e) {
+				return struct{}{}, e
+			}
+			o, e := db.Organization.Query().Where(organization.IDEQ(in.OrganizationID), organization.ArchivedEQ(false)).Only(host)
+			if e != nil {
+				return struct{}{}, e
+			}
+			if !db.OrganizationProject.Query().Where(organizationproject.OrganizationIDEQ(o.ID), organizationproject.ProjectIDEQ(in.ProjectID)).ExistX(host) {
+				return struct{}{}, xerrors.NotFoundError("organization project")
+			}
+			if o.Balance-o.HeldBalance < in.Amount {
+				return struct{}{}, xerrors.ValidationError("insufficient available unit balance")
+			}
+			p := BillingPolicy{}
+			if len(o.BillingPolicy) > 0 {
+				if e = decodeBillingPolicy(o.BillingPolicy, &p); e != nil {
+					return struct{}{}, e
+				}
+			}
+			if rate, ok := p.Tariffs[in.Model]; ok && rate > 0 && in.Amount < rate {
+				return struct{}{}, xerrors.ValidationError("reservation is below the configured tariff")
+			}
+			if len(p.Groups) > 0 {
+				allowed := false
+				for _, limit := range p.MemberLimits {
+					if limit.UserID == in.UserID {
+						for _, group := range p.Groups {
+							if group.ID == limit.GroupID {
+								for _, model := range group.Models {
+									if model == in.Model {
+										allowed = true
+									}
+								}
+							}
+						}
+					}
+				}
+				if !allowed {
+					return struct{}{}, xerrors.ForbiddenError("model is outside the member access group")
+				}
+			}
+			var used int64
+			rows, e := db.OrganizationReservation.Query().Where(organizationreservation.OrganizationIDEQ(o.ID), organizationreservation.MemberIDEQ(in.UserID)).All(host)
+			if e != nil {
+				return struct{}{}, e
+			}
+			for _, r := range rows {
+				if r.Status != organizationreservation.StatusReleased {
+					if math.MaxInt64-used < r.Amount {
+						return struct{}{}, xerrors.ValidationError("member limit overflow")
+					}
+					used += r.Amount
+				}
+			}
+			for _, m := range p.MemberLimits {
+				if m.UserID == in.UserID && m.Limit > 0 && used+in.Amount > m.Limit {
+					return struct{}{}, xerrors.ValidationError("member credit limit exceeded")
+				}
+			}
+			if _, e = db.Organization.UpdateOneID(o.ID).Where(organization.BalanceEQ(o.Balance), organization.HeldBalanceEQ(o.HeldBalance)).AddHeldBalance(in.Amount).Save(host); e != nil {
+				return struct{}{}, e
+			}
+			r, e := db.OrganizationReservation.Create().SetReservationID(in.ReservationID).SetOrganizationID(o.ID).SetMemberID(in.UserID).SetProjectID(in.ProjectID).SetModel(in.Model).SetAmount(in.Amount).Save(host)
+			if e != nil {
+				return struct{}{}, e
+			}
+			out = ReservationResult{r.ReservationID, string(r.Status), r.Amount, "unit"}
+			return struct{}{}, nil
+		})
+		return runErr
+	})
+	if ent.IsConstraintError(err) {
+		return ReservationResult{}, xerrors.AlreadyExistsError("reservation ID")
+	}
+	return out, err
+}
+func (s *OrganizationService) Settle(ctx context.Context, reservationID string, amount int64) error {
+	return s.finishReservation(ctx, reservationID, amount, organizationreservation.StatusSettled)
+}
+func (s *OrganizationService) Release(ctx context.Context, reservationID string) error {
+	return s.finishReservation(ctx, reservationID, 0, organizationreservation.StatusReleased)
+}
+func (s *OrganizationService) finishReservation(ctx context.Context, id string, amount int64, status organizationreservation.Status) error {
+	if id == "" || amount < 0 {
+		return xerrors.ValidationError("invalid reservation settlement")
+	}
+	return s.RunInTransaction(ctx, func(ctx context.Context) error {
+		db := s.entFromContext(ctx)
+		_, runErr := authz.RunAsHost(ctx, db, "organization-reservation-finish", func(host context.Context) (struct{}, error) {
+			r, e := db.OrganizationReservation.Query().Where(organizationreservation.ReservationIDEQ(id)).Only(host)
+			if e != nil {
+				return struct{}{}, e
+			}
+			if r.Status != organizationreservation.StatusPending {
+				return struct{}{}, nil
+			}
+			if status == organizationreservation.StatusSettled && amount > r.Amount {
+				return struct{}{}, xerrors.ValidationError("settlement exceeds reservation")
+			}
+			o, e := db.Organization.Get(host, r.OrganizationID)
+			if e != nil {
+				return struct{}{}, e
+			}
+			if status == organizationreservation.StatusSettled && amount > o.Balance {
+				return struct{}{}, xerrors.ValidationError("settlement exceeds available balance")
+			}
+			update := db.Organization.UpdateOneID(o.ID).Where(organization.HeldBalanceEQ(o.HeldBalance), organization.BalanceEQ(o.Balance)).SetHeldBalance(o.HeldBalance - r.Amount)
+			if status == organizationreservation.StatusSettled && amount > 0 {
+				update.SetBalance(o.Balance - amount)
+			}
+			if _, e = update.Save(host); e != nil {
+				return struct{}{}, e
+			}
+			u := db.OrganizationReservation.UpdateOneID(r.ID).SetStatus(status).SetSettledAmount(amount)
+			if _, e = u.Save(host); e != nil {
+				return struct{}{}, e
+			}
+			if status == organizationreservation.StatusSettled && amount > 0 {
+				_, e = db.OrganizationEntry.Create().SetOrganizationID(o.ID).SetActorID(r.MemberID).SetReference("reservation:" + r.ReservationID).SetKind("debit").SetAmount(amount).SetBalance(o.Balance - amount).Save(host)
+				if e != nil {
+					return struct{}{}, e
+				}
+			}
+			return struct{}{}, nil
+		})
+		return runErr
+	})
+}
+
+// Small indirections keep JSON handling local and make policy storage testable.
+var jsonMarshal = func(v any) ([]byte, error) { return json.Marshal(v) }
+var jsonUnmarshal = func(b []byte, v any) error { return json.Unmarshal(b, v) }

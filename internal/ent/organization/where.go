@@ -79,6 +79,11 @@ func Balance(v int64) predicate.Organization {
 	return predicate.Organization(sql.FieldEQ(FieldBalance, v))
 }
 
+// HeldBalance applies equality check predicate on the "held_balance" field. It's identical to HeldBalanceEQ.
+func HeldBalance(v int64) predicate.Organization {
+	return predicate.Organization(sql.FieldEQ(FieldHeldBalance, v))
+}
+
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.
 func CreatedAtEQ(v time.Time) predicate.Organization {
 	return predicate.Organization(sql.FieldEQ(FieldCreatedAt, v))
@@ -272,6 +277,46 @@ func BalanceLT(v int64) predicate.Organization {
 // BalanceLTE applies the LTE predicate on the "balance" field.
 func BalanceLTE(v int64) predicate.Organization {
 	return predicate.Organization(sql.FieldLTE(FieldBalance, v))
+}
+
+// HeldBalanceEQ applies the EQ predicate on the "held_balance" field.
+func HeldBalanceEQ(v int64) predicate.Organization {
+	return predicate.Organization(sql.FieldEQ(FieldHeldBalance, v))
+}
+
+// HeldBalanceNEQ applies the NEQ predicate on the "held_balance" field.
+func HeldBalanceNEQ(v int64) predicate.Organization {
+	return predicate.Organization(sql.FieldNEQ(FieldHeldBalance, v))
+}
+
+// HeldBalanceIn applies the In predicate on the "held_balance" field.
+func HeldBalanceIn(vs ...int64) predicate.Organization {
+	return predicate.Organization(sql.FieldIn(FieldHeldBalance, vs...))
+}
+
+// HeldBalanceNotIn applies the NotIn predicate on the "held_balance" field.
+func HeldBalanceNotIn(vs ...int64) predicate.Organization {
+	return predicate.Organization(sql.FieldNotIn(FieldHeldBalance, vs...))
+}
+
+// HeldBalanceGT applies the GT predicate on the "held_balance" field.
+func HeldBalanceGT(v int64) predicate.Organization {
+	return predicate.Organization(sql.FieldGT(FieldHeldBalance, v))
+}
+
+// HeldBalanceGTE applies the GTE predicate on the "held_balance" field.
+func HeldBalanceGTE(v int64) predicate.Organization {
+	return predicate.Organization(sql.FieldGTE(FieldHeldBalance, v))
+}
+
+// HeldBalanceLT applies the LT predicate on the "held_balance" field.
+func HeldBalanceLT(v int64) predicate.Organization {
+	return predicate.Organization(sql.FieldLT(FieldHeldBalance, v))
+}
+
+// HeldBalanceLTE applies the LTE predicate on the "held_balance" field.
+func HeldBalanceLTE(v int64) predicate.Organization {
+	return predicate.Organization(sql.FieldLTE(FieldHeldBalance, v))
 }
 
 // And groups predicates with the AND operator between them.

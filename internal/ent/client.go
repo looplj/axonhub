@@ -29,6 +29,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/organization"
 	"github.com/looplj/axonhub/internal/ent/organizationentry"
 	"github.com/looplj/axonhub/internal/ent/organizationproject"
+	"github.com/looplj/axonhub/internal/ent/organizationreservation"
 	"github.com/looplj/axonhub/internal/ent/plugin"
 	"github.com/looplj/axonhub/internal/ent/pluginschedule"
 	"github.com/looplj/axonhub/internal/ent/pluginschedulerun"
@@ -86,6 +87,8 @@ type Client struct {
 	OrganizationEntry *OrganizationEntryClient
 	// OrganizationProject is the client for interacting with the OrganizationProject builders.
 	OrganizationProject *OrganizationProjectClient
+	// OrganizationReservation is the client for interacting with the OrganizationReservation builders.
+	OrganizationReservation *OrganizationReservationClient
 	// Plugin is the client for interacting with the Plugin builders.
 	Plugin *PluginClient
 	// PluginSchedule is the client for interacting with the PluginSchedule builders.
@@ -157,6 +160,7 @@ func (c *Client) init() {
 	c.Organization = NewOrganizationClient(c.config)
 	c.OrganizationEntry = NewOrganizationEntryClient(c.config)
 	c.OrganizationProject = NewOrganizationProjectClient(c.config)
+	c.OrganizationReservation = NewOrganizationReservationClient(c.config)
 	c.Plugin = NewPluginClient(c.config)
 	c.PluginSchedule = NewPluginScheduleClient(c.config)
 	c.PluginScheduleRun = NewPluginScheduleRunClient(c.config)
@@ -285,6 +289,7 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		Organization:             NewOrganizationClient(cfg),
 		OrganizationEntry:        NewOrganizationEntryClient(cfg),
 		OrganizationProject:      NewOrganizationProjectClient(cfg),
+		OrganizationReservation:  NewOrganizationReservationClient(cfg),
 		Plugin:                   NewPluginClient(cfg),
 		PluginSchedule:           NewPluginScheduleClient(cfg),
 		PluginScheduleRun:        NewPluginScheduleRunClient(cfg),
@@ -340,6 +345,7 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		Organization:             NewOrganizationClient(cfg),
 		OrganizationEntry:        NewOrganizationEntryClient(cfg),
 		OrganizationProject:      NewOrganizationProjectClient(cfg),
+		OrganizationReservation:  NewOrganizationReservationClient(cfg),
 		Plugin:                   NewPluginClient(cfg),
 		PluginSchedule:           NewPluginScheduleClient(cfg),
 		PluginScheduleRun:        NewPluginScheduleRunClient(cfg),
@@ -394,12 +400,12 @@ func (c *Client) Use(hooks ...Hook) {
 		c.APIKey, c.APIKeyProfileTemplate, c.Channel, c.ChannelModelPrice,
 		c.ChannelModelPriceVersion, c.ChannelOverrideTemplate, c.ChannelProbe,
 		c.DataStorage, c.Invitation, c.Model, c.OIDCIdentity, c.Organization,
-		c.OrganizationEntry, c.OrganizationProject, c.Plugin, c.PluginSchedule,
-		c.PluginScheduleRun, c.PluginStorage, c.PluginTableOperation,
-		c.PluginTableStorage, c.Project, c.Prompt, c.PromptProtectionRule,
-		c.ProviderQuotaStatus, c.Request, c.RequestBodyChunk, c.RequestBodyChunkRef,
-		c.RequestExecution, c.Role, c.System, c.Thread, c.Trace, c.UsageLog, c.User,
-		c.UserProject, c.UserRole,
+		c.OrganizationEntry, c.OrganizationProject, c.OrganizationReservation,
+		c.Plugin, c.PluginSchedule, c.PluginScheduleRun, c.PluginStorage,
+		c.PluginTableOperation, c.PluginTableStorage, c.Project, c.Prompt,
+		c.PromptProtectionRule, c.ProviderQuotaStatus, c.Request, c.RequestBodyChunk,
+		c.RequestBodyChunkRef, c.RequestExecution, c.Role, c.System, c.Thread, c.Trace,
+		c.UsageLog, c.User, c.UserProject, c.UserRole,
 	} {
 		n.Use(hooks...)
 	}
@@ -412,12 +418,12 @@ func (c *Client) Intercept(interceptors ...Interceptor) {
 		c.APIKey, c.APIKeyProfileTemplate, c.Channel, c.ChannelModelPrice,
 		c.ChannelModelPriceVersion, c.ChannelOverrideTemplate, c.ChannelProbe,
 		c.DataStorage, c.Invitation, c.Model, c.OIDCIdentity, c.Organization,
-		c.OrganizationEntry, c.OrganizationProject, c.Plugin, c.PluginSchedule,
-		c.PluginScheduleRun, c.PluginStorage, c.PluginTableOperation,
-		c.PluginTableStorage, c.Project, c.Prompt, c.PromptProtectionRule,
-		c.ProviderQuotaStatus, c.Request, c.RequestBodyChunk, c.RequestBodyChunkRef,
-		c.RequestExecution, c.Role, c.System, c.Thread, c.Trace, c.UsageLog, c.User,
-		c.UserProject, c.UserRole,
+		c.OrganizationEntry, c.OrganizationProject, c.OrganizationReservation,
+		c.Plugin, c.PluginSchedule, c.PluginScheduleRun, c.PluginStorage,
+		c.PluginTableOperation, c.PluginTableStorage, c.Project, c.Prompt,
+		c.PromptProtectionRule, c.ProviderQuotaStatus, c.Request, c.RequestBodyChunk,
+		c.RequestBodyChunkRef, c.RequestExecution, c.Role, c.System, c.Thread, c.Trace,
+		c.UsageLog, c.User, c.UserProject, c.UserRole,
 	} {
 		n.Intercept(interceptors...)
 	}
@@ -454,6 +460,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.OrganizationEntry.mutate(ctx, m)
 	case *OrganizationProjectMutation:
 		return c.OrganizationProject.mutate(ctx, m)
+	case *OrganizationReservationMutation:
+		return c.OrganizationReservation.mutate(ctx, m)
 	case *PluginMutation:
 		return c.Plugin.mutate(ctx, m)
 	case *PluginScheduleMutation:
@@ -2688,6 +2696,140 @@ func (c *OrganizationProjectClient) mutate(ctx context.Context, m *OrganizationP
 		return (&OrganizationProjectDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown OrganizationProject mutation op: %q", m.Op())
+	}
+}
+
+// OrganizationReservationClient is a client for the OrganizationReservation schema.
+type OrganizationReservationClient struct {
+	config
+}
+
+// NewOrganizationReservationClient returns a client for the OrganizationReservation from the given config.
+func NewOrganizationReservationClient(c config) *OrganizationReservationClient {
+	return &OrganizationReservationClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `organizationreservation.Hooks(f(g(h())))`.
+func (c *OrganizationReservationClient) Use(hooks ...Hook) {
+	c.hooks.OrganizationReservation = append(c.hooks.OrganizationReservation, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `organizationreservation.Intercept(f(g(h())))`.
+func (c *OrganizationReservationClient) Intercept(interceptors ...Interceptor) {
+	c.inters.OrganizationReservation = append(c.inters.OrganizationReservation, interceptors...)
+}
+
+// Create returns a builder for creating a OrganizationReservation entity.
+func (c *OrganizationReservationClient) Create() *OrganizationReservationCreate {
+	mutation := newOrganizationReservationMutation(c.config, OpCreate)
+	return &OrganizationReservationCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of OrganizationReservation entities.
+func (c *OrganizationReservationClient) CreateBulk(builders ...*OrganizationReservationCreate) *OrganizationReservationCreateBulk {
+	return &OrganizationReservationCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *OrganizationReservationClient) MapCreateBulk(slice any, setFunc func(*OrganizationReservationCreate, int)) *OrganizationReservationCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &OrganizationReservationCreateBulk{err: fmt.Errorf("calling to OrganizationReservationClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*OrganizationReservationCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &OrganizationReservationCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for OrganizationReservation.
+func (c *OrganizationReservationClient) Update() *OrganizationReservationUpdate {
+	mutation := newOrganizationReservationMutation(c.config, OpUpdate)
+	return &OrganizationReservationUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *OrganizationReservationClient) UpdateOne(_m *OrganizationReservation) *OrganizationReservationUpdateOne {
+	mutation := newOrganizationReservationMutation(c.config, OpUpdateOne, withOrganizationReservation(_m))
+	return &OrganizationReservationUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *OrganizationReservationClient) UpdateOneID(id int) *OrganizationReservationUpdateOne {
+	mutation := newOrganizationReservationMutation(c.config, OpUpdateOne, withOrganizationReservationID(id))
+	return &OrganizationReservationUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for OrganizationReservation.
+func (c *OrganizationReservationClient) Delete() *OrganizationReservationDelete {
+	mutation := newOrganizationReservationMutation(c.config, OpDelete)
+	return &OrganizationReservationDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *OrganizationReservationClient) DeleteOne(_m *OrganizationReservation) *OrganizationReservationDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *OrganizationReservationClient) DeleteOneID(id int) *OrganizationReservationDeleteOne {
+	builder := c.Delete().Where(organizationreservation.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &OrganizationReservationDeleteOne{builder}
+}
+
+// Query returns a query builder for OrganizationReservation.
+func (c *OrganizationReservationClient) Query() *OrganizationReservationQuery {
+	return &OrganizationReservationQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeOrganizationReservation},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a OrganizationReservation entity by its id.
+func (c *OrganizationReservationClient) Get(ctx context.Context, id int) (*OrganizationReservation, error) {
+	return c.Query().Where(organizationreservation.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *OrganizationReservationClient) GetX(ctx context.Context, id int) *OrganizationReservation {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *OrganizationReservationClient) Hooks() []Hook {
+	hooks := c.hooks.OrganizationReservation
+	return append(hooks[:len(hooks):len(hooks)], organizationreservation.Hooks[:]...)
+}
+
+// Interceptors returns the client interceptors.
+func (c *OrganizationReservationClient) Interceptors() []Interceptor {
+	return c.inters.OrganizationReservation
+}
+
+func (c *OrganizationReservationClient) mutate(ctx context.Context, m *OrganizationReservationMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&OrganizationReservationCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&OrganizationReservationUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&OrganizationReservationUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&OrganizationReservationDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown OrganizationReservation mutation op: %q", m.Op())
 	}
 }
 
@@ -6469,20 +6611,20 @@ type (
 		APIKey, APIKeyProfileTemplate, Channel, ChannelModelPrice,
 		ChannelModelPriceVersion, ChannelOverrideTemplate, ChannelProbe, DataStorage,
 		Invitation, Model, OIDCIdentity, Organization, OrganizationEntry,
-		OrganizationProject, Plugin, PluginSchedule, PluginScheduleRun, PluginStorage,
-		PluginTableOperation, PluginTableStorage, Project, Prompt,
-		PromptProtectionRule, ProviderQuotaStatus, Request, RequestBodyChunk,
-		RequestBodyChunkRef, RequestExecution, Role, System, Thread, Trace, UsageLog,
-		User, UserProject, UserRole []ent.Hook
+		OrganizationProject, OrganizationReservation, Plugin, PluginSchedule,
+		PluginScheduleRun, PluginStorage, PluginTableOperation, PluginTableStorage,
+		Project, Prompt, PromptProtectionRule, ProviderQuotaStatus, Request,
+		RequestBodyChunk, RequestBodyChunkRef, RequestExecution, Role, System, Thread,
+		Trace, UsageLog, User, UserProject, UserRole []ent.Hook
 	}
 	inters struct {
 		APIKey, APIKeyProfileTemplate, Channel, ChannelModelPrice,
 		ChannelModelPriceVersion, ChannelOverrideTemplate, ChannelProbe, DataStorage,
 		Invitation, Model, OIDCIdentity, Organization, OrganizationEntry,
-		OrganizationProject, Plugin, PluginSchedule, PluginScheduleRun, PluginStorage,
-		PluginTableOperation, PluginTableStorage, Project, Prompt,
-		PromptProtectionRule, ProviderQuotaStatus, Request, RequestBodyChunk,
-		RequestBodyChunkRef, RequestExecution, Role, System, Thread, Trace, UsageLog,
-		User, UserProject, UserRole []ent.Interceptor
+		OrganizationProject, OrganizationReservation, Plugin, PluginSchedule,
+		PluginScheduleRun, PluginStorage, PluginTableOperation, PluginTableStorage,
+		Project, Prompt, PromptProtectionRule, ProviderQuotaStatus, Request,
+		RequestBodyChunk, RequestBodyChunkRef, RequestExecution, Role, System, Thread,
+		Trace, UsageLog, User, UserProject, UserRole []ent.Interceptor
 	}
 )

@@ -70,6 +70,33 @@ func (_u *OrganizationUpdate) AddBalance(v int64) *OrganizationUpdate {
 	return _u
 }
 
+// SetHeldBalance sets the "held_balance" field.
+func (_u *OrganizationUpdate) SetHeldBalance(v int64) *OrganizationUpdate {
+	_u.mutation.ResetHeldBalance()
+	_u.mutation.SetHeldBalance(v)
+	return _u
+}
+
+// SetNillableHeldBalance sets the "held_balance" field if the given value is not nil.
+func (_u *OrganizationUpdate) SetNillableHeldBalance(v *int64) *OrganizationUpdate {
+	if v != nil {
+		_u.SetHeldBalance(*v)
+	}
+	return _u
+}
+
+// AddHeldBalance adds value to the "held_balance" field.
+func (_u *OrganizationUpdate) AddHeldBalance(v int64) *OrganizationUpdate {
+	_u.mutation.AddHeldBalance(v)
+	return _u
+}
+
+// SetBillingPolicy sets the "billing_policy" field.
+func (_u *OrganizationUpdate) SetBillingPolicy(v map[string]interface{}) *OrganizationUpdate {
+	_u.mutation.SetBillingPolicy(v)
+	return _u
+}
+
 // Mutation returns the OrganizationMutation object of the builder.
 func (_u *OrganizationUpdate) Mutation() *OrganizationMutation {
 	return _u.mutation
@@ -124,6 +151,11 @@ func (_u *OrganizationUpdate) check() error {
 			return &ValidationError{Name: "balance", err: fmt.Errorf(`ent: validator failed for field "Organization.balance": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.HeldBalance(); ok {
+		if err := organization.HeldBalanceValidator(v); err != nil {
+			return &ValidationError{Name: "held_balance", err: fmt.Errorf(`ent: validator failed for field "Organization.held_balance": %w`, err)}
+		}
+	}
 	return nil
 }
 
@@ -156,6 +188,15 @@ func (_u *OrganizationUpdate) sqlSave(ctx context.Context) (_node int, err error
 	}
 	if value, ok := _u.mutation.AddedBalance(); ok {
 		_spec.AddField(organization.FieldBalance, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.HeldBalance(); ok {
+		_spec.SetField(organization.FieldHeldBalance, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedHeldBalance(); ok {
+		_spec.AddField(organization.FieldHeldBalance, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.BillingPolicy(); ok {
+		_spec.SetField(organization.FieldBillingPolicy, field.TypeJSON, value)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
@@ -217,6 +258,33 @@ func (_u *OrganizationUpdateOne) SetNillableBalance(v *int64) *OrganizationUpdat
 // AddBalance adds value to the "balance" field.
 func (_u *OrganizationUpdateOne) AddBalance(v int64) *OrganizationUpdateOne {
 	_u.mutation.AddBalance(v)
+	return _u
+}
+
+// SetHeldBalance sets the "held_balance" field.
+func (_u *OrganizationUpdateOne) SetHeldBalance(v int64) *OrganizationUpdateOne {
+	_u.mutation.ResetHeldBalance()
+	_u.mutation.SetHeldBalance(v)
+	return _u
+}
+
+// SetNillableHeldBalance sets the "held_balance" field if the given value is not nil.
+func (_u *OrganizationUpdateOne) SetNillableHeldBalance(v *int64) *OrganizationUpdateOne {
+	if v != nil {
+		_u.SetHeldBalance(*v)
+	}
+	return _u
+}
+
+// AddHeldBalance adds value to the "held_balance" field.
+func (_u *OrganizationUpdateOne) AddHeldBalance(v int64) *OrganizationUpdateOne {
+	_u.mutation.AddHeldBalance(v)
+	return _u
+}
+
+// SetBillingPolicy sets the "billing_policy" field.
+func (_u *OrganizationUpdateOne) SetBillingPolicy(v map[string]interface{}) *OrganizationUpdateOne {
+	_u.mutation.SetBillingPolicy(v)
 	return _u
 }
 
@@ -287,6 +355,11 @@ func (_u *OrganizationUpdateOne) check() error {
 			return &ValidationError{Name: "balance", err: fmt.Errorf(`ent: validator failed for field "Organization.balance": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.HeldBalance(); ok {
+		if err := organization.HeldBalanceValidator(v); err != nil {
+			return &ValidationError{Name: "held_balance", err: fmt.Errorf(`ent: validator failed for field "Organization.held_balance": %w`, err)}
+		}
+	}
 	return nil
 }
 
@@ -336,6 +409,15 @@ func (_u *OrganizationUpdateOne) sqlSave(ctx context.Context) (_node *Organizati
 	}
 	if value, ok := _u.mutation.AddedBalance(); ok {
 		_spec.AddField(organization.FieldBalance, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.HeldBalance(); ok {
+		_spec.SetField(organization.FieldHeldBalance, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedHeldBalance(); ok {
+		_spec.AddField(organization.FieldHeldBalance, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.BillingPolicy(); ok {
+		_spec.SetField(organization.FieldBillingPolicy, field.TypeJSON, value)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	_node = &Organization{config: _u.config}

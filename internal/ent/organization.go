@@ -3,6 +3,7 @@
 package ent
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -26,8 +27,12 @@ type Organization struct {
 	// Archived holds the value of the "archived" field.
 	Archived bool `json:"archived,omitempty"`
 	// Balance holds the value of the "balance" field.
-	Balance      int64 `json:"balance,omitempty"`
-	selectValues sql.SelectValues
+	Balance int64 `json:"balance,omitempty"`
+	// HeldBalance holds the value of the "held_balance" field.
+	HeldBalance int64 `json:"held_balance,omitempty"`
+	// BillingPolicy holds the value of the "billing_policy" field.
+	BillingPolicy map[string]interface{} `json:"billing_policy,omitempty"`
+	selectValues  sql.SelectValues
 }
 
 // scanValues returns the types for scanning values from sql.Rows.
@@ -35,9 +40,11 @@ func (*Organization) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
+		case organization.FieldBillingPolicy:
+			values[i] = new([]byte)
 		case organization.FieldArchived:
 			values[i] = new(sql.NullBool)
-		case organization.FieldID, organization.FieldBalance:
+		case organization.FieldID, organization.FieldBalance, organization.FieldHeldBalance:
 			values[i] = new(sql.NullInt64)
 		case organization.FieldName:
 			values[i] = new(sql.NullString)
@@ -94,6 +101,20 @@ func (_m *Organization) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.Balance = value.Int64
 			}
+		case organization.FieldHeldBalance:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field held_balance", values[i])
+			} else if value.Valid {
+				_m.HeldBalance = value.Int64
+			}
+		case organization.FieldBillingPolicy:
+			if value, ok := values[i].(*[]byte); !ok {
+				return fmt.Errorf("unexpected type %T for field billing_policy", values[i])
+			} else if value != nil && len(*value) > 0 {
+				if err := json.Unmarshal(*value, &_m.BillingPolicy); err != nil {
+					return fmt.Errorf("unmarshal field billing_policy: %w", err)
+				}
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -144,6 +165,12 @@ func (_m *Organization) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("balance=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Balance))
+	builder.WriteString(", ")
+	builder.WriteString("held_balance=")
+	builder.WriteString(fmt.Sprintf("%v", _m.HeldBalance))
+	builder.WriteString(", ")
+	builder.WriteString("billing_policy=")
+	builder.WriteString(fmt.Sprintf("%v", _m.BillingPolicy))
 	builder.WriteByte(')')
 	return builder.String()
 }
