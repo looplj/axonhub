@@ -20,6 +20,9 @@ var Module = fx.Module("biz",
 	fx.Provide(NewVideoService),
 	fx.Provide(NewUserService),
 	fx.Provide(NewOrganizationService),
+	fx.Invoke(func(requests *RequestService, organizations *OrganizationService) {
+		requests.SetOrganizationService(organizations)
+	}),
 	fx.Provide(NewInvitationService),
 	fx.Provide(NewAPIKeyService),
 	fx.Provide(NewProjectService),

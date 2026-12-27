@@ -121,6 +121,9 @@ func (s *RequestService) UpdateRealtimeAudit(ctx context.Context, req *ent.Reque
 		return err
 	}
 	s.recordChatRequestMetrics(ctx, req, status, latency)
+	if err := s.FinishOrganizationRequest(ctx, req, status); err != nil {
+		return err
+	}
 	return nil
 }
 

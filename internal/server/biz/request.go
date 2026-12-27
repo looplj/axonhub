@@ -22,6 +22,7 @@ import (
 	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
+	"github.com/looplj/axonhub/internal/ent/organizationproject"
 	"github.com/looplj/axonhub/internal/ent/request"
 	"github.com/looplj/axonhub/internal/ent/requestexecution"
 	"github.com/looplj/axonhub/internal/ent/trace"
@@ -30,6 +31,7 @@ import (
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/pkg/xcache"
 	"github.com/looplj/axonhub/internal/pkg/xcontext"
+	"github.com/looplj/axonhub/internal/pkg/xerrors"
 	"github.com/looplj/axonhub/internal/pkg/xjson"
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
@@ -44,6 +46,7 @@ type RequestService struct {
 	UsageLogService      *UsageLogService
 	DataStorageService   *DataStorageService
 	LiveStreamRegistry   *LiveStreamRegistry
+	OrganizationService  *OrganizationService
 	previousChannelCache xcache.Cache[int]
 	metricClaims         *requestMetricClaims
 }
@@ -89,6 +92,66 @@ func NewRequestService(
 		previousChannelCache: xcache.NewFromConfig[int](cacheConfig),
 		metricClaims:         newRequestMetricClaims(),
 	}
+}
+
+// SetOrganizationService attaches optional organization accounting to request persistence.
+func (s *RequestService) SetOrganizationService(service *OrganizationService) {
+	s.OrganizationService = service
+}
+
+// ReserveOrganizationRequest reserves the configured fixed unit tariff for a request.
+// Requests without an organization policy, personal user, or project membership are unchanged.
+func (s *RequestService) ReserveOrganizationRequest(ctx context.Context, req *ent.Request, model string) error {
+	if s.OrganizationService == nil || req == nil || model == "" {
+		return nil
+	}
+	db := s.entFromContext(ctx)
+	_, runErr := authz.RunAsHost(ctx, db, "organization-request-reserve", func(host context.Context) (struct{}, error) {
+		key, err := db.APIKey.Get(host, req.APIKeyID)
+		if err != nil || key.UserID == 0 {
+			return struct{}{}, nil
+		}
+		link, err := db.OrganizationProject.Query().Where(organizationproject.ProjectIDEQ(req.ProjectID)).Only(host)
+		if ent.IsNotFound(err) {
+			return struct{}{}, nil
+		}
+		if err != nil {
+			return struct{}{}, err
+		}
+		org, err := db.Organization.Get(host, link.OrganizationID)
+		if err != nil {
+			return struct{}{}, err
+		}
+		policy := BillingPolicy{}
+		if len(org.BillingPolicy) == 0 {
+			return struct{}{}, nil
+		}
+		if err := decodeBillingPolicy(org.BillingPolicy, &policy); err != nil {
+			return struct{}{}, err
+		}
+		amount, ok := policy.Tariffs[model]
+		if !ok || amount <= 0 {
+			return struct{}{}, xerrors.ForbiddenError("model has no configured organization tariff")
+		}
+		_, err = s.OrganizationService.ReserveForUser(host, ReservationInput{OrganizationID: org.ID, ReservationID: fmt.Sprintf("request:%d", req.ID), UserID: key.UserID, ProjectID: req.ProjectID, Model: model, Amount: amount})
+		return struct{}{}, err
+	})
+	return runErr
+}
+
+// FinishOrganizationRequest settles successful requests and releases failed or canceled ones.
+func (s *RequestService) FinishOrganizationRequest(ctx context.Context, req *ent.Request, status request.Status) error {
+	if s.OrganizationService == nil || req == nil {
+		return nil
+	}
+	if status != request.StatusCompleted && status != request.StatusFailed && status != request.StatusCanceled {
+		return nil
+	}
+	reservationID := fmt.Sprintf("request:%d", req.ID)
+	if status == request.StatusCompleted {
+		return s.OrganizationService.Settle(ctx, reservationID, -1)
+	}
+	return s.OrganizationService.Release(ctx, reservationID)
 }
 
 // shouldUseExternalStorage checks if data should be saved to external storage.
@@ -1002,6 +1065,9 @@ func (s *RequestService) UpdateRequestFinalized(
 	if status == request.StatusFailed {
 		s.clearPreviousChannelForRequest(saveCtx, req)
 	}
+	if err := s.FinishOrganizationRequest(saveCtx, req, status); err != nil {
+		log.Warn(saveCtx, "Failed to finalize organization reservation", log.Cause(err))
+	}
 
 	return chunkErr
 }
@@ -1678,6 +1744,9 @@ func (s *RequestService) UpdateRequestStatusFromError(ctx context.Context, req *
 
 	if status == request.StatusFailed {
 		s.clearPreviousChannelForRequest(saveCtx, req)
+	}
+	if err := s.FinishOrganizationRequest(saveCtx, req, status); err != nil {
+		log.Warn(saveCtx, "Failed to finalize organization reservation", log.Cause(err))
 	}
 
 	return chunkErr

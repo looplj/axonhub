@@ -145,11 +145,20 @@ func (s *OrganizationService) Reserve(ctx context.Context, in ReservationInput) 
 	if in.UserID != actor.ID {
 		return ReservationResult{}, xerrors.ForbiddenError("a user may reserve only their own member quota")
 	}
+	return s.reserveForUser(ctx, in)
+}
+
+// ReserveForUser is used by the authenticated request pipeline after the API key has been resolved.
+func (s *OrganizationService) ReserveForUser(ctx context.Context, in ReservationInput) (ReservationResult, error) {
+	return s.reserveForUser(ctx, in)
+}
+
+func (s *OrganizationService) reserveForUser(ctx context.Context, in ReservationInput) (ReservationResult, error) {
 	if in.OrganizationID <= 0 || in.ReservationID == "" || in.ProjectID <= 0 || strings.TrimSpace(in.Model) == "" || in.Amount <= 0 {
 		return ReservationResult{}, xerrors.ValidationError("invalid reservation")
 	}
 	var out ReservationResult
-	err = s.RunInTransaction(ctx, func(ctx context.Context) error {
+	err := s.RunInTransaction(ctx, func(ctx context.Context) error {
 		db := s.entFromContext(ctx)
 		_, runErr := authz.RunAsHost(ctx, db, "organization-reserve", func(host context.Context) (struct{}, error) {
 			existing, e := db.OrganizationReservation.Query().Where(organizationreservation.ReservationIDEQ(in.ReservationID)).Only(host)
@@ -243,18 +252,24 @@ func (s *OrganizationService) Release(ctx context.Context, reservationID string)
 	return s.finishReservation(ctx, reservationID, 0, organizationreservation.StatusReleased)
 }
 func (s *OrganizationService) finishReservation(ctx context.Context, id string, amount int64, status organizationreservation.Status) error {
-	if id == "" || amount < 0 {
+	if id == "" || amount < -1 {
 		return xerrors.ValidationError("invalid reservation settlement")
 	}
 	return s.RunInTransaction(ctx, func(ctx context.Context) error {
 		db := s.entFromContext(ctx)
 		_, runErr := authz.RunAsHost(ctx, db, "organization-reservation-finish", func(host context.Context) (struct{}, error) {
 			r, e := db.OrganizationReservation.Query().Where(organizationreservation.ReservationIDEQ(id)).Only(host)
+			if ent.IsNotFound(e) {
+				return struct{}{}, nil
+			}
 			if e != nil {
 				return struct{}{}, e
 			}
 			if r.Status != organizationreservation.StatusPending {
 				return struct{}{}, nil
+			}
+			if amount == -1 {
+				amount = r.Amount
 			}
 			if status == organizationreservation.StatusSettled && amount > r.Amount {
 				return struct{}{}, xerrors.ValidationError("settlement exceeds reservation")

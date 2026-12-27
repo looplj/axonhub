@@ -1296,6 +1296,10 @@ func (c *RealtimeConversation) createResponse(id string) (*realtimeResponse, err
 	if err != nil {
 		return nil, errors.New("realtime audit create failed")
 	}
+	if err := c.service.Requests.ReserveOrganizationRequest(c.ctx, req, c.target.ClientModel); err != nil {
+		_ = c.service.Requests.UpdateRealtimeAudit(context.WithoutCancel(c.ctx), req, request.StatusFailed, "", map[string]any{"error": "organization reservation rejected"}, nil, nil)
+		return nil, errors.New("organization reservation rejected")
+	}
 	req.ChannelID = c.target.Channel.ID
 	c.auditsCreated++
 	c.auditIDs = append(c.auditIDs, req.ID)
