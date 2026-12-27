@@ -398,6 +398,53 @@ var (
 			},
 		},
 	}
+	// OrganizationsColumns holds the columns for the "organizations" table.
+	OrganizationsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "created_at", Type: field.TypeTime, Default: schema.Expr("CURRENT_TIMESTAMP")},
+		{Name: "updated_at", Type: field.TypeTime, Default: schema.Expr("CURRENT_TIMESTAMP")},
+		{Name: "name", Type: field.TypeString, Size: 100},
+		{Name: "archived", Type: field.TypeBool, Default: false},
+	}
+	// OrganizationsTable holds the schema information for the "organizations" table.
+	OrganizationsTable = &schema.Table{
+		Name:       "organizations",
+		Columns:    OrganizationsColumns,
+		PrimaryKey: []*schema.Column{OrganizationsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "organizations_by_name",
+				Unique:  true,
+				Columns: []*schema.Column{OrganizationsColumns[3]},
+			},
+		},
+	}
+	// OrganizationProjectsColumns holds the columns for the "organization_projects" table.
+	OrganizationProjectsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "created_at", Type: field.TypeTime, Default: schema.Expr("CURRENT_TIMESTAMP")},
+		{Name: "updated_at", Type: field.TypeTime, Default: schema.Expr("CURRENT_TIMESTAMP")},
+		{Name: "organization_id", Type: field.TypeInt},
+		{Name: "project_id", Type: field.TypeInt},
+	}
+	// OrganizationProjectsTable holds the schema information for the "organization_projects" table.
+	OrganizationProjectsTable = &schema.Table{
+		Name:       "organization_projects",
+		Columns:    OrganizationProjectsColumns,
+		PrimaryKey: []*schema.Column{OrganizationProjectsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "organization_projects_by_project",
+				Unique:  true,
+				Columns: []*schema.Column{OrganizationProjectsColumns[4]},
+			},
+			{
+				Name:    "organization_projects_by_organization",
+				Unique:  false,
+				Columns: []*schema.Column{OrganizationProjectsColumns[3]},
+			},
+		},
+	}
 	// PluginsColumns holds the columns for the "plugins" table.
 	PluginsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt, Increment: true},
@@ -1303,6 +1350,8 @@ var (
 		InvitationsTable,
 		ModelsTable,
 		OidcIdentitiesTable,
+		OrganizationsTable,
+		OrganizationProjectsTable,
 		PluginsTable,
 		PluginSchedulesTable,
 		PluginScheduleRunsTable,
