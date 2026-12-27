@@ -23,6 +23,7 @@ import (
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/organizationproject"
+	"github.com/looplj/axonhub/internal/ent/organizationreservation"
 	"github.com/looplj/axonhub/internal/ent/request"
 	"github.com/looplj/axonhub/internal/ent/requestexecution"
 	"github.com/looplj/axonhub/internal/ent/trace"
@@ -1714,7 +1715,7 @@ func (s *RequestService) UpdateRequestStatus(ctx context.Context, requestID int,
 		s.recordChatRequestMetrics(ctx, metricReq, status, nil)
 	}
 
-	return nil
+	return s.FinishOrganizationRequest(ctx, &ent.Request{ID: requestID}, status)
 }
 
 // UpdateRequestStatusFromError updates request status based on error type: canceled if context canceled, otherwise failed.
@@ -1812,10 +1813,60 @@ func (s *RequestService) ClearStaleProcessingOnStartup(ctx context.Context) erro
 		errs = append(errs, err)
 	}
 
+	if s.OrganizationService != nil {
+		if err := s.reconcileOrganizationRequests(ctx); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
 	if len(errs) > 0 {
 		return fmt.Errorf("startup cleanup failed: %w", errors.Join(errs...))
 	}
 	return nil
+}
+
+// Recover interrupted finalizations as well as requests canceled by startup cleanup.
+func (s *RequestService) reconcileOrganizationRequests(ctx context.Context) error {
+	db := s.entFromContext(ctx)
+	_, err := authz.RunAsHost(ctx, db, "organization-request-recovery", func(host context.Context) (struct{}, error) {
+		const prefix = "gateway:request:"
+		var last int
+		var failures []error
+		for {
+			rows, err := db.OrganizationReservation.Query().Where(
+				organizationreservation.StatusEQ(organizationreservation.StatusPending),
+				organizationreservation.ReservationIDHasPrefix(prefix),
+				organizationreservation.IDGT(last),
+			).Order(ent.Asc(organizationreservation.FieldID)).Limit(200).Select(organizationreservation.FieldID, organizationreservation.FieldReservationID).All(host)
+			if err != nil {
+				return struct{}{}, err
+			}
+			if len(rows) == 0 {
+				return struct{}{}, errors.Join(failures...)
+			}
+			ids := make([]int, 0, len(rows))
+			for _, r := range rows {
+				last = r.ID
+				id, err := strconv.Atoi(strings.TrimPrefix(r.ReservationID, prefix))
+				if err == nil && id > 0 {
+					ids = append(ids, id)
+				}
+			}
+			if len(ids) == 0 {
+				continue
+			}
+			requests, err := db.Request.Query().Where(request.IDIn(ids...), request.StatusIn(request.StatusCompleted, request.StatusFailed, request.StatusCanceled)).Select(request.FieldID, request.FieldStatus).All(host)
+			if err != nil {
+				return struct{}{}, err
+			}
+			for _, req := range requests {
+				if err := s.FinishOrganizationRequest(host, req, req.Status); err != nil {
+					failures = append(failures, fmt.Errorf("finish reservation for request %d: %w", req.ID, err))
+				}
+			}
+		}
+	})
+	return err
 }
 
 // AssignRequestChannel records the channel selected for req and refreshes the trace and

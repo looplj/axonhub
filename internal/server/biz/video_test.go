@@ -2,6 +2,7 @@ package biz
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -275,10 +276,14 @@ func TestVideoService_DeleteTask_CancelsZenMuxTaskLocallyWithoutUpstreamDelete(t
 	task := fixture.createTask(t, llm.APIFormatOpenAIVideo.String(), "native-task")
 	fixture.createExecution(t, task, llm.APIFormatZenmuxVideo.String(), "native-task")
 
+	org := fixture.client.Organization.Create().SetName("video").SetBalance(10).SetHeldBalance(5).SaveX(fixture.ctx)
+	fixture.client.OrganizationReservation.Create().SetReservationID(fmt.Sprintf("gateway:request:%d", task.ID)).SetOrganizationID(org.ID).SetProjectID(task.ProjectID).SetMemberID(1).SetModel("video").SetAmount(5).SaveX(fixture.ctx)
+	fixture.service.RequestService.SetOrganizationService(NewOrganizationService(fixture.client, nil))
 	err := fixture.service.DeleteTask(fixture.ctx, task.ID)
 
 	require.NoError(t, err)
 	require.Zero(t, upstreamCalls.Load())
+	require.Zero(t, fixture.client.Organization.GetX(fixture.ctx, org.ID).HeldBalance)
 	updated, err := fixture.client.Request.Get(fixture.ctx, task.ID)
 	require.NoError(t, err)
 	require.Equal(t, request.StatusCanceled, updated.Status)

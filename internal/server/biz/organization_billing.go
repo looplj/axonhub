@@ -9,13 +9,13 @@
 package biz
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"math"
 	"strings"
+
+	"entgo.io/ent/dialect/sql"
 
 	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/ent"
@@ -101,11 +101,15 @@ func (s *OrganizationService) BillingPolicy(ctx context.Context, id int) (Billin
 	return normalizePolicy(p)
 }
 func decodeBillingPolicy(raw map[string]interface{}, out *BillingPolicy) error {
-	b, err := jsonMarshal(raw)
+	// Ent scans untyped JSON numbers as float64. Read older objects directly.
+	if encoded, ok := raw["policyV1"].(string); ok {
+		return json.Unmarshal([]byte(encoded), out)
+	}
+	b, err := json.Marshal(raw)
 	if err != nil {
 		return err
 	}
-	return jsonUnmarshal(b, out)
+	return json.Unmarshal(b, out)
 }
 func (s *OrganizationService) SetBillingPolicy(ctx context.Context, id int, p BillingPolicy) error {
 	if _, err := s.owner(ctx); err != nil {
@@ -134,15 +138,11 @@ func (s *OrganizationService) SetBillingPolicy(ctx context.Context, id int, p Bi
 	})
 }
 func mapBillingPolicy(p BillingPolicy) (map[string]interface{}, error) {
-	b, err := jsonMarshal(p)
+	b, err := json.Marshal(p)
 	if err != nil {
 		return nil, err
 	}
-	var raw map[string]interface{}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.UseNumber()
-	err = dec.Decode(&raw)
-	return raw, err
+	return map[string]interface{}{"policyV1": string(b)}, nil
 }
 
 func (s *OrganizationService) Reserve(ctx context.Context, in ReservationInput) (ReservationResult, error) {
@@ -229,30 +229,23 @@ func (s *OrganizationService) reserveForUser(ctx context.Context, in Reservation
 			}
 			var memberLimit int64
 			for _, m := range p.MemberLimits {
-				if m.UserID == in.UserID {
+				if m.UserID == in.UserID && m.Limit > 0 && (memberLimit == 0 || m.Limit < memberLimit) {
 					memberLimit = m.Limit
-					break
 				}
 			}
 			if memberLimit > 0 {
-				var used int64
-				rows, e := db.OrganizationReservation.Query().Where(organizationreservation.OrganizationIDEQ(o.ID), organizationreservation.MemberIDEQ(in.UserID)).All(host)
+				var totals []int64
+				e := db.OrganizationReservation.Query().Where(
+					organizationreservation.OrganizationIDEQ(o.ID),
+					organizationreservation.MemberIDEQ(in.UserID),
+					organizationreservation.StatusIn(organizationreservation.StatusPending, organizationreservation.StatusSettled),
+				).Aggregate(func(*sql.Selector) string {
+					return "COALESCE(SUM(CASE WHEN status = 'pending' THEN amount ELSE settled_amount END), 0)"
+				}).Scan(host, &totals)
 				if e != nil {
 					return struct{}{}, e
 				}
-				for _, r := range rows {
-					if r.Status == organizationreservation.StatusReleased {
-						continue
-					}
-					charge := r.Amount
-					if r.Status == organizationreservation.StatusSettled {
-						charge = r.SettledAmount
-					}
-					if charge > 0 && math.MaxInt64-used < charge {
-						return struct{}{}, xerrors.ValidationError("member limit overflow")
-					}
-					used += charge
-				}
+				used := totals[0]
 				if used > memberLimit-in.Amount {
 					return struct{}{}, xerrors.ValidationError("member credit limit exceeded")
 				}
@@ -379,7 +372,3 @@ func reservationReference(id string) string {
 	sum := sha256.Sum256([]byte(id))
 	return "reservation:" + hex.EncodeToString(sum[:])
 }
-
-// Small indirections keep JSON handling local and make policy storage testable.
-var jsonMarshal = func(v any) ([]byte, error) { return json.Marshal(v) }
-var jsonUnmarshal = func(b []byte, v any) error { return json.Unmarshal(b, v) }

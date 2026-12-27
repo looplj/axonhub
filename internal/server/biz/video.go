@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/channel"
 	"github.com/looplj/axonhub/internal/ent/request"
 	"github.com/looplj/axonhub/internal/ent/requestexecution"
+	"github.com/looplj/axonhub/internal/pkg/xcontext"
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/transformer"
 	zenmuxtransformer "github.com/looplj/axonhub/llm/transformer/zenmux"
@@ -221,10 +223,10 @@ func (s *VideoService) DeleteTask(ctx context.Context, requestID int) error {
 		return err
 	}
 
-	// Best effort: mark canceled locally.
-	_ = s.RequestService.UpdateRequestStatus(ctx, requestID, request.StatusCanceled)
-
-	return nil
+	// The provider has already canceled the task. Finish the hold even if the caller disconnects.
+	persistCtx, cancel := xcontext.DetachWithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return s.RequestService.MarkRequestCanceled(persistCtx, requestID)
 }
 
 func (s *VideoService) loadTask(ctx context.Context, requestID int) (*ent.Request, *Channel, transformer.VideoTaskOutbound, error) {

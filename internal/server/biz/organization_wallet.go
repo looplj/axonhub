@@ -13,6 +13,9 @@ import (
 	"regexp"
 	"strings"
 
+	"entgo.io/ent/dialect"
+	"entgo.io/ent/dialect/sql"
+
 	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
@@ -109,21 +112,36 @@ func (s *OrganizationService) Wallet(ctx context.Context, id, before int) (Organ
 		return OrganizationWallet{}, err
 	}
 	caller, _ := contexts.GetUser(ctx)
-	db := s.entFromContext(ctx)
-	return authz.RunAsHost(ctx, db, "organization-wallet", func(host context.Context) (OrganizationWallet, error) {
-		org, err := db.Organization.Get(host, id)
-		if err != nil {
-			return OrganizationWallet{}, err
-		}
-		q := db.OrganizationEntry.Query().Where(organizationentry.OrganizationIDEQ(id))
-		if !caller.IsOwner {
-			// External references and operator identities are reserved for system owners.
-			q.Select(organizationentry.FieldID, organizationentry.FieldOrganizationID, organizationentry.FieldCreatedAt, organizationentry.FieldKind, organizationentry.FieldAmount, organizationentry.FieldBalance)
-		}
-		if before > 0 {
-			q.Where(organizationentry.IDLT(before))
-		}
-		entries, err := q.Order(ent.Desc(organizationentry.FieldID)).Limit(100).All(host)
-		return OrganizationWallet{Balance: org.Balance, Unit: "unit", Entries: entries}, err
+	var wallet OrganizationWallet
+	err := s.RunInTransaction(ctx, func(txctx context.Context) error {
+		db := s.entFromContext(txctx)
+		var err error
+		wallet, err = authz.RunAsHost(txctx, db, "organization-wallet", func(host context.Context) (OrganizationWallet, error) {
+			// READ COMMITTED can change snapshots between statements. Writers
+			// update this row before appending entries in the same transaction.
+			balance := db.Organization.Query().Where(organization.IDEQ(id))
+			balance.Modify(lockWalletBalance)
+			org, err := balance.Only(host)
+			if err != nil {
+				return OrganizationWallet{}, err
+			}
+			q := db.OrganizationEntry.Query().Where(organizationentry.OrganizationIDEQ(id))
+			if !caller.IsOwner {
+				q.Select(organizationentry.FieldID, organizationentry.FieldOrganizationID, organizationentry.FieldCreatedAt, organizationentry.FieldKind, organizationentry.FieldAmount, organizationentry.FieldBalance)
+			}
+			if before > 0 {
+				q.Where(organizationentry.IDLT(before))
+			}
+			entries, err := q.Order(ent.Desc(organizationentry.FieldID)).Limit(100).All(host)
+			return OrganizationWallet{Balance: org.Balance, Unit: "unit", Entries: entries}, err
+		})
+		return err
 	})
+	return wallet, err
+}
+
+func lockWalletBalance(q *sql.Selector) {
+	if q.Dialect() != dialect.SQLite {
+		q.ForUpdate()
+	}
 }

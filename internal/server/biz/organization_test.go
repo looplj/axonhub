@@ -3,22 +3,29 @@
 //   internal/server/biz/organization.go
 //   internal/server/biz/organization_report.go
 //   internal/server/biz/organization_wallet.go
+//   internal/server/biz/organization_billing.go
+//   internal/server/biz/request.go
 
 package biz
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
+	"entgo.io/ent/dialect"
+	"entgo.io/ent/dialect/sql"
 	"github.com/stretchr/testify/require"
 
 	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/organizationentry"
+	"github.com/looplj/axonhub/internal/ent/request"
 	"github.com/looplj/axonhub/internal/ent/role"
 	"github.com/looplj/axonhub/internal/ent/user"
 	"github.com/looplj/axonhub/internal/ent/userproject"
@@ -173,7 +180,7 @@ func TestOrganizationPayments(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, first, replay)
 	for _, bad := range []UnitPayment{
-		{"payment-1", "credit", 101}, {"payment-1", "debit", 100}, {"overdraw", "debit", 26}, {"overflow", "credit", math.MaxInt64}, {"negative", "credit", -1}, {"", "debit", 1}, {"unsafe", "unknown", 1},
+		{"payment-1", "credit", 101}, {"payment-1", "debit", 100}, {"overdraw", "debit", 26}, {"overflow", "credit", math.MaxInt64}, {"negative", "credit", -1}, {"", "debit", 1}, {"unsafe", "unknown", 1}, {"reservation:req-1", organizationentry.KindCredit, 1},
 	} {
 		_, err = s.RecordPayment(f.owner, f.org, bad)
 		require.Error(t, err)
@@ -231,6 +238,8 @@ func TestOrganizationBillingReservationLifecycle(t *testing.T) {
 	wallet := f.db.Organization.GetX(f.setup, f.org)
 	require.Equal(t, int64(100), wallet.Balance)
 	require.Equal(t, int64(20), wallet.HeldBalance)
+	_, err = f.service.RecordPayment(f.owner, f.org, UnitPayment{"held-credit", organizationentry.KindDebit, 81})
+	require.Error(t, err)
 	replay, err := f.service.Reserve(f.member, ReservationInput{OrganizationID: f.org, ReservationID: "req-1", UserID: f.target, ProjectID: f.first, Model: "gpt-public", Amount: 20})
 	require.NoError(t, err)
 	require.Equal(t, reservation, replay)
@@ -241,8 +250,80 @@ func TestOrganizationBillingReservationLifecycle(t *testing.T) {
 	require.Equal(t, int64(85), wallet.Balance)
 	require.Equal(t, int64(0), wallet.HeldBalance)
 	require.Equal(t, 2, f.db.OrganizationEntry.Query().Where(organizationentry.OrganizationIDEQ(f.org)).CountX(f.setup))
+	secondReservation, err := f.service.Reserve(f.member, ReservationInput{OrganizationID: f.org, ReservationID: strings.Repeat("r", 128), UserID: f.target, ProjectID: f.first, Model: "gpt-public", Amount: 15})
+	require.NoError(t, err)
+	require.NoError(t, f.service.Settle(f.member, secondReservation.ID, 15))
 	require.NoError(t, f.service.Release(f.member, "req-1"))
 	require.Error(t, f.service.SetBillingPolicy(f.owner, f.org, BillingPolicy{
 		MemberLimits: []MemberLimit{{UserID: f.target, Limit: 10}, {UserID: f.target, Limit: 20}},
 	}))
+}
+
+func TestOrganizationWalletSnapshot(t *testing.T) {
+	for _, d := range []string{dialect.Postgres, dialect.MySQL, dialect.SQLite} {
+		q := sql.Dialect(d).Select("balance").From(sql.Table("organizations"))
+		lockWalletBalance(q)
+		query, _ := q.Query()
+		if d == dialect.SQLite {
+			require.NotContains(t, query, "FOR UPDATE")
+		} else {
+			require.Contains(t, query, "FOR UPDATE")
+		}
+	}
+	f := setupOrganizations(t)
+	for _, ref := range []string{"a", "b"} {
+		_, err := f.service.RecordPayment(f.owner, f.org, UnitPayment{ref, "credit", 5})
+		require.NoError(t, err)
+	}
+	latest, err := f.service.Wallet(f.admin, f.org, 0)
+	require.NoError(t, err)
+	require.Len(t, latest.Entries, 2)
+	require.Equal(t, latest.Balance, latest.Entries[0].Balance)
+	older, err := f.service.Wallet(f.admin, f.org, latest.Entries[0].ID)
+	require.NoError(t, err)
+	require.Len(t, older.Entries, 1)
+	require.Equal(t, int64(10), older.Balance)
+	require.Equal(t, int64(5), older.Entries[0].Balance)
+}
+
+func TestOrganizationPolicyPrecision(t *testing.T) {
+	f := setupOrganizations(t)
+	policy := BillingPolicy{Tariffs: map[string]int64{"model": 1<<53 + 1}, MemberLimits: []MemberLimit{{UserID: f.target, Limit: math.MaxInt64}}}
+	require.NoError(t, f.service.SetBillingPolicy(f.owner, f.org, policy))
+	got, err := f.service.BillingPolicy(f.owner, f.org)
+	require.NoError(t, err)
+	require.Equal(t, policy, got)
+	var legacy BillingPolicy
+	require.NoError(t, decodeBillingPolicy(map[string]interface{}{"tariffs": map[string]interface{}{"model": float64(10)}}, &legacy))
+	require.Equal(t, int64(10), legacy.Tariffs["model"])
+}
+
+func TestOrganizationRequestRecovery(t *testing.T) {
+	f := setupOrganizations(t)
+	svc := &RequestService{AbstractService: f.service.AbstractService, OrganizationService: f.service, metricClaims: newRequestMetricClaims()}
+	_, err := f.service.RecordPayment(f.owner, f.org, UnitPayment{"initial", "credit", 100})
+	require.NoError(t, err)
+	create := func(status request.Status, age time.Duration) int {
+		req := f.db.Request.Create().SetProjectID(f.first).SetModelID("example").SetFormat("openai/chat_completions").SetRequestBody([]byte("{}")).SetStatus(status).SetCreatedAt(time.Now().UTC().Add(-age)).SaveX(f.setup)
+		id := fmt.Sprintf("gateway:request:%d", req.ID)
+		_, err := f.service.ReserveForUser(f.setup, ReservationInput{f.org, id, f.target, f.first, "example", 10})
+		require.NoError(t, err)
+		require.Error(t, f.service.FinishForUser(f.member, id, 0, true))
+		require.Error(t, f.service.FinishForUser(f.member, id, 1, false))
+		return req.ID
+	}
+	video := create(request.StatusProcessing, 0)
+	require.NoError(t, svc.MarkRequestCanceled(f.setup, video))
+	require.Zero(t, f.db.Organization.GetX(f.setup, f.org).HeldBalance)
+	stale := create(request.StatusProcessing, 3*time.Hour)
+	create(request.StatusCompleted, 0)
+	create(request.StatusFailed, 0)
+	create(request.StatusProcessing, 0)
+	for range 2 {
+		require.NoError(t, svc.ClearStaleProcessingOnStartup(f.setup))
+		require.Equal(t, request.StatusCanceled, f.db.Request.GetX(f.setup, stale).Status)
+		org := f.db.Organization.GetX(f.setup, f.org)
+		require.Equal(t, int64(90), org.Balance)
+		require.Equal(t, int64(10), org.HeldBalance)
+	}
 }
