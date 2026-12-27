@@ -271,6 +271,7 @@ func (svc *ChannelService) loadAllChannelMetricsFromExecutions(ctx context.Conte
 //   - RFC3339 / RFC3339Nano as a fallback
 var dbTimeFormats = []string{
 	"2006-01-02 15:04:05.999999999 -0700 MST",
+	"2006-01-02 15:04:05.999999999 -0700 -0700", // Numeric zone names repeat the offset in time.Time.String().
 	time.RFC3339Nano,
 	time.RFC3339,
 	"2006-01-02 15:04:05.999999999",
