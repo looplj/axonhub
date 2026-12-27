@@ -51,8 +51,9 @@ type PersistenceState struct {
 	PromptProtectionBodyCheck *promptProtectionBodyCheck
 
 	// Persistence state
-	Request     *ent.Request
-	RequestExec *ent.RequestExecution
+	Request                *ent.Request
+	RequestExec            *ent.RequestExecution
+	organizationDispatched bool
 	// ExecutionHeaders holds the upstream response headers of the latest execution
 	// until that execution's terminal update writes them.
 	ExecutionHeaders *executionHeaderObserver

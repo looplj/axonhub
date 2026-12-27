@@ -112,6 +112,9 @@ func (m *persistRequestExecutionMiddleware) OnOutboundRawRequest(ctx context.Con
 	if state == nil {
 		return request, nil
 	}
+	if state.organizationDispatched {
+		return nil, xerrors.ForbiddenError("organization dispatch already started")
+	}
 	if state.RequestExec != nil {
 		if m.headerObserver != nil {
 			m.headerObserver.observed.Store(false)
@@ -155,6 +158,19 @@ func (m *persistRequestExecutionMiddleware) OnOutboundRawRequest(ctx context.Con
 		state.RequestService.AssignRequestChannel(ctx, state.Request, channel.ID)
 	}
 
+	if state.LlmRequest != nil {
+		op := string(state.LlmRequest.RequestType)
+		if op == "" {
+			op = "chat"
+		}
+		if op == "chat" && state.Request != nil && state.Request.Stream {
+			op = "stream_chat"
+		}
+		state.organizationDispatched, err = state.RequestService.BeginOrganizationOperation(ctx, state.Request, entry.ActualModel, op)
+		if err != nil {
+			return nil, err
+		}
+	}
 	state.RequestExec = requestExec
 	m.headerObserver = &executionHeaderObserver{executionID: requestExec.ID}
 	state.ExecutionHeaders = m.headerObserver

@@ -14,7 +14,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"github.com/looplj/axonhub/internal/scopes"
+
 	"slices"
 	"strings"
 	"time"
@@ -30,6 +30,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/user"
 	"github.com/looplj/axonhub/internal/ent/userproject"
 	"github.com/looplj/axonhub/internal/pkg/xerrors"
+	"github.com/looplj/axonhub/internal/scopes"
 )
 
 type AccessGroup struct {
@@ -42,6 +43,7 @@ type MemberLimit struct {
 	Limit   int64  `json:"limit"`
 }
 type BillingPolicy struct {
+	EnableInference   bool             `json:"enableInference,omitempty"`
 	OrganizationLimit int64            `json:"organizationLimit,omitempty"`
 	Tariffs           map[string]int64 `json:"tariffs"`
 	Groups            []AccessGroup    `json:"accessGroups"`

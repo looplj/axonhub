@@ -38,6 +38,7 @@ import (
 
 // RequestService handles request and request execution operations.
 type RequestService struct {
+	organizations *OrganizationService
 	*AbstractService
 
 	SystemService        *SystemService
@@ -998,6 +999,9 @@ func (s *RequestService) UpdateRequestFinalized(
 	}
 
 	s.recordChatRequestMetrics(saveCtx, req, status, metrics)
+	if err := s.finishOperation(saveCtx, req, status, externalId, responseBody != nil); err != nil {
+		return err
+	}
 
 	if status == request.StatusFailed {
 		s.clearPreviousChannelForRequest(saveCtx, req)
@@ -1194,8 +1198,7 @@ func (s *RequestService) UpdateRequestCompletedWithAudio(
 	}
 
 	s.recordChatRequestMetrics(ctx, req, request.StatusCompleted, metrics)
-
-	return nil
+	return s.finishOperation(ctx, req, request.StatusCompleted, externalId, len(audio) > 0)
 }
 
 // UpdateRequestStatusExternalIDAndResponseBody updates request status/external_id and optionally persists response body.
@@ -1276,8 +1279,7 @@ func (s *RequestService) UpdateRequestStatusExternalIDAndResponseBody(
 	}
 
 	s.recordChatRequestMetrics(ctx, req, status, metrics)
-
-	return nil
+	return s.finishOperation(ctx, req, status, externalId, externalId != "" && responseBody != nil)
 }
 
 // UpdateRequestExecutionFinalized persists a terminal response and its final execution status.
@@ -1627,7 +1629,7 @@ func (s *RequestService) UpdateRequestStatus(ctx context.Context, requestID int,
 	// targets a terminal state; the load is skipped entirely when metrics
 	// are disabled.
 	var metricReq *ent.Request
-	if metrics.Enabled() && isTerminalRequestStatus(status) {
+	if (metrics.Enabled() || s.organizations != nil) && isTerminalRequestStatus(status) {
 		if req, err := getRequestMetadata(ctx, client, requestID); err == nil {
 			metricReq = req
 		}
@@ -1640,6 +1642,7 @@ func (s *RequestService) UpdateRequestStatus(ctx context.Context, requestID int,
 
 	if metricReq != nil {
 		s.recordChatRequestMetrics(ctx, metricReq, status, nil)
+		return s.finishOperation(ctx, metricReq, status, "", false)
 	}
 
 	return nil
@@ -1675,6 +1678,9 @@ func (s *RequestService) UpdateRequestStatusFromError(ctx context.Context, req *
 	}
 
 	s.recordChatRequestMetrics(saveCtx, req, status, nil)
+	if err := s.finishOperation(saveCtx, req, status, "", false); err != nil {
+		return err
+	}
 
 	if status == request.StatusFailed {
 		s.clearPreviousChannelForRequest(saveCtx, req)

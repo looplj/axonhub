@@ -21,6 +21,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/apikey"
 	"github.com/looplj/axonhub/internal/ent/organizationentry"
 	"github.com/looplj/axonhub/internal/ent/organizationreservation"
+	"github.com/looplj/axonhub/internal/ent/request"
 	"github.com/looplj/axonhub/internal/ent/role"
 	"github.com/looplj/axonhub/internal/ent/user"
 	"github.com/looplj/axonhub/internal/ent/userproject"
@@ -381,4 +382,50 @@ func TestOrganizationDispatchRechecksPermission(t *testing.T) {
 	f.db.UserProject.Update().Where(userproject.UserIDEQ(f.target), userproject.ProjectIDEQ(f.first)).SetScopes([]string{}).ExecX(f.setup)
 	require.Error(t, f.service.StartReservation(f.member, in))
 	require.NoError(t, f.service.Release(f.member, f.org, in.ReservationID))
+}
+
+func TestOrganizationOperationLifecycle(t *testing.T) {
+	for _, op := range []string{"chat", "stream_chat", "speech", "transcription", "translation", "video", "realtime", "realtime_translation"} {
+		t.Run(op, func(t *testing.T) {
+			f, _ := setupReservation(t)
+			require.NoError(t, f.service.SetBillingPolicy(f.owner, f.org, BillingPolicy{EnableInference: true, Tariffs: map[string]int64{"selected": 12}}))
+			key := f.db.APIKey.Create().SetProjectID(f.first).SetUserID(f.target).SetType(apikey.TypeUser).SetName(t.Name()).SetKey(t.Name()).SaveX(f.setup)
+			ctx := contexts.WithProjectID(contexts.WithAPIKey(authz.NewAPIKeyContext(ent.NewContext(t.Context(), f.db), key.ID, f.first), key), f.first)
+			s := &RequestService{AbstractService: f.service.AbstractService, organizations: f.service}
+			for i, scenario := range []string{"success", "failure", "cancellation", "incomplete"} {
+				t.Run(scenario, func(t *testing.T) {
+					req := &ent.Request{ID: i + 1, ProjectID: f.first, APIKeyID: key.ID, ChannelID: 1}
+					active, err := s.BeginOrganizationOperation(ctx, req, "selected", op)
+					require.NoError(t, err)
+					require.True(t, active)
+					_, err = s.BeginOrganizationOperation(ctx, req, "selected", op)
+					require.Error(t, err)
+					if op == "video" {
+						require.NoError(t, s.finishOperation(ctx, req, request.StatusProcessing, "task", false))
+					}
+					status := request.StatusCompleted
+					switch scenario {
+					case "failure":
+						status = request.StatusFailed
+					case "cancellation":
+						status = request.StatusCanceled
+					case "success":
+						f.db.UsageLog.Create().SetRequestID(req.ID).SetAPIKeyID(key.ID).SetProjectID(f.first).SetModelID("selected").SetTotalTokens(4).SaveX(f.setup)
+					}
+					for range 2 {
+						require.NoError(t, s.finishOperation(ctx, req, status, "response", scenario == "success"))
+					}
+					row, err := reservationByID(f.setup, f.db, f.org, gatewayReference(req))
+					require.NoError(t, err)
+					require.Equal(t, op, row.Operation)
+					if scenario == "success" {
+						require.Equal(t, organizationreservation.StatusSettled, row.Status)
+					} else {
+						require.Equal(t, organizationreservation.StatusReview, row.Status)
+					}
+					require.Equal(t, int64(88), f.db.Organization.GetX(f.setup, f.org).Balance)
+				})
+			}
+		})
+	}
 }

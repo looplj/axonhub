@@ -1297,6 +1297,13 @@ func (c *RealtimeConversation) createResponse(id string) (*realtimeResponse, err
 		return nil, errors.New("realtime audit create failed")
 	}
 	req.ChannelID = c.target.Channel.ID
+	op := "realtime"
+	if c.target.Translation {
+		op = "realtime_translation"
+	}
+	if _, err := c.service.Requests.BeginOrganizationOperation(c.ctx, req, c.target.Model, op); err != nil {
+		return nil, err
+	}
 	c.auditsCreated++
 	c.auditIDs = append(c.auditIDs, req.ID)
 	return &realtimeResponse{request: req, started: time.Now()}, nil
