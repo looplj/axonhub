@@ -15,11 +15,13 @@ import (
 
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/log"
+	"github.com/looplj/axonhub/internal/server/biz"
 	"github.com/looplj/axonhub/internal/server/middleware"
 	"github.com/looplj/axonhub/internal/server/orchestrator"
 	"github.com/looplj/axonhub/internal/server/safeguards"
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
+	"github.com/looplj/axonhub/llm/pipeline"
 	"github.com/looplj/axonhub/llm/streams"
 	"github.com/looplj/axonhub/llm/transformer/openai/codex"
 )
@@ -139,11 +141,10 @@ func (handlers *ChatCompletionHandlers) ChatCompletionWithRequest(c *gin.Context
 	}
 
 	result, err := handlers.ChatCompletionOrchestrator.Process(processCtx, genericReq)
-	responseStarted := preHeartbeat.Stop()
 	if err != nil {
 		log.Error(ctx, "Error processing chat completion", log.Cause(err))
 
-		if responseStarted {
+		if preHeartbeat.Stop() {
 			handlers.writePreStreamHeartbeatError(c, err)
 
 			return
@@ -155,16 +156,14 @@ func (handlers *ChatCompletionHandlers) ChatCompletionWithRequest(c *gin.Context
 		return
 	}
 
-	if !responseStarted {
-		writeForwardResponseHeaders(c, genericReq, result)
-	}
-
 	if result.ChatCompletion != nil {
-		if responseStarted {
+		if preHeartbeat.Stop() {
 			handlers.writePreStreamHeartbeatError(c, errors.New("upstream returned a non-streaming response after an SSE heartbeat was sent"))
 
 			return
 		}
+
+		writeForwardResponseHeaders(c, genericReq, result)
 
 		resp := result.ChatCompletion
 		copyCodexTurnStateHeader(c.Writer.Header(), resp.Headers)
@@ -197,16 +196,31 @@ func (handlers *ChatCompletionHandlers) ChatCompletionWithRequest(c *gin.Context
 			}
 		}()
 
-		if !responseStarted {
-			c.Header("Access-Control-Allow-Origin", "*")
-		}
-
 		source := wrapAnthropicInputUsage(result.ChatCompletionStream, genericReq, newInputUsageCalibration(ctx, handlers.inputUsageCache, result.Route, started))
 		source = wrapSafeguardsStream(ctx, source, evaluator, abortUpstream, result.ReleaseChannelAdmission)
 		stream := newUpstreamErrorStream(ctx, source, handlers.ChatCompletionOrchestrator.SystemService)
-		if !responseStarted && strings.HasSuffix(genericReq.Path, "/responses") {
-			stream = primeCodexTurnStateHeader(c.Writer.Header(), stream)
+
+		isResponses := strings.HasSuffix(genericReq.Path, "/responses")
+		// Prime the first event while the pre-stream heartbeat is still running so a
+		// slow first event stays covered. Headers captured here are merged only after
+		// the heartbeat stops, to avoid concurrent writes to the response headers.
+		var primedHeaders http.Header
+		if isResponses && preHeartbeat != nil {
+			primedHeaders = http.Header{}
+			stream = primeCodexTurnStateHeader(primedHeaders, stream)
 		}
+
+		responseStarted := preHeartbeat.Stop()
+		if !responseStarted {
+			writeForwardResponseHeaders(c, genericReq, result)
+			if preHeartbeat == nil && isResponses {
+				stream = primeCodexTurnStateHeader(c.Writer.Header(), stream)
+			} else {
+				copyCodexTurnStateHeader(c.Writer.Header(), primedHeaders)
+			}
+			c.Header("Access-Control-Allow-Origin", "*")
+		}
+
 		if handlers.StreamWriter != nil {
 			handlers.StreamWriter(c, stream)
 			return
@@ -238,9 +252,37 @@ func (handlers *ChatCompletionHandlers) writePreStreamHeartbeatError(c *gin.Cont
 	}
 
 	log.Error(ctx, "Error in stream before first event", log.Cause(err))
-	if writeErr := writeSSEErrorEvent(ctx, c.Writer, encodeStreamError(FormatStreamError), err); writeErr != nil {
+
+	encodeErr := handlers.streamErrorEncoder(ctx)
+	if handlers.streamAdapterFactory == nil {
+		// The generic encoder does not apply the upstream error policy itself,
+		// unlike the responses adapter's encoder.
+		err = applyUpstreamErrorPolicy(ctx, pipeline.WrapUpstreamError(err), handlers.systemService())
+	}
+
+	if writeErr := writeSSEErrorEvent(ctx, c.Writer, encodeErr, err); writeErr != nil {
 		log.Warn(ctx, "Failed to write SSE stream error", log.Cause(writeErr))
 	}
+}
+
+func (handlers *ChatCompletionHandlers) systemService() *biz.SystemService {
+	if handlers.ChatCompletionOrchestrator == nil {
+		return nil
+	}
+
+	return handlers.ChatCompletionOrchestrator.SystemService
+}
+
+// streamErrorEncoder always uses the same error format the handler uses for
+// errors written mid-stream, including the Responses event contract.
+func (handlers *ChatCompletionHandlers) streamErrorEncoder(ctx context.Context) StreamErrorEncoder {
+	if handlers.streamAdapterFactory != nil {
+		_, encodeErr := handlers.streamAdapterFactory(ctx, streams.SliceStream([]*httpclient.StreamEvent{}), handlers.systemService())
+
+		return encodeErr
+	}
+
+	return encodeStreamError(FormatStreamError)
 }
 
 func writeForwardResponseHeaders(c *gin.Context, request *httpclient.Request, result orchestrator.ChatCompletionResult) {

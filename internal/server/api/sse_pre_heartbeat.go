@@ -90,6 +90,9 @@ func startPreStreamHeartbeat(ctx context.Context, c *gin.Context, interval time.
 
 func (h *preStreamHeartbeat) send(ctx context.Context) error {
 	if !h.wrote.Load() {
+		// The response headers are committed by the first heartbeat, so the CORS
+		// header stream responses normally carry has to be set before that flush.
+		h.c.Header("Access-Control-Allow-Origin", "*")
 		setSSEHeaders(h.c)
 		if err := flushSSE(ctx, h.c.Writer); err != nil {
 			return err

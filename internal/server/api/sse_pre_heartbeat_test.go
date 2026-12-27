@@ -31,9 +31,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/looplj/axonhub/internal/objects"
+	"github.com/looplj/axonhub/internal/server/biz"
+	"github.com/looplj/axonhub/internal/server/orchestrator"
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
+	"github.com/looplj/axonhub/llm/pipeline"
 	"github.com/looplj/axonhub/llm/streams"
+	"github.com/looplj/axonhub/llm/transformer/openai/responses"
 )
 
 func TestPreStreamHeartbeat_WritesBeforeFirstToken(t *testing.T) {
@@ -46,6 +50,7 @@ func TestPreStreamHeartbeat_WritesBeforeFirstToken(t *testing.T) {
 
 	require.True(t, heartbeat.Stop())
 	require.Equal(t, sse.ContentType, w.Header().Get("Content-Type"))
+	require.Equal(t, "*", w.Header().Get("Access-Control-Allow-Origin"))
 	body := w.Body.String()
 	require.GreaterOrEqual(t, strings.Count(body, ": keep-alive\n\n"), 2)
 	require.NotContains(t, body, "data:")
@@ -107,6 +112,33 @@ func TestWritePreStreamHeartbeatError_WritesSSEError(t *testing.T) {
 	errorField, ok := parsed["error"].(map[string]any)
 	require.True(t, ok)
 	require.Contains(t, errorField["message"], "upstream failed")
+}
+
+func TestWritePreStreamHeartbeatError_AppliesPolicyWithResponsesContract(t *testing.T) {
+	ctx, systemService := setupUpstreamErrorPolicyTest(t, biz.UpstreamErrorPolicy{Mode: biz.UpstreamErrorModeHidden})
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil).WithContext(ctx)
+
+	handlers := &ChatCompletionHandlers{
+		streamAdapterFactory:       newResponsesStreamAdapter,
+		ChatCompletionOrchestrator: &orchestrator.ChatCompletionOrchestrator{SystemService: systemService},
+	}
+	handlers.writePreStreamHeartbeatError(c, pipeline.WrapUpstreamError(&llm.ResponseError{
+		StatusCode: http.StatusInternalServerError,
+		Detail: llm.ErrorDetail{
+			Message: "secret provider text",
+			Code:    "provider_code",
+			Type:    "provider_error",
+		},
+	}))
+
+	parsed := parseSSEErrorEvent(t, w.Body.String())
+	require.Equal(t, "error", parsed["type"])
+	require.Equal(t, biz.DefaultUpstreamErrorMessage, parsed["message"])
+	require.Equal(t, "provider_code", parsed["code"])
+	require.NotNil(t, parsed["sequence_number"])
+	require.NotContains(t, w.Body.String(), "secret provider text")
 }
 
 func TestWritePreStreamHeartbeatError_ClientCanceledWritesNothing(t *testing.T) {
@@ -436,4 +468,80 @@ func TestChatCompletion_BeforeFirstTokenHeartbeatUpstreamError(t *testing.T) {
 	errorField, ok := parsed["error"].(map[string]any)
 	require.True(t, ok)
 	require.NotEmpty(t, errorField["message"])
+}
+
+func TestChatCompletion_ResponsesBeforeFirstTokenHeartbeatCoversPrimedEvent(t *testing.T) {
+	var releaseOnce sync.Once
+	release := make(chan struct{})
+	releaseUpstream := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseUpstream)
+
+	upstreamStarted := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		close(upstreamStarted)
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = io.WriteString(w, streamDeliveryChat(12, 34, true))
+		w.(http.Flusher).Flush()
+	}))
+	t.Cleanup(upstream.Close)
+
+	fixture := newStreamDeliveryE2EFixture(t, llm.APIFormatOpenAIChatCompletion, streamDeliveryChat(12, 34, true), false)
+	var err error
+	fixture.channel, err = fixture.channel.Update().
+		SetBaseURL(upstream.URL).
+		SetEndpoints([]objects.ChannelEndpoint{{APIFormat: fixture.format.String(), BaseURL: upstream.URL, Transport: objects.ChannelEndpointTransportHTTP}}).
+		Save(fixture.ctx)
+	require.NoError(t, err)
+
+	handlers := fixture.handler(t)
+	handlers.ChatCompletionOrchestrator.Inbound = responses.NewInboundTransformer()
+	handlers.streamAdapterFactory = newResponsesStreamAdapter
+	require.NoError(t, handlers.ChatCompletionOrchestrator.SystemService.SetRetryPolicy(fixture.ctx, &biz.RetryPolicy{Enabled: false}))
+	handlers.StreamWriter = nil
+	handlers.sseKeepAlive = SSEKeepAliveConfig{
+		Enabled:          true,
+		Interval:         20 * time.Millisecond,
+		BeforeFirstToken: true,
+	}
+
+	engine := gin.New()
+	engine.Use(fixture.testContext)
+	engine.POST("/v1/responses", handlers.ChatCompletion)
+	server := httptest.NewServer(engine)
+	t.Cleanup(server.Close)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/v1/responses", strings.NewReader(`{"model":"gpt-test","input":"hello","stream":true}`))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+
+	client := server.Client()
+	client.Timeout = 5 * time.Second
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Contains(t, resp.Header.Get("Content-Type"), "text/event-stream")
+	require.Equal(t, "*", resp.Header.Get("Access-Control-Allow-Origin"))
+
+	reader := bufio.NewReader(resp.Body)
+	line, err := reader.ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, ": keep-alive\n", line)
+
+	<-upstreamStarted
+	releaseUpstream()
+
+	rest, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	body := string(rest)
+	require.Contains(t, body, "response.completed")
+	require.NotContains(t, body, "event:response.created\nevent:response.created")
 }
