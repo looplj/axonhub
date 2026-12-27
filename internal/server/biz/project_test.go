@@ -42,7 +42,7 @@ func TestProjectService_DeleteProjectRemovesOrganizationLink(t *testing.T) {
 	client.OrganizationProject.Create().SetOrganizationID(organization.ID).SetProjectID(project.ID).SaveX(ctx)
 
 	service := NewProjectService(ProjectServiceParams{Ent: client})
-	ownerCtx := contexts.WithUser(authz.NewUserContext(ctx, owner.ID), owner)
+	ownerCtx := contexts.WithUser(authz.NewUserContext(ent.NewContext(context.Background(), client), owner.ID), owner)
 	require.NoError(t, service.DeleteProject(ownerCtx, project.ID))
 	require.False(t, client.OrganizationProject.Query().Where(organizationproject.ProjectIDEQ(project.ID)).ExistX(ctx))
 }
