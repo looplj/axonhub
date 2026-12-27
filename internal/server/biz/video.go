@@ -8,9 +8,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/channel"
+	"github.com/looplj/axonhub/internal/ent/organizationreservation"
 	"github.com/looplj/axonhub/internal/ent/request"
 	"github.com/looplj/axonhub/internal/ent/requestexecution"
 	"github.com/looplj/axonhub/internal/pkg/xcontext"
@@ -209,6 +211,22 @@ func (s *VideoService) DeleteTask(ctx context.Context, requestID int) error {
 	httpReq, err := outbound.BuildDeleteVideoTaskRequest(ctx, videoProviderID(task))
 	if err != nil {
 		if errors.Is(err, zenmuxtransformer.ErrVideoTaskDeleteUnsupported) {
+			// A local cancellation cannot stop the provider or prevent later polling.
+			if s.RequestService.OrganizationService != nil {
+				db := s.RequestService.entFromContext(ctx)
+				pending, lookupErr := authz.RunAsHost(ctx, db, "video-reservation-check", func(host context.Context) (bool, error) {
+					return db.OrganizationReservation.Query().Where(
+						organizationreservation.ReservationIDEQ(fmt.Sprintf("gateway:request:%d", requestID)),
+						organizationreservation.StatusEQ(organizationreservation.StatusPending),
+					).Exist(host)
+				})
+				if lookupErr != nil {
+					return lookupErr
+				}
+				if pending {
+					return err
+				}
+			}
 			if err := s.RequestService.UpdateRequestStatus(ctx, requestID, request.StatusCanceled); err != nil {
 				return fmt.Errorf("failed to cancel video task locally: %w", err)
 			}
@@ -345,8 +363,10 @@ func interactionTaskCredential(refs []string, execution *ent.RequestExecution) (
 
 func mapVideoStatusToRequestStatus(status string) request.Status {
 	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "succeeded":
+	case "succeeded", "completed":
 		return request.StatusCompleted
+	case "canceled", "cancelled":
+		return request.StatusCanceled
 	case "failed":
 		return request.StatusFailed
 	case "queued", "running":

@@ -1794,6 +1794,12 @@ func (s *RequestService) ClearStaleProcessingOnStartup(ctx context.Context) erro
 			Where(
 				request.StatusEQ(request.StatusProcessing),
 				request.CreatedAtLT(cutoff),
+				// Provider-owned jobs survive a gateway restart. Only polling or
+				// confirmed cancellation can determine their terminal status.
+				request.Or(request.ExternalIDIsNil(), request.ExternalIDEQ(""), request.Not(request.Or(
+					request.FormatIn(llm.APIFormatOpenAIVideo.String(), llm.APIFormatSeedanceVideo.String(), llm.APIFormatZenmuxVideo.String()),
+					request.And(request.FormatEQ(llm.APIFormatGeminiInteractions.String()), request.ExternalIDHasPrefix(interactionVideoPrefix)),
+				))),
 			).
 			SetStatus(request.StatusCanceled).
 			Save(ctx)

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -276,17 +277,34 @@ func TestVideoService_DeleteTask_CancelsZenMuxTaskLocallyWithoutUpstreamDelete(t
 	task := fixture.createTask(t, llm.APIFormatOpenAIVideo.String(), "native-task")
 	fixture.createExecution(t, task, llm.APIFormatZenmuxVideo.String(), "native-task")
 
-	org := fixture.client.Organization.Create().SetName("video").SetBalance(10).SetHeldBalance(5).SaveX(fixture.ctx)
-	fixture.client.OrganizationReservation.Create().SetReservationID(fmt.Sprintf("gateway:request:%d", task.ID)).SetOrganizationID(org.ID).SetProjectID(task.ProjectID).SetMemberID(1).SetModel("video").SetAmount(5).SaveX(fixture.ctx)
-	fixture.service.RequestService.SetOrganizationService(NewOrganizationService(fixture.client, nil))
 	err := fixture.service.DeleteTask(fixture.ctx, task.ID)
 
 	require.NoError(t, err)
 	require.Zero(t, upstreamCalls.Load())
-	require.Zero(t, fixture.client.Organization.GetX(fixture.ctx, org.ID).HeldBalance)
+
 	updated, err := fixture.client.Request.Get(fixture.ctx, task.ID)
 	require.NoError(t, err)
 	require.Equal(t, request.StatusCanceled, updated.Status)
+}
+
+func TestVideoService_DeleteTask_PreservesZenMuxHoldUntilCompletion(t *testing.T) {
+	fixture := newVideoServiceFixture(t, channel.TypeZenmux, "https://example.invalid")
+	task := fixture.client.Request.Create().SetProjectID(1).SetModelID("video-model").SetFormat(llm.APIFormatOpenAIVideo.String()).SetRequestBody(objects.JSONRawMessage("{}")).SetStatus(request.StatusProcessing).SetChannelID(fixture.channel.ID).SetExternalID("native-task").SetCreatedAt(time.Now().UTC().Add(-3 * time.Hour)).SaveX(fixture.ctx)
+	fixture.createExecution(t, task, llm.APIFormatZenmuxVideo.String(), "native-task")
+	org := fixture.client.Organization.Create().SetName("video").SetBalance(10).SetHeldBalance(5).SaveX(fixture.ctx)
+	fixture.client.OrganizationReservation.Create().SetReservationID(fmt.Sprintf("gateway:request:%d", task.ID)).SetOrganizationID(org.ID).SetProjectID(task.ProjectID).SetMemberID(1).SetModel("video").SetAmount(5).SaveX(fixture.ctx)
+	fixture.service.RequestService.SetOrganizationService(NewOrganizationService(fixture.client, nil))
+
+	require.ErrorIs(t, fixture.service.DeleteTask(fixture.ctx, task.ID), zenmuxtransformer.ErrVideoTaskDeleteUnsupported)
+	svc := fixture.service.RequestService
+	require.NoError(t, svc.ClearStaleProcessingOnStartup(fixture.ctx))
+	require.Equal(t, request.StatusProcessing, fixture.client.Request.GetX(fixture.ctx, task.ID).Status)
+	require.Equal(t, int64(5), fixture.client.Organization.GetX(fixture.ctx, org.ID).HeldBalance)
+	require.NoError(t, svc.UpdateRequestStatus(fixture.ctx, task.ID, mapVideoStatusToRequestStatus("succeeded")))
+	wallet := fixture.client.Organization.GetX(fixture.ctx, org.ID)
+	require.Zero(t, wallet.HeldBalance)
+	require.Equal(t, int64(5), wallet.Balance)
+	require.Equal(t, request.StatusCanceled, mapVideoStatusToRequestStatus("cancelled"))
 }
 
 func TestVideoService_GetContentByExternalID(t *testing.T) {
