@@ -59,6 +59,19 @@ func setupOrganizations(t *testing.T) organizationFixture {
 	return organizationFixture{s, db, setup, owner, as(admin), as(member), first, second, other, id, otherID, member.ID, admin.ID}
 }
 
+func TestOrganizationOwnerRetainsEmptyOrganization(t *testing.T) {
+	f := setupOrganizations(t)
+	f.db.OrganizationProject.Delete().ExecX(f.setup)
+	list, err := f.service.List(f.owner)
+	require.NoError(t, err)
+	require.Len(t, list, 2)
+	_, err = f.service.admin(f.owner, f.org)
+	require.NoError(t, err)
+	list, err = f.service.List(f.admin)
+	require.NoError(t, err)
+	require.Empty(t, list)
+}
+
 func TestOrganizationIsolation(t *testing.T) {
 	f := setupOrganizations(t)
 	s := f.service

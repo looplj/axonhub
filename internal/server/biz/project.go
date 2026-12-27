@@ -335,7 +335,12 @@ func (s *ProjectService) DeleteProject(ctx context.Context, id int) error {
 	return s.RunInTransaction(ctx, func(ctx context.Context) error {
 		client := s.entFromContext(ctx)
 
-		// Get project to verify it exists
+		// Serialize deletion with organization link creation before removing links.
+		if _, err := authz.RunAsHost(ctx, client, "lock-project-delete", func(host context.Context) (int, error) {
+			return client.Project.Update().Where(project.IDEQ(id)).SetUpdatedAt(time.Now().UTC()).Save(host)
+		}); err != nil {
+			return err
+		}
 		proj, err := client.Project.Get(ctx, id)
 		if err != nil {
 			return fmt.Errorf("failed to get project: %w", err)
