@@ -14,10 +14,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-
 	"slices"
 	"strings"
 	"time"
+
+	"entgo.io/ent/dialect"
 
 	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/contexts"
@@ -215,6 +216,10 @@ func (s *OrganizationService) Reserve(ctx context.Context, in ReservationInput) 
 }
 
 func (s *OrganizationService) reserveForUser(ctx context.Context, in ReservationInput) (*ent.OrganizationReservation, error) {
+	// Do not admit or dispatch from a transaction with an older consistent-read snapshot.
+	if _, nested := s.entFromContext(ctx).Driver().(dialect.Tx); nested || ent.TxFromContext(ctx) != nil {
+		return nil, xerrors.ValidationError("reservation requires an independent transaction")
+	}
 	if !unitReference.MatchString(in.ReservationID) || strings.TrimSpace(in.Operation) == "" || in.UserID <= 0 {
 		return nil, xerrors.ValidationError("invalid reservation")
 	}
@@ -268,6 +273,10 @@ func (s *OrganizationService) reserveForUser(ctx context.Context, in Reservation
 }
 
 func (s *OrganizationService) StartReservation(ctx context.Context, in ReservationInput) error {
+	// Do not admit or dispatch from a transaction with an older consistent-read snapshot.
+	if _, nested := s.entFromContext(ctx).Driver().(dialect.Tx); nested || ent.TxFromContext(ctx) != nil {
+		return xerrors.ValidationError("reservation requires an independent transaction")
+	}
 	return s.withWallet(ctx, in.OrganizationID, func(host context.Context, db *ent.Client, o *ent.Organization) error {
 		r, err := reservationByID(host, db, o.ID, in.ReservationID)
 		if err != nil {

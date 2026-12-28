@@ -107,6 +107,17 @@ func RegisterOrganizationRoutes(group *gin.RouterGroup, service *biz.Organizatio
 		usage, err := service.Usage(c.Request.Context(), organizationID(c), in.From, in.To)
 		organizationResponse(c, http.StatusOK, usage, err)
 	})
+	org.GET("/reviews", func(c *gin.Context) {
+		var in struct {
+			After int `form:"after" binding:"min=0"`
+		}
+		if err := c.ShouldBindQuery(&in); err != nil {
+			JSONError(c, http.StatusBadRequest, errors.New("invalid cursor"))
+			return
+		}
+		rows, err := service.ReservationReviews(c.Request.Context(), organizationID(c), in.After)
+		organizationResponse(c, http.StatusOK, rows, err)
+	})
 	org.POST("/reconcile", func(c *gin.Context) {
 		var in struct {
 			After int `json:"after" binding:"min=0"`

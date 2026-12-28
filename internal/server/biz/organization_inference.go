@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/looplj/axonhub/internal/authz"
+	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/organizationproject"
 	r "github.com/looplj/axonhub/internal/ent/organizationreservation"
@@ -33,8 +33,8 @@ func (s *RequestService) BeginOrganizationOperation(ctx context.Context, req *en
 	if organizations == nil || req == nil || req.ProjectID <= 0 {
 		return false, nil
 	}
-	db := s.entFromContext(ctx)
-	org, err := authz.RunAsHost(ctx, db, "organization-admission", func(host context.Context) (int, error) {
+
+	org, err := organizationRead(ctx, organizations, "organization-admission", func(host context.Context, db *ent.Client) (int, error) {
 		link, err := db.OrganizationProject.Query().Where(organizationproject.ProjectIDEQ(req.ProjectID)).Only(host)
 		if ent.IsNotFound(err) {
 			return 0, nil
@@ -72,6 +72,10 @@ func (s *RequestService) BeginOrganizationOperation(ctx context.Context, req *en
 	in := ReservationInput{OrganizationID: org, ProjectID: req.ProjectID, ReservationID: gatewayReference(req), Model: model, Operation: operation}
 	var row *ent.OrganizationReservation
 	if req.APIKeyID > 0 {
+		key, ok := contexts.GetAPIKey(ctx)
+		if !ok || key.ID != req.APIKeyID || (req.UserID != nil && *req.UserID != key.UserID) {
+			return false, xerrors.ForbiddenError("request attribution mismatch")
+		}
 		row, err = organizations.ReserveForKey(ctx, in)
 	} else {
 		row, err = organizations.Reserve(ctx, in)
@@ -100,10 +104,14 @@ func (s *RequestService) finishOperation(ctx context.Context, req *ent.Request, 
 	if s.organizations == nil || req == nil || req.ProjectID <= 0 || !isTerminalRequestStatus(status) {
 		return nil
 	}
-	db := s.entFromContext(ctx)
+
 	id := gatewayReference(req)
-	row, err := authz.RunAsHost(ctx, db, "organization-terminal", func(host context.Context) (*ent.OrganizationReservation, error) {
-		return db.OrganizationReservation.Query().Where(r.ProjectIDEQ(req.ProjectID), r.ReservationIDEQ(id), r.APIKeyIDEQ(req.APIKeyID)).Only(host)
+	row, err := organizationRead(ctx, s.organizations, "organization-terminal", func(host context.Context, db *ent.Client) (*ent.OrganizationReservation, error) {
+		link, err := db.OrganizationProject.Query().Where(organizationproject.ProjectIDEQ(req.ProjectID)).Only(host)
+		if err != nil {
+			return nil, err
+		}
+		return db.OrganizationReservation.Query().Where(r.OrganizationIDEQ(link.OrganizationID), r.ProjectIDEQ(req.ProjectID), r.ReservationIDEQ(id), r.APIKeyIDEQ(req.APIKeyID)).Only(host)
 	})
 	if ent.IsNotFound(err) {
 		return nil
@@ -115,8 +123,8 @@ func (s *RequestService) finishOperation(ctx context.Context, req *ent.Request, 
 		return nil
 	}
 	if status == request.StatusCompleted && (row.Operation == "chat" || row.Operation == "stream_chat") {
-		confirmed, err = authz.RunAsHost(ctx, db, "organization-usage", func(host context.Context) (bool, error) {
-			return db.UsageLog.Query().Where(usagelog.ProjectIDEQ(req.ProjectID), usagelog.RequestIDEQ(req.ID), usagelog.APIKeyIDEQ(req.APIKeyID), usagelog.TotalTokensGT(0)).Exist(host)
+		confirmed, err = organizationRead(ctx, s.organizations, "organization-usage", func(host context.Context, db *ent.Client) (bool, error) {
+			return db.UsageLog.Query().Where(usagelog.ProjectIDEQ(req.ProjectID), usagelog.RequestIDEQ(req.ID), usagelog.APIKeyIDEQ(req.APIKeyID), usagelog.ModelIDEQ(row.Model), usagelog.TotalTokensGT(0)).Exist(host)
 		})
 		if err != nil {
 			return err
