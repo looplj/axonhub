@@ -35,20 +35,13 @@ func (svc *BackupService) Restore(ctx context.Context, data io.Reader, opts Rest
 		return err
 	}
 
-	var backupData BackupData
-
-	dec := json.NewDecoder(data)
-	if err := dec.Decode(&backupData); err != nil {
+	backupData, ledger, cleanup, err := decodeBackup(data, opts.IncludeProjects)
+	if err != nil {
 		return err
 	}
+	defer cleanup()
 
-	// json.Unmarshal used to reject trailing content; keep that contract now that
-	// the payload arrives as a stream.
-	if _, err := dec.Token(); err != io.EOF {
-		return fmt.Errorf("unexpected trailing data after backup")
-	}
-
-	if !lo.Contains([]string{BackupVersion, BackupVersionV4, BackupVersionV3, BackupVersionV2, BackupVersionV1}, backupData.Version) {
+	if !lo.Contains([]string{BackupVersion, BackupVersionV5, BackupVersionV4, BackupVersionV3, BackupVersionV2, BackupVersionV1}, backupData.Version) {
 		log.Warn(ctx, "backup version mismatch",
 			log.String("expected", BackupVersion),
 			log.String("got", backupData.Version))
@@ -76,7 +69,7 @@ func (svc *BackupService) Restore(ctx context.Context, data io.Reader, opts Rest
 		return err
 	}
 
-	if err := svc.restore(txCtx, txClient, backupData, opts); err != nil {
+	if err := svc.restore(txCtx, txClient, backupData, opts, ledger); err != nil {
 		return err
 	}
 
@@ -93,7 +86,7 @@ func (svc *BackupService) Restore(ctx context.Context, data io.Reader, opts Rest
 	return nil
 }
 
-func (svc *BackupService) restore(ctx context.Context, db *ent.Client, backupData BackupData, opts RestoreOptions) error {
+func (svc *BackupService) restore(ctx context.Context, db *ent.Client, backupData BackupData, opts RestoreOptions, ledger io.Reader) error {
 	if opts.IncludeSystemConfigs {
 		if err := svc.restoreSystemConfigs(ctx, db, backupData.SystemConfigs); err != nil {
 			return err
@@ -140,7 +133,7 @@ func (svc *BackupService) restore(ctx context.Context, db *ent.Client, backupDat
 		if err := svc.restoreProjects(ctx, db, backupData.Projects, opts); err != nil {
 			return err
 		}
-		if err := restoreOrganizationBackup(ctx, db, backupData); err != nil {
+		if err := restoreOrganizationBackup(ctx, db, backupData, ledger); err != nil {
 			return err
 		}
 	}

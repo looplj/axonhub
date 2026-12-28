@@ -326,6 +326,32 @@ func TestOrganizationPayments(t *testing.T) {
 	require.Equal(t, int64(25), f.db.Organization.GetX(f.setup, f.org).Balance)
 }
 
+func TestOrganizationWalletRemainsAfterProjectDeletion(t *testing.T) {
+	f := setupOrganizations(t)
+	_, err := f.service.RecordPayment(f.owner, f.org, UnitPayment{Reference: "credit", Kind: "credit", Amount: 25})
+	require.NoError(t, err)
+	_, err = f.service.Wallet(f.admin, f.org, 0)
+	require.NoError(t, err)
+
+	projects := NewProjectService(ProjectServiceParams{Ent: f.db})
+	require.NoError(t, projects.DeleteProject(f.owner, f.first))
+	require.NoError(t, projects.DeleteProject(f.owner, f.second))
+	require.Error(t, projects.DeleteProject(f.owner, f.second))
+	_, err = f.service.Wallet(f.admin, f.org, 0)
+	require.Error(t, err)
+
+	wallet, err := f.service.Wallet(f.owner, f.org, 0)
+	require.NoError(t, err)
+	require.EqualValues(t, 25, wallet.Balance)
+	require.Len(t, wallet.Entries, 1)
+	require.Equal(t, "credit", wallet.Entries[0].Reference)
+	require.NoError(t, f.service.SetArchived(f.owner, f.org, true))
+	require.NoError(t, f.service.SetArchived(f.owner, f.org, false))
+	wallet, err = f.service.Wallet(f.owner, f.org, 0)
+	require.NoError(t, err)
+	require.EqualValues(t, 25, wallet.Balance)
+}
+
 func TestOrganizationConcurrentDebits(t *testing.T) {
 	f := setupOrganizations(t)
 	_, err := f.service.RecordPayment(f.owner, f.org, UnitPayment{"initial", "credit", 10})

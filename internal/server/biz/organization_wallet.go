@@ -37,15 +37,15 @@ type UnitReceipt struct {
 }
 
 func (s *OrganizationService) RecordPayment(ctx context.Context, id int, in UnitPayment) (UnitReceipt, error) {
-	actor, err := s.owner(ctx)
-	if err != nil {
-		return UnitReceipt{}, err
-	}
 	if strings.HasPrefix(in.Reference, "reservation:") || in.Amount <= 0 || !unitReference.MatchString(in.Reference) || organizationentry.KindValidator(in.Kind) != nil {
 		return UnitReceipt{}, xerrors.ValidationError("invalid payment kind, amount or reference")
 	}
 	var receipt UnitReceipt
-	err = s.RunInTransaction(ctx, func(ctx context.Context) error {
+	err := s.RunInTransaction(ctx, func(ctx context.Context) error {
+		actor, err := s.owner(ctx)
+		if err != nil {
+			return err
+		}
 		db := s.entFromContext(ctx)
 		entry, err := authz.RunAsHost(ctx, db, "organization-payment", func(host context.Context) (*ent.OrganizationEntry, error) {
 			previous, err := db.OrganizationEntry.Query().Where(organizationentry.OrganizationIDEQ(id), organizationentry.ReferenceEQ(in.Reference)).Only(host)
@@ -105,12 +105,12 @@ type OrganizationWallet struct {
 }
 
 func (s *OrganizationService) Wallet(ctx context.Context, id, before int) (OrganizationWallet, error) {
-	if _, err := s.admin(ctx, id); err != nil {
-		return OrganizationWallet{}, err
-	}
-	caller, _ := contexts.GetUser(ctx)
 	var wallet OrganizationWallet
 	err := s.RunInTransaction(ctx, func(txctx context.Context) error {
+		if _, err := s.admin(txctx, id); err != nil {
+			return err
+		}
+		caller, _ := contexts.GetUser(txctx)
 		db := s.entFromContext(txctx)
 		var err error
 		wallet, err = authz.RunAsHost(txctx, db, "organization-wallet", func(host context.Context) (OrganizationWallet, error) {

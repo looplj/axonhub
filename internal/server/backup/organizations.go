@@ -13,6 +13,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -34,6 +35,7 @@ type BackupOrganization struct {
 	ID        int       `json:"id"`
 	Name      string    `json:"name"`
 	Archived  bool      `json:"archived"`
+	Balance   *int64    `json:"balance,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -94,7 +96,10 @@ func (svc *BackupService) streamProjectSnapshot(ctx context.Context, o *objWrite
 		if err := streamProjects(host, db, o); err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, streamOrganizations(host, db, o)
+		if err := streamOrganizations(host, db, o); err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, streamOrganizationLedger(host, db, o)
 	})
 	if err != nil {
 		return err
@@ -114,7 +119,7 @@ func streamOrganizations(ctx context.Context, db *ent.Client, o *objWriter) erro
 		},
 		func(org *ent.Organization) ([]byte, bool, error) {
 			data, err := json.Marshal(BackupOrganization{
-				ID: org.ID, Name: org.Name, Archived: org.Archived, CreatedAt: org.CreatedAt, UpdatedAt: org.UpdatedAt,
+				ID: org.ID, Name: org.Name, Archived: org.Archived, Balance: &org.Balance, CreatedAt: org.CreatedAt, UpdatedAt: org.UpdatedAt,
 			})
 			return data, true, err
 		},
@@ -139,13 +144,16 @@ func streamOrganizations(ctx context.Context, db *ent.Client, o *objWriter) erro
 	)
 }
 
-func restoreOrganizationBackup(ctx context.Context, db *ent.Client, backup BackupData) error {
-	if len(backup.Organizations) == 0 && len(backup.OrganizationLinks) == 0 {
+func restoreOrganizationBackup(ctx context.Context, db *ent.Client, backup BackupData, ledger io.Reader) error {
+	if len(backup.Organizations) == 0 && len(backup.OrganizationLinks) == 0 && ledger == nil {
 		return nil
 	}
 	_, err := authz.RunAsHost(ctx, db, "restore-project-organizations", func(host context.Context) (struct{}, error) {
-		_, err := restoreOrganizationStructure(host, db, backup)
-		return struct{}{}, err
+		organizations, err := restoreOrganizationStructure(host, db, backup)
+		if err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, restoreOrganizationLedger(host, db, backup.Organizations, organizations, ledger)
 	})
 	return err
 }
