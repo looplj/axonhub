@@ -29,12 +29,13 @@ import (
 // orchestrator to hand over the upstream stream. Nothing is written when the
 // stream becomes ready before the first interval elapses.
 type preStreamHeartbeat struct {
-	c      *gin.Context
-	format sseHeartbeatFormat
-	stop   chan struct{}
-	done   chan struct{}
-	once   sync.Once
-	wrote  atomic.Bool
+	c         *gin.Context
+	format    sseHeartbeatFormat
+	stop      chan struct{}
+	done      chan struct{}
+	once      sync.Once
+	committed atomic.Bool
+	wrote     atomic.Bool
 }
 
 func startPreStreamHeartbeat(ctx context.Context, c *gin.Context, interval time.Duration, format sseHeartbeatFormat) *preStreamHeartbeat {
@@ -89,14 +90,15 @@ func startPreStreamHeartbeat(ctx context.Context, c *gin.Context, interval time.
 }
 
 func (h *preStreamHeartbeat) send(ctx context.Context) error {
-	if !h.wrote.Load() {
-		// The response headers are committed by the first heartbeat, so the CORS
-		// header stream responses normally carry has to be set before that flush.
+	if !h.committed.Load() {
+		// The response headers are committed by the first flush, so the CORS
+		// header stream responses normally carry has to be set before it.
 		h.c.Header("Access-Control-Allow-Origin", "*")
 		setSSEHeaders(h.c)
 		if err := flushSSE(ctx, h.c.Writer); err != nil {
 			return err
 		}
+		h.committed.Store(true)
 	}
 
 	if err := writeSSEHeartbeatEvent(ctx, h.c.Writer, h.format); err != nil {
@@ -108,8 +110,9 @@ func (h *preStreamHeartbeat) send(ctx context.Context) error {
 	return nil
 }
 
-// Stop stops the heartbeat loop and waits for it to exit. It reports whether a
-// heartbeat was written, which means the SSE response headers were already sent.
+// Stop stops the heartbeat loop and waits for it to exit. It reports whether
+// the response headers were committed, even if the first heartbeat event itself
+// failed to write after the flush.
 func (h *preStreamHeartbeat) Stop() bool {
 	if h == nil {
 		return false
@@ -118,5 +121,5 @@ func (h *preStreamHeartbeat) Stop() bool {
 	h.once.Do(func() { close(h.stop) })
 	<-h.done
 
-	return h.wrote.Load()
+	return h.committed.Load()
 }

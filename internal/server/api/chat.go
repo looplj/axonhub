@@ -219,6 +219,11 @@ func (handlers *ChatCompletionHandlers) ChatCompletionWithRequest(c *gin.Context
 				copyCodexTurnStateHeader(c.Writer.Header(), primedHeaders)
 			}
 			c.Header("Access-Control-Allow-Origin", "*")
+		} else if isResponses && primedHeaders != nil {
+			// The first heartbeat already flushed the HTTP headers, so a turn-state
+			// header captured from the first upstream event cannot be added afterwards.
+			// Keep the primed stream for the event body; this slow-first-token header
+			// loss is an explicit limitation of the pre-first-token heartbeat.
 		}
 
 		if handlers.StreamWriter != nil {
@@ -254,6 +259,10 @@ func (handlers *ChatCompletionHandlers) writePreStreamHeartbeatError(c *gin.Cont
 	log.Error(ctx, "Error in stream before first event", log.Cause(err))
 
 	encodeErr := handlers.streamErrorEncoder(ctx)
+	// Classify transport failures before applying the error policy. The policy can
+	// wrap the error as a ResponseError, after which the transport classifier would
+	// no longer recognize the original reset/EOF/timeout cause.
+	err = orchestrator.ClassifyUpstreamTransportError(err)
 	if handlers.streamAdapterFactory == nil {
 		// The generic encoder does not apply the upstream error policy itself,
 		// unlike the responses adapter's encoder.

@@ -37,6 +37,7 @@ import (
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/pipeline"
 	"github.com/looplj/axonhub/llm/streams"
+	"github.com/looplj/axonhub/llm/transformer/openai/codex"
 	"github.com/looplj/axonhub/llm/transformer/openai/responses"
 )
 
@@ -141,6 +142,25 @@ func TestWritePreStreamHeartbeatError_AppliesPolicyWithResponsesContract(t *test
 	require.NotContains(t, w.Body.String(), "secret provider text")
 }
 
+func TestWritePreStreamHeartbeatError_ClassifiesTransportBeforePolicy(t *testing.T) {
+	ctx, systemService := setupUpstreamErrorPolicyTest(t, biz.UpstreamErrorPolicy{Mode: biz.UpstreamErrorModeHidden})
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1/chat/completions", nil).WithContext(ctx)
+
+	handlers := &ChatCompletionHandlers{
+		ChatCompletionOrchestrator: &orchestrator.ChatCompletionOrchestrator{SystemService: systemService},
+	}
+	handlers.writePreStreamHeartbeatError(c, io.ErrUnexpectedEOF)
+
+	parsed := parseSSEErrorEvent(t, w.Body.String())
+	errorField, ok := parsed["error"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, orchestrator.ErrCodeUpstreamStreamInterrupted, errorField["code"])
+	require.Equal(t, biz.DefaultUpstreamErrorMessage, errorField["message"])
+	require.NotContains(t, w.Body.String(), io.ErrUnexpectedEOF.Error())
+}
+
 func TestWritePreStreamHeartbeatError_ClientCanceledWritesNothing(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -153,6 +173,35 @@ func TestWritePreStreamHeartbeatError_ClientCanceledWritesNothing(t *testing.T) 
 	handlers.writePreStreamHeartbeatError(c, context.Canceled)
 
 	require.Empty(t, w.Body.String())
+}
+
+type flushCommitThenWriteFailsWriter struct {
+	*httptest.ResponseRecorder
+}
+
+func (w *flushCommitThenWriteFailsWriter) Write(p []byte) (int, error) {
+	return 0, errors.New("client disconnected")
+}
+
+func (w *flushCommitThenWriteFailsWriter) WriteString(string) (int, error) {
+	return 0, errors.New("client disconnected")
+}
+
+func (w *flushCommitThenWriteFailsWriter) FlushError() error {
+	return nil
+}
+
+func TestPreStreamHeartbeat_StopReportsCommittedWhenEventWriteFails(t *testing.T) {
+	w := &flushCommitThenWriteFailsWriter{ResponseRecorder: httptest.NewRecorder()}
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+
+	heartbeat := startPreStreamHeartbeat(c.Request.Context(), c, 10*time.Millisecond, sseHeartbeatOpenAI)
+	time.Sleep(35 * time.Millisecond)
+
+	require.True(t, heartbeat.Stop())
+	require.True(t, heartbeat.committed.Load())
+	require.False(t, heartbeat.wrote.Load())
 }
 
 func TestPreFirstTokenHeartbeatEnabled(t *testing.T) {
@@ -479,6 +528,7 @@ func TestChatCompletion_ResponsesBeforeFirstTokenHeartbeatCoversPrimedEvent(t *t
 	upstreamStarted := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set(codex.TurnStateHeader, "ts-slow-first-token")
 		w.WriteHeader(http.StatusOK)
 		w.(http.Flusher).Flush()
 		close(upstreamStarted)
@@ -530,6 +580,9 @@ func TestChatCompletion_ResponsesBeforeFirstTokenHeartbeatCoversPrimedEvent(t *t
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.Contains(t, resp.Header.Get("Content-Type"), "text/event-stream")
 	require.Equal(t, "*", resp.Header.Get("Access-Control-Allow-Origin"))
+	// The heartbeat commits headers before the first upstream event arrives, so
+	// the turn-state header cannot be forwarded after the fact.
+	require.Empty(t, resp.Header.Get(codex.TurnStateHeader))
 
 	reader := bufio.NewReader(resp.Body)
 	line, err := reader.ReadString('\n')
