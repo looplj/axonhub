@@ -308,11 +308,20 @@ func TestOrganizationInterruptedDispatch(t *testing.T) {
 				}
 			}
 			restarted := NewOrganizationService(f.db, s.users)
-			for range 2 {
-				require.NoError(t, restarted.RecoverReservation(ctx, f.org, id))
-			}
+			t.Run("workers", func(t *testing.T) {
+				for range 2 {
+					t.Run("recover", func(t *testing.T) { t.Parallel(); require.NoError(t, restarted.RecoverReservation(ctx, f.org, id)) })
+				}
+			})
 			if state == "started" || state == "conflict" {
 				require.Equal(t, int64(12), f.db.Organization.GetX(f.setup, f.org).HeldBalance)
+				_, err := s.ReservationReviews(ctx, f.org, 0)
+				require.Error(t, err)
+				rows, err := s.ReservationReviews(f.owner, f.org, 0)
+				require.NoError(t, err)
+				require.Len(t, rows, 1)
+				require.Equal(t, id, rows[0].ReservationID)
+				require.Empty(t, rows[0].ProviderEvidence)
 				require.Error(t, s.ResolveReservation(ctx, f.org, id, "unbilled", "review"))
 				require.NoError(t, s.ResolveReservation(f.owner, f.org, id, "unbilled", "review"))
 			}
