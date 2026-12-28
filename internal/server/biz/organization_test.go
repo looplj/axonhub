@@ -7,6 +7,7 @@ package biz
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -15,6 +16,9 @@ import (
 	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
+	"github.com/looplj/axonhub/internal/ent/enttest"
+	"github.com/looplj/axonhub/internal/ent/organizationproject"
+	"github.com/looplj/axonhub/internal/ent/project"
 	"github.com/looplj/axonhub/internal/ent/role"
 	"github.com/looplj/axonhub/internal/ent/user"
 	"github.com/looplj/axonhub/internal/ent/userproject"
@@ -66,6 +70,117 @@ func TestOrganizationOwnerRetainsEmptyOrganization(t *testing.T) {
 	list, err = f.service.List(f.admin)
 	require.NoError(t, err)
 	require.Empty(t, list)
+}
+
+func TestOrganizationRejectsInvalidProjects(t *testing.T) {
+	f := setupOrganizations(t)
+	projectService := NewProjectService(ProjectServiceParams{Ent: f.db})
+	active := f.db.Project.Create().SetName("available").SaveX(f.setup)
+	archived := f.db.Project.Create().SetName("archived").SetStatus(project.StatusArchived).SaveX(f.setup)
+	deleted := f.db.Project.Create().SetName("deleted").SaveX(f.setup)
+	require.NoError(t, projectService.DeleteProject(f.owner, deleted.ID))
+
+	for _, tc := range []struct {
+		name string
+		ids  []int
+	}{
+		{"deleted", []int{deleted.ID}},
+		{"archived", []int{archived.ID}},
+		{"missing", []int{deleted.ID + 1}},
+		{"duplicate", []int{active.ID, active.ID}},
+		{"mixed", []int{active.ID, deleted.ID}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, err := f.service.Create(f.owner, tc.name, tc.ids)
+			require.ErrorContains(t, err, "invalid or duplicate project")
+			require.Zero(t, id)
+			require.Equal(t, 2, f.db.Organization.Query().CountX(f.setup))
+			require.Equal(t, 3, f.db.OrganizationProject.Query().CountX(f.setup))
+		})
+	}
+
+	_, err := f.service.Create(f.owner, "valid", []int{active.ID})
+	require.NoError(t, err)
+	require.Equal(t, active.UpdatedAt, f.db.Project.GetX(f.setup, active.ID).UpdatedAt)
+}
+
+func TestOrganizationLinkAndDeleteSerialize(t *testing.T) {
+	for _, deleteFirst := range []bool{false, true} {
+		name := "create-first"
+		if deleteFirst {
+			name = "delete-first"
+		}
+		t.Run(name, func(t *testing.T) {
+			dsn := "file:" + filepath.Join(t.TempDir(), "projects.db") + "?_journal_mode=WAL&_busy_timeout=5000&_fk=1"
+			first := enttest.NewEntClient(t, "sqlite3", dsn)
+			defer first.Close()
+			second := enttest.NewEntClient(t, "sqlite3", dsn)
+			defer second.Close()
+
+			setup := authz.WithTestBypass(t.Context())
+			owner := createOwnerUser(t, setup, first)
+			ownerCtx := contexts.WithUser(authz.NewUserContext(t.Context(), owner.ID), owner)
+			pid := first.Project.Create().SetName("shared-project").SaveX(setup).ID
+
+			create := func(ctx context.Context, db *ent.Client) error {
+				_, err := NewOrganizationService(db, nil).Create(ctx, "linked", []int{pid})
+				return err
+			}
+			remove := func(ctx context.Context, db *ent.Client) error {
+				return NewProjectService(ProjectServiceParams{Ent: db}).DeleteProject(ctx, pid)
+			}
+			firstOp, secondOp := create, remove
+			if deleteFirst {
+				firstOp, secondOp = remove, create
+			}
+
+			tx, err := first.Tx(t.Context())
+			require.NoError(t, err)
+			defer tx.Rollback()
+			txCtx := ent.NewContext(ent.NewTxContext(ownerCtx, tx), tx.Client())
+			require.NoError(t, firstOp(txCtx, first))
+
+			started := make(chan struct{})
+			done := make(chan error, 1)
+			go func() {
+				defer func() {
+					if recovered := recover(); recovered != nil {
+						t.Errorf("concurrent project operation panicked: %v", recovered)
+						done <- context.Canceled
+					}
+				}()
+				close(started)
+				done <- secondOp(ownerCtx, second)
+			}()
+			<-started
+			require.NoError(t, tx.Commit())
+			if deleteFirst {
+				require.ErrorContains(t, <-done, "invalid or duplicate project")
+				require.Zero(t, first.Organization.Query().CountX(setup))
+			} else {
+				require.NoError(t, <-done)
+				list, err := NewOrganizationService(first, nil).List(ownerCtx)
+				require.NoError(t, err)
+				require.Len(t, list, 1)
+				require.True(t, list[0].Admin)
+				require.Empty(t, list[0].ProjectIDs)
+			}
+			require.False(t, first.OrganizationProject.Query().Where(organizationproject.ProjectIDEQ(pid)).ExistX(setup))
+		})
+	}
+}
+
+func TestOrganizationStaleOwnerSessionCannotMutate(t *testing.T) {
+	f := setupOrganizations(t)
+	owner, _ := contexts.GetUser(f.owner)
+	f.db.User.UpdateOneID(owner.ID).SetIsOwner(false).ExecX(f.setup)
+
+	pid := f.db.Project.Create().SetName("unlinked").SaveX(f.setup).ID
+	_, err := f.service.Create(f.owner, "stale-owner", []int{pid})
+	require.Error(t, err)
+	require.Error(t, f.service.SetArchived(f.owner, f.org, true))
+	require.False(t, f.db.Organization.GetX(f.setup, f.org).Archived)
+	require.Equal(t, 2, f.db.Organization.Query().CountX(f.setup))
 }
 
 func TestOrganizationIsolation(t *testing.T) {
