@@ -61,6 +61,19 @@ func setupOrganizations(t *testing.T) organizationFixture {
 	return organizationFixture{s, db, setup, owner, as(admin), as(member), first, second, other, id, otherID, member.ID, admin.ID}
 }
 
+func TestOrganizationOwnerRetainsEmptyOrganization(t *testing.T) {
+	f := setupOrganizations(t)
+	f.db.OrganizationProject.Delete().ExecX(f.setup)
+	list, err := f.service.List(f.owner)
+	require.NoError(t, err)
+	require.Len(t, list, 2)
+	_, err = f.service.admin(f.owner, f.org)
+	require.NoError(t, err)
+	list, err = f.service.List(f.admin)
+	require.NoError(t, err)
+	require.Empty(t, list)
+}
+
 func TestOrganizationIsolation(t *testing.T) {
 	f := setupOrganizations(t)
 	s := f.service
@@ -296,11 +309,20 @@ func TestOrganizationInterruptedDispatch(t *testing.T) {
 				}
 			}
 			restarted := NewOrganizationService(f.db, s.users)
-			for range 2 {
-				require.NoError(t, restarted.RecoverReservation(ctx, f.org, id))
-			}
+			t.Run("workers", func(t *testing.T) {
+				for range 2 {
+					t.Run("recover", func(t *testing.T) { t.Parallel(); require.NoError(t, restarted.RecoverReservation(ctx, f.org, id)) })
+				}
+			})
 			if state == "started" || state == "conflict" {
 				require.Equal(t, int64(12), f.db.Organization.GetX(f.setup, f.org).HeldBalance)
+				_, err := s.ReservationReviews(ctx, f.org, 0)
+				require.Error(t, err)
+				rows, err := s.ReservationReviews(f.owner, f.org, 0)
+				require.NoError(t, err)
+				require.Len(t, rows, 1)
+				require.Equal(t, id, rows[0].ReservationID)
+				require.Empty(t, rows[0].ProviderEvidence)
 				require.Error(t, s.ResolveReservation(ctx, f.org, id, "unbilled", "review"))
 				require.NoError(t, s.ResolveReservation(f.owner, f.org, id, "unbilled", "review"))
 			}
@@ -381,4 +403,35 @@ func TestOrganizationDispatchRechecksPermission(t *testing.T) {
 	f.db.UserProject.Update().Where(userproject.UserIDEQ(f.target), userproject.ProjectIDEQ(f.first)).SetScopes([]string{}).ExecX(f.setup)
 	require.Error(t, f.service.StartReservation(f.member, in))
 	require.NoError(t, f.service.Release(f.member, f.org, in.ReservationID))
+}
+
+func TestOrganizationCumulativeLimits(t *testing.T) {
+	f, in := setupReservation(t)
+	s := f.service
+	policy := BillingPolicy{Tariffs: map[string]int64{"model": 12}, OrganizationLimit: 24, MemberLimits: []MemberLimit{{UserID: f.target, Limit: 12}}}
+	require.NoError(t, s.SetBillingPolicy(f.owner, f.org, policy))
+	_, err := s.Reserve(f.member, in)
+	require.NoError(t, err)
+	require.NoError(t, s.StartReservation(f.member, in))
+	require.NoError(t, s.checkpoint(f.member, f.org, in.ReservationID, "success", "provider-response", false))
+	require.NoError(t, s.Settle(f.member, f.org, in.ReservationID))
+	in.ReservationID = "member-limit"
+	_, err = s.Reserve(f.member, in)
+	require.ErrorContains(t, err, "quota")
+	in.ReservationID = "admin-hold"
+	_, err = s.Reserve(f.admin, in)
+	require.NoError(t, err)
+	in.ReservationID = "organization-limit"
+	_, err = s.Reserve(f.admin, in)
+	require.ErrorContains(t, err, "quota")
+	require.NoError(t, s.Release(f.admin, f.org, "admin-hold"))
+	_, err = s.Reserve(f.admin, in)
+	require.NoError(t, err)
+	policy.MemberLimits[0].Limit = 0
+	policy.OrganizationLimit = 0
+	require.NoError(t, s.SetBillingPolicy(f.owner, f.org, policy))
+	in.ReservationID = "unlimited"
+	_, err = s.Reserve(f.member, in)
+	require.NoError(t, err)
+	require.Equal(t, int64(24), f.db.Organization.GetX(f.setup, f.org).HeldBalance)
 }

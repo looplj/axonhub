@@ -45,6 +45,18 @@ type OrganizationAccess struct {
 }
 
 // Recheck the account and ownership on every request, including cached JWT sessions.
+// Ent routes transactions to the primary even when a read replica is configured.
+func organizationRead[T any](ctx context.Context, s *OrganizationService, reason string, read func(context.Context, *ent.Client) (T, error)) (T, error) {
+	var out T
+	err := s.RunInTransaction(ctx, func(tx context.Context) error {
+		db := s.entFromContext(tx)
+		var err error
+		out, err = authz.RunAsHost(tx, db, reason, func(host context.Context) (T, error) { return read(host, db) })
+		return err
+	})
+	return out, err
+}
+
 func (s *OrganizationService) actor(ctx context.Context) (*ent.User, error) {
 	p, ok := authz.GetPrincipal(ctx)
 	u, hasUser := contexts.GetUser(ctx)
@@ -52,8 +64,7 @@ func (s *OrganizationService) actor(ctx context.Context) (*ent.User, error) {
 	if !ok || !p.IsUser() || p.UserID == nil || !hasUser || key || *p.UserID != u.ID {
 		return nil, xerrors.ForbiddenError("user session required")
 	}
-	db := s.entFromContext(ctx)
-	current, err := authz.RunAsHost(ctx, db, "organization-session", func(host context.Context) (*ent.User, error) {
+	current, err := organizationRead(ctx, s, "organization-session", func(host context.Context, db *ent.Client) (*ent.User, error) {
 		return db.User.Query().Where(user.IDEQ(u.ID), user.StatusEQ(user.StatusActivated)).Select(user.FieldID, user.FieldIsOwner).WithProjectUsers().Only(host)
 	})
 	if ent.IsNotFound(err) {
@@ -100,7 +111,10 @@ func (s *OrganizationService) Create(ctx context.Context, name string, ids []int
 	var id int
 	err := s.RunInTransaction(ctx, func(ctx context.Context) error {
 		db := s.entFromContext(ctx)
-		n, err := db.Project.Query().Where(project.IDIn(ids...), project.StatusEQ(project.StatusActive)).Count(ctx)
+		// Serialize link creation with project deletion before checking the active set.
+		n, err := authz.RunAsHost(ctx, db, "lock-organization-projects", func(host context.Context) (int, error) {
+			return db.Project.Update().Where(project.IDIn(ids...), project.StatusEQ(project.StatusActive)).SetStatus(project.StatusActive).Save(host)
+		})
 		if err != nil {
 			return err
 		}
@@ -146,8 +160,7 @@ func (s *OrganizationService) List(ctx context.Context) ([]OrganizationAccess, e
 }
 
 func (s *OrganizationService) access(ctx context.Context, u *ent.User, id int) ([]OrganizationAccess, error) {
-	db := s.entFromContext(ctx)
-	return authz.RunAsHost(ctx, db, "organization-memberships", func(host context.Context) ([]OrganizationAccess, error) {
+	return organizationRead(ctx, s, "organization-memberships", func(host context.Context, db *ent.Client) ([]OrganizationAccess, error) {
 		owned := make(map[int]bool)
 		ids := make([]int, 0, len(u.Edges.ProjectUsers))
 		for _, m := range u.Edges.ProjectUsers {
@@ -186,7 +199,13 @@ func (s *OrganizationService) access(ctx context.Context, u *ent.User, id int) (
 		for _, pid := range active {
 			live[pid] = true
 		}
-		orgs, err := db.Organization.Query().Where(organization.IDIn(groupIDs...)).Order(ent.Asc(organization.FieldID)).All(host)
+		query := db.Organization.Query()
+		if !u.IsOwner {
+			query.Where(organization.IDIn(groupIDs...))
+		} else if id > 0 {
+			query.Where(organization.IDEQ(id))
+		}
+		orgs, err := query.Order(ent.Asc(organization.FieldID)).All(host)
 		if err != nil {
 			return nil, err
 		}
@@ -205,7 +224,7 @@ func (s *OrganizationService) access(ctx context.Context, u *ent.User, id int) (
 					a.ProjectIDs = append(a.ProjectIDs, pid)
 				}
 			}
-			if len(a.ProjectIDs) > 0 {
+			if u.IsOwner || len(a.ProjectIDs) > 0 {
 				out = append(out, a)
 			}
 		}

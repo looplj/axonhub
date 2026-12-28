@@ -119,3 +119,13 @@ func (s *OrganizationService) ReconcileOrganization(ctx context.Context, org, af
 	}
 	return after, nil
 }
+
+// ReservationReviews lists only holds that require an operator decision.
+func (s *OrganizationService) ReservationReviews(ctx context.Context, org, after int) ([]*ent.OrganizationReservation, error) {
+	if _, err := s.owner(ctx); err != nil {
+		return nil, err
+	}
+	return organizationRead(ctx, s, "organization-reviews", func(host context.Context, db *ent.Client) ([]*ent.OrganizationReservation, error) {
+		return db.OrganizationReservation.Query().Where(r.OrganizationIDEQ(org), r.StatusEQ(r.StatusReview), r.IDGT(after)).Select(r.FieldID, r.FieldReservationID, r.FieldProjectID, r.FieldMemberID, r.FieldAPIKeyID, r.FieldAmount, r.FieldModel, r.FieldOperation, r.FieldUpdatedAt).Order(ent.Asc(r.FieldID)).Limit(100).All(host)
+	})
+}
