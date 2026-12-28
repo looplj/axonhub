@@ -112,14 +112,17 @@ func (s *OrganizationService) Create(ctx context.Context, name string, ids []int
 	err := s.RunInTransaction(ctx, func(ctx context.Context) error {
 		db := s.entFromContext(ctx)
 		// Serialize link creation with project deletion before checking the active set.
-		n, err := authz.RunAsHost(ctx, db, "lock-organization-projects", func(host context.Context) (int, error) {
-			return db.Project.Update().Where(project.IDIn(ids...), project.StatusEQ(project.StatusActive)).SetStatus(project.StatusActive).Save(host)
+		locked, err := authz.RunAsHost(ctx, db, "lock-organization-projects", func(host context.Context) ([]int, error) {
+			return LockLiveProjects(host, db, ids, project.StatusEQ(project.StatusActive))
 		})
 		if err != nil {
 			return err
 		}
-		if n != len(ids) {
+		if len(locked) != len(ids) {
 			return xerrors.ValidationError("invalid or duplicate project")
+		}
+		if _, err := s.owner(ctx); err != nil {
+			return err
 		}
 		id, err = authz.RunAsHost(ctx, db, "create-organization", func(host context.Context) (int, error) {
 			org, err := db.Organization.Create().SetName(name).Save(host)
@@ -141,14 +144,16 @@ func (s *OrganizationService) Create(ctx context.Context, name string, ids []int
 }
 
 func (s *OrganizationService) SetArchived(ctx context.Context, id int, archived bool) error {
-	if _, err := s.owner(ctx); err != nil {
+	return s.RunInTransaction(ctx, func(ctx context.Context) error {
+		if _, err := s.owner(ctx); err != nil {
+			return err
+		}
+		db := s.entFromContext(ctx)
+		_, err := authz.RunAsHost(ctx, db, "archive-organization", func(host context.Context) (*ent.Organization, error) {
+			return db.Organization.UpdateOneID(id).SetArchived(archived).Save(host)
+		})
 		return err
-	}
-	db := s.entFromContext(ctx)
-	_, err := authz.RunAsHost(ctx, db, "archive-organization", func(host context.Context) (*ent.Organization, error) {
-		return db.Organization.UpdateOneID(id).SetArchived(archived).Save(host)
 	})
-	return err
 }
 
 func (s *OrganizationService) List(ctx context.Context) ([]OrganizationAccess, error) {
