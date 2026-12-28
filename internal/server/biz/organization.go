@@ -113,7 +113,7 @@ func (s *OrganizationService) Create(ctx context.Context, name string, ids []int
 		db := s.entFromContext(ctx)
 		// Serialize link creation with project deletion before checking the active set.
 		locked, err := authz.RunAsHost(ctx, db, "lock-organization-projects", func(host context.Context) ([]int, error) {
-			return lockLiveProjects(host, db, ids, project.StatusEQ(project.StatusActive))
+			return LockLiveProjects(host, db, ids, project.StatusEQ(project.StatusActive))
 		})
 		if err != nil {
 			return err

@@ -1,0 +1,129 @@
+// 职责: 通过应用备份与还原接口验证组织和项目映射的完整性。
+// 关联文件:
+//   internal/server/backup/organizations.go
+//   internal/server/backup/backup_test.go
+// 注意事项: 源和目标使用独立数据库；目标项目的数字标识不同于来源。
+
+package backup
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/looplj/axonhub/internal/authz"
+	"github.com/looplj/axonhub/internal/contexts"
+	"github.com/looplj/axonhub/internal/ent"
+	"github.com/looplj/axonhub/internal/ent/enttest"
+	"github.com/looplj/axonhub/internal/ent/organization"
+	"github.com/looplj/axonhub/internal/ent/organizationproject"
+	"github.com/looplj/axonhub/internal/ent/project"
+)
+
+func organizationBackupDB(t *testing.T) (*ent.Client, *BackupService, context.Context, context.Context) {
+	t.Helper()
+	db := enttest.NewEntClient(t, "sqlite3", "file:"+filepath.Join(t.TempDir(), "backup.db")+"?_fk=1")
+	t.Cleanup(func() { _ = db.Close() })
+	setup := authz.WithTestBypass(t.Context())
+	owner := db.User.Create().SetEmail("backup@example.com").SetPassword("unused").SetIsOwner(true).SaveX(setup)
+	session := contexts.WithUser(authz.NewUserContext(t.Context(), owner.ID), owner)
+	return db, NewBackupService(BackupServiceParams{Ent: db}), setup, session
+}
+
+func TestOrganizationBackupRestore(t *testing.T) {
+	source, backup, srcSetup, srcOwner := organizationBackupDB(t)
+	p := source.Project.Create().SetName("team-project").SetStatus(project.StatusArchived).SaveX(srcSetup)
+	archived := source.Organization.Create().SetName("archived-team").SetArchived(true).SaveX(srcSetup)
+	empty := source.Organization.Create().SetName("empty-team").SaveX(srcSetup)
+	link := source.OrganizationProject.Create().SetOrganizationID(archived.ID).SetProjectID(p.ID).SaveX(srcSetup)
+	data, err := backup.Backup(srcOwner, BackupOptions{IncludeProjects: true})
+	require.NoError(t, err)
+
+	dest, restore, dstSetup, dstOwner := organizationBackupDB(t)
+	dest.Project.Create().SetName("occupies-source-id").SaveX(dstSetup)
+	opts := RestoreOptions{IncludeProjects: true, ProjectConflictStrategy: ConflictStrategySkip}
+	for range 2 {
+		require.NoError(t, restore.Restore(dstOwner, bytes.NewReader(data), opts))
+		dstProject := dest.Project.Query().Where(project.NameEQ(p.Name)).OnlyX(dstSetup)
+		require.NotEqual(t, p.ID, dstProject.ID)
+		require.Equal(t, project.StatusArchived, dstProject.Status)
+		dstArchive := dest.Organization.Query().Where(organization.NameEQ(archived.Name)).OnlyX(dstSetup)
+		dstLink := dest.OrganizationProject.Query().Where(organizationproject.ProjectIDEQ(dstProject.ID)).OnlyX(dstSetup)
+		require.Equal(t, dstArchive.ID, dstLink.OrganizationID)
+		require.True(t, link.CreatedAt.Equal(dstLink.CreatedAt))
+		require.True(t, dstArchive.Archived)
+		require.True(t, archived.CreatedAt.Equal(dstArchive.CreatedAt))
+		dstEmpty := dest.Organization.Query().Where(organization.NameEQ(empty.Name)).OnlyX(dstSetup)
+		require.False(t, dstEmpty.Archived)
+		require.Equal(t, 2, dest.Organization.Query().CountX(dstSetup))
+		require.Equal(t, 1, dest.OrganizationProject.Query().CountX(dstSetup))
+	}
+
+	require.ErrorContains(t, restore.Restore(dstOwner, bytes.NewReader(data), RestoreOptions{
+		IncludeProjects: true, ProjectConflictStrategy: ConflictStrategyError,
+	}), "already exists")
+}
+
+func TestOrganizationBackupInvalidLinksRollback(t *testing.T) {
+	source, backup, setup, owner := organizationBackupDB(t)
+	p := source.Project.Create().SetName("team-project").SaveX(setup)
+	org := source.Organization.Create().SetName("team").SaveX(setup)
+	source.OrganizationProject.Create().SetOrganizationID(org.ID).SetProjectID(p.ID).SaveX(setup)
+	raw, err := backup.Backup(owner, BackupOptions{IncludeProjects: true})
+	require.NoError(t, err)
+
+	for _, test := range []struct {
+		name   string
+		mutate func(*BackupData)
+	}{
+		{"missing-project", func(data *BackupData) { data.Projects = nil }},
+		{"missing-organization", func(data *BackupData) { data.Organizations = nil }},
+		{"duplicate-link", func(data *BackupData) {
+			data.OrganizationLinks = append(data.OrganizationLinks, data.OrganizationLinks[0])
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var data BackupData
+			require.NoError(t, json.Unmarshal(raw, &data))
+			test.mutate(&data)
+			encoded, err := json.Marshal(data)
+			require.NoError(t, err)
+			dest, restore, dstSetup, dstOwner := organizationBackupDB(t)
+			require.Error(t, restore.Restore(dstOwner, bytes.NewReader(encoded), RestoreOptions{IncludeProjects: true}))
+			require.Zero(t, dest.Project.Query().CountX(dstSetup))
+			require.Zero(t, dest.Organization.Query().CountX(dstSetup))
+			require.Zero(t, dest.OrganizationProject.Query().CountX(dstSetup))
+		})
+	}
+
+	t.Run("cross-organization-conflict", func(t *testing.T) {
+		dest, restore, dstSetup, dstOwner := organizationBackupDB(t)
+		existing := dest.Project.Create().SetName(p.Name).SaveX(dstSetup)
+		foreign := dest.Organization.Create().SetName("other").SaveX(dstSetup)
+		dest.OrganizationProject.Create().SetOrganizationID(foreign.ID).SetProjectID(existing.ID).SaveX(dstSetup)
+		err := restore.Restore(dstOwner, bytes.NewReader(raw), RestoreOptions{
+			IncludeProjects: true, ProjectConflictStrategy: ConflictStrategySkip,
+		})
+		require.ErrorContains(t, err, "already belongs to a different organization")
+		require.Equal(t, 1, dest.Organization.Query().CountX(dstSetup))
+		require.Equal(t, foreign.ID, dest.OrganizationProject.Query().OnlyX(dstSetup).OrganizationID)
+	})
+}
+
+func TestOrganizationBackupLegacyAndStaleOwner(t *testing.T) {
+	db, svc, setup, owner := organizationBackupDB(t)
+	legacy := []byte(`{"version":"1.0","projects":[{"name":"legacy","status":"active"}]}`)
+	opts := RestoreOptions{IncludeProjects: true}
+	require.NoError(t, svc.Restore(owner, bytes.NewReader(legacy), opts))
+	require.Equal(t, "legacy", db.Project.Query().OnlyX(setup).Name)
+
+	actor, _ := contexts.GetUser(owner)
+	db.User.UpdateOneID(actor.ID).SetIsOwner(false).ExecX(setup)
+	_, err := svc.Backup(owner, BackupOptions{IncludeProjects: true})
+	require.Error(t, err)
+	require.Error(t, svc.Restore(owner, bytes.NewReader(legacy), opts))
+}

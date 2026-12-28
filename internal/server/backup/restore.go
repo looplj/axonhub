@@ -11,6 +11,7 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"github.com/samber/lo"
 
+	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/apikey"
@@ -30,13 +31,8 @@ import (
 // Restore decodes the backup from data. It reads the whole payload into memory
 // as it decodes, so callers should not buffer it first.
 func (svc *BackupService) Restore(ctx context.Context, data io.Reader, opts RestoreOptions) error {
-	user, ok := contexts.GetUser(ctx)
-	if !ok || user == nil {
-		return fmt.Errorf("user not found in context")
-	}
-
-	if !user.IsOwner {
-		return fmt.Errorf("only owners can perform restore operations")
+	if err := authz.RequireDirectUser(ctx); err != nil {
+		return err
 	}
 
 	var backupData BackupData
@@ -75,6 +71,10 @@ func (svc *BackupService) Restore(ctx context.Context, data io.Reader, opts Rest
 
 	txClient := tx.Client()
 	txCtx := ent.NewContext(ent.NewTxContext(ctx, tx), txClient)
+
+	if err := checkBackupOwner(txCtx, txClient); err != nil {
+		return err
+	}
 
 	if err := svc.restore(txCtx, txClient, backupData, opts); err != nil {
 		return err
@@ -138,6 +138,9 @@ func (svc *BackupService) restore(ctx context.Context, db *ent.Client, backupDat
 		}
 
 		if err := svc.restoreProjects(ctx, db, backupData.Projects, opts); err != nil {
+			return err
+		}
+		if err := restoreOrganizationBackup(ctx, db, backupData); err != nil {
 			return err
 		}
 	}

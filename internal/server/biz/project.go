@@ -321,9 +321,9 @@ func (s *ProjectService) invalidateProjectCache(ctx context.Context, id int) {
 	_ = s.ProjectCache.Delete(ctx, cacheKey)
 }
 
-// lockLiveProjects runs inside the caller's transaction and holds the lock until
+// LockLiveProjects runs inside the caller's transaction and holds the lock until
 // commit. SQLite acquires its writer lock with an UPDATE that preserves metadata.
-func lockLiveProjects(ctx context.Context, db *ent.Client, ids []int, filters ...predicate.Project) ([]int, error) {
+func LockLiveProjects(ctx context.Context, db *ent.Client, ids []int, filters ...predicate.Project) ([]int, error) {
 	query := db.Project.Query().Where(project.IDIn(ids...), project.DeletedAtEQ(0)).Where(filters...)
 	driver := db.Driver()
 	if driver.Dialect() == dialect.SQLite {
@@ -361,7 +361,7 @@ func (s *ProjectService) DeleteProject(ctx context.Context, id int) error {
 
 		// Serialize deletion with organization link creation before removing links.
 		locked, err := authz.RunAsHost(ctx, client, "lock-project-delete", func(host context.Context) ([]int, error) {
-			return lockLiveProjects(host, client, []int{id})
+			return LockLiveProjects(host, client, []int{id})
 		})
 		if err != nil {
 			return err
