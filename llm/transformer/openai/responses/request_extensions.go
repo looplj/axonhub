@@ -23,24 +23,57 @@ var rawCompactRequestFields = []string{
 	"service_tier",
 }
 
+const (
+	explicitReplayMetadataKey = "openai_responses_explicit_item_metadata"
+	droppedToolIdentityKey    = "openai_responses_dropped_tool_identity"
+)
+
 func attachOpenAIResponsesRequestExtensions(chatReq *llm.Request, req *Request, rawBody []byte) {
 	if chatReq == nil || req == nil {
 		return
 	}
 
 	raw := parseRawRequestFragments(rawBody)
+	// Typed input conversion can drop these fields, including explicit nulls.
+	// Do not interpret that loss as a client intentionally omitting them.
+	for i, item := range raw.InputItems {
+		if i >= len(req.Input.Items) {
+			break
+		}
+		input := &req.Input.Items[i]
+		isCall := input.Type == "function_call" || input.Type == "custom_tool_call"
+		if input.Role != "assistant" && !isCall && input.Type != "reasoning" {
+			continue
+		}
+		var fields struct {
+			ID       json.RawMessage `json:"id"`
+			Status   json.RawMessage `json:"status"`
+			Metadata json.RawMessage `json:"metadata"`
+			Internal json.RawMessage `json:"internal_chat_message_metadata_passthrough"`
+		}
+		if json.Unmarshal(item, &fields) != nil || fields.Metadata != nil || fields.Internal != nil {
+			chatReq.TransformerMetadata[explicitReplayMetadataKey] = true
+		}
+		// An empty ID or a null ID/status disappears on re-encoding. Unlike
+		// Codex annotations, item identity matters on every WebSocket connection.
+		if isCall && ((fields.ID != nil && input.ID == "") || (fields.Status != nil && input.Status == nil)) {
+			chatReq.TransformerMetadata[droppedToolIdentityKey] = true
+			break
+		}
+	}
 	reasoningContext := ""
 	if req.Reasoning != nil {
 		reasoningContext = req.Reasoning.Context
 	}
+	fragments := buildRawOnlyInputFragments(req.Input, raw.InputItems)
 	requestExt := &llm.OpenAIResponsesRequestExtensions{
 		ReasoningContext:        reasoningContext,
 		RawFields:               selectRawRequestFields(raw.Fields, rawCreateRequestFields),
 		RawTools:                buildRawOnlyToolFragments(req.Tools, raw.Tools),
 		ToolSignatures:          buildRepresentedToolSignatures(req.Tools),
 		RawToolChoice:           rawUnsupportedToolChoice(req.ToolChoice, raw.ToolChoice),
-		RawInputItems:           buildRawOnlyInputFragments(req.Input, raw.InputItems),
-		OmittedInputItemIndices: buildOmittedInputItemIndices(req.Input),
+		RawInputItems:           fragments,
+		OmittedInputItemIndices: buildOmittedInputItemIndices(req.Input, len(fragments) > 0),
 	}
 
 	if requestExt.ReasoningContext == "" && len(requestExt.RawFields) == 0 && len(requestExt.RawTools) == 0 && len(requestExt.RawToolChoice) == 0 && len(requestExt.RawInputItems) == 0 && len(requestExt.OmittedInputItemIndices) == 0 {
@@ -266,15 +299,25 @@ func buildRawOnlyInputFragments(input Input, rawItems []json.RawMessage) []llm.O
 	return fragments
 }
 
-func buildOmittedInputItemIndices(input Input) []int {
+func buildOmittedInputItemIndices(input Input, hasRawItems bool) []int {
 	if len(input.Items) == 0 {
 		return nil
 	}
 
 	omitted := make([]int, 0)
-	for i, item := range input.Items {
-		if item.Type == "reasoning" && item.EncryptedContent == nil {
-			omitted = append(omitted, i)
+	for i := range input.Items {
+		item := &input.Items[i]
+		switch item.Type {
+		case "reasoning":
+			if item.EncryptedContent == nil {
+				omitted = append(omitted, i)
+			}
+		case "", "message", "input_text":
+			// System messages leave the input array. Account for their positions
+			// only when merging raw items so a system-only request stays input-free.
+			if hasRawItems && item.Role == "system" {
+				omitted = append(omitted, i)
+			}
 		}
 	}
 
