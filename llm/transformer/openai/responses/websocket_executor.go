@@ -920,15 +920,6 @@ func (e *WebSocketExecutor) cleanupExpiredLocked(now time.Time) {
 	}
 }
 
-func (e *WebSocketExecutor) scheduleCleanup() {
-	if e == nil {
-		return
-	}
-	e.mu.Lock()
-	e.scheduleCleanupLocked(time.Now())
-	e.mu.Unlock()
-}
-
 func (e *WebSocketExecutor) scheduleCleanupLocked(now time.Time) {
 	if e.closed || e.cleanupScheduled || len(e.pool) == 0 || (e.idleTTL <= 0 && e.maxLifetime <= 0) {
 		return
@@ -1079,33 +1070,43 @@ func (l *webSocketLease) release(evict bool) {
 		}
 		if l.owner != nil {
 			l.owner.releasePooled(l.pooled, evict)
-		} else if evict {
+			return
+		}
+		if evict {
 			l.pooled.close()
 		} else {
 			l.pooled.markUsed()
 		}
-		select {
-		case <-l.pooled.inFlight:
-		default:
-		}
+		l.pooled.releaseSlot()
 	})
+}
+
+func (pc *pooledWebSocketConn) releaseSlot() {
+	select {
+	case <-pc.inFlight:
+	default:
+	}
 }
 
 func (e *WebSocketExecutor) releasePooled(pc *pooledWebSocketConn, evict bool) {
 	e.mu.Lock()
-	closed := e.closed
-	if (evict || closed) && e.pool[pc.key] == pc {
+	if !evict && !e.closed {
+		// Close skips in-flight connections, so publish the idle slot before unlocking.
+		pc.markUsed()
+		pc.releaseSlot()
+		e.scheduleCleanupLocked(time.Now())
+		e.mu.Unlock()
+		return
+	}
+
+	if e.pool[pc.key] == pc {
 		delete(e.pool, pc.key)
 	}
 	e.mu.Unlock()
 
-	if evict || closed {
-		pc.close()
-		return
-	}
-
-	pc.markUsed()
-	e.scheduleCleanup()
+	// A waiting lease must see the connection as closed when it acquires the slot.
+	pc.close()
+	pc.releaseSlot()
 }
 
 func toWebSocketURL(rawURL string) (string, error) {
