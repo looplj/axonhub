@@ -557,6 +557,10 @@ func convertToolMessageWithType(msg llm.Message, itemType string) Item {
 						Detail:   lo.ToPtr(lo.FromPtrOr(p.ImageURL.Detail, "auto")),
 					})
 				}
+			case "document":
+				if p.Document != nil {
+					output.Items = append(output.Items, responseInputFile(p.Document))
+				}
 			}
 		}
 	}

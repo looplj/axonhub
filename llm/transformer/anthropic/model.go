@@ -353,7 +353,7 @@ func (c *MessageContent) UnmarshalJSON(data []byte) error {
 
 // MessageContentBlock represents different types of content blocks.
 type MessageContentBlock struct {
-	// Any of "text", "image", "thinking", "redacted_thinking", "tool_use", "server_tool_use", "tool_result".
+	// Any of "text", "image", "document", "thinking", "redacted_thinking", "tool_use", "server_tool_use", "tool_result".
 	Type string `json:"type"`
 
 	// Text will be present if type is "text".
@@ -361,6 +361,10 @@ type MessageContentBlock struct {
 
 	// Citations will be present if type is "text".
 	Citations []TextCitation `json:"citations,omitempty"`
+
+	// DocumentCitations is the citations setting of a "document" block, an
+	// object such as {"enabled": true}. It uses the same JSON key as Citations.
+	DocumentCitations json.RawMessage `json:"-"`
 
 	// Thinking will be present if type is "thinking".
 	Thinking *string `json:"thinking,omitempty"`
@@ -371,7 +375,7 @@ type MessageContentBlock struct {
 	// Data will be present if type is "redacted_thinking".
 	Data string `json:"data,omitempty"`
 
-	// Image will be present if type is "image".
+	// Source will be present if type is "image" or "document".
 	Source *ImageSource `json:"source,omitempty"`
 
 	// Tool use request
@@ -387,6 +391,10 @@ type MessageContentBlock struct {
 	// Type can be "text", "image", or provider-native search result block types.
 	Content *MessageContent `json:"content,omitempty"`
 	IsError *bool           `json:"is_error,omitempty"`
+
+	// Context will be present if type is "document" and the client describes the
+	// document. The title of a document uses Title.
+	Context string `json:"context,omitempty"`
 
 	// Provider-native web search result fields.
 	URL              string  `json:"url,omitempty"`
@@ -428,25 +436,43 @@ func (b MessageContentBlock) MarshalJSON() ([]byte, error) {
 		})
 	}
 
+	if len(b.DocumentCitations) > 0 {
+		return json.Marshal(struct {
+			blockAlias
+
+			Citations json.RawMessage `json:"citations"`
+		}{blockAlias(b), b.DocumentCitations})
+	}
+
 	return json.Marshal(blockAlias(b))
 }
 
-// ImageSource represents image source for Anthropic.
+// ImageSource represents image or document source for Anthropic.
 type ImageSource struct {
 	// Type is the type of image source.
-	// Available values: base64, url
+	// Available values: base64, url. Documents also have text, content and file.
 	Type string `json:"type"`
 	// MediaType is the media type of image.
 	// Available values: image/png, image/jpeg, image/gif, image/webp
-	MediaType string `json:"media_type"`
+	// Available values for documents: application/pdf, text/plain
+	MediaType string `json:"media_type,omitempty"`
 
 	// Data is the image data.
 	// If Type is base64, Data is the base64-encoded image data.
-	Data string `json:"data"`
+	// If Type is text, Data is the plain text.
+	Data string `json:"data,omitempty"`
 
 	// URL is the URL of the image.
 	// It will be present if Type is url.
 	URL string `json:"url,omitempty"`
+
+	// Content is the custom content of a document.
+	// It will be present if Type is content.
+	Content *MessageContent `json:"content,omitempty"`
+
+	// FileID is the ID of a file uploaded to the Files API.
+	// It will be present if Type is file.
+	FileID string `json:"file_id,omitempty"`
 }
 
 // StreamEvent represents events in Anthropic streaming response.

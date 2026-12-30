@@ -410,15 +410,21 @@ func convertStopSequences(stop *llm.Stop) []string {
 }
 
 // validateUnsupportedContentParts rejects content part types that have no
-// representation in the Anthropic Messages API. input_audio is skipped by
-// convertMultiplePartContent, which would leave the message with
-// "content": null and an upstream error that never names the audio part; fail
-// closed here instead.
+// representation in the Anthropic Messages API. input_audio and documents that
+// are neither a PDF nor text are skipped by convertMultiplePartContent, which
+// would leave the message with "content": null and an upstream error that never
+// names the part, or lose the part without any error; fail closed here instead.
 func validateUnsupportedContentParts(messages []llm.Message) error {
 	for _, msg := range messages {
 		for _, part := range msg.Content.MultipleContent {
 			if part.Type == "input_audio" {
 				return fmt.Errorf("%w: input_audio content parts are not supported by the Anthropic Messages API", transformer.ErrInvalidRequest)
+			}
+
+			if part.Type == "document" {
+				if err := validateDocumentPart(part); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -428,8 +434,8 @@ func validateUnsupportedContentParts(messages []llm.Message) error {
 
 // validateDroppedContentParts rejects user messages whose content parts are all
 // dropped by the conversion to the Anthropic format. convertMultiplePartContent
-// only understands text and image_url, so a message made up of other parts
-// (document, video_url, ...) would be sent as "content": null, and Anthropic
+// only understands text, image_url and document, so a message made up of other
+// parts (video_url, ...) would be sent as "content": null, and Anthropic
 // rejects that with an error that never names the offending part.
 //
 // Messages without content parts (e.g. tool_result turns) are left alone: they
@@ -457,7 +463,7 @@ func validateDroppedContentParts(messages []llm.Message) error {
 		}
 
 		return fmt.Errorf(
-			"%w: message %d (role %q) cannot be represented in the Anthropic Messages API: only text and image_url content parts are supported, %s would be dropped",
+			"%w: message %d (role %q) cannot be represented in the Anthropic Messages API: only text, image_url and document content parts are supported, %s would be dropped",
 			transformer.ErrInvalidRequest, i, msg.Role, strings.Join(lo.Uniq(dropped), ", "),
 		)
 	}
@@ -662,6 +668,14 @@ func extractUserContentBlocks(msg llm.Message) []MessageContentBlock {
 		})
 	} else if len(msg.Content.MultipleContent) > 0 {
 		for _, part := range msg.Content.MultipleContent {
+			if isDocumentPart(part) {
+				if block, ok := convertDocumentPartToAnthropicBlock(part); ok {
+					blocks = append(blocks, block)
+				}
+
+				continue
+			}
+
 			if part.Type == "text" && part.Text != nil && *part.Text != "" {
 				blocks = append(blocks, MessageContentBlock{
 					Type:         "text",
@@ -909,6 +923,14 @@ func convertToAnthropicTrivialContent(content llm.MessageContent) *MessageConten
 		blocks := make([]MessageContentBlock, 0, len(content.MultipleContent))
 
 		for _, part := range content.MultipleContent {
+			if isDocumentPart(part) {
+				if block, ok := convertDocumentPartToAnthropicBlock(part); ok {
+					blocks = append(blocks, block)
+				}
+
+				continue
+			}
+
 			switch part.Type {
 			case "text":
 				if part.Text != nil && *part.Text != "" {
@@ -1025,6 +1047,14 @@ func convertMultiplePartContent(msg llm.Message) (MessageContent, bool) {
 
 	// Process content parts in order to preserve original sequence
 	for _, part := range msg.Content.MultipleContent {
+		if isDocumentPart(part) {
+			if block, ok := convertDocumentPartToAnthropicBlock(part); ok {
+				appendOrdered(part.TransformerMetadata, block)
+			}
+
+			continue
+		}
+
 		switch part.Type {
 		case "text":
 			if part.Text != nil && *part.Text != "" {
