@@ -120,12 +120,47 @@ func (s *OrganizationService) ReconcileOrganization(ctx context.Context, org, af
 	return after, nil
 }
 
+// ReservationReview exposes only the retained digest, never the underlying proof.
+type ReservationReview struct {
+	ID                     int       `json:"id"`
+	ReservationID          string    `json:"reservation_id"`
+	ProjectID              int       `json:"project_id"`
+	MemberID               int       `json:"member_id"`
+	APIKeyID               int       `json:"api_key_id,omitempty"`
+	Amount                 int64     `json:"amount"`
+	Model                  string    `json:"model"`
+	Operation              string    `json:"operation,omitempty"`
+	UpdatedAt              time.Time `json:"updated_at"`
+	Outcome                string    `json:"outcome,omitempty"`
+	ProviderEvidenceDigest string    `json:"provider_evidence_digest,omitempty"`
+}
+
 // ReservationReviews lists only holds that require an operator decision.
-func (s *OrganizationService) ReservationReviews(ctx context.Context, org, after int) ([]*ent.OrganizationReservation, error) {
+func (s *OrganizationService) ReservationReviews(ctx context.Context, org, after int) ([]ReservationReview, error) {
 	if _, err := s.owner(ctx); err != nil {
 		return nil, err
 	}
-	return organizationRead(ctx, s, "organization-reviews", func(host context.Context, db *ent.Client) ([]*ent.OrganizationReservation, error) {
-		return db.OrganizationReservation.Query().Where(r.OrganizationIDEQ(org), r.StatusEQ(r.StatusReview), r.IDGT(after)).Select(r.FieldID, r.FieldReservationID, r.FieldProjectID, r.FieldMemberID, r.FieldAPIKeyID, r.FieldAmount, r.FieldModel, r.FieldOperation, r.FieldUpdatedAt).Order(ent.Asc(r.FieldID)).Limit(100).All(host)
+	return organizationRead(ctx, s, "organization-reviews", func(host context.Context, db *ent.Client) ([]ReservationReview, error) {
+		rows, err := db.OrganizationReservation.Query().
+			Where(r.OrganizationIDEQ(org), r.StatusEQ(r.StatusReview), r.IDGT(after)).
+			Select(r.FieldID, r.FieldReservationID, r.FieldProjectID, r.FieldMemberID, r.FieldAPIKeyID,
+				r.FieldAmount, r.FieldModel, r.FieldOperation, r.FieldUpdatedAt, r.FieldOutcome, r.FieldProviderEvidence).
+			Order(ent.Asc(r.FieldID)).Limit(100).All(host)
+		if err != nil {
+			return nil, err
+		}
+		reviews := make([]ReservationReview, 0, len(rows))
+		for _, row := range rows {
+			item := ReservationReview{
+				ID: row.ID, ReservationID: row.ReservationID, ProjectID: row.ProjectID, MemberID: row.MemberID,
+				APIKeyID: row.APIKeyID, Amount: row.Amount, Model: row.Model, Operation: row.Operation,
+				UpdatedAt: row.UpdatedAt, Outcome: row.Outcome,
+			}
+			if digest, err := hex.DecodeString(row.ProviderEvidence); err == nil && len(digest) == sha256.Size {
+				item.ProviderEvidenceDigest = row.ProviderEvidence
+			}
+			reviews = append(reviews, item)
+		}
+		return reviews, nil
 	})
 }
