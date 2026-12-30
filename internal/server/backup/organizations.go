@@ -21,25 +21,31 @@ import (
 	"unicode/utf8"
 
 	"entgo.io/ent/dialect"
+	entsql "entgo.io/ent/dialect/sql"
 
 	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/organization"
+	"github.com/looplj/axonhub/internal/ent/organizationentry"
 	"github.com/looplj/axonhub/internal/ent/organizationproject"
+	"github.com/looplj/axonhub/internal/ent/organizationreservation"
+	"github.com/looplj/axonhub/internal/ent/predicate"
 	"github.com/looplj/axonhub/internal/ent/project"
+	"github.com/looplj/axonhub/internal/ent/schema/schematype"
 	"github.com/looplj/axonhub/internal/ent/user"
 	"github.com/looplj/axonhub/internal/server/biz"
 )
 
 type BackupOrganization struct {
-	ID            int                    `json:"id"`
-	Name          string                 `json:"name"`
-	Archived      bool                   `json:"archived"`
-	Balance       *int64                 `json:"balance,omitempty"`
-	BillingPolicy map[string]interface{} `json:"billing_policy,omitempty"`
-	CreatedAt     time.Time              `json:"created_at"`
-	UpdatedAt     time.Time              `json:"updated_at"`
+	ID            int                          `json:"id"`
+	Name          string                       `json:"name"`
+	Archived      bool                         `json:"archived"`
+	Balance       *int64                       `json:"balance,omitempty"`
+	Members       map[int]OrganizationIdentity `json:"billing_members,omitempty"`
+	BillingPolicy map[string]interface{}       `json:"billing_policy,omitempty"`
+	CreatedAt     time.Time                    `json:"created_at"`
+	UpdatedAt     time.Time                    `json:"updated_at"`
 }
 
 type BackupOrganizationLink struct {
@@ -119,12 +125,15 @@ func streamOrganizations(ctx context.Context, db *ent.Client, o *objWriter) erro
 	if held {
 		return fmt.Errorf("organization funds are reserved: reconcile open holds before exporting projects or take a full database snapshot")
 	}
-	reservations, err := db.OrganizationReservation.Query().Exist(ctx)
+	reservations, err := db.OrganizationReservation.Query().Where(organizationreservation.StatusNotIn(organizationreservation.StatusSettled, organizationreservation.StatusReleased)).Exist(ctx)
 	if err != nil {
 		return err
 	}
 	if reservations {
-		return fmt.Errorf("organization reservations exist: reconcile reservations before exporting projects")
+		return fmt.Errorf("organization reservations exist: reconcile open reservations before exporting projects")
+	}
+	if err := verifySettledDebits(ctx, db); err != nil {
+		return err
 	}
 	if err := streamArrayField(o, "organizations", true, true,
 		func(cursor int) ([]*ent.Organization, int, error) {
@@ -136,7 +145,11 @@ func streamOrganizations(ctx context.Context, db *ent.Client, o *objWriter) erro
 			return rows, cursor, err
 		},
 		func(org *ent.Organization) ([]byte, bool, error) {
-			data, err := json.Marshal(BackupOrganization{
+			members, err := billingMembers(ctx, db, org.BillingPolicy)
+			if err != nil {
+				return nil, false, err
+			}
+			data, err := json.Marshal(BackupOrganization{Members: members,
 				ID: org.ID, Name: org.Name, Archived: org.Archived, Balance: &org.Balance, BillingPolicy: org.BillingPolicy, CreatedAt: org.CreatedAt, UpdatedAt: org.UpdatedAt,
 			})
 			return data, true, err
@@ -162,56 +175,55 @@ func streamOrganizations(ctx context.Context, db *ent.Client, o *objWriter) erro
 	)
 }
 
-func restoreOrganizationBackup(ctx context.Context, db *ent.Client, backup BackupData, ledger io.ReadSeeker) error {
-	if len(backup.Organizations) == 0 && len(backup.OrganizationLinks) == 0 && ledger == nil {
-		return nil
-	}
-	_, err := authz.RunAsHost(ctx, db, "restore-project-organizations", func(host context.Context) (struct{}, error) {
-		organizations, err := restoreOrganizationStructure(host, db, backup)
-		if err != nil {
-			return struct{}{}, err
-		}
-		return struct{}{}, restoreOrganizationLedger(host, db, backup.Organizations, organizations, ledger)
-	})
-	return err
-}
-
-func restoreOrganizationStructure(ctx context.Context, db *ent.Client, backup BackupData) (map[int]*ent.Organization, error) {
+func restoreWallets(ctx context.Context, db *ent.Client, backup BackupData, ledger io.Reader) (map[int]*ent.Organization, error) {
 	orgs := make(map[int]*ent.Organization, len(backup.Organizations))
 	names := make(map[string]bool, len(backup.Organizations))
-	for _, src := range backup.Organizations {
+	// Acquire every wallet in stable order before any project write, including
+	// overwrites. Admission holds the wallet while locking the live project.
+	sources := slices.Clone(backup.Organizations)
+	slices.SortFunc(sources, func(a, b BackupOrganization) int { return strings.Compare(a.Name, b.Name) })
+	for _, src := range sources {
 		if src.ID <= 0 || orgs[src.ID] != nil || names[src.Name] || strings.TrimSpace(src.Name) == "" ||
 			utf8.RuneCountInString(src.Name) > 100 || src.CreatedAt.IsZero() || src.UpdatedAt.Before(src.CreatedAt) {
 			return nil, fmt.Errorf("invalid or duplicate organization in backup")
 		}
 		names[src.Name] = true
-		dst, err := db.Organization.Query().Where(organization.NameEQ(src.Name)).Only(ctx)
+		query := db.Organization.Query().Where(organization.NameEQ(src.Name))
+		if db.Driver().Dialect() != dialect.SQLite {
+			query.Unique(false).Modify(func(selector *entsql.Selector) { selector.ForUpdate() })
+		}
+		dst, err := query.Only(ctx)
 		if ent.IsNotFound(err) {
-			policy := src.BillingPolicy
-			if policy == nil {
-				policy = map[string]interface{}{}
-			}
-			dst, err = db.Organization.Create().SetName(src.Name).SetArchived(src.Archived).SetBillingPolicy(policy).
+			dst, err = db.Organization.Create().SetName(src.Name).SetArchived(src.Archived).SetBillingPolicy(src.BillingPolicy).
 				SetCreatedAt(src.CreatedAt).SetUpdatedAt(src.UpdatedAt).Save(ctx)
 		}
 		if err != nil {
 			return nil, err
 		}
-		policy := src.BillingPolicy
-		if policy == nil {
-			policy = map[string]interface{}{}
+		if dst.HeldBalance != 0 {
+			return nil, fmt.Errorf("organization %q has outstanding holds", src.Name)
 		}
-		if dst.Name != src.Name || !sameBackupIdentityTime(dst.CreatedAt, src.CreatedAt) || dst.Archived != src.Archived || !reflect.DeepEqual(dst.BillingPolicy, policy) {
+		if dst.Name != src.Name || !sameBackupIdentityTime(dst.CreatedAt, src.CreatedAt) || dst.Archived != src.Archived || !reflect.DeepEqual(dst.BillingPolicy, src.BillingPolicy) {
 			return nil, fmt.Errorf("organization %q conflicts with the destination", src.Name)
 		}
 		orgs[src.ID] = dst
 	}
 
+	if err := restoreOrganizationLedger(ctx, db, sources, orgs, ledger, backup.resolvedActors); err != nil {
+		return nil, err
+	}
+	return orgs, nil
+}
+
+func restoreOrganizationLinks(ctx context.Context, db *ent.Client, backup BackupData, orgs map[int]*ent.Organization) error {
+	if len(backup.OrganizationLinks) == 0 {
+		return nil
+	}
 	projectNames := make(map[int]string, len(backup.Projects))
 	for _, src := range backup.Projects {
 		if src != nil {
 			if _, duplicate := projectNames[src.ID]; duplicate {
-				return nil, fmt.Errorf("duplicate project ID in organization backup")
+				return fmt.Errorf("duplicate project ID in organization backup")
 			}
 			projectNames[src.ID] = src.Name
 		}
@@ -223,14 +235,14 @@ func restoreOrganizationStructure(ctx context.Context, db *ent.Client, backup Ba
 		name, ok := projectNames[link.ProjectID]
 		if !ok || name == "" || link.ProjectID <= 0 || orgs[link.OrganizationID] == nil ||
 			projects[link.ProjectID] != 0 || link.CreatedAt.IsZero() || link.UpdatedAt.Before(link.CreatedAt) {
-			return nil, fmt.Errorf("invalid or unresolved organization project in backup")
+			return fmt.Errorf("invalid or unresolved organization project in backup")
 		}
 		dst, err := db.Project.Query().Where(project.NameEQ(name)).Only(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("resolve organization project %q: %w", name, err)
+			return fmt.Errorf("resolve organization project %q: %w", name, err)
 		}
 		if dst.Name != name || seen[dst.ID] {
-			return nil, fmt.Errorf("ambiguous organization project %q", name)
+			return fmt.Errorf("ambiguous organization project %q", name)
 		}
 		projects[link.ProjectID], seen[dst.ID] = dst.ID, true
 		ids = append(ids, dst.ID)
@@ -241,10 +253,10 @@ func restoreOrganizationStructure(ctx context.Context, db *ent.Client, backup Ba
 		batch := ids[start:min(start+backupBatchSize, len(ids))]
 		locked, err := biz.LockLiveProjects(ctx, db, batch)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if len(locked) != len(batch) {
-			return nil, fmt.Errorf("organization project changed during restore")
+			return fmt.Errorf("organization project changed during restore")
 		}
 	}
 	for _, link := range backup.OrganizationLinks {
@@ -255,16 +267,140 @@ func restoreOrganizationStructure(ctx context.Context, db *ent.Client, backup Ba
 			err = db.OrganizationProject.Create().SetOrganizationID(orgID).SetProjectID(projectID).
 				SetCreatedAt(link.CreatedAt).SetUpdatedAt(link.UpdatedAt).Exec(ctx)
 		case err == nil && existing.OrganizationID != orgID:
-			return nil, fmt.Errorf("project %q already belongs to a different organization", projectNames[link.ProjectID])
+			return fmt.Errorf("project %q already belongs to a different organization", projectNames[link.ProjectID])
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return orgs, nil
+	return nil
 }
 
 // Portable backups can cross databases with different timestamp precision.
 func sameBackupIdentityTime(a, b time.Time) bool {
 	return a.Truncate(time.Microsecond).Equal(b.Truncate(time.Microsecond))
+}
+
+// Member IDs are local to the source instance. Keep the rest of the policy intact.
+func policyLimits(raw map[string]any) ([]biz.MemberLimit, error) {
+	for key := range raw {
+		if strings.EqualFold(key, "memberLimits") && key != "memberLimits" {
+			return nil, fmt.Errorf("noncanonical memberLimits key")
+		}
+	}
+	data, err := json.Marshal(raw["memberLimits"])
+	if err != nil {
+		return nil, err
+	}
+	var limits []biz.MemberLimit
+	if err := json.Unmarshal(data, &limits); err != nil {
+		return nil, err
+	}
+	return limits, nil
+}
+
+func billingMembers(ctx context.Context, db *ent.Client, raw map[string]any) (map[int]OrganizationIdentity, error) {
+	limits, err := policyLimits(raw)
+	if err != nil {
+		return nil, err
+	}
+	members := make(map[int]OrganizationIdentity, len(limits))
+	for start := 0; start < len(limits); start += backupBatchSize {
+		var ids []int
+		for _, limit := range limits[start:min(start+backupBatchSize, len(limits))] {
+			ids = append(ids, limit.UserID)
+		}
+		users, err := db.User.Query().Where(user.IDIn(ids...)).Select(user.FieldID, user.FieldEmail, user.FieldCreatedAt).All(schematype.SkipSoftDelete(ctx))
+		if err != nil {
+			return nil, err
+		}
+		for _, u := range users {
+			members[u.ID] = identity(u.Email, u.CreatedAt)
+		}
+	}
+	if len(members) != len(limits) {
+		return nil, fmt.Errorf("missing or duplicate billing member")
+	}
+	return members, nil
+}
+
+func (org *BackupOrganization) remapMembers(resolve func(organizationLedgerEntry) (int, error)) error {
+	if org.BillingPolicy == nil {
+		org.BillingPolicy = map[string]any{}
+	}
+	limits, err := policyLimits(org.BillingPolicy)
+	if err != nil {
+		return err
+	}
+	seen := map[int]bool{}
+	for i, limit := range limits {
+		member, ok := org.Members[limit.UserID]
+		if !ok || limit.UserID <= 0 {
+			return fmt.Errorf("missing billing member identity %d", limit.UserID)
+		}
+		id, err := resolve(organizationLedgerEntry{ActorEmail: member.Email, ActorCreatedAt: member.CreatedAt})
+		if err != nil {
+			return fmt.Errorf("billing member %d: %w", limit.UserID, err)
+		}
+		if seen[id] {
+			return fmt.Errorf("duplicate destination billing member")
+		}
+		seen[id] = true
+		limits[i].UserID = id
+	}
+	if len(limits) > 0 {
+		data, err := json.Marshal(limits)
+		if err != nil {
+			return err
+		}
+		var values []any
+		if err := json.Unmarshal(data, &values); err != nil {
+			return err
+		}
+		org.BillingPolicy["memberLimits"] = values
+	}
+	return nil
+}
+
+// A settlement is portable only when its immutable debit carries the same
+// member, amount and idempotency reference. Bound each lookup by the page size.
+func verifySettledDebits(ctx context.Context, db *ent.Client) error {
+	const pageSize = backupBatchSize / 2
+	type key struct {
+		org int
+		ref string
+	}
+	for cursor := 0; ; {
+		rows, err := db.OrganizationReservation.Query().Where(organizationreservation.StatusEQ(organizationreservation.StatusSettled), organizationreservation.IDGT(cursor)).Order(ent.Asc(organizationreservation.FieldID)).Limit(pageSize).All(ctx)
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		matches := make([]predicate.OrganizationEntry, 0, len(rows))
+		pending := make(map[key]*ent.OrganizationReservation)
+		for _, row := range rows {
+			ref := biz.ReservationDebitReference(row.ReservationID)
+			pending[key{row.OrganizationID, ref}] = row
+			matches = append(matches, organizationentry.And(organizationentry.OrganizationIDEQ(row.OrganizationID), organizationentry.ReferenceEQ(ref)))
+			cursor = row.ID
+		}
+		entries, err := db.OrganizationEntry.Query().Where(organizationentry.KindEQ(organizationentry.KindDebit), organizationentry.Or(matches...)).All(ctx)
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			k := key{e.OrganizationID, e.Reference}
+			if r := pending[k]; r != nil && r.MemberID == e.ActorID && r.SettledAmount == e.Amount && e.Amount > 0 {
+				delete(pending, k)
+			}
+		}
+		if len(pending) > 0 {
+			return fmt.Errorf("settled organization reservations exist without matching ledger debits")
+		}
+		if len(rows) < pageSize {
+			return nil
+		}
+	}
 }

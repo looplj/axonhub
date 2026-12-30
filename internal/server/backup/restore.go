@@ -72,7 +72,7 @@ func (svc *BackupService) Restore(ctx context.Context, data io.Reader, opts Rest
 	}
 	if opts.IncludeProjects {
 		if _, err := authz.RunAsHost(txCtx, txClient, "validate-organization-ledger-actors", func(host context.Context) (struct{}, error) {
-			return struct{}{}, validateOrganizationLedgerActors(host, txClient, ledger)
+			return struct{}{}, backupData.resolveOrganizationUsers(host, txClient, ledger, opts.OrganizationUserIDs)
 		}); err != nil {
 			return err
 		}
@@ -139,10 +139,18 @@ func (svc *BackupService) restore(ctx context.Context, db *ent.Client, backupDat
 			remapProjectProfilesChannelIDs(projData.Profiles, channelIDMap)
 		}
 
+		wallets, err := authz.RunAsHost(ctx, db, "restore-organization-wallets", func(host context.Context) (map[int]*ent.Organization, error) {
+			return restoreWallets(host, db, backupData, ledger)
+		})
+		if err != nil {
+			return err
+		}
 		if err := svc.restoreProjects(ctx, db, backupData.Projects, opts); err != nil {
 			return err
 		}
-		if err := restoreOrganizationBackup(ctx, db, backupData, ledger); err != nil {
+		if _, err := authz.RunAsHost(ctx, db, "restore-project-organizations", func(host context.Context) (struct{}, error) {
+			return struct{}{}, restoreOrganizationLinks(host, db, backupData, wallets)
+		}); err != nil {
 			return err
 		}
 	}

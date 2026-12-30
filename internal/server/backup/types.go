@@ -11,6 +11,7 @@ import (
 )
 
 type BackupData struct {
+	resolvedActors     map[OrganizationIdentity]int
 	Version            string                     `json:"version"`
 	Timestamp          time.Time                  `json:"timestamp"`
 	SystemConfigs      []*BackupSystemConfig      `json:"system_configs,omitempty"`
@@ -235,7 +236,16 @@ const (
 	ConflictStrategyError     ConflictStrategy = "error"
 )
 
+// OrganizationIdentity identifies a source account across database restores.
+type OrganizationIdentity struct {
+	Email     string    `json:"email"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 type RestoreOptions struct {
+	// OrganizationUserIDs explicitly maps source identities to destination user IDs.
+	// Only the restoring owner supplies this map, independently of the uploaded file.
+	OrganizationUserIDs        map[OrganizationIdentity]int `json:"-"`
 	IncludeSystemConfigs       bool
 	IncludeProjects            bool
 	IncludeChannels            bool

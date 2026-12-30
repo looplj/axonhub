@@ -391,6 +391,19 @@ func setupReservation(t *testing.T) (organizationFixture, ReservationInput) {
 	return f, ReservationInput{OrganizationID: f.org, ProjectID: f.first, UserID: f.target, Principal: "user", Model: "model", ReservationID: "request-1", Operation: "chat"}
 }
 
+func TestOrganizationRestoredDebitBlocksReplayAndCountsAgainstQuota(t *testing.T) {
+	f, in := setupReservation(t)
+	f.db.Organization.UpdateOneID(f.org).SetBalance(88).ExecX(f.setup)
+	f.db.OrganizationEntry.Create().SetOrganizationID(f.org).SetActorID(f.target).SetReference(ReservationDebitReference(in.ReservationID)).SetKind("debit").SetAmount(12).SetBalance(88).SaveX(f.setup)
+	_, err := f.service.Reserve(f.member, in)
+	require.ErrorContains(t, err, "settled reservation")
+	in.ReservationID = "other"
+	_, err = f.service.Reserve(f.member, in)
+	require.ErrorContains(t, err, "member quota exceeded")
+	require.Zero(t, f.db.Organization.GetX(f.setup, f.org).HeldBalance)
+	require.Zero(t, f.db.OrganizationReservation.Query().CountX(f.setup))
+}
+
 func TestOrganizationDispatchFence(t *testing.T) {
 	f, in := setupReservation(t)
 	s := f.service
