@@ -107,11 +107,13 @@ func (s *RequestService) finishOperation(ctx context.Context, req *ent.Request, 
 
 	id := gatewayReference(req)
 	row, err := organizationRead(ctx, s.organizations, "organization-terminal", func(host context.Context, db *ent.Client) (*ent.OrganizationReservation, error) {
-		link, err := db.OrganizationProject.Query().Where(organizationproject.ProjectIDEQ(req.ProjectID)).Only(host)
-		if err != nil {
-			return nil, err
+		q := db.OrganizationReservation.Query().Where(
+			r.ProjectIDEQ(req.ProjectID), r.ReservationIDEQ(id), r.APIKeyIDEQ(req.APIKeyID),
+		)
+		if req.UserID != nil {
+			q.Where(r.MemberIDEQ(*req.UserID))
 		}
-		return db.OrganizationReservation.Query().Where(r.OrganizationIDEQ(link.OrganizationID), r.ProjectIDEQ(req.ProjectID), r.ReservationIDEQ(id), r.APIKeyIDEQ(req.APIKeyID)).Only(host)
+		return q.Only(host)
 	})
 	if ent.IsNotFound(err) {
 		return nil

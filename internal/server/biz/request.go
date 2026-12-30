@@ -92,6 +92,21 @@ func NewRequestService(
 	}
 }
 
+// NewOrganizationRequestService equips the normal request service with the organization dispatch fence.
+func NewOrganizationRequestService(
+	db *ent.Client,
+	cacheConfig xcache.Config,
+	systemService *SystemService,
+	usageLogService *UsageLogService,
+	dataStorageService *DataStorageService,
+	liveStreamRegistry *LiveStreamRegistry,
+	organizations *OrganizationService,
+) *RequestService {
+	service := NewRequestService(db, cacheConfig, systemService, usageLogService, dataStorageService, liveStreamRegistry)
+	service.organizations = organizations
+	return service
+}
+
 // shouldUseExternalStorage checks if data should be saved to external storage.
 // Returns true if the data storage is not primary (database).
 func (s *RequestService) shouldUseExternalStorage(_ context.Context, ds *ent.DataStorage) bool {

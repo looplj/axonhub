@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"context"
 	"sync"
 
 	"github.com/looplj/axonhub/internal/ent"
@@ -54,6 +55,7 @@ type PersistenceState struct {
 	Request                *ent.Request
 	RequestExec            *ent.RequestExecution
 	organizationDispatched bool
+	organizationCaller     context.Context
 	// ExecutionHeaders holds the upstream response headers of the latest execution
 	// until that execution's terminal update writes them.
 	ExecutionHeaders *executionHeaderObserver

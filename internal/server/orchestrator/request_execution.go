@@ -158,25 +158,42 @@ func (m *persistRequestExecutionMiddleware) OnOutboundRawRequest(ctx context.Con
 		state.RequestService.AssignRequestChannel(ctx, state.Request, channel.ID)
 	}
 
-	if state.LlmRequest != nil {
-		op := string(state.LlmRequest.RequestType)
-		if op == "" {
-			op = "chat"
-		}
-		if op == "chat" && state.Request != nil && state.Request.Stream {
-			op = "stream_chat"
-		}
-		state.organizationDispatched, err = state.RequestService.BeginOrganizationOperation(ctx, state.Request, entry.ActualModel, op)
-		if err != nil {
-			return nil, err
-		}
-	}
 	state.RequestExec = requestExec
 	m.headerObserver = &executionHeaderObserver{executionID: requestExec.ID}
 	state.ExecutionHeaders = m.headerObserver
 	request.OnResponseHeaders = m.headerObserver.observe
 
 	return request, nil
+}
+
+func beginOrganizationDispatch(outbound *PersistentOutboundTransformer) pipeline.Middleware {
+	return pipeline.OnRawRequest("beginOrganizationDispatch", func(ctx context.Context, req *httpclient.Request) (*httpclient.Request, error) {
+		state := outbound.state
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if state.RequestService == nil || state.Request == nil || state.LlmRequest == nil || state.RequestExec == nil {
+			return nil, xerrors.ValidationError("missing request dispatch attribution")
+		}
+		if state.organizationDispatched {
+			return nil, xerrors.ForbiddenError("organization dispatch already started")
+		}
+		operation := string(state.LlmRequest.RequestType)
+		if operation == "" {
+			operation = "chat"
+		}
+		if operation == "chat" && state.Request.Stream {
+			operation = "stream_chat"
+		}
+		var err error
+		state.organizationDispatched, err = state.RequestService.BeginOrganizationOperation(
+			state.organizationCaller, state.Request, outbound.GetCurrentModelID(), operation,
+		)
+		if err != nil {
+			return nil, err
+		}
+		return req, nil
+	})
 }
 
 func (m *persistRequestExecutionMiddleware) OnOutboundRawResponse(ctx context.Context, response *httpclient.Response) (*httpclient.Response, error) {
