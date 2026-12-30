@@ -19,6 +19,7 @@ import (
 
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/organizationentry"
+	"github.com/looplj/axonhub/internal/ent/schema/schematype"
 	"github.com/looplj/axonhub/internal/ent/user"
 )
 
@@ -48,8 +49,9 @@ func streamOrganizationLedger(ctx context.Context, db *ent.Client, o *objWriter)
 			for _, row := range rows {
 				ids = append(ids, row.ActorID)
 			}
+			// Retained actor rows may be soft deleted after the entry was written.
 			users, err := db.User.Query().Where(user.IDIn(ids...)).
-				Select(user.FieldID, user.FieldEmail, user.FieldCreatedAt).All(ctx)
+				Select(user.FieldID, user.FieldEmail, user.FieldCreatedAt).All(schematype.SkipSoftDelete(ctx))
 			actors = make(map[int]*ent.User, len(users))
 			for _, actor := range users {
 				actors[actor.ID] = actor
@@ -277,7 +279,7 @@ func (w *ledgerRestoreState) restoreEntry(ctx context.Context, db *ent.Client, e
 		return fmt.Errorf("invalid running balance at ledger entry %d", entry.ID)
 	}
 	actor, err := db.User.Query().Where(user.EmailEQ(entry.ActorEmail)).
-		Select(user.FieldID, user.FieldEmail, user.FieldCreatedAt).Only(ctx)
+		Select(user.FieldID, user.FieldEmail, user.FieldCreatedAt).Only(schematype.SkipSoftDelete(ctx))
 	if ent.IsNotFound(err) {
 		return fmt.Errorf("no verifiable actor for ledger entry %d", entry.ID)
 	}
