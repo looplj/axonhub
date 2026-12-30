@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"math"
 	"slices"
 	"time"
 
@@ -36,14 +37,56 @@ import (
 
 const (
 	scheduleTick      = 5 * time.Second
-	scheduleTimeout   = 30 * time.Second
+	scheduleTimeout   = DefaultTaskTimeout
 	scheduleLease     = time.Minute
+	unlimitedLease    = time.Hour
 	scheduleHistory   = 20
 	scheduleWorkers   = 4
 	taskSchedulerName = "plugin-tasks"
 	runStatusRunning  = "running"
 	runStatusUnknown  = "unknown"
 )
+
+// FetchTimeout returns the configured plugin UI fetch timeout. Zero means no timeout.
+func (m *Manager) FetchTimeout() time.Duration {
+	if m == nil {
+		return DefaultFetchTimeout
+	}
+	return m.fetchTimeout
+}
+
+// FetchTimeoutMs returns FetchTimeout in milliseconds, clamped to GraphQL Int range.
+// Zero means no timeout.
+func (m *Manager) FetchTimeoutMs() int {
+	timeout := m.FetchTimeout()
+	if timeout <= 0 {
+		return 0
+	}
+	ms := timeout.Milliseconds()
+	if ms <= 0 {
+		return 1
+	}
+	if ms > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int(ms)
+}
+
+// TaskTimeout returns the configured plugin onTask timeout. Zero means no timeout.
+func (m *Manager) TaskTimeout() time.Duration {
+	if m == nil {
+		return scheduleTimeout
+	}
+	return m.taskTimeout
+}
+
+func (m *Manager) taskLease() time.Duration {
+	timeout := m.TaskTimeout()
+	if timeout <= 0 {
+		return unlimitedLease
+	}
+	return max(scheduleLease, timeout+30*time.Second)
+}
 
 var errTaskBusy = errors.New("plugin task is already running")
 
@@ -307,7 +350,13 @@ func (m *Manager) executeTask(ctx context.Context, installationID int, key strin
 	if err != nil || run == nil {
 		return run, err
 	}
-	runCtx, cancel := context.WithTimeout(ctx, scheduleTimeout)
+	var runCtx context.Context
+	var cancel context.CancelFunc
+	if timeout := m.TaskTimeout(); timeout > 0 {
+		runCtx, cancel = context.WithTimeout(ctx, timeout)
+	} else {
+		runCtx, cancel = context.WithCancel(ctx)
+	}
 	defer cancel()
 	if !m.trackTask(run.ID, pluginTaskRun{key: key, installation: installationID, cancel: cancel}) {
 		cancel()
@@ -396,7 +445,7 @@ func (m *Manager) claimTask(ctx context.Context, installationID int, key string,
 			_, err := claim.Save(ctx)
 			return err
 		}
-		updated, err := claim.SetLeaseUntil(now.Add(scheduleLease).Unix()).Save(ctx)
+		updated, err := claim.SetLeaseUntil(now.Add(m.taskLease()).Unix()).Save(ctx)
 		if err != nil {
 			return err
 		}

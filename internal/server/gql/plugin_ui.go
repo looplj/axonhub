@@ -49,9 +49,10 @@ func (r *Resolver) createPluginUISession(ctx context.Context, pluginID, entry st
 		return nil, err
 	}
 	return &plugin.UISession{
-		Token:      token,
-		Config:     manager.MaskedUIConfig(pluginID),
-		CanWriteKV: canWriteKV,
+		Token:          token,
+		Config:         manager.MaskedUIConfig(pluginID),
+		CanWriteKV:     canWriteKV,
+		FetchTimeoutMs: manager.FetchTimeoutMs(),
 	}, nil
 }
 

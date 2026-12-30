@@ -175,6 +175,12 @@ func unmarshal(v *viper.Viper) (Config, error) {
 	if config.APIServer.LLMStreamIdleTimeout < 0 {
 		return Config{}, fmt.Errorf("server.llm_stream_idle_timeout must not be negative")
 	}
+	if config.APIServer.PluginFetchTimeout < 0 {
+		return Config{}, fmt.Errorf("server.plugin_fetch_timeout must not be negative")
+	}
+	if config.APIServer.PluginTaskTimeout < 0 {
+		return Config{}, fmt.Errorf("server.plugin_task_timeout must not be negative")
+	}
 
 	basePath, err := server.NormalizeBasePath(config.APIServer.BasePath)
 	if err != nil {
@@ -276,6 +282,8 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("server.llm_request_timeout", "600s")
 	v.SetDefault("server.llm_stream_request_timeout", "1800s")
 	v.SetDefault("server.llm_stream_idle_timeout", "600s")
+	v.SetDefault("server.plugin_fetch_timeout", "15s")
+	v.SetDefault("server.plugin_task_timeout", "30s")
 	v.SetDefault("server.realtime.idle_timeout", "2m")
 	v.SetDefault("server.realtime.max_duration", "15m")
 	v.SetDefault("server.realtime.handshake_timeout", "15s")

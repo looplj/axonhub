@@ -13,8 +13,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/looplj/axonhub/internal/server/plugin"
 )
 
 func TestPluginFetchEndpoint(t *testing.T) {
@@ -237,4 +240,67 @@ func (u *fetchUpstream) header(path string) http.Header {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.headers[path]
+}
+
+func TestPluginFetchTimeout(t *testing.T) {
+	slowUpstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(120 * time.Millisecond):
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = io.WriteString(w, "slow-ok")
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(slowUpstream.Close)
+	targetURL := slowUpstream.URL + "/slow"
+
+	t.Run("default session timeout, per-call timeout, and validation", func(t *testing.T) {
+		fx := newPluginEndpointFixture(t, "plugin_fetch_timeout_default")
+		fx.manager.SetOutboundTransport(slowUpstream.Client().Transport)
+		installed, err := fx.manager.Install(fx.setupCtx, pluginFetchZip(t, "acme.fetch-to", []any{targetURL}), nil, nil)
+		require.NoError(t, err)
+		require.NoError(t, fx.manager.Enable(fx.setupCtx, installed.Plugin.ID, nil, []string{targetURL}))
+
+		code, payload, raw := fx.postAdmin(fx.ownerToken, `mutation { createPluginUISession(pluginID: "acme.fetch-to", entry: "ui/page.html") { fetchTimeoutMs } }`)
+		require.Equal(t, http.StatusOK, code, raw)
+		session := payload["data"].(map[string]any)["createPluginUISession"].(map[string]any)
+		require.Equal(t, float64(15000), session["fetchTimeoutMs"])
+
+		code, payload, raw = fx.postFetch(fx.ownerToken, "acme.fetch-to", map[string]any{"url": targetURL, "timeout": 0}, "")
+		require.Equal(t, http.StatusBadRequest, code, raw)
+		require.Equal(t, "INVALID_ARGUMENT", payload["code"], raw)
+
+		code, payload, raw = fx.postFetch(fx.ownerToken, "acme.fetch-to", map[string]any{"url": targetURL, "timeout": -5}, "")
+		require.Equal(t, http.StatusBadRequest, code, raw)
+		require.Equal(t, "INVALID_ARGUMENT", payload["code"], raw)
+
+		code, payload, raw = fx.postFetch(fx.ownerToken, "acme.fetch-to", map[string]any{"url": targetURL, "timeout": 30}, "")
+		require.Equal(t, http.StatusGatewayTimeout, code, raw)
+		require.Equal(t, "TIMEOUT", payload["code"], raw)
+	})
+
+	t.Run("disabled server fetch timeout allows slow response and exposes zero in session", func(t *testing.T) {
+		fx := newPluginEndpointFixtureWithTimeouts(t, "plugin_fetch_timeout_unlimited", &plugin.TimeoutConfig{
+			FetchTimeout: 0,
+			TaskTimeout:  plugin.DefaultTaskTimeout,
+		})
+		fx.manager.SetOutboundTransport(slowUpstream.Client().Transport)
+		installed, err := fx.manager.Install(fx.setupCtx, pluginFetchZip(t, "acme.fetch-unlimited", []any{targetURL}), nil, nil)
+		require.NoError(t, err)
+		require.NoError(t, fx.manager.Enable(fx.setupCtx, installed.Plugin.ID, nil, []string{targetURL}))
+
+		code, payload, raw := fx.postAdmin(fx.ownerToken, `mutation { createPluginUISession(pluginID: "acme.fetch-unlimited", entry: "ui/page.html") { fetchTimeoutMs } }`)
+		require.Equal(t, http.StatusOK, code, raw)
+		session := payload["data"].(map[string]any)["createPluginUISession"].(map[string]any)
+		require.Equal(t, float64(0), session["fetchTimeoutMs"])
+
+		code, payload, raw = fx.postFetch(fx.ownerToken, "acme.fetch-unlimited", map[string]any{"url": targetURL}, "")
+		require.Equal(t, http.StatusOK, code, raw)
+		require.Equal(t, "slow-ok", payload["body"], raw)
+
+		// Per-call timeout still applies when server fetch timeout is disabled.
+		code, payload, raw = fx.postFetch(fx.ownerToken, "acme.fetch-unlimited", map[string]any{"url": targetURL, "timeout": 30}, "")
+		require.Equal(t, http.StatusGatewayTimeout, code, raw)
+		require.Equal(t, "TIMEOUT", payload["code"], raw)
+	})
 }

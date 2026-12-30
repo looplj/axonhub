@@ -1,12 +1,15 @@
 package gql
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/server/plugin"
@@ -55,13 +58,29 @@ func (h *pluginFetchHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Method  string            `json:"method"`
 		Headers map[string]string `json:"headers"`
 		Body    string            `json:"body"`
+		Timeout *int64            `json:"timeout"`
 	}
 	if err := json.Unmarshal(payload, &body); err != nil || strings.TrimSpace(body.URL) == "" {
 		writeFetchCode(w, http.StatusBadRequest, "INVALID_ARGUMENT", "url is required")
 		return
 	}
+	if body.Timeout != nil && (*body.Timeout <= 0 || *body.Timeout > math.MaxInt32) {
+		writeFetchCode(w, http.StatusBadRequest, "INVALID_ARGUMENT", "timeout must be a positive integer")
+		return
+	}
 
-	result, err := h.manager.Fetch(r.Context(), append([]string(nil), row.GrantedNetwork...), plugin.FetchRequest{
+	fetchCtx := r.Context()
+	if body.Timeout != nil {
+		requested := time.Duration(*body.Timeout) * time.Millisecond
+		if maxTimeout := h.manager.FetchTimeout(); maxTimeout > 0 && requested > maxTimeout {
+			requested = maxTimeout
+		}
+		var cancel context.CancelFunc
+		fetchCtx, cancel = context.WithTimeout(fetchCtx, requested)
+		defer cancel()
+	}
+
+	result, err := h.manager.Fetch(fetchCtx, append([]string(nil), row.GrantedNetwork...), plugin.FetchRequest{
 		URL:     body.URL,
 		Method:  body.Method,
 		Headers: body.Headers,

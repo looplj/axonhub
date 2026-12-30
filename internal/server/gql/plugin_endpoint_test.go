@@ -389,6 +389,10 @@ type pluginEndpointFixture struct {
 }
 
 func newPluginEndpointFixture(t *testing.T, name string, catalogHTTP ...*http.Client) *pluginEndpointFixture {
+	return newPluginEndpointFixtureWithTimeouts(t, name, nil, catalogHTTP...)
+}
+
+func newPluginEndpointFixtureWithTimeouts(t *testing.T, name string, timeouts *plugin.TimeoutConfig, catalogHTTP ...*http.Client) *pluginEndpointFixture {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 
@@ -400,8 +404,9 @@ func newPluginEndpointFixture(t *testing.T, name string, catalogHTTP ...*http.Cl
 	setupCtx = authz.WithTestBypass(setupCtx)
 
 	manager, err := plugin.NewManager(plugin.ManagerParams{
-		Client: db,
-		Cache:  xcache.Config{Mode: xcache.ModeMemory},
+		Client:   db,
+		Cache:    xcache.Config{Mode: xcache.ModeMemory},
+		Timeouts: timeouts,
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() {
@@ -498,7 +503,7 @@ func newPluginEndpointFixture(t *testing.T, name string, catalogHTTP ...*http.Cl
 	pluginGroup.POST("/:pluginId/graphql", middleware.WithTimeout(PluginGraphqlTimeout), func(c *gin.Context) {
 		handler.PluginGraphql.ServeHTTP(c.Writer, c.Request)
 	})
-	pluginGroup.POST("/:pluginId/fetch", middleware.WithTimeout(PluginFetchTimeout), func(c *gin.Context) {
+	pluginGroup.POST("/:pluginId/fetch", middleware.WithOptionalTimeout(manager.FetchTimeout()), func(c *gin.Context) {
 		handler.PluginFetch.ServeHTTP(c.Writer, c.Request)
 	})
 	adminGroup := engine.Group("/admin", middleware.WithAdminGraphqlAuth(authSvc), middleware.WithProjectID())

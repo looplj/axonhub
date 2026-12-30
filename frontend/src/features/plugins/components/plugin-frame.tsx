@@ -22,6 +22,7 @@ import {
   pluginHTTPBridgeError,
   pluginProjectId,
   readPluginUITokens,
+  resolvePluginFetchTimeoutMs,
   resolvePluginTheme,
   type PluginBridgeMatch,
 } from '../plugin-ui';
@@ -135,6 +136,7 @@ function PluginFrameAttempt({
       slot: actionKey === undefined ? null : 'app.header.actions',
       config: data?.config ?? {},
       canWriteKV: Boolean(data?.canWriteKV),
+      fetchTimeoutMs: data?.fetchTimeoutMs ?? CALL_TIMEOUT_MS,
     };
   }
 
@@ -263,8 +265,9 @@ function PluginFrameAttempt({
       }
       const requestPluginId = pluginId;
       const requestProjectId = selectedProjectId;
-      const timeoutSignal = AbortSignal.timeout(CALL_TIMEOUT_MS);
-      const signal = AbortSignal.any([session.abort.signal, timeoutSignal]);
+      const fetchTimeoutMs = resolvePluginFetchTimeoutMs(sessionDataRef.current?.fetchTimeoutMs, outbound.timeout);
+      const timeoutSignal = fetchTimeoutMs !== null ? AbortSignal.timeout(fetchTimeoutMs) : null;
+      const signal = timeoutSignal ? AbortSignal.any([session.abort.signal, timeoutSignal]) : session.abort.signal;
       try {
         const token = await ensureFreshAccessToken();
         if (session.disposed || sessionRef.current?.id !== session.id || signal.aborted) {
@@ -319,7 +322,7 @@ function PluginFrameAttempt({
         if (session.disposed || sessionRef.current?.id !== session.id) {
           return;
         }
-        if (timeoutSignal.aborted) {
+        if (timeoutSignal?.aborted) {
           reply({ ok: false, error: bridgeError('TIMEOUT') });
           return;
         }

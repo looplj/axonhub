@@ -5,6 +5,7 @@
   var VERSION = 1;
   var READY_TIMEOUT_MS = 10000;
   var CALL_TIMEOUT_MS = 15000;
+  var MAX_TIMEOUT_MS = 2147483647;
   var MESSAGES = {
     INVALID_ARGUMENT: "Invalid argument",
     NOT_READY: "Not ready",
@@ -32,6 +33,7 @@
   var helloSent = false;
   var disposed = false;
   var callSeq = 0;
+  var fetchTimeoutMs = CALL_TIMEOUT_MS;
   var pending = new Map();
   var initListeners = new Set();
   var themeListeners = new Set();
@@ -336,6 +338,9 @@
     sessionId = data.sessionId;
     var payload = cloneJSON(data.payload);
     payload.tokens = sanitizeTokens(payload.tokens);
+    if (typeof payload.fetchTimeoutMs === "number" && Number.isFinite(payload.fetchTimeoutMs) && payload.fetchTimeoutMs >= 0) {
+      fetchTimeoutMs = Math.min(Math.floor(payload.fetchTimeoutMs), MAX_TIMEOUT_MS);
+    }
     initPayload = freezeDeep(payload);
     currentTheme = {
       theme: initPayload.theme,
@@ -364,7 +369,9 @@
       return;
     }
     pending.delete(String(data.id));
-    window.clearTimeout(item.timer);
+    if (item.timer != null) {
+      window.clearTimeout(item.timer);
+    }
     if (data.ok === true) {
       item.resolve(data.result == null ? undefined : data.result);
       return;
@@ -447,7 +454,9 @@
       readyReject(bridgeError("DISPOSED"));
     }
     pending.forEach(function (item) {
-      window.clearTimeout(item.timer);
+      if (item.timer != null) {
+        window.clearTimeout(item.timer);
+      }
       item.reject(bridgeError("DISPOSED"));
     });
     pending.clear();
@@ -549,17 +558,35 @@
     return count;
   }
 
+  function effectiveCallTimeoutMs(method, params) {
+    if (method !== "fetch") {
+      return CALL_TIMEOUT_MS;
+    }
+    var requested = params && typeof params.timeout === "number" ? params.timeout : null;
+    if (fetchTimeoutMs === 0) {
+      return requested != null ? requested : 0;
+    }
+    if (requested != null) {
+      return Math.min(fetchTimeoutMs, requested);
+    }
+    return fetchTimeoutMs;
+  }
+
   function sendCall(method, params) {
     callSeq += 1;
     var id = "c" + callSeq;
+    var timeoutMs = effectiveCallTimeoutMs(method, params);
     return new Promise(function (resolve, reject) {
-      var timer = window.setTimeout(function () {
-        if (!pending.has(id)) {
-          return;
-        }
-        pending.delete(id);
-        reject(bridgeError("TIMEOUT"));
-      }, CALL_TIMEOUT_MS);
+      var timer = null;
+      if (timeoutMs > 0) {
+        timer = window.setTimeout(function () {
+          if (!pending.has(id)) {
+            return;
+          }
+          pending.delete(id);
+          reject(bridgeError("TIMEOUT"));
+        }, timeoutMs);
+      }
       pending.set(id, { resolve: resolve, reject: reject, timer: timer });
       post({
         protocol: PROTOCOL,
@@ -751,6 +778,18 @@
           return Promise.reject(bridgeError("INVALID_ARGUMENT"));
         }
         params.body = init.body;
+      }
+      if (init.timeout !== undefined) {
+        if (
+          typeof init.timeout !== "number" ||
+          !Number.isFinite(init.timeout) ||
+          Math.floor(init.timeout) !== init.timeout ||
+          init.timeout <= 0 ||
+          init.timeout > MAX_TIMEOUT_MS
+        ) {
+          return Promise.reject(bridgeError("INVALID_ARGUMENT"));
+        }
+        params.timeout = init.timeout;
       }
     }
     return call("fetch", params);

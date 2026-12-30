@@ -218,11 +218,15 @@ const PLUGIN_FETCH_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 
 export type PluginFetchMethod = (typeof PLUGIN_FETCH_METHODS)[number];
 
+export const PLUGIN_FETCH_DEFAULT_TIMEOUT_MS = 15_000;
+const PLUGIN_FETCH_MAX_TIMEOUT_MS = 2_147_483_647;
+
 export interface PluginFetchCall {
   url: string;
   method?: PluginFetchMethod;
   headers?: Record<string, string>;
   body?: string;
+  timeout?: number;
 }
 
 export interface PluginFetchResult {
@@ -274,7 +278,35 @@ export function pluginFetchCallParams(params: Record<string, unknown> | null): P
     }
     call.body = params.body;
   }
+  if (params.timeout !== undefined) {
+    if (
+      typeof params.timeout !== 'number' ||
+      !Number.isFinite(params.timeout) ||
+      !Number.isInteger(params.timeout) ||
+      params.timeout <= 0 ||
+      params.timeout > PLUGIN_FETCH_MAX_TIMEOUT_MS
+    ) {
+      return null;
+    }
+    call.timeout = params.timeout;
+  }
   return call;
+}
+
+// Resolves the effective timeout in ms for a plugin fetch call.
+// Returns null when the timeout is disabled (sessionTimeoutMs === 0 and no per-call timeout).
+export function resolvePluginFetchTimeoutMs(sessionTimeoutMs: number | undefined, callTimeoutMs: number | undefined): number | null {
+  const base =
+    typeof sessionTimeoutMs === 'number' && Number.isFinite(sessionTimeoutMs) && sessionTimeoutMs >= 0
+      ? Math.min(Math.floor(sessionTimeoutMs), PLUGIN_FETCH_MAX_TIMEOUT_MS)
+      : PLUGIN_FETCH_DEFAULT_TIMEOUT_MS;
+  if (base === 0) {
+    return callTimeoutMs ?? null;
+  }
+  if (callTimeoutMs !== undefined) {
+    return Math.min(base, callTimeoutMs);
+  }
+  return base;
 }
 
 export function pluginFetchResult(payload: unknown): PluginFetchResult | null {

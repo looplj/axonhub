@@ -18,6 +18,8 @@ server:
   llm_request_timeout: "600s"   # Non-streaming LLM total timeout; 0 disables (env: AXONHUB_SERVER_LLM_REQUEST_TIMEOUT)
   llm_stream_request_timeout: "1800s" # Streaming LLM total timeout; 0 disables (env: AXONHUB_SERVER_LLM_STREAM_REQUEST_TIMEOUT)
   llm_stream_idle_timeout: "600s" # Upstream stream read idle timeout; 0 disables (env: AXONHUB_SERVER_LLM_STREAM_IDLE_TIMEOUT)
+  plugin_fetch_timeout: "15s"     # Plugin UI axonhub.fetch() timeout; 0 disables (env: AXONHUB_SERVER_PLUGIN_FETCH_TIMEOUT)
+  plugin_task_timeout: "30s"      # Plugin onTask background task timeout; 0 disables (env: AXONHUB_SERVER_PLUGIN_TASK_TIMEOUT)
   # Optional Claude Code auto-mode reviewer; empty classifier_model disables it.
   # Select a model exposed by an existing channel, accessible to the calling API key.
   # System Settings > Claude Code can override this entire configuration without restart.
