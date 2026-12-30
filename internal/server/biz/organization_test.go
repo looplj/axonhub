@@ -9,7 +9,9 @@ package biz
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"math"
 	"path/filepath"
 	"testing"
@@ -613,9 +615,18 @@ func TestOrganizationInterruptedDispatch(t *testing.T) {
 				require.NoError(t, err)
 				require.Len(t, rows, 1)
 				require.Equal(t, id, rows[0].ReservationID)
-				require.Empty(t, rows[0].ProviderEvidence)
+				if state == "conflict" {
+					require.Equal(t, "success", rows[0].Outcome)
+					require.Equal(t, fmt.Sprintf("%x", sha256.Sum256([]byte("response"))), rows[0].ProviderEvidenceDigest)
+				} else {
+					require.Empty(t, rows[0].Outcome)
+					require.Empty(t, rows[0].ProviderEvidenceDigest)
+				}
 				require.Error(t, s.ResolveReservation(ctx, f.org, id, "unbilled", "review"))
 				require.NoError(t, s.ResolveReservation(f.owner, f.org, id, "unbilled", "review"))
+				rows, err = s.ReservationReviews(f.owner, f.org, 0)
+				require.NoError(t, err)
+				require.Empty(t, rows)
 			}
 			o := f.db.Organization.GetX(f.setup, f.org)
 			require.Zero(t, o.HeldBalance)
