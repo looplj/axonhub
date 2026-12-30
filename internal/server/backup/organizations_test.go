@@ -182,6 +182,9 @@ func TestOrganizationBackupFreshMappingAndSettlement(t *testing.T) {
 	ref := biz.ReservationDebitReference("completed")
 	source.OrganizationEntry.Create().SetOrganizationID(org.ID).SetActorID(actor.ID).SetReference(ref).SetKind("debit").SetAmount(12).SetBalance(88).SaveX(setup)
 	source.OrganizationReservation.Create().SetReservationID("completed").SetOrganizationID(org.ID).SetMemberID(actor.ID).SetProjectID(1).SetModel("model").SetStatus(organizationreservation.StatusSettled).SetAmount(12).SetSettledAmount(12).SaveX(setup)
+	source.OrganizationReservation.Create().SetReservationID("cancelled").SetOrganizationID(org.ID).
+		SetMemberID(actor.ID).SetProjectID(1).SetModel("model").SetStatus(organizationreservation.StatusReleased).
+		SetAmount(12).SaveX(setup)
 	raw, err := backup.Backup(owner, BackupOptions{IncludeProjects: true})
 	require.NoError(t, err)
 	dest, restore, ds, do := organizationBackupDB(t)
