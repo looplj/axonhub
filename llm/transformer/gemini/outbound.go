@@ -178,6 +178,8 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 		return nil, fmt.Errorf("%w: contents must contain at least one user or model turn; system and developer messages are converted to systemInstruction", transformer.ErrInvalidRequest)
 	}
 
+	clearGeneratedFunctionIDs(geminiReq)
+
 	// Clear function call/response IDs for Vertex AI (not supported)
 	if t.config.PlatformType == PlatformVertex {
 		clearFunctionIDsForVertexAI(geminiReq)
@@ -353,6 +355,22 @@ func (t *OutboundTransformer) SetAPIKey(apiKey string) {
 // SetBaseURL updates the base URL.
 func (t *OutboundTransformer) SetBaseURL(baseURL string) {
 	t.config.BaseURL = baseURL
+}
+
+// clearGeneratedFunctionIDs clears the IDs that the Gemini inbound made up, because
+// not every Gemini API version supports the ID field.
+func clearGeneratedFunctionIDs(req *GenerateContentRequest) {
+	for _, content := range req.Contents {
+		for _, part := range content.Parts {
+			if part.FunctionCall != nil && strings.HasPrefix(part.FunctionCall.ID, generatedFunctionCallIDPrefix) {
+				part.FunctionCall.ID = ""
+			}
+
+			if part.FunctionResponse != nil && strings.HasPrefix(part.FunctionResponse.ID, generatedFunctionCallIDPrefix) {
+				part.FunctionResponse.ID = ""
+			}
+		}
+	}
 }
 
 // clearFunctionIDsForVertexAI clears the ID field from all FunctionCall and FunctionResponse

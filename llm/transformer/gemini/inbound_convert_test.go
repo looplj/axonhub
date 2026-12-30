@@ -442,7 +442,7 @@ func TestConvertGeminiContentToLLMMessage_VideoFileData(t *testing.T) {
 		},
 	}
 
-	msg, err := convertGeminiContentToLLMMessage(content, nil)
+	msg, err := convertGeminiContentToLLMMessage(content)
 	require.NoError(t, err)
 	require.NotNil(t, msg)
 	require.Len(t, msg.Content.MultipleContent, 1)
@@ -1032,7 +1032,7 @@ func TestConvertGeminiContentToLLMMessage(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, err := convertGeminiContentToLLMMessage(tt.input, nil)
+			result, err := convertGeminiContentToLLMMessage(tt.input)
 			require.NoError(t, err)
 			tt.validate(t, result)
 		})
@@ -1056,7 +1056,7 @@ func TestConvertGeminiContentToLLMMessages_MultipleFunctionResponses(t *testing.
 			}},
 			{Text: "Continue."},
 		},
-	}, nil)
+	})
 	require.NoError(t, err)
 	require.Len(t, messages, 4)
 
@@ -1213,7 +1213,7 @@ func TestConvertGeminiContentToLLMMessage_ThoughtSignature(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, err := convertGeminiContentToLLMMessage(tt.input, nil)
+			result, err := convertGeminiContentToLLMMessage(tt.input)
 			require.NoError(t, err)
 			tt.validate(t, result)
 		})
@@ -3149,7 +3149,7 @@ func TestCopilotReasoningOpaqueUsesThoughtSignatureAsCarrier(t *testing.T) {
 			},
 			ThoughtSignature: opaque,
 		}},
-	}, nil)
+	})
 	require.NoError(t, err)
 	require.Equal(t, opaque, lo.FromPtr(fromClient.ReasoningSignature))
 	require.Equal(t, opaque, fromClient.ToolCalls[0].TransformerMetadata[transformerMetadataKeyGoogleThoughtSignature])
@@ -3176,7 +3176,7 @@ func TestCopilotReasoningOpaqueUsesThoughtSignatureAsCarrier(t *testing.T) {
 			Text:             "answer",
 			ThoughtSignature: geminiSignature,
 		}},
-	}, nil)
+	})
 	require.NoError(t, err)
 	require.Equal(t, geminiSignature, lo.FromPtr(realSignature.ReasoningSignature))
 }
