@@ -26,6 +26,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/apikey"
 	"github.com/looplj/axonhub/internal/ent/organization"
+	"github.com/looplj/axonhub/internal/ent/organizationentry"
 	"github.com/looplj/axonhub/internal/ent/organizationproject"
 	"github.com/looplj/axonhub/internal/ent/organizationreservation"
 	"github.com/looplj/axonhub/internal/ent/project"
@@ -246,6 +247,15 @@ func (s *OrganizationService) reserveForUser(ctx context.Context, in Reservation
 		if !ent.IsNotFound(err) {
 			return err
 		}
+		// A portable restore retains the immutable debit even without a live reservation.
+		charged, err := db.OrganizationEntry.Query().Where(organizationentry.OrganizationIDEQ(o.ID),
+			organizationentry.ReferenceEQ(ReservationDebitReference(in.ReservationID))).Exist(host)
+		if err != nil {
+			return err
+		}
+		if charged {
+			return xerrors.AlreadyExistsError("settled reservation")
+		}
 		var p BillingPolicy
 		if err := decodeBillingPolicy(o.BillingPolicy, &p); err != nil {
 			return err
@@ -351,8 +361,7 @@ func (s *OrganizationService) finishReservation(ctx context.Context, org int, id
 		if !charge {
 			return nil
 		}
-		digest := sha256.Sum256([]byte(id))
-		return db.OrganizationEntry.Create().SetOrganizationID(org).SetActorID(r.MemberID).SetReference("reservation:" + hex.EncodeToString(digest[:])).SetKind("debit").SetAmount(amount).SetBalance(o.Balance - amount).Exec(host)
+		return db.OrganizationEntry.Create().SetOrganizationID(org).SetActorID(r.MemberID).SetReference(ReservationDebitReference(id)).SetKind("debit").SetAmount(amount).SetBalance(o.Balance - amount).Exec(host)
 	})
 }
 
@@ -366,6 +375,58 @@ func (s *OrganizationService) ReserveForKey(ctx context.Context, in ReservationI
 	}
 	in.APIKeyID, in.UserID, in.Principal = key.ID, key.UserID, string(key.Type)
 	return s.reserveForUser(ctx, in)
+}
+
+// ReservationDebitReference identifies a completed request across portable restores.
+func ReservationDebitReference(id string) string {
+	digest := sha256.Sum256([]byte(id))
+	return "reservation:" + hex.EncodeToString(digest[:])
+}
+
+// Settled usage is recorded once in the ledger. Only outstanding holds still
+// depend on reservation rows, which are local to the running instance.
+func accountUsage(ctx context.Context, db *ent.Client, in ReservationInput, allMembers bool, consume func(int, int64) error) error {
+	const batch = 500
+	for cursor := 0; ; {
+		query := db.OrganizationEntry.Query().Where(organizationentry.OrganizationIDEQ(in.OrganizationID),
+			organizationentry.KindEQ(organizationentry.KindDebit), organizationentry.ReferenceHasPrefix("reservation:"), organizationentry.IDGT(cursor))
+		if !allMembers {
+			query.Where(organizationentry.ActorIDEQ(in.UserID))
+		}
+		rows, err := query.Select(organizationentry.FieldID, organizationentry.FieldActorID, organizationentry.FieldAmount).Order(ent.Asc(organizationentry.FieldID)).Limit(batch).All(ctx)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if err := consume(row.ActorID, row.Amount); err != nil {
+				return err
+			}
+			cursor = row.ID
+		}
+		if len(rows) < batch {
+			break
+		}
+	}
+	for cursor := 0; ; {
+		query := db.OrganizationReservation.Query().Where(organizationreservation.OrganizationIDEQ(in.OrganizationID),
+			organizationreservation.StatusNotIn(organizationreservation.StatusSettled, organizationreservation.StatusReleased), organizationreservation.IDGT(cursor))
+		if !allMembers {
+			query.Where(organizationreservation.MemberIDEQ(in.UserID))
+		}
+		rows, err := query.Select(organizationreservation.FieldID, organizationreservation.FieldMemberID, organizationreservation.FieldAmount).Order(ent.Asc(organizationreservation.FieldID)).Limit(batch).All(ctx)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if err := consume(row.MemberID, row.Amount); err != nil {
+				return err
+			}
+			cursor = row.ID
+		}
+		if len(rows) < batch {
+			return nil
+		}
+	}
 }
 
 // Admission includes the new hold. At dispatch it is already in the aggregate.
@@ -387,47 +448,25 @@ func checkQuota(ctx context.Context, db *ent.Client, in ReservationInput, policy
 		return nil
 	}
 	orgRemaining, memberRemaining := policy.OrganizationLimit, limit
-	// Bound memory and subtract every charge from the remaining limit to avoid overflow.
-	for cursor := 0; ; {
-		query := db.OrganizationReservation.Query().Where(
-			organizationreservation.OrganizationIDEQ(in.OrganizationID),
-			organizationreservation.StatusNEQ(organizationreservation.StatusReleased),
-			organizationreservation.IDGT(cursor),
-		)
-		if policy.OrganizationLimit == 0 {
-			query.Where(organizationreservation.MemberIDEQ(in.UserID))
+	if err := accountUsage(ctx, db, in, policy.OrganizationLimit > 0, func(memberID int, charge int64) error {
+		if charge < 0 {
+			return xerrors.ValidationError("invalid charge")
 		}
-		rows, err := query.Select(organizationreservation.FieldID, organizationreservation.FieldMemberID, organizationreservation.FieldAmount,
-			organizationreservation.FieldStatus, organizationreservation.FieldSettledAmount).
-			Order(ent.Asc(organizationreservation.FieldID)).Limit(500).All(ctx)
-		if err != nil {
-			return err
+		if policy.OrganizationLimit > 0 {
+			if charge > orgRemaining {
+				return xerrors.ValidationError("organization quota exceeded")
+			}
+			orgRemaining -= charge
 		}
-		for _, row := range rows {
-			charge := row.Amount
-			if row.Status == organizationreservation.StatusSettled {
-				charge = row.SettledAmount
+		if limit > 0 && memberID == in.UserID {
+			if charge > memberRemaining {
+				return xerrors.ValidationError("member quota exceeded")
 			}
-			if charge < 0 {
-				return xerrors.ValidationError("invalid charge")
-			}
-			if policy.OrganizationLimit > 0 {
-				if charge > orgRemaining {
-					return xerrors.ValidationError("organization quota exceeded")
-				}
-				orgRemaining -= charge
-			}
-			if limit > 0 && row.MemberID == in.UserID {
-				if charge > memberRemaining {
-					return xerrors.ValidationError("member quota exceeded")
-				}
-				memberRemaining -= charge
-			}
-			cursor = row.ID
+			memberRemaining -= charge
 		}
-		if len(rows) < 500 {
-			break
-		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	if policy.OrganizationLimit > 0 && rate > orgRemaining {
 		return xerrors.ValidationError("organization quota exceeded")
