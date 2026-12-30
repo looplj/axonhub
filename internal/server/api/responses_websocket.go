@@ -754,6 +754,14 @@ func (s *responsesWebSocketSession) prepareRequest(
 
 	genericRequest, err := httpclient.ReadHTTPRequest(request)
 	if err != nil {
+		if errors.Is(err, httpclient.ErrRequestBodyTooLarge) {
+			log.Warn(rawRequest.Context(), "Rejected oversized Responses WebSocket request payload",
+				log.String("path", rawRequest.URL.Path),
+				log.Int("payload_bytes", len(body)),
+				log.Cause(err),
+			)
+			return nil, nil, responsesWebSocketPayloadTooLargeError(err.Error())
+		}
 		return nil, nil, invalidResponsesWebSocketRequest(fmt.Sprintf("failed to read response.create payload: %v", err), "")
 	}
 
@@ -1100,6 +1108,24 @@ func transformResponsesWebSocketError(ctx context.Context, err error, transformE
 
 func invalidResponsesWebSocketRequest(message, param string) *httpclient.Error {
 	return responsesWebSocketRequestError(message, param, "invalid_request_error")
+}
+
+func responsesWebSocketPayloadTooLargeError(message string) *httpclient.Error {
+	body, _ := json.Marshal(gin.H{
+		"error": gin.H{
+			"message": message,
+			"type":    errTypeRequestTooLarge,
+			"code":    errCodeRequestTooLarge,
+		},
+	})
+	return &httpclient.Error{
+		Method:     "",
+		URL:        "",
+		StatusCode: http.StatusRequestEntityTooLarge,
+		Status:     http.StatusText(http.StatusRequestEntityTooLarge),
+		Body:       body,
+		Headers:    nil,
+	}
 }
 
 func responsesWebSocketRequestError(message, param, code string) *httpclient.Error {

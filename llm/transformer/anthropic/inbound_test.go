@@ -2127,6 +2127,23 @@ func TestInboundTransformer_TransformError(t *testing.T) {
 				Body:       []byte(`{"type":"error","error":{"message":"internal server error","type":""},"request_id":""}`),
 			},
 		},
+		{
+			name: "request body too large uses Anthropic error envelope",
+			llmErr: &llm.ResponseError{
+				StatusCode: http.StatusRequestEntityTooLarge,
+				Cause:      httpclient.ErrRequestBodyTooLarge,
+				Detail: llm.ErrorDetail{
+					Message: "failed to read request body: request body too large (limit: 64 MiB)",
+					Type:    "request_too_large",
+					Code:    "request_too_large",
+				},
+			},
+			expected: &httpclient.Error{
+				StatusCode: http.StatusRequestEntityTooLarge,
+				Status:     "Request Entity Too Large",
+				Body:       []byte(`{"type":"error","error":{"message":"failed to read request body: request body too large (limit: 64 MiB)","type":"request_too_large"},"request_id":""}`),
+			},
+		},
 	}
 
 	for _, tt := range tests {
