@@ -209,6 +209,11 @@ func TestTransformRequest_FunctionResponsesKeepTheirCall(t *testing.T) {
 			want:    []string{"Paris", "Rome"},
 			wantIDs: []string{"call_1", "call_2", "call_3"},
 		},
+		{
+			name:  "client id equal to the first choice for a generated id",
+			turns: []string{"call:Paris:gemini_call_1_1 call:London", "result:London result:Paris:gemini_call_1_1"},
+			want:  []string{"Paris", "London"},
+		},
 	}
 
 	formats := []struct {
@@ -294,15 +299,19 @@ func TestTransformRequest_GeneratedFunctionCallIDsAreStable(t *testing.T) {
 	outbound, err := openai.NewOutboundTransformer("https://example.com/v1", "test-api-key")
 	require.NoError(t, err)
 
-	turns := []string{"call:Paris call:London", "result:Paris result:London", "call:Rome", "result:Rome"}
-	first := gjson.GetBytes(transformGeminiRequest(t, outbound, functionCallContents(turns[:2]...)), "messages").Array()
-	second := gjson.GetBytes(transformGeminiRequest(t, outbound, functionCallContents(turns...)), "messages").Array()
+	for _, turns := range [][]string{
+		{"call:Paris call:London", "result:Paris result:London", "call:Rome", "result:Rome"},
+		{"call:Paris:gemini_call_1_1 call:London", "result:Paris result:London", "call:Rome", "result:Rome"},
+	} {
+		first := gjson.GetBytes(transformGeminiRequest(t, outbound, functionCallContents(turns[:2]...)), "messages").Array()
+		second := gjson.GetBytes(transformGeminiRequest(t, outbound, functionCallContents(turns...)), "messages").Array()
 
-	require.Len(t, first, 4)
-	require.Len(t, second, 6)
+		require.Len(t, first, 4)
+		require.Len(t, second, 6)
 
-	for i := range first {
-		require.Equal(t, first[i].Raw, second[i].Raw)
+		for i := range first {
+			require.Equal(t, first[i].Raw, second[i].Raw)
+		}
 	}
 }
 
@@ -347,6 +356,19 @@ func TestTransformRequest_GeminiChannelGetsNoGeneratedFunctionCallIDs(t *testing
 			name:  "ids only on calls",
 			turns: []string{"call:Paris:call_1 call:London:call_2", "result:Paris result:London"},
 			want:  []string{"call_1", "call_2", "call_1", "call_2"},
+		},
+		{
+			name: "client ids that look like generated ones",
+			turns: []string{
+				"call:Paris:gemini_call_a call:London:gemini_call_b",
+				"result:London:gemini_call_b result:Paris:gemini_call_a",
+			},
+			want: []string{"gemini_call_a", "gemini_call_b", "gemini_call_b", "gemini_call_a"},
+		},
+		{
+			name:  "client id equal to the first choice for a generated id",
+			turns: []string{"call:Paris:gemini_call_1_1 call:London", "result:London result:Paris:gemini_call_1_1"},
+			want:  []string{"gemini_call_1_1", "gemini_call_1_1"},
 		},
 	}
 

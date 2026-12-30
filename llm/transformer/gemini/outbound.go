@@ -7,9 +7,12 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/samber/lo"
+
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/auth"
 	"github.com/looplj/axonhub/llm/httpclient"
+	"github.com/looplj/axonhub/llm/internal/pkg/xmap"
 	"github.com/looplj/axonhub/llm/transformer"
 )
 
@@ -178,7 +181,7 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 		return nil, fmt.Errorf("%w: contents must contain at least one user or model turn; system and developer messages are converted to systemInstruction", transformer.ErrInvalidRequest)
 	}
 
-	clearGeneratedFunctionIDs(geminiReq)
+	clearGeneratedFunctionIDs(geminiReq, xmap.GetStringSlice(llmReq.TransformerMetadata, transformerMetadataKeyGeneratedFunctionCallIDs))
 
 	// Clear function call/response IDs for Vertex AI (not supported)
 	if t.config.PlatformType == PlatformVertex {
@@ -357,16 +360,18 @@ func (t *OutboundTransformer) SetBaseURL(baseURL string) {
 	t.config.BaseURL = baseURL
 }
 
-// clearGeneratedFunctionIDs clears the IDs that the Gemini inbound made up, because
-// not every Gemini API version supports the ID field.
-func clearGeneratedFunctionIDs(req *GenerateContentRequest) {
+// clearGeneratedFunctionIDs clears the IDs that the Gemini inbound made up for this
+// request, because not every Gemini API version supports the ID field.
+func clearGeneratedFunctionIDs(req *GenerateContentRequest, generatedIDs []string) {
+	generated := lo.Keyify(generatedIDs)
+
 	for _, content := range req.Contents {
 		for _, part := range content.Parts {
-			if part.FunctionCall != nil && strings.HasPrefix(part.FunctionCall.ID, generatedFunctionCallIDPrefix) {
+			if part.FunctionCall != nil && lo.HasKey(generated, part.FunctionCall.ID) {
 				part.FunctionCall.ID = ""
 			}
 
-			if part.FunctionResponse != nil && strings.HasPrefix(part.FunctionResponse.ID, generatedFunctionCallIDPrefix) {
+			if part.FunctionResponse != nil && lo.HasKey(generated, part.FunctionResponse.ID) {
 				part.FunctionResponse.ID = ""
 			}
 		}

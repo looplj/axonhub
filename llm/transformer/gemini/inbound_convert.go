@@ -127,7 +127,9 @@ func convertGeminiToLLMRequest(geminiReq *GenerateContentRequest) (*llm.Request,
 	}
 
 	// Convert contents to messages
-	resolveFunctionCallIDs(geminiReq.Contents)
+	if generatedIDs := resolveFunctionCallIDs(geminiReq.Contents); len(generatedIDs) > 0 {
+		chatReq.TransformerMetadata = map[string]any{transformerMetadataKeyGeneratedFunctionCallIDs: generatedIDs}
+	}
 
 	for _, content := range geminiReq.Contents {
 		converted, err := convertGeminiContentToLLMMessages(content)
@@ -732,22 +734,44 @@ func convertLLMChoiceToGeminiCandidate(choice *llm.Choice, isStream bool) *Candi
 	return candidate
 }
 
-// generatedFunctionCallIDPrefix marks the IDs that resolveFunctionCallIDs makes up,
-// so that the Gemini outbound can leave them out again.
-const generatedFunctionCallIDPrefix = "gemini_call_"
+// transformerMetadataKeyGeneratedFunctionCallIDs lists the IDs that resolveFunctionCallIDs
+// made up for this request, so that the Gemini outbound can leave them out again.
+const transformerMetadataKeyGeneratedFunctionCallIDs = "gemini_generated_function_call_ids"
 
 // resolveFunctionCallIDs fills in the IDs that the client left out. They are optional
 // in Gemini, but the other API formats pair tool calls and results only by ID.
 // Like Gemini, it matches a response by ID, or else by name to the first unanswered call.
-// Generated IDs depend only on the position of the call, so they stay the same when
-// the client resends its history.
-func resolveFunctionCallIDs(contents []*Content) {
+// Generated IDs depend on the position of the call, so they stay the same when the
+// client resends its history. They never equal an ID that the client sent.
+// It returns the generated IDs.
+func resolveFunctionCallIDs(contents []*Content) []string {
 	type openCall struct {
 		id, name string
 		turn     int
 	}
 
-	var openCalls []openCall
+	var (
+		openCalls    []openCall
+		generatedIDs []string
+	)
+
+	clientIDs := make(map[string]bool)
+
+	for _, content := range contents {
+		if content == nil {
+			continue
+		}
+
+		for _, part := range content.Parts {
+			if part != nil && part.FunctionCall != nil {
+				clientIDs[part.FunctionCall.ID] = true
+			}
+
+			if part != nil && part.FunctionResponse != nil {
+				clientIDs[part.FunctionResponse.ID] = true
+			}
+		}
+	}
 
 	latestIDs := make(map[string]string)
 	turn := 0
@@ -778,7 +802,12 @@ func resolveFunctionCallIDs(contents []*Content) {
 			case part.FunctionCall != nil:
 				call := part.FunctionCall
 				if call.ID == "" {
-					call.ID = fmt.Sprintf("%s%d_%d", generatedFunctionCallIDPrefix, i, j)
+					call.ID = fmt.Sprintf("gemini_call_%d_%d", i, j)
+					for clientIDs[call.ID] {
+						call.ID += "_"
+					}
+
+					generatedIDs = append(generatedIDs, call.ID)
 				}
 
 				openCalls = append(openCalls, openCall{id: call.ID, name: call.Name, turn: turn})
@@ -805,6 +834,8 @@ func resolveFunctionCallIDs(contents []*Content) {
 			}
 		}
 	}
+
+	return generatedIDs
 }
 
 // unquoteSchemaIntegers rewrites quoted integer keywords as numbers. Gemini's
