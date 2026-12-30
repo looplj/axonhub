@@ -42,6 +42,10 @@ type responsesWebSocketProcessFunc func(context.Context, *httpclient.Request) (o
 
 type responsesWebSocketErrorFunc func(context.Context, error) *httpclient.Error
 
+func responsesWebSocketMaxFrameBytes() int {
+	return max(responsesWebSocketMaxMessageSize, httpclient.MaxRequestBodySize())
+}
+
 // serveResponsesWebSocket implements the downstream Responses WebSocket mode.
 func serveResponsesWebSocket(
 	c *gin.Context,
@@ -85,7 +89,7 @@ func serveResponsesWebSocket(
 	defer func() { _ = conn.CloseNow() }()
 	writer := &responsesWebSocketWriter{conn: conn}
 
-	conn.SetReadLimit(responsesWebSocketMaxMessageSize)
+	conn.SetReadLimit(int64(responsesWebSocketMaxFrameBytes()))
 
 	pingDone := make(chan struct{})
 	defer close(pingDone)
@@ -192,7 +196,7 @@ func newResponsesWebSocketDispatcher(
 		active:         make(chan struct{}, responsesWebSocketMaxActive),
 		pending:        make(chan struct{}, responsesWebSocketMaxPending),
 		lanes:          make(map[string]*responsesWebSocketLane),
-		queueBudget:    shared.NewResponsesBudget(128 << 20),
+		queueBudget:    shared.NewResponsesBudget(responsesWebSocketMaxFrameBytes()),
 		retainedBudget: shared.NewResponsesBudget(64 << 20),
 	}
 }

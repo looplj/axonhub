@@ -50,6 +50,17 @@ server:
 
 `llm_stream_idle_timeout` 限制流式上游请求的空闲时间。从上游请求开始计时，收到上游字节时重置，包括上游心跳；网关生成的 ping 不会重置计时。网关未读取上游数据时会暂停空闲计时，因此下游处理和慢速客户端不会被计为上游空闲。`llm_request_timeout` 限制非流式 LLM 请求的总时长，`llm_stream_request_timeout` 单独限制流式 LLM 请求的总时长。适用的时限中先到期者生效。将任一值设为 `0` 可关闭对应限制；关闭总时限后，空闲时限仍然生效。关闭总时限时，单次下游写入仍有 30 秒的时限，以释放停止读取的客户端占用的资源。修改这些设置后需重启 AxonHub。已有的 `llm_request_timeout` 自定义值现在仅用于非流式请求；如需自定义流式请求总时限，请显式设置 `llm_stream_request_timeout`。
 
+### 请求体大小限制
+
+在 YAML 配置中设置模型 API 的最大入站请求体大小，或通过环境变量 `AXONHUB_SERVER_MAX_REQUEST_BODY_SIZE` 覆盖：
+
+```yaml
+server:
+  max_request_body_size: "64M"
+```
+
+`max_request_body_size` 默认为 `64M`（64 MiB），支持纯字节数或 `K`/`M`/`G` 后缀（不区分大小写，可选 `B`，例如 `128M`、`256MB`、`1G`、`268435456`）。该限制同时作用于原始入站请求体以及解压后的请求体（`gzip`、`deflate`、`zstd`）。超出限制的请求会返回 HTTP `413 Payload Too Large`，避免客户端将其当作临时服务端错误反复重试。当配置值超过 `128M` 时，Responses WebSocket 连接的单消息读取上限与排队字节预算也会同步提升。由于 AxonHub 会在转发前将请求体缓存在内存中，调大该限制会提高并发大请求场景下的内存峰值；同时，反向代理（如 Nginx、Caddy、Cloudflare）与上游模型服务商各自独立执行其请求体大小限制。修改该设置后需重启 AxonHub。
+
 ### 1. 协议转换
 
 AxonHub 支持多种 API 格式（如 OpenAI、Anthropic、Gemini），会先把请求转换成统一的内部格式。

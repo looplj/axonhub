@@ -126,6 +126,12 @@ type Config struct {
 	// This is important for backup restore which uploads large backup files.
 	// Default: 32 MB. Increase this if you have large backup files.
 	MaxMultipartMemory MemorySize `conf:"max_multipart_memory" yaml:"max_multipart_memory" json:"max_multipart_memory"`
+
+	// MaxRequestBodySize sets the maximum size (in bytes) for inbound HTTP API
+	// request bodies (both raw and decompressed). Supports K, M, G suffixes
+	// (e.g. "64M", "256MB", "1G") or plain byte counts.
+	// Default: 64M. Increase this if clients send large inline multimodal payloads.
+	MaxRequestBodySize MemorySize `conf:"max_request_body_size" yaml:"max_request_body_size" json:"max_request_body_size"`
 }
 
 type SSEKeepAlive struct {

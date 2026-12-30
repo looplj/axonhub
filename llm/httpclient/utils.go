@@ -8,20 +8,68 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/samber/lo"
 )
 
-var maxRequestBodySize = 64 * 1024 * 1024
+const (
+	// DefaultMaxRequestBodySize is the default maximum size (64 MiB) for inbound
+	// raw and decompressed request bodies read by ReadHTTPRequest.
+	DefaultMaxRequestBodySize = 64 * 1024 * 1024
+
+	// maxZstdDecoderMaxWindow caps the zstd decoder sliding window when a custom
+	// body limit exceeds klauspost/compress's default 512 MiB window.
+	maxZstdDecoderMaxWindow = 1 << 30 // 1 GiB
+)
+
+var maxRequestBodySize atomic.Int64
+
+func init() {
+	maxRequestBodySize.Store(DefaultMaxRequestBodySize)
+}
 
 var ErrRequestBodyTooLarge = errors.New("request body too large")
 
+// MaxRequestBodySize returns the configured maximum inbound request body size in bytes.
+func MaxRequestBodySize() int {
+	limit := maxRequestBodySize.Load()
+	if limit <= 0 {
+		return DefaultMaxRequestBodySize
+	}
+
+	return int(limit)
+}
+
+// SetMaxRequestBodySize configures the maximum inbound request body size in bytes.
+// Non-positive values reset the limit to DefaultMaxRequestBodySize.
+func SetMaxRequestBodySize(limit int) {
+	if limit <= 0 {
+		maxRequestBodySize.Store(DefaultMaxRequestBodySize)
+		return
+	}
+
+	maxRequestBodySize.Store(int64(limit))
+}
+
 func ReadHTTPRequest(rawReq *http.Request) (*Request, error) {
+	return ReadHTTPRequestWithLimit(rawReq, MaxRequestBodySize())
+}
+
+// ReadHTTPRequestWithLimit reads and optionally decompresses an inbound HTTP request
+// while capping both raw and decompressed payload sizes to maxSize bytes.
+// Non-positive maxSize values fall back to MaxRequestBodySize().
+func ReadHTTPRequestWithLimit(rawReq *http.Request, maxSize int) (*Request, error) {
+	if maxSize <= 0 {
+		maxSize = MaxRequestBodySize()
+	}
+
 	req := &Request{
 		Method:     rawReq.Method,
 		URL:        rawReq.URL.String(),
@@ -36,13 +84,13 @@ func ReadHTTPRequest(rawReq *http.Request) (*Request, error) {
 		RawRequest: rawReq,
 	}
 
-	body, err := readLimited(rawReq.Body, maxRequestBodySize)
+	body, err := readLimited(rawReq.Body, maxSize)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read request body: %w", err)
 	}
 
 	if len(body) > 0 {
-		body, err = decodeRequestBody(body, req.Headers)
+		body, err = decodeRequestBodyWithLimit(body, req.Headers, maxSize)
 		if err != nil {
 			return nil, err
 		}
@@ -54,6 +102,10 @@ func ReadHTTPRequest(rawReq *http.Request) (*Request, error) {
 }
 
 func decodeRequestBody(body []byte, headers http.Header) ([]byte, error) {
+	return decodeRequestBodyWithLimit(body, headers, MaxRequestBodySize())
+}
+
+func decodeRequestBodyWithLimit(body []byte, headers http.Header, maxSize int) ([]byte, error) {
 	contentEncoding := headers.Get("Content-Encoding")
 	if contentEncoding == "" {
 		return body, nil
@@ -72,7 +124,7 @@ func decodeRequestBody(body []byte, headers http.Header) ([]byte, error) {
 		}
 		defer reader.Close()
 
-		decoded, err := readLimited(reader, maxRequestBodySize)
+		decoded, err := readLimited(reader, maxSize)
 		if err != nil {
 			return nil, fmt.Errorf("failed to decompress gzip body: %w", err)
 		}
@@ -85,7 +137,7 @@ func decodeRequestBody(body []byte, headers http.Header) ([]byte, error) {
 	case "deflate":
 		// RFC 7230/2616 defines "deflate" as zlib (RFC 1950), but many clients send
 		// raw DEFLATE (RFC 1951). Try zlib first, fall back to raw DEFLATE.
-		decoded, err := decodeZlibOrFlate(body, maxRequestBodySize)
+		decoded, err := decodeZlibOrFlate(body, maxSize)
 		if err != nil {
 			return nil, fmt.Errorf("failed to decompress deflate body: %w", err)
 		}
@@ -96,14 +148,14 @@ func decodeRequestBody(body []byte, headers http.Header) ([]byte, error) {
 		return decoded, nil
 
 	case "zstd":
-		decoder, err := zstd.NewReader(bytes.NewReader(body))
+		decoder, err := zstd.NewReader(bytes.NewReader(body), zstdDecoderOptions(maxSize)...)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create zstd decoder: %w", err)
 		}
 		defer decoder.Close()
 
 		decoderReader := decoder.IOReadCloser()
-		decoded, err := readLimited(decoderReader, maxRequestBodySize)
+		decoded, err := readLimited(decoderReader, maxSize)
 		closeErr := decoderReader.Close()
 		if err != nil {
 			return nil, fmt.Errorf("failed to decode zstd compressed body: %w", err)
@@ -122,6 +174,15 @@ func decodeRequestBody(body []byte, headers http.Header) ([]byte, error) {
 	}
 }
 
+func zstdDecoderOptions(maxSize int) []zstd.DOption {
+	if maxSize <= zstd.MaxWindowSize {
+		return nil
+	}
+
+	window := min(uint64(maxSize), uint64(maxZstdDecoderMaxWindow))
+	return []zstd.DOption{zstd.WithDecoderMaxWindow(window)}
+}
+
 func decodeZlibOrFlate(body []byte, maxSize int) ([]byte, error) {
 	reader, err := zlib.NewReader(bytes.NewReader(body))
 	if err == nil {
@@ -135,14 +196,37 @@ func decodeZlibOrFlate(body []byte, maxSize int) ([]byte, error) {
 }
 
 func readLimited(r io.Reader, maxSize int) ([]byte, error) {
-	body, err := io.ReadAll(io.LimitReader(r, int64(maxSize)+1))
+	limit := int64(maxSize)
+	if limit < math.MaxInt64 {
+		limit++
+	}
+	body, err := io.ReadAll(io.LimitReader(r, limit))
 	if err != nil {
 		return nil, err
 	}
 	if len(body) > maxSize {
-		return nil, ErrRequestBodyTooLarge
+		return nil, fmt.Errorf("%w (limit: %s)", ErrRequestBodyTooLarge, formatByteSize(maxSize))
 	}
 	return body, nil
+}
+
+func formatByteSize(size int) string {
+	const (
+		kiB = 1024
+		miB = 1024 * kiB
+		giB = 1024 * miB
+	)
+
+	switch {
+	case size > 0 && size%giB == 0:
+		return fmt.Sprintf("%d GiB", size/giB)
+	case size > 0 && size%miB == 0:
+		return fmt.Sprintf("%d MiB", size/miB)
+	case size > 0 && size%kiB == 0:
+		return fmt.Sprintf("%d KiB", size/kiB)
+	default:
+		return fmt.Sprintf("%d bytes", size)
+	}
 }
 
 func getClientIP(req *http.Request) string {

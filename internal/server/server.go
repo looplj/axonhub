@@ -30,6 +30,7 @@ import (
 	"github.com/looplj/axonhub/internal/server/scheduler"
 	"github.com/looplj/axonhub/internal/server/video_storage"
 	"github.com/looplj/axonhub/internal/tracing"
+	"github.com/looplj/axonhub/llm/httpclient"
 )
 
 func New(config Config) *Server {
@@ -56,6 +57,11 @@ func New(config Config) *Server {
 	// Default 32 MB may be insufficient for large backup files.
 	if config.MaxMultipartMemory > 0 {
 		engine.MaxMultipartMemory = int64(config.MaxMultipartMemory)
+	}
+
+	// Set max inbound request body size for model API requests (raw and decompressed).
+	if config.MaxRequestBodySize > 0 {
+		httpclient.SetMaxRequestBodySize(int(config.MaxRequestBodySize))
 	}
 
 	engine.Use(middleware.Recovery())

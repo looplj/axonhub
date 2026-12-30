@@ -436,3 +436,46 @@ func TestServerBasePathConfig(t *testing.T) {
 		t.Fatal("invalid base_path was accepted")
 	}
 }
+
+func TestMaxRequestBodySizeConfig(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		yaml      string
+		env       string
+		wantBytes int64
+		wantErr   bool
+	}{
+		{name: "default 64M", wantBytes: 64 << 20},
+		{name: "YAML suffix M", yaml: "server:\n  max_request_body_size: 128M\n", wantBytes: 128 << 20},
+		{name: "YAML suffix MB", yaml: "server:\n  max_request_body_size: 256MB\n", wantBytes: 256 << 20},
+		{name: "YAML plain bytes string", yaml: "server:\n  max_request_body_size: \"268435456\"\n", wantBytes: 256 << 20},
+		{name: "YAML plain bytes int", yaml: "server:\n  max_request_body_size: 268435456\n", wantBytes: 256 << 20},
+		{name: "env overrides YAML", yaml: "server:\n  max_request_body_size: 128M\n", env: "512M", wantBytes: 512 << 20},
+		{name: "env only", env: "1G", wantBytes: 1 << 30},
+		{name: "zero string rejected", yaml: "server:\n  max_request_body_size: \"0\"\n", wantErr: true},
+		{name: "zero int rejected", yaml: "server:\n  max_request_body_size: 0\n", wantErr: true},
+		{name: "negative rejected", yaml: "server:\n  max_request_body_size: -1M\n", wantErr: true},
+		{name: "invalid suffix rejected", env: "256T", wantErr: true},
+		{name: "invalid text rejected", env: "not-a-size", wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.env != "" {
+				t.Setenv("AXONHUB_SERVER_MAX_REQUEST_BODY_SIZE", tt.env)
+			}
+
+			cfg, _, err := loadConfig(writeTestConfig(t, tt.yaml))
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("expected error, got max_request_body_size = %d", cfg.APIServer.MaxRequestBodySize)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("loadConfig() error = %v", err)
+			}
+			if int64(cfg.APIServer.MaxRequestBodySize) != tt.wantBytes {
+				t.Fatalf("max_request_body_size = %d, want %d", cfg.APIServer.MaxRequestBodySize, tt.wantBytes)
+			}
+		})
+	}
+}
