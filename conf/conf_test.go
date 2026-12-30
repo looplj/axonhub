@@ -436,3 +436,22 @@ func TestServerBasePathConfig(t *testing.T) {
 		t.Fatal("invalid base_path was accepted")
 	}
 }
+
+func TestPluginMarketProxyConfig(t *testing.T) {
+	configFile := writeTestConfig(t, "plugin:\n  market_proxy: http://127.0.0.1:7890\n")
+	cfg, _, err := loadConfig(configFile)
+	if err != nil || cfg.Plugin.MarketProxy != "http://127.0.0.1:7890" {
+		t.Fatalf("YAML plugin.market_proxy = %q, error = %v", cfg.Plugin.MarketProxy, err)
+	}
+
+	t.Setenv("AXONHUB_PLUGIN_MARKET_PROXY", "socks5://127.0.0.1:1080")
+	cfg, _, err = loadConfig(configFile)
+	if err != nil || cfg.Plugin.MarketProxy != "socks5://127.0.0.1:1080" {
+		t.Fatalf("env plugin.market_proxy = %q, error = %v", cfg.Plugin.MarketProxy, err)
+	}
+
+	t.Setenv("AXONHUB_PLUGIN_MARKET_PROXY", "ftp://127.0.0.1:21")
+	if _, _, err = loadConfig(configFile); err == nil {
+		t.Fatal("invalid plugin.market_proxy was accepted")
+	}
+}

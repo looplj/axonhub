@@ -206,15 +206,34 @@ func (m *Manager) marketClient() *http.Client {
 	m.marketMu.Lock()
 	base := m.marketHTTP
 	m.marketMu.Unlock()
-	transport := http.DefaultTransport
+	var transport http.RoundTripper
 	if base != nil && base.Transport != nil {
 		transport = base.Transport
+	} else {
+		transport = m.ensureMarketTransport()
 	}
 	return &http.Client{
 		Timeout:       marketFetchTimeout,
 		Transport:     transport,
 		CheckRedirect: allowGitHubMarketRedirect,
 	}
+}
+
+func (m *Manager) ensureMarketTransport() *http.Transport {
+	m.marketMu.Lock()
+	defer m.marketMu.Unlock()
+	if m.marketTransport != nil {
+		return m.marketTransport
+	}
+	var transport *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = base.Clone()
+	} else {
+		transport = &http.Transport{}
+	}
+	transport.Proxy = m.marketProxyFunc()
+	m.marketTransport = transport
+	return transport
 }
 
 // allowGitHubMarketRedirect follows the Release asset hop from github.com to
