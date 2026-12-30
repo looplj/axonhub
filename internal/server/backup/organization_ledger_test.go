@@ -21,6 +21,34 @@ import (
 	"github.com/looplj/axonhub/internal/server/biz"
 )
 
+func TestOrganizationLedgerBackupDeletedAuthor(t *testing.T) {
+	source, backup, srcSetup, srcOwner := organizationBackupDB(t)
+	actor := source.User.Create().SetEmail("former-owner@example.com").SetPassword("unused").SetIsOwner(true).SaveX(srcSetup)
+	session := contexts.WithUser(authz.NewUserContext(t.Context(), actor.ID), actor)
+	organization := source.Organization.Create().SetName("team").SaveX(srcSetup)
+	_, err := biz.NewOrganizationService(source, nil).RecordPayment(session, organization.ID, biz.UnitPayment{
+		Reference: "credit", Kind: organizationentry.KindCredit, Amount: 50,
+	})
+	require.NoError(t, err)
+	require.NoError(t, source.User.UpdateOneID(actor.ID).SetIsOwner(false).Exec(srcSetup))
+	require.NoError(t, source.User.DeleteOneID(actor.ID).Exec(srcSetup))
+
+	raw, err := backup.Backup(srcOwner, BackupOptions{IncludeProjects: true})
+	require.NoError(t, err)
+	require.Contains(t, string(raw), "former-owner@example.com")
+
+	dest, restore, dstSetup, dstOwner := organizationBackupDB(t)
+	dstActor := dest.User.Create().SetEmail(actor.Email).SetPassword("unused").
+		SetCreatedAt(actor.CreatedAt).SaveX(dstSetup)
+	require.NoError(t, dest.User.DeleteOneID(dstActor.ID).Exec(dstSetup))
+	require.NoError(t, restore.Restore(dstOwner, bytes.NewReader(raw), RestoreOptions{IncludeProjects: true}))
+
+	dst := dest.Organization.Query().OnlyX(dstSetup)
+	require.EqualValues(t, 50, dst.Balance)
+	entry := dest.OrganizationEntry.Query().OnlyX(dstSetup)
+	require.Equal(t, dstActor.ID, entry.ActorID)
+}
+
 func TestOrganizationLedgerBackupRestore(t *testing.T) {
 	source, backup, srcSetup, _ := organizationBackupDB(t)
 	actor := source.User.Create().SetEmail("ledger-actor@example.com").SetPassword("unused").SetIsOwner(true).SaveX(srcSetup)
