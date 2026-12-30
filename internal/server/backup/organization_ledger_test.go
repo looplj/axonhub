@@ -148,3 +148,25 @@ func TestOrganizationLedgerBackupRestore(t *testing.T) {
 		})
 	}
 }
+
+func TestOrganizationBackupDoesNotReleaseHolds(t *testing.T) {
+	db, backup, setup, owner := organizationBackupDB(t)
+	actor := db.User.Query().OnlyX(setup)
+	org := db.Organization.Create().SetName("team").SetBalance(20).SetHeldBalance(7).SaveX(setup)
+	db.OrganizationEntry.Create().SetOrganizationID(org.ID).SetActorID(actor.ID).
+		SetReference("credit").SetKind("credit").SetAmount(20).SetBalance(20).SaveX(setup)
+	options := BackupOptions{IncludeProjects: true}
+	_, err := backup.Backup(owner, options)
+	require.ErrorContains(t, err, "reconcile open holds")
+	require.EqualValues(t, 7, db.Organization.GetX(setup, org.ID).HeldBalance)
+
+	// A completed charge can be restored from its immutable debit without replay.
+	db.Organization.UpdateOne(org).SetBalance(13).SetHeldBalance(0).ExecX(setup)
+	db.OrganizationEntry.Create().SetOrganizationID(org.ID).SetActorID(actor.ID).
+		SetReference("reservation:completed").SetKind("debit").SetAmount(7).SetBalance(13).SaveX(setup)
+	raw, err := backup.Backup(owner, options)
+	require.NoError(t, err)
+	require.NoError(t, backup.Restore(owner, bytes.NewReader(raw), RestoreOptions{IncludeProjects: true}))
+	require.EqualValues(t, 13, db.Organization.GetX(setup, org.ID).Balance)
+	require.Equal(t, 2, db.OrganizationEntry.Query().CountX(setup))
+}

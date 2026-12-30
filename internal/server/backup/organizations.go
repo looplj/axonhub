@@ -108,6 +108,15 @@ func (svc *BackupService) streamProjectSnapshot(ctx context.Context, o *objWrite
 }
 
 func streamOrganizations(ctx context.Context, db *ent.Client, o *objWriter) error {
+	// Portable exports contain the ledger but cannot reconstruct in-flight reservations.
+	// Refuse a snapshot that would restore held units as spendable credit.
+	held, err := db.Organization.Query().Where(organization.HeldBalanceNEQ(0)).Exist(ctx)
+	if err != nil {
+		return err
+	}
+	if held {
+		return fmt.Errorf("organization funds are reserved: reconcile open holds before exporting projects or take a full database snapshot")
+	}
 	if err := streamArrayField(o, "organizations", true, true,
 		func(cursor int) ([]*ent.Organization, int, error) {
 			rows, err := db.Organization.Query().Where(organization.IDGT(cursor)).
