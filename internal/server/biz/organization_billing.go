@@ -303,6 +303,9 @@ func (s *OrganizationService) StartReservation(ctx context.Context, in Reservati
 		if err := checkQuota(host, db, in, current, 0); err != nil {
 			return err
 		}
+		if r.DispatchBefore == nil || !time.Now().Before(*r.DispatchBefore) {
+			return xerrors.ForbiddenError("dispatch denied")
+		}
 		return db.OrganizationReservation.UpdateOne(r).Where(organizationreservation.StatusEQ(organizationreservation.StatusPending)).SetStatus(organizationreservation.StatusStarted).Exec(host)
 	})
 }
