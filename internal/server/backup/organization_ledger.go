@@ -182,35 +182,60 @@ func skipBackupValue(dec *json.Decoder) error {
 	}
 }
 
-// validateOrganizationLedgerActors verifies all portable actor identities before
-// any project or organization rows are written. Backups intentionally exclude
-// users, so a destination must already contain each matching identity.
-func validateOrganizationLedgerActors(ctx context.Context, db *ent.Client, ledger io.ReadSeeker) error {
+func identity(email string, created time.Time) OrganizationIdentity {
+	return OrganizationIdentity{Email: email, CreatedAt: created.UTC().Truncate(time.Microsecond)}
+}
+
+// Resolve once per source identity so every policy and debit uses the same account.
+func (backup *BackupData) resolveOrganizationUsers(ctx context.Context, db *ent.Client, ledger io.ReadSeeker, overrides map[OrganizationIdentity]int) error {
+	backup.resolvedActors = make(map[OrganizationIdentity]int)
+	destinations := make(map[int]OrganizationIdentity)
+	bind := func(source OrganizationIdentity, id int) error {
+		if source.Email == "" || source.CreatedAt.IsZero() || id <= 0 || backup.resolvedActors[source] != 0 || destinations[id].Email != "" {
+			return fmt.Errorf("invalid or ambiguous organization user mapping")
+		}
+		backup.resolvedActors[source], destinations[id] = id, source
+		return nil
+	}
+	for source, id := range overrides {
+		if _, err := db.User.Get(ctx, id); err != nil {
+			return fmt.Errorf("invalid destination organization user %d: %w", id, err)
+		}
+		if err := bind(identity(source.Email, source.CreatedAt), id); err != nil {
+			return err
+		}
+	}
+	resolve := func(entry organizationLedgerEntry) (int, error) {
+		key := identity(entry.ActorEmail, entry.ActorCreatedAt)
+		if id := backup.resolvedActors[key]; id != 0 {
+			return id, nil
+		}
+		actor, err := findOrganizationLedgerActor(ctx, db, entry)
+		if err != nil {
+			return 0, err
+		}
+		return actor.ID, bind(key, actor.ID)
+	}
+	for i := range backup.Organizations {
+		org := &backup.Organizations[i]
+		if err := org.remapMembers(resolve); err != nil {
+			return fmt.Errorf("organization %q: %w", org.Name, err)
+		}
+	}
 	if ledger == nil {
 		return nil
 	}
-	if _, err := ledger.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
-	seen := make(map[string]struct{})
 	dec := json.NewDecoder(ledger)
 	for {
 		var entry organizationLedgerEntry
-		err := dec.Decode(&entry)
-		if err == io.EOF {
+		if err := dec.Decode(&entry); err == io.EOF {
 			break
-		}
-		if err != nil {
+		} else if err != nil {
 			return err
 		}
-		identity := entry.ActorEmail + "\x00" + entry.ActorCreatedAt.UTC().Format(time.RFC3339Nano)
-		if _, ok := seen[identity]; ok {
-			continue
-		}
-		if _, err := findOrganizationLedgerActor(ctx, db, entry); err != nil {
+		if _, err := resolve(entry); err != nil {
 			return err
 		}
-		seen[identity] = struct{}{}
 	}
 	_, err := ledger.Seek(0, io.SeekStart)
 	return err
@@ -227,7 +252,7 @@ type ledgerRestoreState struct {
 var ledgerReference = regexp.MustCompile(`^[a-z0-9][a-z0-9._:-]{0,95}$`)
 
 func restoreOrganizationLedger(ctx context.Context, db *ent.Client, sources []BackupOrganization,
-	organizations map[int]*ent.Organization, ledger io.ReadSeeker,
+	organizations map[int]*ent.Organization, ledger io.Reader, actors map[OrganizationIdentity]int,
 ) error {
 	wallets := make(map[int]*ledgerRestoreState, len(sources))
 	for _, src := range sources {
@@ -260,7 +285,7 @@ func restoreOrganizationLedger(ctx context.Context, db *ent.Client, sources []Ba
 			if entry.ID <= cursor || wallet == nil {
 				return fmt.Errorf("invalid ledger order or unknown organization")
 			}
-			if err := wallet.restoreEntry(ctx, db, entry); err != nil {
+			if err := wallet.restoreEntry(ctx, db, entry, actors[identity(entry.ActorEmail, entry.ActorCreatedAt)]); err != nil {
 				return err
 			}
 			cursor = entry.ID
@@ -290,7 +315,7 @@ func restoreOrganizationLedger(ctx context.Context, db *ent.Client, sources []Ba
 	return nil
 }
 
-func (w *ledgerRestoreState) restoreEntry(ctx context.Context, db *ent.Client, entry organizationLedgerEntry) error {
+func (w *ledgerRestoreState) restoreEntry(ctx context.Context, db *ent.Client, entry organizationLedgerEntry, actorID int) error {
 	if !ledgerReference.MatchString(entry.Reference) || entry.Amount <= 0 ||
 		entry.CreatedAt.IsZero() || entry.UpdatedAt.Before(entry.CreatedAt) {
 		return fmt.Errorf("invalid ledger entry %d", entry.ID)
@@ -312,12 +337,11 @@ func (w *ledgerRestoreState) restoreEntry(ctx context.Context, db *ent.Client, e
 	if entry.Balance != w.balance {
 		return fmt.Errorf("invalid running balance at ledger entry %d", entry.ID)
 	}
-	actor, err := findOrganizationLedgerActor(ctx, db, entry)
-	if err != nil {
-		return err
+	if actorID <= 0 {
+		return fmt.Errorf("unmapped actor for ledger entry %d", entry.ID)
 	}
 	if w.importing {
-		return db.OrganizationEntry.Create().SetOrganizationID(w.destination.ID).SetActorID(actor.ID).
+		return db.OrganizationEntry.Create().SetOrganizationID(w.destination.ID).SetActorID(actorID).
 			SetReference(entry.Reference).SetKind(entry.Kind).SetAmount(entry.Amount).SetBalance(entry.Balance).
 			SetCreatedAt(entry.CreatedAt).SetUpdatedAt(entry.UpdatedAt).Exec(ctx)
 	}
@@ -329,7 +353,7 @@ func (w *ledgerRestoreState) restoreEntry(ctx context.Context, db *ent.Client, e
 	if err != nil {
 		return err
 	}
-	if existing.Reference != entry.Reference || existing.ActorID != actor.ID || existing.Kind != entry.Kind ||
+	if existing.Reference != entry.Reference || existing.ActorID != actorID || existing.Kind != entry.Kind ||
 		existing.Amount != entry.Amount || existing.Balance != entry.Balance ||
 		!sameBackupIdentityTime(existing.CreatedAt, entry.CreatedAt) || !sameBackupIdentityTime(existing.UpdatedAt, entry.UpdatedAt) {
 		return fmt.Errorf("existing ledger for %q differs from backup", w.source.Name)
@@ -365,7 +389,7 @@ func findOrganizationLedgerActor(ctx context.Context, db *ent.Client, entry orga
 		page = query.Clone().Where(user.IDGT(candidates[len(candidates)-1].ID))
 	}
 	if actor == nil {
-		return nil, fmt.Errorf("no verifiable actor for ledger entry %d: create or restore user %q with creation time %s before restoring projects", entry.ID, entry.ActorEmail, entry.ActorCreatedAt.UTC().Format(time.RFC3339Nano))
+		return nil, fmt.Errorf("no verifiable actor for ledger entry %d: map source user %q created at %s via RestoreOptions.OrganizationUserIDs", entry.ID, entry.ActorEmail, entry.ActorCreatedAt.UTC().Format(time.RFC3339Nano))
 	}
 	return actor, nil
 }

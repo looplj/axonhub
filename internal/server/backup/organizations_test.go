@@ -24,6 +24,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/organizationproject"
 	"github.com/looplj/axonhub/internal/ent/organizationreservation"
 	"github.com/looplj/axonhub/internal/ent/project"
+	"github.com/looplj/axonhub/internal/server/biz"
 )
 
 func organizationBackupDB(t *testing.T) (*ent.Client, *BackupService, context.Context, context.Context) {
@@ -100,7 +101,7 @@ func TestOrganizationBackupPreservesBillingPolicy(t *testing.T) {
 	require.Equal(t, map[string]interface{}{"tariffs": map[string]interface{}{"input": float64(3)}, "member_limit": float64(7)}, policy)
 }
 
-func TestOrganizationBackupRejectsTerminalReservations(t *testing.T) {
+func TestOrganizationBackupRejectsSettlementWithoutDebit(t *testing.T) {
 	db, backup, setup, owner := organizationBackupDB(t)
 	org := db.Organization.Create().SetName("reserved").SaveX(setup)
 	db.OrganizationReservation.Create().SetReservationID("request-1").SetOrganizationID(org.ID).
@@ -167,4 +168,43 @@ func TestOrganizationBackupLegacyAndStaleOwner(t *testing.T) {
 	_, err := svc.Backup(owner, BackupOptions{IncludeProjects: true})
 	require.Error(t, err)
 	require.Error(t, svc.Restore(owner, bytes.NewReader(legacy), opts))
+}
+
+func TestOrganizationBackupFreshMappingAndSettlement(t *testing.T) {
+	source, backup, setup, owner := organizationBackupDB(t)
+	actor := source.User.Query().OnlyX(setup)
+	source.Project.Create().SetName("portable").SaveX(setup)
+	org := source.Organization.Create().SetName("team").SetBalance(88).SetBillingPolicy(map[string]any{
+		"tariffs": map[string]int{"model": 12}, "accessGroups": []biz.AccessGroup{{ID: "team", Models: []string{"model"}}},
+		"memberLimits": []biz.MemberLimit{{UserID: actor.ID, GroupID: "team", Limit: 20}},
+	}).SaveX(setup)
+	source.OrganizationEntry.Create().SetOrganizationID(org.ID).SetActorID(actor.ID).SetReference("initial").SetKind("credit").SetAmount(100).SetBalance(100).SaveX(setup)
+	ref := biz.ReservationDebitReference("completed")
+	source.OrganizationEntry.Create().SetOrganizationID(org.ID).SetActorID(actor.ID).SetReference(ref).SetKind("debit").SetAmount(12).SetBalance(88).SaveX(setup)
+	source.OrganizationReservation.Create().SetReservationID("completed").SetOrganizationID(org.ID).SetMemberID(actor.ID).SetProjectID(1).SetModel("model").SetStatus(organizationreservation.StatusSettled).SetAmount(12).SetSettledAmount(12).SaveX(setup)
+	raw, err := backup.Backup(owner, BackupOptions{IncludeProjects: true})
+	require.NoError(t, err)
+	dest, restore, ds, do := organizationBackupDB(t)
+	target := dest.User.Create().SetEmail("new@example.com").SetPassword("unused").SaveX(ds)
+	require.NotEqual(t, actor.ID, target.ID)
+	opts := RestoreOptions{IncludeProjects: true, ProjectConflictStrategy: ConflictStrategySkip}
+	require.ErrorContains(t, restore.Restore(do, bytes.NewReader(raw), opts), "no verifiable actor")
+	require.Zero(t, dest.Project.Query().CountX(ds))
+	opts.OrganizationUserIDs = map[OrganizationIdentity]int{{Email: actor.Email, CreatedAt: actor.CreatedAt}: target.ID, {Email: "another@example.com", CreatedAt: actor.CreatedAt}: target.ID}
+	require.ErrorContains(t, restore.Restore(do, bytes.NewReader(raw), opts), "ambiguous organization user mapping")
+	require.Zero(t, dest.Organization.Query().CountX(ds))
+	opts.OrganizationUserIDs = map[OrganizationIdentity]int{{Email: actor.Email, CreatedAt: actor.CreatedAt}: target.ID}
+	for range 2 {
+		require.NoError(t, restore.Restore(do, bytes.NewReader(raw), opts))
+	}
+	wallet := dest.Organization.Query().OnlyX(ds)
+	require.EqualValues(t, 88, wallet.Balance)
+	limits, err := policyLimits(wallet.BillingPolicy)
+	require.NoError(t, err)
+	require.Equal(t, []biz.MemberLimit{{UserID: target.ID, GroupID: "team", Limit: 20}}, limits)
+	entries := dest.OrganizationEntry.Query().AllX(ds)
+	require.Len(t, entries, 2)
+	for _, e := range entries {
+		require.Equal(t, target.ID, e.ActorID)
+	}
 }
