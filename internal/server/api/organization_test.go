@@ -7,6 +7,7 @@
 package api_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -67,6 +68,39 @@ func TestOrganizationJWT(t *testing.T) {
 	call("POST", path+"/payments", `{"kind":"credit","amount":2.5,"reference":"fraction"}`, token, http.StatusBadRequest)
 	call("POST", path+"/payments", `{"kind":"credit","amount":10,"reference":"example"}`, token, http.StatusOK)
 	require.Contains(t, call("GET", path+"/wallet", "", token, http.StatusOK), `"balance":10`)
+	t.Run("owner review pages", func(t *testing.T) {
+		digest := strings.Repeat("a", 64)
+		foreign := db.Organization.Create().SetName("foreign").SaveX(setup)
+		for i := 0; i < 102; i++ {
+			org := id
+			if i == 1 {
+				org = foreign.ID
+			}
+			evidence := digest
+			if i == 101 {
+				evidence = "legacy-raw-proof"
+			}
+			db.OrganizationReservation.Create().SetOrganizationID(org).SetReservationID(fmt.Sprintf("review-%d", i)).
+				SetProjectID(project.ID).SetMemberID(other.ID).SetModel("model").SetAmount(7).
+				SetStatus("review").SetOutcome("success").SetProviderEvidence(evidence).SaveX(setup)
+		}
+		call("GET", path+"/reviews", "", otherToken, http.StatusForbidden)
+		call("GET", path+"/reviews?after=-1", "", token, http.StatusBadRequest)
+		page := call("GET", path+"/reviews", "", token, http.StatusOK)
+		var rows []map[string]any
+		require.NoError(t, json.Unmarshal([]byte(page), &rows))
+		require.Len(t, rows, 100)
+		require.Equal(t, "review-0", rows[0]["reservation_id"])
+		require.Equal(t, "review-2", rows[1]["reservation_id"])
+		require.EqualValues(t, 7, rows[0]["amount"])
+		require.Equal(t, "success", rows[0]["outcome"])
+		require.Equal(t, digest, rows[0]["provider_evidence_digest"])
+		page = call("GET", fmt.Sprintf("%s/reviews?after=%v", path, rows[99]["id"]), "", token, http.StatusOK)
+		require.NotContains(t, page, "legacy-raw-proof")
+		require.NoError(t, json.Unmarshal([]byte(page), &rows))
+		require.Len(t, rows, 1)
+		require.Equal(t, "review-101", rows[0]["reservation_id"])
+	})
 	call("PUT", path+"/archive", `{"archived":true}`, token, http.StatusNoContent)
 	call("POST", path+"/payments", `{"kind":"credit","amount":10,"reference":"next"}`, token, http.StatusNotFound)
 	db.User.UpdateOne(owner).SetStatus(user.StatusDeactivated).ExecX(setup)
