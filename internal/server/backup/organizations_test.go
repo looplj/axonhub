@@ -22,6 +22,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/enttest"
 	"github.com/looplj/axonhub/internal/ent/organization"
 	"github.com/looplj/axonhub/internal/ent/organizationproject"
+	"github.com/looplj/axonhub/internal/ent/organizationreservation"
 	"github.com/looplj/axonhub/internal/ent/project"
 )
 
@@ -84,6 +85,28 @@ func TestOrganizationBackupRestore(t *testing.T) {
 	require.ErrorContains(t, restore.Restore(dstOwner, bytes.NewReader(data), RestoreOptions{
 		IncludeProjects: true, ProjectConflictStrategy: ConflictStrategyError,
 	}), "already exists")
+}
+
+func TestOrganizationBackupPreservesBillingPolicy(t *testing.T) {
+	source, backup, setup, owner := organizationBackupDB(t)
+	source.Organization.Create().SetName("priced").SetBillingPolicy(map[string]interface{}{
+		"tariffs": map[string]interface{}{"input": 3}, "member_limit": 7,
+	}).SaveX(setup)
+	raw, err := backup.Backup(owner, BackupOptions{IncludeProjects: true})
+	require.NoError(t, err)
+	dest, restore, dstSetup, dstOwner := organizationBackupDB(t)
+	require.NoError(t, restore.Restore(dstOwner, bytes.NewReader(raw), RestoreOptions{IncludeProjects: true}))
+	policy := dest.Organization.Query().Where(organization.NameEQ("priced")).OnlyX(dstSetup).BillingPolicy
+	require.Equal(t, map[string]interface{}{"tariffs": map[string]interface{}{"input": float64(3)}, "member_limit": float64(7)}, policy)
+}
+
+func TestOrganizationBackupRejectsTerminalReservations(t *testing.T) {
+	db, backup, setup, owner := organizationBackupDB(t)
+	org := db.Organization.Create().SetName("reserved").SaveX(setup)
+	db.OrganizationReservation.Create().SetReservationID("request-1").SetOrganizationID(org.ID).
+		SetMemberID(1).SetProjectID(1).SetModel("model").SetAmount(5).SetStatus(organizationreservation.StatusSettled).SaveX(setup)
+	_, err := backup.Backup(owner, BackupOptions{IncludeProjects: true})
+	require.ErrorContains(t, err, "organization reservations exist")
 }
 
 func TestOrganizationBackupInvalidLinksRollback(t *testing.T) {
