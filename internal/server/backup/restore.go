@@ -11,7 +11,6 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"github.com/samber/lo"
 
-	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/apikey"
@@ -31,7 +30,9 @@ import (
 // Restore decodes the backup from data. It reads the whole payload into memory
 // as it decodes, so callers should not buffer it first.
 func (svc *BackupService) Restore(ctx context.Context, data io.Reader, opts RestoreOptions) error {
-	if err := authz.RequireDirectUser(ctx); err != nil {
+	// Reject non-owners before reading the upload. checkBackupOwner runs again
+	// inside the write transaction to catch ownership changes during decoding.
+	if err := svc.requireBackupOwner(ctx); err != nil {
 		return err
 	}
 
