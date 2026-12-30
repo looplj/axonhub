@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -23,7 +24,9 @@ import (
 
 func TestOrganizationLedgerBackupDeletedAuthor(t *testing.T) {
 	source, backup, srcSetup, srcOwner := organizationBackupDB(t)
-	actor := source.User.Create().SetEmail("former-owner@example.com").SetPassword("unused").SetIsOwner(true).SaveX(srcSetup)
+	createdAt := time.Date(2026, 8, 1, 1, 0, 0, 123456100, time.UTC)
+	actor := source.User.Create().SetEmail("former-owner@example.com").SetPassword("unused").
+		SetIsOwner(true).SetCreatedAt(createdAt).SaveX(srcSetup)
 	session := contexts.WithUser(authz.NewUserContext(t.Context(), actor.ID), actor)
 	organization := source.Organization.Create().SetName("team").SaveX(srcSetup)
 	_, err := biz.NewOrganizationService(source, nil).RecordPayment(session, organization.ID, biz.UnitPayment{
@@ -39,9 +42,13 @@ func TestOrganizationLedgerBackupDeletedAuthor(t *testing.T) {
 
 	dest, restore, dstSetup, dstOwner := organizationBackupDB(t)
 	dstActor := dest.User.Create().SetEmail(actor.Email).SetPassword("unused").
-		SetCreatedAt(actor.CreatedAt).SaveX(dstSetup)
+		SetCreatedAt(createdAt.Add(800 * time.Nanosecond)).SaveX(dstSetup)
 	require.NoError(t, dest.User.DeleteOneID(dstActor.ID).Exec(dstSetup))
-	require.NoError(t, restore.Restore(dstOwner, bytes.NewReader(raw), RestoreOptions{IncludeProjects: true}))
+	dest.User.Create().SetEmail(actor.Email).SetPassword("unused").
+		SetCreatedAt(createdAt.Add(time.Microsecond)).SaveX(dstSetup)
+	options := RestoreOptions{IncludeProjects: true}
+	require.NoError(t, restore.Restore(dstOwner, bytes.NewReader(raw), options))
+	require.NoError(t, restore.Restore(dstOwner, bytes.NewReader(raw), options))
 
 	dst := dest.Organization.Query().OnlyX(dstSetup)
 	require.EqualValues(t, 50, dst.Balance)
@@ -51,7 +58,9 @@ func TestOrganizationLedgerBackupDeletedAuthor(t *testing.T) {
 
 func TestOrganizationLedgerBackupRestore(t *testing.T) {
 	source, backup, srcSetup, _ := organizationBackupDB(t)
-	actor := source.User.Create().SetEmail("ledger-actor@example.com").SetPassword("unused").SetIsOwner(true).SaveX(srcSetup)
+	createdAt := time.Date(2026, 8, 1, 1, 0, 0, 123456100, time.UTC)
+	actor := source.User.Create().SetEmail("ledger-actor@example.com").SetPassword("unused").
+		SetIsOwner(true).SetCreatedAt(createdAt).SaveX(srcSetup)
 	session := contexts.WithUser(authz.NewUserContext(t.Context(), actor.ID), actor)
 	organization := source.Organization.Create().SetName("team").SaveX(srcSetup)
 	organizations := biz.NewOrganizationService(source, nil)
@@ -68,15 +77,17 @@ func TestOrganizationLedgerBackupRestore(t *testing.T) {
 	require.NotContains(t, string(raw), "unused")
 
 	for _, test := range []struct {
-		name      string
-		mutate    func([]organizationLedgerEntry)
-		create    bool
-		badActor  bool
-		wantError string
+		name       string
+		mutate     func([]organizationLedgerEntry)
+		create     bool
+		actorShift time.Duration
+		oldShift   time.Duration
+		wantError  string
 	}{
-		{name: "fresh-and-repeat", create: true},
+		{name: "fresh-and-repeat", create: true, oldShift: -time.Hour},
 		{name: "missing-actor", wantError: "no verifiable actor"},
-		{name: "ambiguous-actor", create: true, badActor: true, wantError: "no verifiable actor"},
+		{name: "reused-email-with-no-match", create: true, actorShift: time.Microsecond, oldShift: -time.Microsecond, wantError: "no verifiable actor"},
+		{name: "ambiguous-actor", create: true, oldShift: 100 * time.Nanosecond, wantError: "no verifiable actor"},
 		{name: "duplicate-reference", create: true, mutate: func(rows []organizationLedgerEntry) {
 			rows[1].Reference = rows[0].Reference
 		}, wantError: "constraint"},
@@ -88,12 +99,14 @@ func TestOrganizationLedgerBackupRestore(t *testing.T) {
 			dest, restore, dstSetup, dstOwner := organizationBackupDB(t)
 			dest.User.Create().SetEmail("unrelated@example.com").SetPassword("unused").SaveX(dstSetup)
 			var dstActor *ent.User
+			if test.oldShift != 0 {
+				former := dest.User.Create().SetEmail(actor.Email).SetPassword("unused").
+					SetCreatedAt(createdAt.Add(test.oldShift)).SaveX(dstSetup)
+				require.NoError(t, dest.User.DeleteOneID(former.ID).Exec(dstSetup))
+			}
 			if test.create {
-				creation := actor.CreatedAt
-				if test.badActor {
-					creation = creation.AddDate(0, 0, 1)
-				}
-				dstActor = dest.User.Create().SetEmail(actor.Email).SetPassword("unused").SetCreatedAt(creation).SaveX(dstSetup)
+				dstActor = dest.User.Create().SetEmail(actor.Email).SetPassword("unused").
+					SetCreatedAt(createdAt.Add(test.actorShift)).SaveX(dstSetup)
 				require.NotEqual(t, actor.ID, dstActor.ID)
 			}
 			input := raw

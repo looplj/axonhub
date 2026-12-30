@@ -278,16 +278,9 @@ func (w *ledgerRestoreState) restoreEntry(ctx context.Context, db *ent.Client, e
 	if entry.Balance != w.balance {
 		return fmt.Errorf("invalid running balance at ledger entry %d", entry.ID)
 	}
-	actor, err := db.User.Query().Where(user.EmailEQ(entry.ActorEmail)).
-		Select(user.FieldID, user.FieldEmail, user.FieldCreatedAt).Only(schematype.SkipSoftDelete(ctx))
-	if ent.IsNotFound(err) {
-		return fmt.Errorf("no verifiable actor for ledger entry %d", entry.ID)
-	}
+	actor, err := findOrganizationLedgerActor(ctx, db, entry)
 	if err != nil {
 		return err
-	}
-	if actor.Email != entry.ActorEmail || !sameBackupIdentityTime(actor.CreatedAt, entry.ActorCreatedAt) {
-		return fmt.Errorf("no verifiable actor for ledger entry %d", entry.ID)
 	}
 	if w.importing {
 		return db.OrganizationEntry.Create().SetOrganizationID(w.destination.ID).SetActorID(actor.ID).
@@ -309,4 +302,36 @@ func (w *ledgerRestoreState) restoreEntry(ctx context.Context, db *ent.Client, e
 	}
 	w.cursor = existing.ID
 	return nil
+}
+
+// findOrganizationLedgerActor filters the indexed email candidates in batches.
+// SQLite timestamp text can vary by format and time zone. Compare decoded times at backup precision.
+func findOrganizationLedgerActor(ctx context.Context, db *ent.Client, entry organizationLedgerEntry) (*ent.User, error) {
+	ctx = schematype.SkipSoftDelete(ctx)
+	query := db.User.Query().Where(user.EmailEQ(entry.ActorEmail)).
+		Order(ent.Asc(user.FieldID)).Limit(backupBatchSize)
+	var actor *ent.User
+	for page := query.Clone(); ; {
+		candidates, err := page.Select(user.FieldID, user.FieldEmail, user.FieldCreatedAt).All(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, candidate := range candidates {
+			if candidate.Email != entry.ActorEmail || !sameBackupIdentityTime(candidate.CreatedAt, entry.ActorCreatedAt) {
+				continue
+			}
+			if actor != nil {
+				return nil, fmt.Errorf("no verifiable actor for ledger entry %d: multiple matching accounts", entry.ID)
+			}
+			actor = candidate
+		}
+		if len(candidates) < backupBatchSize {
+			break
+		}
+		page = query.Clone().Where(user.IDGT(candidates[len(candidates)-1].ID))
+	}
+	if actor == nil {
+		return nil, fmt.Errorf("no verifiable actor for ledger entry %d", entry.ID)
+	}
+	return actor, nil
 }
