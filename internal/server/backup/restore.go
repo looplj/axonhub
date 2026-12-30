@@ -30,29 +30,19 @@ import (
 // Restore decodes the backup from data. It reads the whole payload into memory
 // as it decodes, so callers should not buffer it first.
 func (svc *BackupService) Restore(ctx context.Context, data io.Reader, opts RestoreOptions) error {
-	user, ok := contexts.GetUser(ctx)
-	if !ok || user == nil {
-		return fmt.Errorf("user not found in context")
-	}
-
-	if !user.IsOwner {
-		return fmt.Errorf("only owners can perform restore operations")
-	}
-
-	var backupData BackupData
-
-	dec := json.NewDecoder(data)
-	if err := dec.Decode(&backupData); err != nil {
+	// Reject non-owners before reading the upload. checkBackupOwner runs again
+	// inside the write transaction to catch ownership changes during decoding.
+	if err := svc.requireBackupOwner(ctx); err != nil {
 		return err
 	}
 
-	// json.Unmarshal used to reject trailing content; keep that contract now that
-	// the payload arrives as a stream.
-	if _, err := dec.Token(); err != io.EOF {
-		return fmt.Errorf("unexpected trailing data after backup")
+	backupData, ledger, cleanup, err := decodeBackup(data, opts.IncludeProjects)
+	if err != nil {
+		return err
 	}
+	defer cleanup()
 
-	if !lo.Contains([]string{BackupVersion, BackupVersionV4, BackupVersionV3, BackupVersionV2, BackupVersionV1}, backupData.Version) {
+	if !lo.Contains([]string{BackupVersion, BackupVersionV5, BackupVersionV4, BackupVersionV3, BackupVersionV2, BackupVersionV1}, backupData.Version) {
 		log.Warn(ctx, "backup version mismatch",
 			log.String("expected", BackupVersion),
 			log.String("got", backupData.Version))
@@ -76,7 +66,11 @@ func (svc *BackupService) Restore(ctx context.Context, data io.Reader, opts Rest
 	txClient := tx.Client()
 	txCtx := ent.NewContext(ent.NewTxContext(ctx, tx), txClient)
 
-	if err := svc.restore(txCtx, txClient, backupData, opts); err != nil {
+	if err := checkBackupOwner(txCtx, txClient); err != nil {
+		return err
+	}
+
+	if err := svc.restore(txCtx, txClient, backupData, opts, ledger); err != nil {
 		return err
 	}
 
@@ -93,7 +87,7 @@ func (svc *BackupService) Restore(ctx context.Context, data io.Reader, opts Rest
 	return nil
 }
 
-func (svc *BackupService) restore(ctx context.Context, db *ent.Client, backupData BackupData, opts RestoreOptions) error {
+func (svc *BackupService) restore(ctx context.Context, db *ent.Client, backupData BackupData, opts RestoreOptions, ledger io.Reader) error {
 	if opts.IncludeSystemConfigs {
 		if err := svc.restoreSystemConfigs(ctx, db, backupData.SystemConfigs); err != nil {
 			return err
@@ -138,6 +132,9 @@ func (svc *BackupService) restore(ctx context.Context, db *ent.Client, backupDat
 		}
 
 		if err := svc.restoreProjects(ctx, db, backupData.Projects, opts); err != nil {
+			return err
+		}
+		if err := restoreOrganizationBackup(ctx, db, backupData, ledger); err != nil {
 			return err
 		}
 	}

@@ -82,7 +82,7 @@ func TestAdminGraphqlRestoreAcceptsLargeMultipartUpload(t *testing.T) {
 		// transport and the resolver, so seed the owner directly.
 		ctx := ent.NewContext(c.Request.Context(), db)
 		ctx = authz.WithTestBypass(ctx)
-		ctx = contexts.WithUser(ctx, owner)
+		ctx = contexts.WithUser(authz.NewUserContext(ctx, owner.ID), owner)
 		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	})
