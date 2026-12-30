@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"path/filepath"
 	"testing"
 
@@ -32,6 +33,23 @@ func organizationBackupDB(t *testing.T) (*ent.Client, *BackupService, context.Co
 	owner := db.User.Create().SetEmail("backup@example.com").SetPassword("unused").SetIsOwner(true).SaveX(setup)
 	session := contexts.WithUser(authz.NewUserContext(t.Context(), owner.ID), owner)
 	return db, NewBackupService(BackupServiceParams{Ent: db}), setup, session
+}
+
+type trackingReader struct{ read bool }
+
+func (r *trackingReader) Read([]byte) (int, error) {
+	r.read = true
+	return 0, io.EOF
+}
+
+func TestRestoreRejectsNonOwnerBeforeDecoding(t *testing.T) {
+	db, svc, setup, _ := organizationBackupDB(t)
+	member := db.User.Create().SetEmail("member@example.com").SetPassword("unused").SaveX(setup)
+	memberCtx := contexts.WithUser(authz.NewUserContext(t.Context(), member.ID), member)
+
+	reader := &trackingReader{}
+	require.Error(t, svc.Restore(memberCtx, reader, RestoreOptions{IncludeProjects: true}))
+	require.False(t, reader.read, "restore must reject non-owners before reading the upload")
 }
 
 func TestOrganizationBackupRestore(t *testing.T) {
