@@ -9,9 +9,11 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/transformer"
 	"github.com/looplj/axonhub/llm/transformer/anthropic"
@@ -188,5 +190,45 @@ func TestDocument_UnsupportedSource(t *testing.T) {
 			userTurn(`{"type":"document","source":`+source+`},`+question))
 		require.ErrorIs(t, err, transformer.ErrInvalidRequest)
 		require.ErrorContains(t, err, "document source")
+	}
+}
+
+// MaxImages replaces old images with a text placeholder. Restoring the original
+// document would bring the image back, and losing its first part would drop the
+// rest of the document.
+func TestDocument_ReplacedImage(t *testing.T) {
+	const image = `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw=="}}`
+
+	for _, content := range []string{
+		image + `,{"type":"text","text":"one"}`,
+		`{"type":"text","text":"one"},` + image,
+	} {
+		block := `{"type":"document","source":{"type":"content","content":[` + content + `]}}`
+		for path, body := range map[string]string{
+			"messages.0.content":           userTurn(block),
+			"messages.2.content.0.content": toolTurn(block, ""),
+		} {
+			req, err := anthropic.NewInboundTransformer().TransformRequest(t.Context(), &httpclient.Request{
+				Headers: http.Header{"Content-Type": []string{"application/json"}},
+				Body:    []byte(body),
+			})
+			require.NoError(t, err)
+
+			for i := range req.Messages {
+				parts := req.Messages[i].Content.MultipleContent
+				for j := range parts {
+					if parts[j].Type == "image_url" {
+						parts[j] = llm.MessageContentPart{Type: "text", Text: lo.ToPtr("[image removed]")}
+					}
+				}
+			}
+
+			httpReq, err := anthropicOutbound(t).TransformRequest(t.Context(), req)
+			require.NoError(t, err)
+			require.NotContains(t, string(httpReq.Body), "iVBORw==")
+
+			texts := gjson.GetBytes(httpReq.Body, path+".#.text")
+			require.ElementsMatch(t, []any{"one", "[image removed]"}, texts.Value())
+		}
 	}
 }

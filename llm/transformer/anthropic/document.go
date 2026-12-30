@@ -6,7 +6,7 @@
 //	llm/transformer/anthropic/outbound_convert.go
 //	llm/transformer/anthropic/model.go
 //
-// 注意事项: 一个 document 块可能展开成多个部分。原始块只挂在第一个部分上，其余部分的元数据为 nil，出站还原时要跳过。
+// 注意事项: 一个 document 块可能展开成多个部分，每个部分都指向同一个原始块。MaxImages 会替换其中的图片，只有部分齐全时才能还原原始块。
 package anthropic
 
 import (
@@ -23,10 +23,15 @@ import (
 )
 
 // TransformerMetadataKeyAnthropicDocument stores the original document block
-// (*MessageContentBlock) on the content part made from it, so that title,
-// context, citations and the source survive a round-trip. When a block is
-// expanded into several parts, the following ones carry a nil block.
+// (*originalDocument) on every content part made from it, so that title,
+// context, citations and the source survive a round-trip.
 const TransformerMetadataKeyAnthropicDocument = "anthropic_document"
+
+// originalDocument is a document block and the number of parts made from it.
+type originalDocument struct {
+	block MessageContentBlock
+	parts int
+}
 
 const (
 	mediaTypePDF       = "application/pdf"
@@ -76,12 +81,8 @@ func convertDocumentBlockToLLMParts(block MessageContentBlock) ([]llm.MessageCon
 		return nil, fmt.Errorf("%w: document source of type %q is empty or not supported", transformer.ErrInvalidRequest, source.Type)
 	}
 
+	original := &originalDocument{block: block, parts: len(parts)}
 	for i := range parts {
-		original := &block
-		if i > 0 {
-			original = nil
-		}
-
 		parts[i].TransformerMetadata = map[string]any{TransformerMetadataKeyAnthropicDocument: original}
 	}
 
@@ -114,21 +115,52 @@ func pdfFilename(title string) string {
 	return title + ".pdf"
 }
 
+func getOriginalDocument(part llm.MessageContentPart) *originalDocument {
+	original, _ := part.TransformerMetadata[TransformerMetadataKeyAnthropicDocument].(*originalDocument)
+
+	return original
+}
+
 // isDocumentPart reports whether a part is a document, or comes from an
 // Anthropic document block that was expanded into text and images.
 func isDocumentPart(part llm.MessageContentPart) bool {
-	_, expanded := part.TransformerMetadata[TransformerMetadataKeyAnthropicDocument]
-
-	return expanded || part.Type == "document"
+	return part.Type == "document" || getOriginalDocument(part) != nil
 }
 
-// convertDocumentPartToAnthropicBlock returns the original block for parts that
-// come from an Anthropic request, and builds one for documents of other
-// protocols. It returns false for a part covered by the block of an earlier
-// part, and for a document that Anthropic cannot take.
+// foldDocumentParts keeps one part for each Anthropic document block that was
+// expanded into several. If a part was replaced since, as MaxImages does with
+// images, the original block would undo that, so the remaining parts are sent
+// as ordinary text and images instead.
+func foldDocumentParts(parts []llm.MessageContentPart) []llm.MessageContentPart {
+	found := lo.CountValuesBy(parts, getOriginalDocument)
+	folded := make([]llm.MessageContentPart, 0, len(parts))
+	seen := make(map[*originalDocument]bool)
+
+	for _, part := range parts {
+		original := getOriginalDocument(part)
+
+		switch {
+		case original == nil:
+		case found[original] != original.parts:
+			part.TransformerMetadata = lo.OmitByKeys(part.TransformerMetadata, []string{TransformerMetadataKeyAnthropicDocument})
+		case seen[original]:
+			continue
+		default:
+			seen[original] = true
+		}
+
+		folded = append(folded, part)
+	}
+
+	return folded
+}
+
+// convertDocumentPartToAnthropicBlock returns the original block for a part that
+// comes from an Anthropic request, and builds one for documents of other
+// protocols. It returns false for a document that Anthropic cannot take.
 func convertDocumentPartToAnthropicBlock(part llm.MessageContentPart) (MessageContentBlock, bool) {
-	if original, ok := part.TransformerMetadata[TransformerMetadataKeyAnthropicDocument].(*MessageContentBlock); ok {
-		return lo.FromPtr(original), original != nil
+	if original := getOriginalDocument(part); original != nil {
+		return original.block, true
 	}
 
 	if part.Document == nil {
@@ -177,10 +209,6 @@ func decodeDataURLText(parsed *xurl.DataURL) (string, error) {
 // validateDocumentPart rejects a document that convertDocumentPartToAnthropicBlock
 // cannot represent, so that the model does not answer without the file.
 func validateDocumentPart(part llm.MessageContentPart) error {
-	if _, restored := part.TransformerMetadata[TransformerMetadataKeyAnthropicDocument]; restored {
-		return nil
-	}
-
 	if _, ok := convertDocumentPartToAnthropicBlock(part); ok {
 		return nil
 	}

@@ -667,7 +667,7 @@ func extractUserContentBlocks(msg llm.Message) []MessageContentBlock {
 			CacheControl: convertToAnthropicCacheControl(msg.CacheControl),
 		})
 	} else if len(msg.Content.MultipleContent) > 0 {
-		for _, part := range msg.Content.MultipleContent {
+		for _, part := range foldDocumentParts(msg.Content.MultipleContent) {
 			if isDocumentPart(part) {
 				if block, ok := convertDocumentPartToAnthropicBlock(part); ok {
 					blocks = append(blocks, block)
@@ -922,7 +922,7 @@ func convertToAnthropicTrivialContent(content llm.MessageContent) *MessageConten
 	} else if len(content.MultipleContent) > 0 {
 		blocks := make([]MessageContentBlock, 0, len(content.MultipleContent))
 
-		for _, part := range content.MultipleContent {
+		for _, part := range foldDocumentParts(content.MultipleContent) {
 			if isDocumentPart(part) {
 				if block, ok := convertDocumentPartToAnthropicBlock(part); ok {
 					blocks = append(blocks, block)
@@ -1046,7 +1046,7 @@ func convertMultiplePartContent(msg llm.Message) (MessageContent, bool) {
 	}
 
 	// Process content parts in order to preserve original sequence
-	for _, part := range msg.Content.MultipleContent {
+	for _, part := range foldDocumentParts(msg.Content.MultipleContent) {
 		if isDocumentPart(part) {
 			if block, ok := convertDocumentPartToAnthropicBlock(part); ok {
 				appendOrdered(part.TransformerMetadata, block)
