@@ -450,6 +450,11 @@ var (
 				Unique:  false,
 				Columns: []*schema.Column{OrganizationEntriesColumns[3], OrganizationEntriesColumns[0]},
 			},
+			{
+				Name:    "organization_entries_by_member_cursor",
+				Unique:  false,
+				Columns: []*schema.Column{OrganizationEntriesColumns[3], OrganizationEntriesColumns[4], OrganizationEntriesColumns[0]},
+			},
 		},
 	}
 	// OrganizationProjectsColumns holds the columns for the "organization_projects" table.

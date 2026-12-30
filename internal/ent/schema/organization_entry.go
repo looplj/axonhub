@@ -35,6 +35,7 @@ func (OrganizationEntry) Indexes() []ent.Index {
 	return []ent.Index{
 		index.Fields("organization_id", "reference").Unique().StorageKey("organization_entries_by_reference"),
 		index.Fields("organization_id", "id").StorageKey("organization_entries_by_organization_id"),
+		index.Fields("organization_id", "actor_id", "id").StorageKey("organization_entries_by_member_cursor"),
 	}
 }
 
