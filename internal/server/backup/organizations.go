@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -32,12 +33,13 @@ import (
 )
 
 type BackupOrganization struct {
-	ID        int       `json:"id"`
-	Name      string    `json:"name"`
-	Archived  bool      `json:"archived"`
-	Balance   *int64    `json:"balance,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID            int                    `json:"id"`
+	Name          string                 `json:"name"`
+	Archived      bool                   `json:"archived"`
+	Balance       *int64                 `json:"balance,omitempty"`
+	BillingPolicy map[string]interface{} `json:"billing_policy,omitempty"`
+	CreatedAt     time.Time              `json:"created_at"`
+	UpdatedAt     time.Time              `json:"updated_at"`
 }
 
 type BackupOrganizationLink struct {
@@ -117,6 +119,13 @@ func streamOrganizations(ctx context.Context, db *ent.Client, o *objWriter) erro
 	if held {
 		return fmt.Errorf("organization funds are reserved: reconcile open holds before exporting projects or take a full database snapshot")
 	}
+	reservations, err := db.OrganizationReservation.Query().Exist(ctx)
+	if err != nil {
+		return err
+	}
+	if reservations {
+		return fmt.Errorf("organization reservations exist: reconcile reservations before exporting projects")
+	}
 	if err := streamArrayField(o, "organizations", true, true,
 		func(cursor int) ([]*ent.Organization, int, error) {
 			rows, err := db.Organization.Query().Where(organization.IDGT(cursor)).
@@ -128,7 +137,7 @@ func streamOrganizations(ctx context.Context, db *ent.Client, o *objWriter) erro
 		},
 		func(org *ent.Organization) ([]byte, bool, error) {
 			data, err := json.Marshal(BackupOrganization{
-				ID: org.ID, Name: org.Name, Archived: org.Archived, Balance: &org.Balance, CreatedAt: org.CreatedAt, UpdatedAt: org.UpdatedAt,
+				ID: org.ID, Name: org.Name, Archived: org.Archived, Balance: &org.Balance, BillingPolicy: org.BillingPolicy, CreatedAt: org.CreatedAt, UpdatedAt: org.UpdatedAt,
 			})
 			return data, true, err
 		},
@@ -153,7 +162,7 @@ func streamOrganizations(ctx context.Context, db *ent.Client, o *objWriter) erro
 	)
 }
 
-func restoreOrganizationBackup(ctx context.Context, db *ent.Client, backup BackupData, ledger io.Reader) error {
+func restoreOrganizationBackup(ctx context.Context, db *ent.Client, backup BackupData, ledger io.ReadSeeker) error {
 	if len(backup.Organizations) == 0 && len(backup.OrganizationLinks) == 0 && ledger == nil {
 		return nil
 	}
@@ -178,13 +187,21 @@ func restoreOrganizationStructure(ctx context.Context, db *ent.Client, backup Ba
 		names[src.Name] = true
 		dst, err := db.Organization.Query().Where(organization.NameEQ(src.Name)).Only(ctx)
 		if ent.IsNotFound(err) {
-			dst, err = db.Organization.Create().SetName(src.Name).SetArchived(src.Archived).
+			policy := src.BillingPolicy
+			if policy == nil {
+				policy = map[string]interface{}{}
+			}
+			dst, err = db.Organization.Create().SetName(src.Name).SetArchived(src.Archived).SetBillingPolicy(policy).
 				SetCreatedAt(src.CreatedAt).SetUpdatedAt(src.UpdatedAt).Save(ctx)
 		}
 		if err != nil {
 			return nil, err
 		}
-		if dst.Name != src.Name || !sameBackupIdentityTime(dst.CreatedAt, src.CreatedAt) || dst.Archived != src.Archived {
+		policy := src.BillingPolicy
+		if policy == nil {
+			policy = map[string]interface{}{}
+		}
+		if dst.Name != src.Name || !sameBackupIdentityTime(dst.CreatedAt, src.CreatedAt) || dst.Archived != src.Archived || !reflect.DeepEqual(dst.BillingPolicy, policy) {
 			return nil, fmt.Errorf("organization %q conflicts with the destination", src.Name)
 		}
 		orgs[src.ID] = dst
