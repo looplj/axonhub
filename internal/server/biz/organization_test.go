@@ -806,3 +806,26 @@ func TestOrganizationOperationLifecycle(t *testing.T) {
 		})
 	}
 }
+
+func TestOrganizationGatewayReusedCountersAfterRestore(t *testing.T) {
+	f, _ := setupReservation(t)
+	require.NoError(t, f.service.SetBillingPolicy(f.owner, f.org, BillingPolicy{EnableInference: true, Tariffs: map[string]int64{"model": 12}}))
+	service := &RequestService{AbstractService: f.service.AbstractService, organizations: f.service}
+	req := &ent.Request{ID: 1, ProjectID: f.first, UserID: &f.target, CreatedAt: time.Now().UTC()}
+	old := *req
+	old.CreatedAt = req.CreatedAt.Add(-time.Hour)
+	for _, ref := range []string{legacyGatewayReference(req), gatewayReference(&old)} {
+		f.db.OrganizationEntry.Create().SetOrganizationID(f.org).SetActorID(f.target).SetReference(ReservationDebitReference(ref)).SetKind("debit").SetAmount(12).SetBalance(100).SaveX(f.setup)
+	}
+	active, err := service.BeginOrganizationOperation(f.member, req, "model", "speech")
+	require.NoError(t, err)
+	require.True(t, active)
+	reloaded := *req
+	reloaded.CreatedAt = req.CreatedAt.Truncate(time.Microsecond)
+	for range 2 {
+		require.NoError(t, service.finishOperation(f.member, &reloaded, request.StatusCompleted, "provider", true))
+	}
+	wallet := f.db.Organization.GetX(f.setup, f.org)
+	require.Zero(t, wallet.HeldBalance)
+	require.EqualValues(t, 88, wallet.Balance)
+}

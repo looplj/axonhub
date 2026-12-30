@@ -23,8 +23,14 @@ import (
 	"github.com/looplj/axonhub/internal/pkg/xerrors"
 )
 
-func gatewayReference(req *ent.Request) string {
+func legacyGatewayReference(req *ent.Request) string {
 	return fmt.Sprintf("gateway:%d:%d", req.ProjectID, req.ID)
+}
+
+// A fresh database can reuse both counters after a portable restore. Include
+// the immutable request creation time at the database's timestamp precision.
+func gatewayReference(req *ent.Request) string {
+	return fmt.Sprintf("%s:%d", legacyGatewayReference(req), req.CreatedAt.UnixMicro())
 }
 
 // BeginOrganizationOperation runs after native selection and before transport dispatch.
@@ -55,6 +61,14 @@ func (s *RequestService) BeginOrganizationOperation(ctx context.Context, req *en
 		}
 		if o.Archived {
 			return 0, xerrors.ForbiddenError("archived organization")
+		}
+		// An in-flight operation created before the identity change must not dispatch twice.
+		legacy, err := db.OrganizationReservation.Query().Where(r.OrganizationIDEQ(o.ID), r.ReservationIDEQ(legacyGatewayReference(req))).Exist(host)
+		if err != nil {
+			return 0, err
+		}
+		if legacy {
+			return 0, xerrors.AlreadyExistsError("gateway reservation")
 		}
 		return o.ID, nil
 	})
@@ -108,7 +122,7 @@ func (s *RequestService) finishOperation(ctx context.Context, req *ent.Request, 
 	id := gatewayReference(req)
 	row, err := organizationRead(ctx, s.organizations, "organization-terminal", func(host context.Context, db *ent.Client) (*ent.OrganizationReservation, error) {
 		q := db.OrganizationReservation.Query().Where(
-			r.ProjectIDEQ(req.ProjectID), r.ReservationIDEQ(id), r.APIKeyIDEQ(req.APIKeyID),
+			r.ProjectIDEQ(req.ProjectID), r.ReservationIDIn(id, legacyGatewayReference(req)), r.APIKeyIDEQ(req.APIKeyID),
 		)
 		if req.UserID != nil {
 			q.Where(r.MemberIDEQ(*req.UserID))
@@ -121,6 +135,7 @@ func (s *RequestService) finishOperation(ctx context.Context, req *ent.Request, 
 	if err != nil {
 		return err
 	}
+	id = row.ReservationID
 	if row.Status == r.StatusReleased || row.Status == r.StatusSettled {
 		return nil
 	}
