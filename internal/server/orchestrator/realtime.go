@@ -614,6 +614,7 @@ type RealtimeConversation struct {
 	reservationOrder              int
 	clearingInput                 *realtimeResponse
 	auditsCreated                 int
+	deniedAudits                  []*realtimeResponse
 	pendingInput                  *realtimeResponse
 	committedInputs               []*realtimeResponse
 	pendingCommits                []realtimeAudioCommit
@@ -1284,6 +1285,7 @@ func (c *RealtimeConversation) withPriceAudit(fields map[string]any) map[string]
 	return fields
 }
 
+// createResponse runs with c.mu held, before the audit joins billable session state.
 func (c *RealtimeConversation) createResponse(id string) (*realtimeResponse, error) {
 	if c.auditsCreated >= 512 {
 		return nil, errors.New("realtime audit limit reached")
@@ -1297,16 +1299,44 @@ func (c *RealtimeConversation) createResponse(id string) (*realtimeResponse, err
 		return nil, errors.New("realtime audit create failed")
 	}
 	req.ChannelID = c.target.Channel.ID
+	c.auditsCreated++
+	c.auditIDs = append(c.auditIDs, req.ID)
+	r := &realtimeResponse{request: req, started: time.Now()}
 	op := "realtime"
 	if c.target.Translation {
 		op = "realtime_translation"
 	}
 	if _, err := c.service.Requests.BeginOrganizationOperation(c.ctx, req, c.target.Model, op); err != nil {
+		r.auditSummary = c.withPriceAudit(map[string]any{
+			"realtime": true, "usage_confirmed": false, "error_code": "organization_admission_failed",
+			"operation": op, "upstream_model": c.target.Model, "upstream_format": c.target.APIFormat,
+		})
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.ctx), 5*time.Second)
+		defer cancel()
+		if !c.finalizeDeniedAudit(ctx, r) {
+			c.deniedAudits = append(c.deniedAudits, r)
+		}
 		return nil, err
 	}
-	c.auditsCreated++
-	c.auditIDs = append(c.auditIDs, req.ID)
-	return &realtimeResponse{request: req, started: time.Now()}, nil
+	return r, nil
+}
+
+func (c *RealtimeConversation) finalizeDeniedAudit(ctx context.Context, r *realtimeResponse) bool {
+	latency := &biz.LatencyMetrics{LatencyMs: lo.ToPtr(time.Since(r.started).Milliseconds())}
+	if err := c.service.Requests.UpdateRealtimeAudit(ctx, r.request, request.StatusFailed, r.request.ExternalID, r.auditSummary, latency, nil); err != nil {
+		log.Warn(ctx, "realtime organization admission audit finalization failed", log.Int("request_id", r.request.ID), log.Cause(err))
+		return false
+	}
+	return true
+}
+
+func (c *RealtimeConversation) retryDeniedAudits(ctx context.Context) {
+	c.deniedAudits = slices.DeleteFunc(c.deniedAudits, func(r *realtimeResponse) bool {
+		return ctx.Err() == nil && c.finalizeDeniedAudit(ctx, r)
+	})
+	if ctx.Err() != nil && len(c.deniedAudits) > 0 {
+		log.Warn(context.WithoutCancel(ctx), "realtime organization admission audit drain deadline exceeded", log.Int("remaining_audits", len(c.deniedAudits)))
+	}
 }
 
 func (c *RealtimeConversation) aliasModel(data []byte) []byte {
@@ -1353,6 +1383,7 @@ func (c *RealtimeConversation) Close() {
 	defer c.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.ctx), 10*time.Second)
 	defer cancel()
+	defer c.retryDeniedAudits(ctx)
 	if c.translation != nil {
 		c.closeTranslation(ctx)
 		return
