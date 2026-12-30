@@ -75,7 +75,7 @@ func streamOrganizationLedger(ctx context.Context, db *ent.Client, o *objWriter)
 
 // decodeBackup spools ledger entries independently of JSON field order. Other
 // backup fields retain their existing representation.
-func decodeBackup(data io.Reader, includeProjects bool) (_ BackupData, _ io.Reader, _ func(), err error) {
+func decodeBackup(data io.Reader, includeProjects bool) (_ BackupData, _ io.ReadSeeker, _ func(), err error) {
 	dec := json.NewDecoder(data)
 	open, err := dec.Token()
 	if err != nil || open != json.Delim('{') {
@@ -182,6 +182,40 @@ func skipBackupValue(dec *json.Decoder) error {
 	}
 }
 
+// validateOrganizationLedgerActors verifies all portable actor identities before
+// any project or organization rows are written. Backups intentionally exclude
+// users, so a destination must already contain each matching identity.
+func validateOrganizationLedgerActors(ctx context.Context, db *ent.Client, ledger io.ReadSeeker) error {
+	if ledger == nil {
+		return nil
+	}
+	if _, err := ledger.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	seen := make(map[string]struct{})
+	dec := json.NewDecoder(ledger)
+	for {
+		var entry organizationLedgerEntry
+		err := dec.Decode(&entry)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		identity := entry.ActorEmail + "\x00" + entry.ActorCreatedAt.UTC().Format(time.RFC3339Nano)
+		if _, ok := seen[identity]; ok {
+			continue
+		}
+		if _, err := findOrganizationLedgerActor(ctx, db, entry); err != nil {
+			return err
+		}
+		seen[identity] = struct{}{}
+	}
+	_, err := ledger.Seek(0, io.SeekStart)
+	return err
+}
+
 type ledgerRestoreState struct {
 	source      BackupOrganization
 	destination *ent.Organization
@@ -193,7 +227,7 @@ type ledgerRestoreState struct {
 var ledgerReference = regexp.MustCompile(`^[a-z0-9][a-z0-9._:-]{0,95}$`)
 
 func restoreOrganizationLedger(ctx context.Context, db *ent.Client, sources []BackupOrganization,
-	organizations map[int]*ent.Organization, ledger io.Reader,
+	organizations map[int]*ent.Organization, ledger io.ReadSeeker,
 ) error {
 	wallets := make(map[int]*ledgerRestoreState, len(sources))
 	for _, src := range sources {
@@ -331,7 +365,7 @@ func findOrganizationLedgerActor(ctx context.Context, db *ent.Client, entry orga
 		page = query.Clone().Where(user.IDGT(candidates[len(candidates)-1].ID))
 	}
 	if actor == nil {
-		return nil, fmt.Errorf("no verifiable actor for ledger entry %d", entry.ID)
+		return nil, fmt.Errorf("no verifiable actor for ledger entry %d: create or restore user %q with creation time %s before restoring projects", entry.ID, entry.ActorEmail, entry.ActorCreatedAt.UTC().Format(time.RFC3339Nano))
 	}
 	return actor, nil
 }

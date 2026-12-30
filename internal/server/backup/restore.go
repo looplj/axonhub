@@ -11,6 +11,7 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"github.com/samber/lo"
 
+	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/apikey"
@@ -69,6 +70,13 @@ func (svc *BackupService) Restore(ctx context.Context, data io.Reader, opts Rest
 	if err := checkBackupOwner(txCtx, txClient); err != nil {
 		return err
 	}
+	if opts.IncludeProjects {
+		if _, err := authz.RunAsHost(txCtx, txClient, "validate-organization-ledger-actors", func(host context.Context) (struct{}, error) {
+			return struct{}{}, validateOrganizationLedgerActors(host, txClient, ledger)
+		}); err != nil {
+			return err
+		}
+	}
 
 	if err := svc.restore(txCtx, txClient, backupData, opts, ledger); err != nil {
 		return err
@@ -87,7 +95,7 @@ func (svc *BackupService) Restore(ctx context.Context, data io.Reader, opts Rest
 	return nil
 }
 
-func (svc *BackupService) restore(ctx context.Context, db *ent.Client, backupData BackupData, opts RestoreOptions, ledger io.Reader) error {
+func (svc *BackupService) restore(ctx context.Context, db *ent.Client, backupData BackupData, opts RestoreOptions, ledger io.ReadSeeker) error {
 	if opts.IncludeSystemConfigs {
 		if err := svc.restoreSystemConfigs(ctx, db, backupData.SystemConfigs); err != nil {
 			return err
