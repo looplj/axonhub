@@ -1,6 +1,7 @@
 // 职责: 验证组织权限、项目隔离、成员事务与整数收支。
 // 关联文件:
 //   internal/server/biz/organization.go
+//   internal/server/biz/organization_billing.go
 //   internal/server/biz/organization_report.go
 //   internal/server/biz/organization_wallet.go
 
@@ -22,6 +23,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/enttest"
 	"github.com/looplj/axonhub/internal/ent/organizationentry"
 	"github.com/looplj/axonhub/internal/ent/organizationproject"
+	"github.com/looplj/axonhub/internal/ent/organizationreservation"
 	"github.com/looplj/axonhub/internal/ent/project"
 	"github.com/looplj/axonhub/internal/ent/role"
 	"github.com/looplj/axonhub/internal/ent/user"
@@ -54,7 +56,7 @@ func setupOrganizations(t *testing.T) organizationFixture {
 	for _, pid := range []int{first, second} {
 		db.UserProject.Create().SetUserID(admin.ID).SetProjectID(pid).SetIsOwner(true).SaveX(setup)
 	}
-	db.UserProject.Create().SetUserID(member.ID).SetProjectID(first).SaveX(setup)
+	db.UserProject.Create().SetUserID(member.ID).SetProjectID(first).SetScopes([]string{"write_requests"}).SaveX(setup)
 	s := NewOrganizationService(db, users)
 	id, err := s.Create(owner, "Team", []int{first, second})
 	require.NoError(t, err)
@@ -410,6 +412,156 @@ func TestOrganizationDispatchFence(t *testing.T) {
 	require.Equal(t, int64(88), o.Balance)
 	require.Zero(t, o.HeldBalance)
 	require.Equal(t, 2, f.db.OrganizationEntry.Query().CountX(f.setup))
+}
+
+func TestOrganizationDispatchRejectsChangedAuthorization(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		revoke func(*testing.T, organizationFixture)
+	}{
+		{"inactive-user", func(t *testing.T, f organizationFixture) {
+			f.db.User.UpdateOneID(f.target).SetStatus(user.StatusDeactivated).ExecX(f.setup)
+		}},
+		{"archived-project", func(t *testing.T, f organizationFixture) {
+			f.db.Project.UpdateOneID(f.first).SetStatus(project.StatusArchived).ExecX(f.setup)
+		}},
+		{"deleted-project", func(t *testing.T, f organizationFixture) {
+			projects := NewProjectService(ProjectServiceParams{Ent: f.db})
+			require.NoError(t, projects.DeleteProject(f.owner, f.first))
+		}},
+		{"archived-organization", func(t *testing.T, f organizationFixture) {
+			require.NoError(t, f.service.SetArchived(f.owner, f.org, true))
+		}},
+		{"removed-member", func(t *testing.T, f organizationFixture) {
+			f.db.UserProject.Delete().Where(userproject.UserIDEQ(f.target), userproject.ProjectIDEQ(f.first)).ExecX(f.setup)
+		}},
+		{"removed-scope", func(t *testing.T, f organizationFixture) {
+			f.db.UserProject.Update().Where(userproject.UserIDEQ(f.target), userproject.ProjectIDEQ(f.first)).SetScopes([]string{}).ExecX(f.setup)
+		}},
+		{"reduced-quota", func(t *testing.T, f organizationFixture) {
+			require.NoError(t, f.service.SetBillingPolicy(f.owner, f.org, BillingPolicy{
+				Tariffs: map[string]int64{"model": 50}, MemberLimits: []MemberLimit{{UserID: f.target, Limit: 11}},
+			}))
+		}},
+		{"removed-model-access", func(t *testing.T, f organizationFixture) {
+			require.NoError(t, f.service.SetBillingPolicy(f.owner, f.org, BillingPolicy{
+				Tariffs: map[string]int64{"model": 12}, Groups: []AccessGroup{{ID: "different", Models: []string{"other"}}},
+				MemberLimits: []MemberLimit{{UserID: f.target, GroupID: "different"}},
+			}))
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f, input := setupReservation(t)
+			hold, err := f.service.Reserve(f.member, input)
+			require.NoError(t, err)
+			test.revoke(t, f)
+			require.Error(t, f.service.StartReservation(f.member, input))
+			current := f.db.OrganizationReservation.GetX(f.setup, hold.ID)
+			require.Equal(t, organizationreservation.StatusPending, current.Status)
+			require.EqualValues(t, 12, current.PriceSnapshot)
+			require.EqualValues(t, 12, f.db.Organization.GetX(f.setup, f.org).HeldBalance)
+			require.NoError(t, f.service.Release(f.member, f.org, hold.ReservationID))
+			require.Zero(t, f.db.Organization.GetX(f.setup, f.org).HeldBalance)
+			require.Equal(t, 1, f.db.OrganizationEntry.Query().CountX(f.setup))
+		})
+	}
+}
+
+func TestOrganizationTariffChangeDoesNotRepricePending(t *testing.T) {
+	f, input := setupReservation(t)
+	hold, err := f.service.Reserve(f.member, input)
+	require.NoError(t, err)
+	require.NoError(t, f.service.SetBillingPolicy(f.owner, f.org, BillingPolicy{Tariffs: map[string]int64{"model": 50}}))
+	require.NoError(t, f.service.StartReservation(f.member, input))
+	current := f.db.OrganizationReservation.GetX(f.setup, hold.ID)
+	require.EqualValues(t, 12, current.PriceSnapshot)
+	require.EqualValues(t, 12, current.Amount)
+}
+
+func TestOrganizationReservationRejectsAmbientTransaction(t *testing.T) {
+	for _, name := range []string{"reserve", "start"} {
+		t.Run(name, func(t *testing.T) {
+			f, in := setupReservation(t)
+			if name == "start" {
+				_, err := f.service.Reserve(f.member, in)
+				require.NoError(t, err)
+			}
+			tx, err := f.db.Tx(t.Context())
+			require.NoError(t, err)
+			txCtx := ent.NewContext(ent.NewTxContext(f.member, tx), tx.Client())
+			if name == "reserve" {
+				_, err = f.service.Reserve(txCtx, in)
+			} else {
+				err = f.service.StartReservation(txCtx, in)
+			}
+			require.NoError(t, tx.Rollback())
+			require.ErrorContains(t, err, "independent transaction")
+			if name == "reserve" {
+				require.Zero(t, f.db.OrganizationReservation.Query().CountX(f.setup))
+				require.Zero(t, f.db.Organization.GetX(f.setup, f.org).HeldBalance)
+				return
+			}
+			require.Equal(t, organizationreservation.StatusPending, f.db.OrganizationReservation.Query().OnlyX(f.setup).Status)
+			require.EqualValues(t, 12, f.db.Organization.GetX(f.setup, f.org).HeldBalance)
+		})
+	}
+}
+
+func TestOrganizationConcurrentHoldsRespectMemberLimit(t *testing.T) {
+	dsn := "file:" + filepath.Join(t.TempDir(), "holds.db") + "?_journal_mode=WAL&_busy_timeout=5000&_fk=1"
+	clients := [2]*ent.Client{
+		enttest.NewEntClient(t, "sqlite3", dsn),
+		enttest.NewEntClient(t, "sqlite3", dsn),
+	}
+	defer clients[0].Close()
+	defer clients[1].Close()
+
+	setup := authz.WithTestBypass(t.Context())
+	owner := createOwnerUser(t, setup, clients[0])
+	ownerCtx := contexts.WithUser(authz.NewUserContext(t.Context(), owner.ID), owner)
+	project := clients[0].Project.Create().SetName("shared-project").SaveX(setup)
+	member := clients[0].User.Create().SetEmail("limit-member@example.com").SetPassword("unused").SaveX(setup)
+	clients[0].UserProject.Create().SetUserID(member.ID).SetProjectID(project.ID).SetScopes([]string{"write_requests"}).SaveX(setup)
+
+	organizations := NewOrganizationService(clients[0], nil)
+	org, err := organizations.Create(ownerCtx, "Team", []int{project.ID})
+	require.NoError(t, err)
+	_, err = organizations.RecordPayment(ownerCtx, org, UnitPayment{Reference: "credit", Kind: "credit", Amount: 100})
+	require.NoError(t, err)
+	require.NoError(t, organizations.SetBillingPolicy(ownerCtx, org, BillingPolicy{
+		Tariffs: map[string]int64{"model": 12}, MemberLimits: []MemberLimit{{UserID: member.ID, Limit: 20}},
+	}))
+
+	inputs := [2]ReservationInput{
+		{OrganizationID: org, ProjectID: project.ID, UserID: member.ID, Principal: "user", Model: "model", ReservationID: "concurrent-1", Operation: "chat"},
+		{OrganizationID: org, ProjectID: project.ID, UserID: member.ID, Principal: "user", Model: "model", ReservationID: "concurrent-2", Operation: "chat"},
+	}
+	var results [2]error
+	started := make(chan struct{})
+	done := make(chan int, 2)
+	for i := range inputs {
+		go func(index int, db *ent.Client, input ReservationInput) {
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					t.Errorf("concurrent reservation panicked: %v", recovered)
+					results[index] = errors.New("panic")
+					done <- index
+				}
+			}()
+			memberCtx := contexts.WithUser(authz.NewUserContext(ent.NewContext(t.Context(), db), member.ID), member)
+			<-started
+			_, results[index] = NewOrganizationService(db, nil).Reserve(memberCtx, input)
+			done <- index
+		}(i, clients[i], inputs[i])
+	}
+	close(started)
+	<-done
+	<-done
+	require.NotEqual(t, results[0] == nil, results[1] == nil)
+	require.Equal(t, 1, clients[0].OrganizationReservation.Query().CountX(setup))
+	organization := clients[0].Organization.GetX(setup, org)
+	require.EqualValues(t, 12, organization.HeldBalance)
+	require.EqualValues(t, 100, organization.Balance)
 }
 
 func TestOrganizationCancelPending(t *testing.T) {
