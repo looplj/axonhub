@@ -16,6 +16,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/project"
 	"github.com/looplj/axonhub/internal/ent/system"
 	"github.com/looplj/axonhub/internal/objects"
+	"github.com/looplj/axonhub/internal/pkg/xcache"
 	"github.com/looplj/axonhub/internal/server/biz"
 )
 
@@ -832,4 +833,40 @@ func TestBackupService_Restore_UsageStatsWithRequestLogs(t *testing.T) {
 	require.Equal(t, int64(150), usageLogs[0].TotalTokens)
 	require.NotNil(t, usageLogs[0].TotalCost)
 	require.Equal(t, *usage.TotalCost, *usageLogs[0].TotalCost)
+}
+
+func TestRestoreProjectCacheAfterCommit(t *testing.T) {
+	client, svc, ctx := setupBackupTest(t)
+	defer client.Close()
+	projects := biz.NewProjectService(biz.ProjectServiceParams{Ent: client, CacheConfig: xcache.Config{Mode: xcache.ModeMemory}})
+	svc.projectService = projects
+	existing := client.Project.Create().SetName("cached").SetStatus(project.StatusActive).SaveX(ctx)
+	read := func(id int) project.Status {
+		t.Helper()
+		got, err := projects.GetProjectByID(ctx, id)
+		require.NoError(t, err)
+		return got.Status
+	}
+	restore := func(rows ...*BackupProject) error {
+		t.Helper()
+		data, err := json.Marshal(BackupData{Version: BackupVersion, Projects: rows})
+		require.NoError(t, err)
+		return svc.Restore(ctx, bytes.NewReader(data), RestoreOptions{IncludeProjects: true, ProjectConflictStrategy: ConflictStrategyOverwrite})
+	}
+	row := func(name string, status project.Status) *BackupProject {
+		return &BackupProject{Project: ent.Project{Name: name, Status: status}}
+	}
+
+	require.Equal(t, project.StatusActive, read(existing.ID))
+	// Warm a negative cache entry for the next local ID before importing a new project.
+	_, err := projects.GetProjectByID(ctx, existing.ID+1)
+	require.ErrorIs(t, err, biz.ErrProjectNotFound)
+	require.NoError(t, restore(row("cached", project.StatusArchived), row("new", project.StatusActive)))
+	require.Equal(t, project.StatusArchived, read(existing.ID))
+	require.Equal(t, project.StatusActive, read(existing.ID+1))
+	require.Error(t, restore(row("cached", project.StatusActive), row("bad", "invalid")))
+	require.Equal(t, project.StatusArchived, client.Project.GetX(ctx, existing.ID).Status)
+	require.Equal(t, project.StatusArchived, read(existing.ID))
+	require.NoError(t, restore(row("cached", project.StatusActive)))
+	require.Equal(t, project.StatusActive, read(existing.ID))
 }

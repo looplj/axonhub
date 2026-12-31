@@ -71,8 +71,9 @@ func TestAdminGraphqlRestoreAcceptsLargeMultipartUpload(t *testing.T) {
 	handler := NewGraphqlHandlers(Dependencies{
 		Ent: db,
 		BackupService: backup.NewBackupService(backup.BackupServiceParams{
-			Ent:           db,
-			SystemService: biz.NewSystemService(biz.SystemServiceParams{Ent: db}),
+			Ent:            db,
+			ProjectService: biz.NewProjectService(biz.ProjectServiceParams{Ent: db}),
+			SystemService:  biz.NewSystemService(biz.SystemServiceParams{Ent: db}),
 		}),
 	})
 
