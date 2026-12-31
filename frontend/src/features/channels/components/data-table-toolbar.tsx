@@ -100,7 +100,7 @@ export function DataTableToolbar<TData>({
         )}
         {t('channels.filters.providerToggle')}
       </Button>
-      {statusColumn && <ArchiveStatusFilter column={statusColumn} resource='channels' />}
+      {statusColumn && <ArchiveStatusFilter column={statusColumn} />}
       {table.getColumn('tags') && tagOptions?.length > 0 && (
         <DataTableFacetedFilter column={table.getColumn('tags')} title={t('channels.filters.tags')} options={tagOptions} singleSelect />
       )}

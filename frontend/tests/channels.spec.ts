@@ -142,20 +142,25 @@ test.describe('Admin Channels Management', () => {
       .and(page.locator('[aria-haspopup="dialog"]'))
       .first()
     await statusFilterButton.click()
-    const allStatusesQuery = captureGraphQL(page, 'QueryChannels', () => page.getByTestId('show-archived-channels').check())
-    expect((await allStatusesQuery).variables.input.where.statusIn).toEqual(['enabled', 'disabled', 'archived'])
-
-    // Select Archived filter - it's a CommandItem, not a menuitemcheckbox
-    // Use a more flexible selector
+    // Enabled and Disabled are checked by default; adding Archived shows all three.
     const archivedFilter = page
       .getByRole('option', { name: /Archived|已归档/i })
       .or(page.locator('[role="option"]').filter({ hasText: /Archived|已归档/i }))
     await expect(archivedFilter).toBeVisible({ timeout: 5000 })
+    const allStatusesQuery = captureGraphQL(page, 'QueryChannels', () => archivedFilter.click())
+    expect((await allStatusesQuery).variables.input.where.statusIn).toEqual(['enabled', 'disabled', 'archived'])
+
     const clearedQuery = captureGraphQL(page, 'QueryChannels', () =>
       page.getByRole('option', { name: /Clear filters|清除筛选/i }).click(),
     )
     expect((await clearedQuery).variables.input.where.statusIn).toEqual(['enabled', 'disabled'])
-    const archivedOnlyQuery = captureGraphQL(page, 'QueryChannels', () => archivedFilter.click())
+    // Adding Archived to the defaults shows all three; deselecting the
+    // other two leaves Archived only.
+    await archivedFilter.click()
+    await page.getByRole('option', { name: /^(Enabled|启用)/i }).first().click()
+    const archivedOnlyQuery = captureGraphQL(page, 'QueryChannels', () =>
+      page.getByRole('option', { name: /^(Disabled|禁用)/i }).first().click(),
+    )
     expect((await archivedOnlyQuery).variables.input.where.statusIn).toEqual(['archived'])
     await page.keyboard.press('Escape')
 

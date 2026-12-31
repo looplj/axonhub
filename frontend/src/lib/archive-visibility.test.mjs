@@ -12,7 +12,7 @@ const transpiled = ts.transpileModule(source, {
   },
 }).outputText;
 const moduleUrl = `data:text/javascript;base64,${Buffer.from(transpiled).toString('base64')}`;
-const { DEFAULT_STATUSES, ALL_STATUSES, hasArchivedStatus, withArchivedStatus } = await import(moduleUrl);
+const { DEFAULT_STATUSES, ALL_STATUSES, toggleStatusSelection } = await import(moduleUrl);
 
 test('exports default and all statuses in display order', () => {
   assert.deepEqual(DEFAULT_STATUSES, ['enabled', 'disabled']);
@@ -20,51 +20,34 @@ test('exports default and all statuses in display order', () => {
 });
 
 test('returns the canonical empty selection for the default pair', () => {
-  assert.deepEqual(withArchivedStatus([], false), []);
-  assert.deepEqual(withArchivedStatus(['disabled', 'enabled'], false), []);
+  assert.deepEqual(toggleStatusSelection([], 'enabled'), ['disabled']);
+  assert.deepEqual(toggleStatusSelection([], 'disabled'), ['enabled']);
+  assert.deepEqual(toggleStatusSelection(['disabled', 'enabled'], 'enabled'), ['disabled']);
+  assert.deepEqual(toggleStatusSelection(['enabled', 'disabled', 'archived'], 'archived'), []);
 });
 
-test('includes all statuses when archived is requested', () => {
-  assert.deepEqual(withArchivedStatus([], true), ['enabled', 'disabled', 'archived']);
-  assert.deepEqual(withArchivedStatus(['enabled', 'disabled'], true), ['enabled', 'disabled', 'archived']);
+test('adds archived to the default pair from an empty selection', () => {
+  assert.deepEqual(toggleStatusSelection([], 'archived'), ['enabled', 'disabled', 'archived']);
 });
 
-test('preserves archived-only selection', () => {
-  assert.deepEqual(withArchivedStatus(['archived'], true), ['archived']);
-  assert.deepEqual(hasArchivedStatus(['archived']), true);
+test('preserves archived-only selection when toggling other statuses', () => {
+  assert.deepEqual(toggleStatusSelection(['archived'], 'enabled'), ['enabled', 'archived']);
+  assert.deepEqual(toggleStatusSelection(['archived'], 'disabled'), ['disabled', 'archived']);
+  assert.deepEqual(toggleStatusSelection(['archived'], 'archived'), []);
 });
 
 test('preserves mixed enabled and archived selection', () => {
-  assert.deepEqual(withArchivedStatus(['enabled', 'archived'], true), ['enabled', 'archived']);
-  assert.deepEqual(withArchivedStatus(['disabled', 'archived'], true), ['disabled', 'archived']);
+  assert.deepEqual(toggleStatusSelection(['enabled', 'archived'], 'disabled'), ['enabled', 'disabled', 'archived']);
+  assert.deepEqual(toggleStatusSelection(['enabled', 'archived'], 'archived'), ['enabled']);
+  assert.deepEqual(toggleStatusSelection(['disabled', 'archived'], 'archived'), ['disabled']);
+});
+
+test('toggles a single enabled status off and on', () => {
+  assert.deepEqual(toggleStatusSelection(['enabled'], 'enabled'), []);
+  assert.deepEqual(toggleStatusSelection([], 'enabled'), ['disabled']);
 });
 
 test('deduplicates valid statuses and ignores invalid statuses', () => {
-  assert.deepEqual(withArchivedStatus(['archived', 'enabled', 'archived', 'invalid', 'enabled'], true), ['enabled', 'archived']);
-  assert.deepEqual(withArchivedStatus(['disabled', 'enabled', 'disabled'], true), ['enabled', 'disabled', 'archived']);
-});
-
-test('checkbox adds archived to an empty default selection', () => {
-  assert.deepEqual(withArchivedStatus([], true), ['enabled', 'disabled', 'archived']);
-});
-
-test('checkbox preserves an archived-only selection', () => {
-  assert.deepEqual(withArchivedStatus(['archived'], true), ['archived']);
-});
-
-test('checkbox removes archived from an archived-only selection', () => {
-  assert.deepEqual(withArchivedStatus(['archived'], false), []);
-});
-
-test('checkbox removes archived from a mixed selection', () => {
-  assert.deepEqual(withArchivedStatus(['enabled', 'archived'], false), ['enabled']);
-});
-
-test('checkbox removes archived from all statuses and restores the default', () => {
-  assert.deepEqual(withArchivedStatus(['enabled', 'disabled', 'archived'], false), []);
-});
-
-test('detects archived only when that status is selected', () => {
-  assert.equal(hasArchivedStatus(['enabled', 'disabled']), false);
-  assert.equal(hasArchivedStatus(['enabled', 'archived']), true);
+  assert.deepEqual(toggleStatusSelection(['archived', 'enabled', 'archived', 'invalid', 'enabled'], 'disabled'), ['enabled', 'disabled', 'archived']);
+  assert.deepEqual(toggleStatusSelection(['disabled', 'enabled', 'disabled'], 'archived'), ['enabled', 'disabled', 'archived']);
 });

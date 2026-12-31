@@ -253,17 +253,22 @@ test.describe('Admin Models Management', () => {
     await expect(modelsTable.locator('tbody tr').filter({ hasText: modelName })).toHaveCount(0)
 
     await statusFilterButton.click()
-    const allStatusesQuery = captureGraphQL(page, 'GetModels', () => page.getByTestId('show-archived-models').check())
+    // Enabled and Disabled are checked by default; adding Archived shows all three.
+    const archivedFilter = page.getByRole('option', { name: /^Archived|已归档/i }).first()
+    const allStatusesQuery = captureGraphQL(page, 'GetModels', () => archivedFilter.click())
     expect((await allStatusesQuery).variables.where.statusIn).toEqual(['enabled', 'disabled', 'archived'])
     const archivedRow = modelsTable.locator('tbody tr').filter({ hasText: modelName })
     await expect(archivedRow).toBeVisible()
 
-    const statusPopover = page.getByRole('dialog').filter({ has: page.getByTestId('show-archived-models') })
-    await statusPopover.getByRole('option', { name: /Clear filters|清除筛选/i }).click()
+    await page.getByRole('option', { name: /Clear filters|清除筛选/i }).click()
     await expect(statusFilterButton).not.toContainText(/Archived|已归档/i)
     await expect(modelsTable.locator('tbody tr').filter({ hasText: modelName })).toHaveCount(0)
+    // Adding Archived to the defaults shows all three; deselecting the
+    // other two leaves Archived only.
+    await archivedFilter.click()
+    await page.getByRole('option', { name: /^(Enabled|启用)/i }).first().click()
     const archivedOnlyQuery = captureGraphQL(page, 'GetModels', () =>
-      statusPopover.getByRole('option', { name: /^Archived|已归档/i }).click(),
+      page.getByRole('option', { name: /^(Disabled|禁用)/i }).first().click(),
     )
     expect((await archivedOnlyQuery).variables.where.statusIn).toEqual(['archived'])
     await page.keyboard.press('Escape')
@@ -282,7 +287,7 @@ test.describe('Admin Models Management', () => {
 
     const restoredDefaultQuery = captureGraphQL(page, 'GetModels', async () => {
       await statusFilterButton.click()
-      await statusPopover.getByRole('option', { name: /Clear filters|清除筛选/i }).click()
+      await page.getByRole('option', { name: /Clear filters|清除筛选/i }).click()
       await page.keyboard.press('Escape')
     })
     expect((await restoredDefaultQuery).variables.where.statusIn).toEqual(['enabled', 'disabled'])

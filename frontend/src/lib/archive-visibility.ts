@@ -8,19 +8,15 @@
 export const DEFAULT_STATUSES = ['enabled', 'disabled'] as const;
 export const ALL_STATUSES = ['enabled', 'disabled', 'archived'] as const;
 
-export function hasArchivedStatus(statuses: readonly string[]): boolean {
-  return statuses.includes('archived');
-}
-
-export function withArchivedStatus(statuses: readonly string[], includeArchived: boolean): string[] {
-  const requested = new Set(includeArchived && statuses.length === 0 ? DEFAULT_STATUSES : statuses);
-  if (includeArchived) {
-    requested.add('archived');
+export function toggleStatusSelection(statuses: readonly string[], status: string): string[] {
+  const requested = new Set(statuses.length > 0 ? statuses : DEFAULT_STATUSES);
+  if (requested.has(status)) {
+    requested.delete(status);
   } else {
-    requested.delete('archived');
+    requested.add(status);
   }
 
-  const selected = ALL_STATUSES.filter((status) => requested.has(status));
-  const isDefault = selected.length === DEFAULT_STATUSES.length && DEFAULT_STATUSES.every((status) => selected.includes(status));
+  const selected = ALL_STATUSES.filter((statusValue) => requested.has(statusValue));
+  const isDefault = selected.length === DEFAULT_STATUSES.length && DEFAULT_STATUSES.every((value) => selected.includes(value));
   return selected.length === 0 || isDefault ? [] : [...selected];
 }
