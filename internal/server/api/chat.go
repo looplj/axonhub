@@ -15,9 +15,13 @@ import (
 
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/log"
+	"github.com/looplj/axonhub/internal/server/biz"
+	"github.com/looplj/axonhub/internal/server/middleware"
 	"github.com/looplj/axonhub/internal/server/orchestrator"
+	"github.com/looplj/axonhub/internal/server/safeguards"
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
+	"github.com/looplj/axonhub/llm/pipeline"
 	"github.com/looplj/axonhub/llm/streams"
 	"github.com/looplj/axonhub/llm/transformer/openai/codex"
 )
@@ -34,6 +38,9 @@ type StreamWriter func(c *gin.Context, stream streams.Stream[*httpclient.StreamE
 type SSEKeepAliveConfig struct {
 	Enabled  bool
 	Interval time.Duration
+	// BeforeFirstToken starts heartbeats before the orchestrator returns the
+	// upstream stream, so a slow prefill still produces downstream bytes.
+	BeforeFirstToken bool
 }
 
 type sseHeartbeatFormat uint8
@@ -50,21 +57,25 @@ type ChatCompletionHandlers struct {
 	sseKeepAlive               SSEKeepAliveConfig
 	sseHeartbeatFormat         sseHeartbeatFormat
 	streamAdapterFactory       streamAdapterFactory
+	safeguardsConfig           safeguards.Config
+	safeguardsConfigProvider   func(context.Context) (safeguards.Config, error)
+	reviewer                   safeguards.ClassifierFunc
+	inputUsageCache            *inputUsageCache
 }
 
 func NewChatCompletionHandlers(orchestrator *orchestrator.ChatCompletionOrchestrator) *ChatCompletionHandlers {
 	return &ChatCompletionHandlers{
 		ChatCompletionOrchestrator: orchestrator,
 		StreamWriter:               WriteSSEStream,
+		inputUsageCache:            newInputUsageCache(),
 	}
 }
 
 // WithStreamWriter returns a new ChatCompletionHandlers with the specified stream writer.
 func (handlers *ChatCompletionHandlers) WithStreamWriter(writer StreamWriter) *ChatCompletionHandlers {
-	return &ChatCompletionHandlers{
-		ChatCompletionOrchestrator: handlers.ChatCompletionOrchestrator,
-		StreamWriter:               writer,
-	}
+	copy := *handlers
+	copy.StreamWriter = writer
+	return &copy
 }
 
 func (handlers *ChatCompletionHandlers) ChatCompletion(c *gin.Context) {
@@ -83,6 +94,14 @@ func (handlers *ChatCompletionHandlers) ChatCompletion(c *gin.Context) {
 }
 
 func (handlers *ChatCompletionHandlers) ChatCompletionWithRequest(c *gin.Context, genericReq *httpclient.Request) {
+	if genericReq != nil {
+		cancel := middleware.SelectLLMTimeout(c, requestStreams(genericReq))
+		defer cancel()
+		if genericReq.RawRequest != nil {
+			genericReq.RawRequest = genericReq.RawRequest.WithContext(c.Request.Context())
+		}
+	}
+	started := time.Now()
 	ctx := c.Request.Context()
 
 	if genericReq == nil || len(genericReq.Body) == 0 {
@@ -90,11 +109,46 @@ func (handlers *ChatCompletionHandlers) ChatCompletionWithRequest(c *gin.Context
 		return
 	}
 
-	// log.Debug(ctx, "Chat completion request", log.Any("request", genericReq))
+	config := handlers.safeguardsConfig
+	// Only Claude Code requests asking for server-side safeguards need the settings lookup.
+	if handlers.safeguardsConfigProvider != nil && gjson.GetBytes(genericReq.Body, "safeguards.#(type==\"dangerous_tool_use\")").Exists() {
+		var err error
+		config, err = handlers.safeguardsConfigProvider(ctx)
+		if err != nil {
+			log.Error(ctx, "Unable to load Claude Code safeguards settings", log.Cause(err))
+			JSONError(c, http.StatusInternalServerError, errors.New("Unable to load Claude Code safeguards settings"))
+			return
+		}
+	}
+	evaluator, prepared, err := prepareSafeguardsRequest(genericReq, config, handlers.reviewer)
+	if err != nil {
+		JSONError(c, http.StatusBadRequest, err)
+		return
+	}
+	genericReq = prepared
 
-	result, err := handlers.ChatCompletionOrchestrator.Process(ctx, genericReq)
+	processCtx := ctx
+	var abortUpstream context.CancelFunc
+	if evaluator != nil {
+		ctx = orchestrator.WithSafeguardsParent(ctx)
+		processCtx, abortUpstream = context.WithCancel(ctx)
+		defer abortUpstream()
+	}
+	var preHeartbeat *preStreamHeartbeat
+	if handlers.preFirstTokenHeartbeatEnabled(genericReq) {
+		preHeartbeat = startPreStreamHeartbeat(processCtx, c, handlers.sseKeepAlive.Interval, handlers.sseHeartbeatFormat)
+		defer preHeartbeat.Stop()
+	}
+
+	result, err := handlers.ChatCompletionOrchestrator.Process(processCtx, genericReq)
 	if err != nil {
 		log.Error(ctx, "Error processing chat completion", log.Cause(err))
+
+		if preHeartbeat.Stop() {
+			handlers.writePreStreamHeartbeatError(c, err)
+
+			return
+		}
 
 		httpErr := transformOrchestratorError(ctx, err, handlers.ChatCompletionOrchestrator)
 		c.JSON(httpErr.StatusCode, json.RawMessage(httpErr.Body))
@@ -102,9 +156,15 @@ func (handlers *ChatCompletionHandlers) ChatCompletionWithRequest(c *gin.Context
 		return
 	}
 
-	writeForwardResponseHeaders(c, genericReq, result)
-
 	if result.ChatCompletion != nil {
+		if preHeartbeat.Stop() {
+			handlers.writePreStreamHeartbeatError(c, errors.New("upstream returned a non-streaming response after an SSE heartbeat was sent"))
+
+			return
+		}
+
+		writeForwardResponseHeaders(c, genericReq, result)
+
 		resp := result.ChatCompletion
 		copyCodexTurnStateHeader(c.Writer.Header(), resp.Headers)
 
@@ -113,7 +173,12 @@ func (handlers *ChatCompletionHandlers) ChatCompletionWithRequest(c *gin.Context
 			contentType = ct
 		}
 
-		c.Data(resp.StatusCode, contentType, resp.Body)
+		body, err := evaluator.AnnotateResponse(ctx, resp.Body)
+		if err != nil {
+			JSONError(c, http.StatusBadGateway, err)
+			return
+		}
+		c.Data(resp.StatusCode, contentType, body)
 
 		return
 	}
@@ -123,24 +188,110 @@ func (handlers *ChatCompletionHandlers) ChatCompletionWithRequest(c *gin.Context
 			log.Debug(ctx, "Close chat stream")
 
 			err := result.ChatCompletionStream.Close()
+			if waiter, ok := result.ChatCompletionStream.(streams.FinalizationWaiter); ok {
+				waiter.WaitForFinalization()
+			}
 			if err != nil {
 				logger.Error(ctx, "Error closing stream", log.Cause(err))
 			}
 		}()
 
-		c.Header("Access-Control-Allow-Origin", "*")
+		source := wrapAnthropicInputUsage(result.ChatCompletionStream, genericReq, newInputUsageCalibration(ctx, handlers.inputUsageCache, result.Route, started))
+		source = wrapSafeguardsStream(ctx, source, evaluator, abortUpstream, result.ReleaseChannelAdmission)
+		stream := newUpstreamErrorStream(ctx, source, handlers.ChatCompletionOrchestrator.SystemService)
 
-		stream := newUpstreamErrorStream(ctx, result.ChatCompletionStream, handlers.ChatCompletionOrchestrator.SystemService)
-		if strings.HasSuffix(genericReq.Path, "/responses") {
-			stream = primeCodexTurnStateHeader(c.Writer.Header(), stream)
+		isResponses := strings.HasSuffix(genericReq.Path, "/responses")
+		// Prime the first event while the pre-stream heartbeat is still running so a
+		// slow first event stays covered. Headers captured here are merged only after
+		// the heartbeat stops, to avoid concurrent writes to the response headers.
+		var primedHeaders http.Header
+		if isResponses && preHeartbeat != nil {
+			primedHeaders = http.Header{}
+			stream = primeCodexTurnStateHeader(primedHeaders, stream)
 		}
+
+		responseStarted := preHeartbeat.Stop()
+		if !responseStarted {
+			writeForwardResponseHeaders(c, genericReq, result)
+			if preHeartbeat == nil && isResponses {
+				stream = primeCodexTurnStateHeader(c.Writer.Header(), stream)
+			} else {
+				copyCodexTurnStateHeader(c.Writer.Header(), primedHeaders)
+			}
+			c.Header("Access-Control-Allow-Origin", "*")
+		} else if isResponses && primedHeaders != nil {
+			// The first heartbeat already flushed the HTTP headers, so a turn-state
+			// header captured from the first upstream event cannot be added afterwards.
+			// Keep the primed stream for the event body; this slow-first-token header
+			// loss is an explicit limitation of the pre-first-token heartbeat.
+		}
+
 		if handlers.StreamWriter != nil {
 			handlers.StreamWriter(c, stream)
 			return
 		}
 
-		handlers.writeSSEStream(c, stream)
+		handlers.writeSSEStreamWithResponse(c, stream, responseStarted)
 	}
+}
+
+// preFirstTokenHeartbeatEnabled reports whether heartbeats may be sent while
+// the orchestrator still waits for the first upstream event.
+func (handlers *ChatCompletionHandlers) preFirstTokenHeartbeatEnabled(request *httpclient.Request) bool {
+	return handlers.StreamWriter == nil &&
+		handlers.sseKeepAlive.Enabled &&
+		handlers.sseKeepAlive.BeforeFirstToken &&
+		handlers.sseKeepAlive.Interval > 0 &&
+		handlers.sseHeartbeatFormat != sseHeartbeatNone &&
+		requestStreams(request)
+}
+
+// writePreStreamHeartbeatError reports an error after a pre-stream heartbeat
+// already committed the SSE response headers.
+func (handlers *ChatCompletionHandlers) writePreStreamHeartbeatError(c *gin.Context, err error) {
+	ctx := c.Request.Context()
+	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+		log.Warn(ctx, "Stream error after client disconnected", log.Cause(err))
+
+		return
+	}
+
+	log.Error(ctx, "Error in stream before first event", log.Cause(err))
+
+	encodeErr := handlers.streamErrorEncoder(ctx)
+	// Classify transport failures before applying the error policy. The policy can
+	// wrap the error as a ResponseError, after which the transport classifier would
+	// no longer recognize the original reset/EOF/timeout cause.
+	err = orchestrator.ClassifyUpstreamTransportError(err)
+	if handlers.streamAdapterFactory == nil {
+		// The generic encoder does not apply the upstream error policy itself,
+		// unlike the responses adapter's encoder.
+		err = applyUpstreamErrorPolicy(ctx, pipeline.WrapUpstreamError(err), handlers.systemService())
+	}
+
+	if writeErr := writeSSEErrorEvent(ctx, c.Writer, encodeErr, err); writeErr != nil {
+		log.Warn(ctx, "Failed to write SSE stream error", log.Cause(writeErr))
+	}
+}
+
+func (handlers *ChatCompletionHandlers) systemService() *biz.SystemService {
+	if handlers.ChatCompletionOrchestrator == nil {
+		return nil
+	}
+
+	return handlers.ChatCompletionOrchestrator.SystemService
+}
+
+// streamErrorEncoder always uses the same error format the handler uses for
+// errors written mid-stream, including the Responses event contract.
+func (handlers *ChatCompletionHandlers) streamErrorEncoder(ctx context.Context) StreamErrorEncoder {
+	if handlers.streamAdapterFactory != nil {
+		_, encodeErr := handlers.streamAdapterFactory(ctx, streams.SliceStream([]*httpclient.StreamEvent{}), handlers.systemService())
+
+		return encodeErr
+	}
+
+	return encodeStreamError(FormatStreamError)
 }
 
 func writeForwardResponseHeaders(c *gin.Context, request *httpclient.Request, result orchestrator.ChatCompletionResult) {
@@ -225,9 +376,8 @@ type StreamErrorFormatter func(ctx context.Context, err error) any
 
 // maxStreamEventsAfterCancel bounds how many events the stream writers drain after
 // the request context is canceled. Draining lets persistence wrappers observe a
-// buffered terminal event, but streams are expected to end promptly on cancellation
-// (see passThroughChannelStream.Next); the cap only guards against implementations
-// that ignore it. Pass-through channel buffers hold 64 events, so 256 is generous.
+// buffered terminal event, but streams are expected to end promptly on cancellation;
+// the cap only guards against implementations that ignore it.
 const maxStreamEventsAfterCancel = 256
 
 const sseWriteTimeout = 30 * time.Second
@@ -259,15 +409,34 @@ func writeEncodedSSEStream(
 	keepAlive SSEKeepAliveConfig,
 	heartbeatFormat sseHeartbeatFormat,
 ) {
+	writeEncodedSSEStreamWithResponse(c, stream, encodeErr, keepAlive, heartbeatFormat, false)
+}
+
+// writeEncodedSSEStreamWithResponse writes the stream to a response that may
+// already have sent its SSE headers, for example after a pre-stream heartbeat.
+func writeEncodedSSEStreamWithResponse(
+	c *gin.Context,
+	stream streams.Stream[*httpclient.StreamEvent],
+	encodeErr StreamErrorEncoder,
+	keepAlive SSEKeepAliveConfig,
+	heartbeatFormat sseHeartbeatFormat,
+	responseStarted bool,
+) {
 	if !keepAlive.Enabled || keepAlive.Interval <= 0 || heartbeatFormat == sseHeartbeatNone {
-		writeSSEStreamWithoutHeartbeat(c, stream, encodeErr)
+		writeSSEStreamWithoutHeartbeat(c, stream, encodeErr, responseStarted)
+
 		return
 	}
 
-	writeEncodedSSEStreamWithHeartbeat(c, stream, encodeErr, keepAlive.Interval, heartbeatFormat)
+	writeEncodedSSEStreamWithHeartbeatWithResponse(c, stream, encodeErr, keepAlive.Interval, heartbeatFormat, responseStarted)
 }
 
-func writeSSEStreamWithoutHeartbeat(c *gin.Context, stream streams.Stream[*httpclient.StreamEvent], formatErr StreamErrorEncoder) {
+func writeSSEStreamWithoutHeartbeat(
+	c *gin.Context,
+	stream streams.Stream[*httpclient.StreamEvent],
+	formatErr StreamErrorEncoder,
+	responseStarted bool,
+) {
 	ctx := c.Request.Context()
 	clientDisconnected := false
 
@@ -278,13 +447,14 @@ func writeSSEStreamWithoutHeartbeat(c *gin.Context, stream streams.Stream[*httpc
 		}
 	}()
 
-	// Set SSE headers
-	setSSEHeaders(c)
-	if err := flushSSE(ctx, c.Writer); err != nil {
-		clientDisconnected = true
-		log.Warn(ctx, "Failed to flush SSE headers", log.Cause(err))
+	if !responseStarted {
+		setSSEHeaders(c)
+		if err := flushSSE(ctx, c.Writer); err != nil {
+			clientDisconnected = true
+			log.Warn(ctx, "Failed to flush SSE headers", log.Cause(err))
 
-		return
+			return
+		}
 	}
 
 	// Do not pre-check ctx.Done() before Next(). If the client disconnects right
@@ -316,11 +486,16 @@ func writeSSEStreamWithoutHeartbeat(c *gin.Context, stream streams.Stream[*httpc
 		}
 
 		cur := stream.Current()
-		if terminalTracker.Observe(cur) {
-			terminalSeen = true
-		}
-
-		if err := writeSSEEvent(ctx, c.Writer, cur.Type, cur.Data); err != nil {
+		if err := writeStreamDelivery(ctx, stream, func() (bool, error) {
+			if err := writeSSEEvent(ctx, c.Writer, cur.Type, cur.Data); err != nil {
+				return false, err
+			}
+			terminal := !terminalSeen && terminalTracker.Observe(cur)
+			if terminal {
+				terminalSeen = true
+			}
+			return terminal, nil
+		}); err != nil {
 			clientDisconnected = true
 			log.Warn(ctx, "Failed to write SSE event", log.Cause(err))
 
@@ -354,6 +529,17 @@ func writeEncodedSSEStreamWithHeartbeat(
 	interval time.Duration,
 	heartbeatFormat sseHeartbeatFormat,
 ) {
+	writeEncodedSSEStreamWithHeartbeatWithResponse(c, stream, formatErr, interval, heartbeatFormat, false)
+}
+
+func writeEncodedSSEStreamWithHeartbeatWithResponse(
+	c *gin.Context,
+	stream streams.Stream[*httpclient.StreamEvent],
+	formatErr StreamErrorEncoder,
+	interval time.Duration,
+	heartbeatFormat sseHeartbeatFormat,
+	responseStarted bool,
+) {
 	ctx := c.Request.Context()
 	clientDisconnected := false
 
@@ -364,12 +550,14 @@ func writeEncodedSSEStreamWithHeartbeat(
 		}
 	}()
 
-	setSSEHeaders(c)
-	if err := flushSSE(ctx, c.Writer); err != nil {
-		clientDisconnected = true
-		log.Warn(ctx, "Failed to flush SSE headers", log.Cause(err))
+	if !responseStarted {
+		setSSEHeaders(c)
+		if err := flushSSE(ctx, c.Writer); err != nil {
+			clientDisconnected = true
+			log.Warn(ctx, "Failed to flush SSE headers", log.Cause(err))
 
-		return
+			return
+		}
 	}
 
 	reader := newSSEStreamReader(ctx, stream)
@@ -414,11 +602,16 @@ func writeEncodedSSEStreamWithHeartbeat(
 			}
 
 			cur := result.event
-			if terminalTracker.Observe(cur) {
-				terminalSeen = true
-			}
-
-			if err := writeSSEEvent(ctx, c.Writer, cur.Type, cur.Data); err != nil {
+			if err := writeStreamDelivery(ctx, stream, func() (bool, error) {
+				if err := writeSSEEvent(ctx, c.Writer, cur.Type, cur.Data); err != nil {
+					return false, err
+				}
+				terminal := !terminalSeen && terminalTracker.Observe(cur)
+				if terminal {
+					terminalSeen = true
+				}
+				return terminal, nil
+			}); err != nil {
 				clientDisconnected = true
 				log.Warn(ctx, "Failed to write SSE event", log.Cause(err))
 
@@ -515,12 +708,7 @@ func writeSSEErrorEvent(ctx context.Context, writer http.ResponseWriter, encodeE
 
 func writeSSEEvent(ctx context.Context, writer http.ResponseWriter, event string, data any) error {
 	return writeAndFlushSSE(ctx, writer, func(writer io.Writer) error {
-		errorWriter := &sseErrorWriter{writer: writer}
-		if err := sse.Encode(errorWriter, sse.Event{Event: event, Data: data}); err != nil {
-			return err
-		}
-
-		return errorWriter.err
+		return sse.Encode(writer, sse.Event{Event: event, Data: data})
 	})
 }
 
@@ -535,6 +723,9 @@ func (w *sseErrorWriter) Write(data []byte) (int, error) {
 	}
 
 	n, err := w.writer.Write(data)
+	if err == nil && n != len(data) {
+		err = io.ErrShortWrite
+	}
 	if err != nil {
 		w.err = err
 	}
@@ -548,6 +739,9 @@ func (w *sseErrorWriter) WriteString(data string) (int, error) {
 	}
 
 	n, err := io.WriteString(w.writer, data)
+	if err == nil && n != len(data) {
+		err = io.ErrShortWrite
+	}
 	if err != nil {
 		w.err = err
 	}
@@ -570,8 +764,12 @@ func writeAndFlushSSE(ctx context.Context, writer http.ResponseWriter, write fun
 	defer clearSSEWriteDeadline(ctx, writer)
 
 	if write != nil {
-		if err := write(writer); err != nil {
+		errorWriter := &sseErrorWriter{writer: writer}
+		if err := write(errorWriter); err != nil {
 			return err
+		}
+		if errorWriter.err != nil {
+			return errorWriter.err
 		}
 	}
 
@@ -587,6 +785,9 @@ type responseWriterUnwrapper interface {
 }
 
 func flushResponseWriter(writer http.ResponseWriter) error {
+	if headerWriter, ok := writer.(interface{ WriteHeaderNow() }); ok {
+		headerWriter.WriteHeaderNow()
+	}
 	if flusher, ok := writer.(responseWriterFlushError); ok {
 		return flusher.FlushError()
 	}
@@ -683,6 +884,7 @@ func WriteBinaryStream(c *gin.Context, stream streams.Stream[*httpclient.StreamE
 	// disconnect right after the terminal chunk does not skip drain / completion.
 	// The drain after cancellation is bounded by eventsAfterCancel.
 	eventsAfterCancel := 0
+	terminalDelivered := false
 
 	for {
 		if !stream.Next() {
@@ -707,7 +909,12 @@ func WriteBinaryStream(c *gin.Context, stream streams.Stream[*httpclient.StreamE
 				clientDisconnected = true
 			}
 
-			c.Writer.Flush()
+			if err := writeStreamDelivery(ctx, stream, func() (bool, error) {
+				return terminalDelivered, flushResponseWriter(c.Writer)
+			}); err != nil {
+				clientDisconnected = true
+				log.Warn(ctx, "Failed to flush binary stream", log.Cause(err))
+			}
 
 			return
 		}
@@ -726,6 +933,7 @@ func WriteBinaryStream(c *gin.Context, stream streams.Stream[*httpclient.StreamE
 
 		cur := stream.Current()
 		if cur != nil && cur.Type == httpclient.BinaryStreamDoneEventType {
+			terminalDelivered = true
 			continue
 		}
 
@@ -745,14 +953,24 @@ func WriteBinaryStream(c *gin.Context, stream streams.Stream[*httpclient.StreamE
 			headersWritten = true
 		}
 
-		if _, err := c.Writer.Write(cur.Data); err != nil {
+		if n, err := c.Writer.Write(cur.Data); err != nil {
 			clientDisconnected = true
 			log.Warn(ctx, "Failed to write binary stream chunk", log.Cause(err))
 
 			return
+		} else if n != len(cur.Data) {
+			clientDisconnected = true
+			log.Warn(ctx, "Failed to write binary stream chunk", log.Cause(io.ErrShortWrite))
+
+			return
 		}
 
-		c.Writer.Flush()
+		if err := flushResponseWriter(c.Writer); err != nil {
+			clientDisconnected = true
+			log.Warn(ctx, "Failed to flush binary stream", log.Cause(err))
+
+			return
+		}
 	}
 }
 

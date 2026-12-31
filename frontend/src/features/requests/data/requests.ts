@@ -14,7 +14,10 @@ import {
 } from './schema';
 
 // Dynamic GraphQL query builder
-function buildRequestsQuery(permissions: { canViewApiKeys: boolean; canViewChannels: boolean; canViewCallerUser: boolean }) {
+function buildRequestsQuery(
+  permissions: { canViewApiKeys: boolean; canViewChannels: boolean; canViewCallerUser: boolean },
+  options?: { includeRequestBodySize?: boolean }
+) {
   const apiKeyFields = permissions.canViewApiKeys
     ? `
           apiKey {
@@ -44,16 +47,17 @@ function buildRequestsQuery(permissions: { canViewApiKeys: boolean; canViewChann
                   channelAPIKeyIndex`
     : '';
 
+  const requestBodySizesSelection = options?.includeRequestBodySize
+    ? `
+        requestBodySizes {
+          requestID
+          requestBodySize
+        }`
+    : '';
+
   return `
-    query GetRequests(
-      $first: Int
-      $after: Cursor
-      $last: Int
-      $before: Cursor
-      $orderBy: RequestOrder
-      $where: RequestWhereInput
-    ) {
-      requests(first: $first, after: $after, last: $last, before: $before, orderBy: $orderBy, where: $where) {
+    query GetRequests($input: QueryRequestInput!) {
+      queryRequests(input: $input) {${requestBodySizesSelection}
         edges {
           node {
             id
@@ -89,6 +93,7 @@ function buildRequestsQuery(permissions: { canViewApiKeys: boolean; canViewChann
               edges {
                 node {
                   id
+                  modelID
                   promptTokens
                   completionTokens
                   completionReasoningTokens
@@ -96,6 +101,7 @@ function buildRequestsQuery(permissions: { canViewApiKeys: boolean; canViewChann
                   promptCachedTokens
                   promptWriteCachedTokens
                   totalCost
+                  costPriceReferenceID
                 }
               }
             }
@@ -145,6 +151,7 @@ function buildRequestDetailQuery(permissions: { canViewApiKeys: boolean; canView
           modelID
           stream
           clientIP
+          userAgent
           projectID
           dataStorageID
           contentSaved
@@ -168,6 +175,7 @@ function buildRequestDetailQuery(permissions: { canViewApiKeys: boolean; canView
                   promptCachedTokens
                   promptWriteCachedTokens
                   totalCost
+                  costPriceReferenceID
                 }
             }
           }
@@ -296,6 +304,8 @@ export function useRequests(variables?: {
   last?: number;
   before?: string;
   orderBy?: { field: 'CREATED_AT'; direction: 'ASC' | 'DESC' };
+  hasRetries?: boolean;
+  includeRequestBodySize?: boolean;
   where?: {
     status?: string;
     source?: string;
@@ -304,6 +314,12 @@ export function useRequests(variables?: {
     statusIn?: string[];
     sourceIn?: string[];
     projectID?: string;
+    hasExecutionsWith?: Array<{
+      channelID?: string;
+      channelIDIn?: string[];
+      [key: string]: any;
+    }>;
+    or?: Array<Record<string, any>>;
     [key: string]: any;
   };
 }, options?: { projectId?: string | null; scopeToSelectedProject?: boolean; enabled?: boolean }) {
@@ -314,25 +330,38 @@ export function useRequests(variables?: {
   const scopeToSelectedProject = options?.scopeToSelectedProject ?? true;
   const projectId = options?.projectId !== undefined ? options.projectId : selectedProjectId;
   const enabled = options?.enabled ?? true;
+  const { includeRequestBodySize = false, ...queryVariables } = variables ?? {};
 
   return useQuery({
     queryKey: ['requests', variables, permissions, projectId, scopeToSelectedProject],
     queryFn: async () => {
       try {
-        const query = buildRequestsQuery(permissions);
+        const query = buildRequestsQuery(permissions, { includeRequestBodySize });
         const headers = projectId ? { 'X-Project-ID': projectId } : undefined;
 
         // Add project filter if project scoping is enabled
-        const finalVariables = {
-          ...variables,
-          where: {
-            ...variables?.where,
-            ...(scopeToSelectedProject && projectId && { projectID: projectId }),
-          },
+        const mergedWhere: Record<string, any> = {
+          ...queryVariables.where,
+          ...(scopeToSelectedProject && projectId && { projectID: projectId }),
+        };
+        const input = {
+          ...queryVariables,
+          where: Object.keys(mergedWhere).length > 0 ? mergedWhere : undefined,
         };
 
-        const data = await graphqlRequest<{ requests: RequestConnection }>(query, finalVariables, headers);
-        return requestConnectionSchema.parse(data?.requests);
+        const data = await graphqlRequest<{ queryRequests: RequestConnection }>(query, { input }, headers);
+        const connection = requestConnectionSchema.parse(data?.queryRequests);
+        if (connection.requestBodySizes) {
+          const sizeByRequestId = new Map(connection.requestBodySizes.map((item) => [item.requestID, item.requestBodySize]));
+          connection.edges = connection.edges.map((edge) => ({
+            ...edge,
+            node: {
+              ...edge.node,
+              requestBodySize: sizeByRequestId.get(edge.node.id) ?? null,
+            },
+          }));
+        }
+        return connection;
       } catch (error) {
         handleError(error, t('common.errors.internalServerError'));
         throw error;
@@ -427,6 +456,7 @@ export async function fetchAdjacentRequestPage(params: {
   direction: 'older' | 'newer';
   pageSize: number;
   where?: Record<string, any>;
+  hasRetries?: boolean;
   permissions: { canViewApiKeys: boolean; canViewChannels: boolean; canViewCallerUser: boolean };
   projectId?: string | null;
 }): Promise<{ requests: Request[]; pageInfo: RequestConnection['pageInfo'] }> {
@@ -440,12 +470,14 @@ export async function fetchAdjacentRequestPage(params: {
   if (params.projectId) where.projectID = params.projectId;
 
   const headers = params.projectId ? { 'X-Project-ID': params.projectId } : undefined;
-  const data = await graphqlRequest<{ requests: RequestConnection }>(
-    query,
-    { ...variables, where: Object.keys(where).length > 0 ? where : undefined, orderBy: { field: 'CREATED_AT', direction: 'DESC' } },
-    headers
-  );
-  const result = requestConnectionSchema.parse(data?.requests);
+  const input = {
+    ...variables,
+    where: Object.keys(where).length > 0 ? where : undefined,
+    ...(params.hasRetries !== undefined && { hasRetries: params.hasRetries }),
+    orderBy: { field: 'CREATED_AT', direction: 'DESC' },
+  };
+  const data = await graphqlRequest<{ queryRequests: RequestConnection }>(query, { input }, headers);
+  const result = requestConnectionSchema.parse(data?.queryRequests);
   return { requests: result.edges.map((e) => e.node), pageInfo: result.pageInfo };
 }
 

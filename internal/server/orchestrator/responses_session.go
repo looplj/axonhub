@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/tidwall/gjson"
 
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/llm/httpclient"
+	"github.com/looplj/axonhub/llm/requestmedia"
 	"github.com/looplj/axonhub/llm/streams"
 	"github.com/looplj/axonhub/llm/transformer/openai/responses"
 	"github.com/looplj/axonhub/llm/transformer/shared"
@@ -21,7 +23,7 @@ const (
 	responsesSessionTTL         = 2 * time.Hour
 	responsesSessionMaxRecords  = 2048
 	responsesSessionMaxBytes    = 64 << 20
-	responsesSessionMaxResponse = 1 << 20
+	responsesSessionMaxResponse = 16 << 20
 )
 
 type responsesSessionStore struct {
@@ -29,6 +31,7 @@ type responsesSessionStore struct {
 	byResponse map[responsesSessionKey]*responsesSessionRecord
 	totalBytes int
 	load       responsesSessionLoadFunc
+	known      func(context.Context, string) (bool, error)
 }
 
 type responsesSessionLoadFunc func(ctx context.Context, responseID string) (requestBody, responseBody []byte, found bool, err error)
@@ -44,6 +47,8 @@ type responsesSessionRecord struct {
 	sessionID string
 	updatedAt time.Time
 	size      int
+	complete  bool
+	origin    shared.ResponsesOrigin
 }
 
 func newResponsesSessionStore(loaders ...responsesSessionLoadFunc) *responsesSessionStore {
@@ -72,8 +77,11 @@ func (s *responsesSessionStore) prepare(ctx context.Context, body []byte) ([]byt
 		return encodePreparedResponsesBody(body, current, inputChanged), responseSessionID(sessionID)
 	}
 
-	record := s.lookupOrLoad(ctx, previousID)
-	if record == nil {
+	record, err := s.lookupOrLoad(ctx, previousID)
+	if err != nil {
+		return nil, responseSessionID(sessionID)
+	}
+	if record == nil || !record.complete {
 		return encodePreparedResponsesBody(body, current, inputChanged), responseSessionID(sessionID)
 	}
 	if record.sessionID != "" {
@@ -106,25 +114,28 @@ func (s *responsesSessionStore) prepare(ctx context.Context, body []byte) ([]byt
 	return encoded, sessionID
 }
 
-func (s *responsesSessionStore) lookupOrLoad(ctx context.Context, responseID string) *responsesSessionRecord {
+func (s *responsesSessionStore) lookupOrLoad(ctx context.Context, responseID string) (*responsesSessionRecord, error) {
 	if scope, ok := shared.GetSessionScope(ctx); !ok || strings.TrimSpace(scope) == "" {
-		return nil
+		return nil, nil
 	}
 	if record := s.lookup(ctx, responseID); record != nil || s.load == nil {
-		return record
+		return record, nil
 	}
 
 	requestBody, responseBody, found, err := s.load(ctx, responseID)
 	if err != nil {
 		log.Warn(ctx, "Failed to restore persisted Responses session", log.Cause(err))
-		return nil
+		return nil, nil
 	}
 	if !found {
-		return nil
+		return nil, nil
+	}
+	if requestmedia.HasDiscarded(requestBody) {
+		return nil, shared.ResponsesRecoveryError()
 	}
 
 	s.record(ctx, requestBody, responseBody)
-	return s.lookup(ctx, responseID)
+	return s.lookup(ctx, responseID), nil
 }
 
 func encodePreparedResponsesBody(original []byte, payload map[string]json.RawMessage, changed bool) []byte {
@@ -140,7 +151,7 @@ func encodePreparedResponsesBody(original []byte, payload map[string]json.RawMes
 }
 
 func (s *responsesSessionStore) record(ctx context.Context, requestBody, responseBody []byte) {
-	if len(responseBody) == 0 || len(responseBody) > responsesSessionMaxResponse {
+	if len(responseBody) == 0 || !json.Valid(responseBody) || gjson.GetBytes(responseBody, "status").String() != "completed" {
 		return
 	}
 
@@ -154,7 +165,8 @@ func (s *responsesSessionStore) record(ctx context.Context, requestBody, respons
 		Status string            `json:"status"`
 		Output []json.RawMessage `json:"output"`
 	}
-	if json.Unmarshal(responseBody, &response) != nil || response.ID == "" {
+	response.ID = gjson.GetBytes(responseBody, "id").String()
+	if response.ID == "" {
 		return
 	}
 	// Both spellings have appeared in Responses-compatible implementations.
@@ -163,11 +175,23 @@ func (s *responsesSessionStore) record(ctx context.Context, requestBody, respons
 		return
 	}
 
-	input := responseSessionInputItems(requestPayload["input"])
-	output := cloneResponseSessionValues(response.Output)
-	size := rawResponseSessionValuesSize(input) + rawResponseSessionValuesSize(output)
-	if size > responsesSessionMaxResponse {
-		return
+	complete := responseSessionString(requestPayload["previous_response_id"]) == "" && len(responseBody) <= responsesSessionMaxResponse && len(requestPayload["input"]) <= responsesSessionMaxResponse+2
+	var input, output []json.RawMessage
+	size := 0
+	if complete {
+		if json.Unmarshal(responseBody, &response) != nil {
+			return
+		}
+		input = responseSessionInputItems(requestPayload["input"])
+		output = response.Output
+		size = rawResponseSessionValuesSize(input) + rawResponseSessionValuesSize(output)
+		if size > responsesSessionMaxResponse {
+			input, output, size, complete = nil, nil, 0, false
+		}
+	}
+	origin := shared.ResponsesOrigin{}
+	if attempt := shared.GetResponsesAttempt(ctx); attempt != nil {
+		origin = attempt.Origin()
 	}
 
 	now := time.Now()
@@ -190,9 +214,24 @@ func (s *responsesSessionStore) record(ctx context.Context, requestBody, respons
 		sessionID: sessionID,
 		updatedAt: now,
 		size:      size,
+		complete:  complete,
+		origin:    origin,
 	}
 	s.totalBytes += size
-	for len(s.byResponse) > responsesSessionMaxRecords || s.totalBytes > responsesSessionMaxBytes {
+	for s.totalBytes > responsesSessionMaxBytes {
+		var oldest *responsesSessionRecord
+		for _, record := range s.byResponse {
+			if record.size > 0 && (oldest == nil || record.updatedAt.Before(oldest.updatedAt)) {
+				oldest = record
+			}
+		}
+		if oldest == nil {
+			break
+		}
+		s.totalBytes -= oldest.size
+		oldest.input, oldest.output, oldest.size, oldest.complete = nil, nil, 0, false
+	}
+	for len(s.byResponse) > responsesSessionMaxRecords {
 		if !s.evictOldestLocked() {
 			s.totalBytes = 0
 			break
@@ -222,6 +261,8 @@ func (s *responsesSessionStore) lookup(ctx context.Context, responseID string) *
 		sessionID: record.sessionID,
 		updatedAt: record.updatedAt,
 		size:      record.size,
+		complete:  record.complete,
+		origin:    record.origin,
 	}
 }
 
@@ -288,6 +329,43 @@ type responsesSessionStream struct {
 	terminal    bool
 	recorded    bool
 	overflow    bool
+}
+
+func (s *responsesSessionStream) AcknowledgeDelivery() {
+	if observer, ok := s.inner.(streams.DeliveryAcknowledger); ok {
+		observer.AcknowledgeDelivery()
+	}
+}
+
+func (s *responsesSessionStream) DeliveryAcknowledged() bool {
+	observer, ok := s.inner.(streams.DeliveryAcknowledger)
+	return ok && observer.DeliveryAcknowledged()
+}
+
+func (s *responsesSessionStream) WaitForFinalization() {
+	if waiter, ok := s.inner.(streams.FinalizationWaiter); ok {
+		waiter.WaitForFinalization()
+	}
+}
+
+func (s *responsesSessionStream) Deliver(ctx context.Context, write func() (bool, error)) error {
+	boundary, ok := s.inner.(streams.DeliveryBoundary)
+	if ok {
+		return boundary.Deliver(ctx, write)
+	}
+	terminal, err := write()
+	if err == nil && terminal {
+		s.AcknowledgeDelivery()
+	}
+	return err
+}
+
+func (s *responsesSessionStream) ExpectedStreamChoices() int {
+	choices, ok := s.inner.(interface{ ExpectedStreamChoices() int })
+	if !ok {
+		return 0
+	}
+	return choices.ExpectedStreamChoices()
 }
 
 func (s *responsesSessionStream) Next() bool {

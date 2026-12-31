@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -26,7 +27,9 @@ import (
 	"github.com/looplj/axonhub/internal/server/biz"
 )
 
-func (svc *BackupService) Restore(ctx context.Context, data []byte, opts RestoreOptions) error {
+// Restore decodes the backup from data. It reads the whole payload into memory
+// as it decodes, so callers should not buffer it first.
+func (svc *BackupService) Restore(ctx context.Context, data io.Reader, opts RestoreOptions) error {
 	user, ok := contexts.GetUser(ctx)
 	if !ok || user == nil {
 		return fmt.Errorf("user not found in context")
@@ -37,8 +40,16 @@ func (svc *BackupService) Restore(ctx context.Context, data []byte, opts Restore
 	}
 
 	var backupData BackupData
-	if err := json.Unmarshal(data, &backupData); err != nil {
+
+	dec := json.NewDecoder(data)
+	if err := dec.Decode(&backupData); err != nil {
 		return err
+	}
+
+	// json.Unmarshal used to reject trailing content; keep that contract now that
+	// the payload arrives as a stream.
+	if _, err := dec.Token(); err != io.EOF {
+		return fmt.Errorf("unexpected trailing data after backup")
 	}
 
 	if !lo.Contains([]string{BackupVersion, BackupVersionV4, BackupVersionV3, BackupVersionV2, BackupVersionV1}, backupData.Version) {
@@ -63,8 +74,9 @@ func (svc *BackupService) Restore(ctx context.Context, data []byte, opts Restore
 	}()
 
 	txClient := tx.Client()
+	txCtx := ent.NewContext(ent.NewTxContext(ctx, tx), txClient)
 
-	if err := svc.restore(ctx, txClient, backupData, opts); err != nil {
+	if err := svc.restore(txCtx, txClient, backupData, opts); err != nil {
 		return err
 	}
 
@@ -699,16 +711,41 @@ func (svc *BackupService) restoreChannelModelPrices(
 
 func (svc *BackupService) restoreChannels(ctx context.Context, db *ent.Client, channels []*BackupChannel, opts RestoreOptions) error {
 	for _, chData := range channels {
+		if chData == nil {
+			continue
+		}
 		existing, err := db.Channel.Query().
 			Where(channel.Name(chData.Name)).
 			First(ctx)
 		if err != nil && !ent.IsNotFound(err) {
 			return err
 		}
+		if existing != nil && opts.ChannelConflictStrategy == ConflictStrategySkip {
+			log.Info(ctx, "skipping existing channel", log.String("channel", chData.Name))
+			continue
+		}
+		kind := chData.Type
+		if existing != nil {
+			kind = existing.Type // Overwrite preserves the existing channel's provider.
+		}
+		settings, endpoints, migrated, err := biz.ConvertLegacyChannelRealtime(kind, chData.Settings, chData.Endpoints)
+		if err != nil {
+			return fmt.Errorf("invalid restored legacy Realtime configuration: %w", err)
+		}
+		if settings != nil {
+			if err := biz.ValidateChannelRealtime(kind, settings.Realtime); err != nil {
+				return fmt.Errorf("invalid restored channel Realtime configuration: %w", err)
+			}
+		}
+		if migrated {
+			if err := biz.ValidateEndpoints(endpoints, chData.BaseURL); err != nil {
+				return fmt.Errorf("invalid restored channel endpoints: %w", err)
+			}
+		}
 
 		credentials := chData.Credentials
-		// Check if credentials are empty (no API key and no OAuth)
-		if credentials.APIKey == "" && len(credentials.APIKeys) == 0 && credentials.OAuth == nil {
+		if credentials.APIKey == "" && len(credentials.APIKeys) == 0 && credentials.OAuth == nil &&
+			len(credentials.VertexAPIKeys) == 0 && len(credentials.VertexServiceAccounts) == 0 {
 			continue
 		}
 
@@ -738,8 +775,12 @@ func (svc *BackupService) restoreChannels(ctx context.Context, db *ent.Client, c
 					SetManualModels(chData.ManualModels).
 					SetTags(chData.Tags).
 					SetDefaultTestModel(chData.DefaultTestModel).
-					SetSettings(chData.Settings).
+					SetSettings(settings).
 					SetOrderingWeight(chData.OrderingWeight)
+
+				if migrated {
+					update.SetEndpoints(endpoints)
+				}
 
 				if chData.Remark != nil {
 					update.SetRemark(*chData.Remark)
@@ -768,8 +809,12 @@ func (svc *BackupService) restoreChannels(ctx context.Context, db *ent.Client, c
 				SetManualModels(chData.ManualModels).
 				SetTags(chData.Tags).
 				SetDefaultTestModel(chData.DefaultTestModel).
-				SetSettings(chData.Settings).
+				SetSettings(settings).
 				SetOrderingWeight(chData.OrderingWeight)
+
+			if migrated {
+				create.SetEndpoints(endpoints)
+			}
 
 			if chData.Remark != nil {
 				create.SetRemark(*chData.Remark)
@@ -1001,6 +1046,8 @@ func (svc *BackupService) restoreUsageRequests(
 		return nil, err
 	}
 
+	policy := svc.systemService.StoragePolicyOrDefault(ctx)
+
 	for _, reqData := range requestsData {
 		if reqData == nil {
 			continue
@@ -1047,6 +1094,20 @@ func (svc *BackupService) restoreUsageRequests(
 			continue
 		}
 
+		requestBody := reqData.RequestBody
+		if padding := reqData.BodyPadding; padding != nil {
+			if strings.Trim(padding[0], " \r\n\t") != "" || strings.Trim(padding[1], " \r\n\t") != "" || len(requestBody) == 0 {
+				return nil, fmt.Errorf("invalid request body padding for request %d", oldID)
+			}
+			body := make([]byte, 0, len(padding[0])+len(requestBody)+len(padding[1]))
+			body = append(body, padding[0]...)
+			body = append(body, requestBody...)
+			requestBody = append(body, padding[1]...)
+		}
+		bodyPlan := svc.systemService.PrepareChunkedRequestBody(requestBody, policy)
+		if bodyPlan != nil {
+			requestBody = bodyPlan.Manifest
+		}
 		created, err := db.Request.Create().
 			SetCreatedAt(reqData.CreatedAt).
 			SetUpdatedAt(reqData.UpdatedAt).
@@ -1054,7 +1115,8 @@ func (svc *BackupService) restoreUsageRequests(
 			SetSource(reqData.Source).
 			SetModelID(reqData.ModelID).
 			SetFormat(reqData.Format).
-			SetRequestBody(reqData.RequestBody).
+			SetRequestBody(requestBody).
+			SetRequestBodyChunked(bodyPlan != nil).
 			SetStatus(reqData.Status).
 			SetStream(reqData.Stream).
 			SetClientIP(reqData.ClientIP).
@@ -1076,6 +1138,11 @@ func (svc *BackupService) restoreUsageRequests(
 			Save(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("failed to restore usage request %d: %w", oldID, err)
+		}
+		if bodyPlan != nil {
+			if err := bodyPlan.Save(ctx, db, projectID, created.ID, 0); err != nil {
+				return nil, fmt.Errorf("failed to restore usage request body %d: %w", oldID, err)
+			}
 		}
 
 		idMap[oldID] = created.ID

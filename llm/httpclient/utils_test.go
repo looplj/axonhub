@@ -414,3 +414,58 @@ func TestMergeHTTPHeaders_UserAgentNotMerged(t *testing.T) {
 	merged = MergeHTTPHeaders(emptyDest, src)
 	assert.Empty(t, merged.Get("User-Agent"))
 }
+
+func TestMergeHTTPHeaders_BlocksAxonHubHeadersAndKeepsUserCustomHeaders(t *testing.T) {
+	dest := http.Header{}
+	src := http.Header{
+		"aH-kInD":      {"responses"},
+		"aH-tRaCe-Id":  {"trace-id"},
+		"aH-tHrEaD-Id": {"thread-id"},
+	}
+	src.Set("X-Trace-Id", "custom-trace-id")
+	src.Set("X-Thread-Id", "custom-thread-id")
+	src.Set("X-Custom", "custom-value")
+
+	merged := MergeHTTPHeaders(dest, src)
+	assert.NotContains(t, merged, "aH-kInD")
+	assert.NotContains(t, merged, "aH-tRaCe-Id")
+	assert.NotContains(t, merged, "aH-tHrEaD-Id")
+	assert.Equal(t, "custom-trace-id", merged.Get("X-Trace-Id"))
+	assert.Equal(t, "custom-thread-id", merged.Get("X-Thread-Id"))
+	assert.Equal(t, "custom-value", merged.Get("X-Custom"))
+}
+
+func TestMergeInboundRequest_SkipInboundHeaderFilter(t *testing.T) {
+	srcHeaders := http.Header{
+		"X-Title":         []string{"OpenCode"},
+		"x-stainless-os":  []string{"linux"},
+		"X-Custom-Header": []string{"keep-me"},
+	}
+	src := &Request{Headers: srcHeaders}
+	dest := &Request{
+		Headers: http.Header{"User-Agent": []string{"mistral-client-python/Mistral-Vibe/3.2.1"}},
+		SkipInboundHeaderFilter: func(canonicalKey string) bool {
+			return canonicalKey == "X-Title" || canonicalKey == "X-Stainless-Os"
+		},
+	}
+
+	merged := MergeInboundRequest(dest, src)
+	assert.Empty(t, merged.Headers.Get("X-Title"))
+	assert.Empty(t, merged.Headers.Get("X-Stainless-Os"))
+	assert.Equal(t, "keep-me", merged.Headers.Get("X-Custom-Header"))
+	assert.Equal(t, "mistral-client-python/Mistral-Vibe/3.2.1", merged.Headers.Get("User-Agent"))
+
+	// Source inbound headers must not be mutated.
+	assert.Equal(t, []string{"OpenCode"}, srcHeaders["X-Title"])
+	assert.Equal(t, []string{"linux"}, srcHeaders["x-stainless-os"])
+}
+
+func TestMergeHTTPHeaders_NilDestAndCanonicalKeys(t *testing.T) {
+	src := http.Header{
+		"x-custom-header": []string{"val1"},
+		"Authorization":   []string{"Bearer secret"},
+	}
+	merged := MergeHTTPHeaders(nil, src)
+	assert.Equal(t, "val1", merged.Get("X-Custom-Header"))
+	assert.Empty(t, merged.Get("Authorization"))
+}

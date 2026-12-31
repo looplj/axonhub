@@ -66,6 +66,14 @@ type PassThroughBodyPolicy interface {
 	AllowPassThroughBody(ctx context.Context, llmReq *llm.Request, providerReq *httpclient.Request) bool
 }
 
+// PassThroughResponsePolicy lets outbound transformers veto raw response pass-through.
+// Transformers whose raw provider payload is not the client-facing payload (a provider
+// that wraps its payload in an envelope, for example) implement this to keep pass-through
+// from restoring the wrapped body.
+type PassThroughResponsePolicy interface {
+	AllowPassThroughResponse(ctx context.Context, llmReq *llm.Request, providerReq *httpclient.Request) bool
+}
+
 // TransportRequestFinalizer applies transport-specific cleanup after raw request
 // pass-through and overrides have finished, but before persistence and execution.
 type TransportRequestFinalizer interface {
@@ -79,4 +87,11 @@ type VideoTaskOutbound interface {
 	ParseGetVideoTaskResponse(ctx context.Context, httpResp *httpclient.Response) (*llm.Response, error)
 
 	BuildDeleteVideoTaskRequest(ctx context.Context, providerTaskID string) (*httpclient.Request, error)
+}
+
+// VideoContentOutbound is an optional extension interface for outbound transformers that support
+// downloading generated video content via a dedicated content endpoint
+// (e.g. OpenAI GET /v1/videos/{id}/content).
+type VideoContentOutbound interface {
+	BuildGetVideoContentRequest(ctx context.Context, providerTaskID string, variant string) (*httpclient.Request, error)
 }

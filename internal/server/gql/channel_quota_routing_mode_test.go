@@ -79,6 +79,24 @@ func TestChannelQuotaRoutingModeGraphQLRoundTrip(t *testing.T) {
 	require.False(t, present)
 }
 
+func TestChannelSettingsRoutingPause(t *testing.T) {
+	ec := &executionContext{}
+	settings, err := ec.unmarshalInputChannelSettingsInput(t.Context(), map[string]any{"manuallyRemoved": true})
+	require.NoError(t, err)
+	require.True(t, settings.ManuallyRemoved)
+
+	edit, err := ec.unmarshalInputUpdateChannelSettingsInput(t.Context(), map[string]any{"extraModelPrefix": "test"})
+	require.NoError(t, err)
+	settings = edit.Apply(&settings)
+	require.True(t, settings.ManuallyRemoved, "an unrelated edit must not resume routing")
+
+	resume, err := ec.unmarshalInputUpdateChannelSettingsInput(t.Context(), map[string]any{"manuallyRemoved": false})
+	require.NoError(t, err)
+	settings = resume.Apply(&settings)
+	require.False(t, settings.ManuallyRemoved)
+	require.Equal(t, "test", settings.ExtraModelPrefix)
+}
+
 func TestChannelQuotaRoutingModeGraphQLRejectsBogusValue(t *testing.T) {
 	input, err := (&executionContext{}).unmarshalInputChannelSettingsInput(t.Context(), map[string]any{
 		"quotaRoutingMode": "BOGUS",

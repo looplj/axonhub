@@ -106,9 +106,7 @@ func convertGeminiFinishReasonToLLM(reason string, hasToolCall bool) *string {
 		}
 	case "MAX_TOKENS":
 		llmReason = "length"
-	case "SAFETY":
-		llmReason = "content_filter"
-	case "RECITATION":
+	case "SAFETY", "RECITATION", "LANGUAGE", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION":
 		llmReason = "content_filter"
 	default:
 		llmReason = "stop"
@@ -395,6 +393,10 @@ func convertLLMToolChoiceToGeminiToolConfig(tc *llm.ToolChoice) *ToolConfig {
 
 func thinkingBudgetToReasoningEffort(budget int64) string {
 	switch {
+	// thinkingBudget 0 switches thinking off on Gemini; keep that meaning for
+	// protocols that express it as reasoning effort "none".
+	case budget == 0:
+		return llm.ReasoningEffortNone
 	case budget <= 1024:
 		return "low"
 	case budget <= 8192:
@@ -404,55 +406,6 @@ func thinkingBudgetToReasoningEffort(budget int64) string {
 	}
 }
 
-// shouldUseThinkingLevelForBudget returns true if the model is Gemini 3
-// and the budget falls within standard effort ranges, allowing use of
-// thinkingLevel instead of thinkingBudget. Gemini 3 prefers thinkingLevel.
-func shouldUseThinkingLevelForBudget(model string, budget int64) bool {
-	if !strings.Contains(strings.ToLower(model), "gemini-3-") {
-		return false
-	}
-
-	switch {
-	case budget <= 1024:
-		return true
-	case budget <= 8192:
-		return true
-	case budget >= 1024 && budget <= 32768:
-		return true
-	default:
-		return false
-	}
-}
-
-// defaultReasoningEffortMapping returns the default mapping from ReasoningEffort to thinking budget tokens.
-var defaultGeminiReasoningEffortMapping = map[string]int64{
-	"low":    1024,
-	"medium": 8192,
-	"high":   32768,
-	"xhigh":  32768,
-}
-
-func reasoningEffortToThinkingBudget(effort string) int64 {
-	return reasoningEffortToThinkingBudgetWithConfig(effort, nil)
-}
-
-// reasoningEffortToThinkingBudgetWithConfig returns the thinking budget tokens for a given reasoning effort with config.
-func reasoningEffortToThinkingBudgetWithConfig(effort string, config *Config) int64 {
-	if config != nil && config.ReasoningEffortToBudget != nil {
-		if budget, exists := config.ReasoningEffortToBudget[effort]; exists {
-			return budget
-		}
-	}
-
-	// Fall back to default mapping
-	if budget, exists := defaultGeminiReasoningEffortMapping[effort]; exists {
-		return budget
-	}
-
-	// Default to medium if not found
-	return 8192
-}
-
 // convertToLLMUsage converts Gemini UsageMetadata to unified Usage format.
 func convertToLLMUsage(geminiUsage *UsageMetadata) *llm.Usage {
 	if geminiUsage == nil {
@@ -460,7 +413,7 @@ func convertToLLMUsage(geminiUsage *UsageMetadata) *llm.Usage {
 	}
 
 	usage := &llm.Usage{
-		PromptTokens:     geminiUsage.PromptTokenCount,
+		PromptTokens:     geminiUsage.PromptTokenCount + geminiUsage.ToolUsePromptTokenCount,
 		CompletionTokens: geminiUsage.CandidatesTokenCount + geminiUsage.ThoughtsTokenCount,
 		TotalTokens:      geminiUsage.TotalTokenCount,
 	}

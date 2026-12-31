@@ -53,6 +53,7 @@ func (t *CompactInboundTransformer) TransformRequest(ctx context.Context, httpRe
 	if req.Model == "" {
 		return nil, fmt.Errorf("%w: model is required", transformer.ErrInvalidRequest)
 	}
+	rawInputItems := parseRawRequestFragments(httpReq.Body).InputItems
 
 	// Convert compact input to unified messages with flat function names.
 	inputMessages, err := convertCompactInputToMessages(&req.Input)
@@ -71,6 +72,16 @@ func (t *CompactInboundTransformer) TransformRequest(ctx context.Context, httpRe
 			Instructions:   req.Instructions,
 			PromptCacheKey: req.PromptCacheKey,
 		},
+	}
+	if len(rawInputItems) > 0 {
+		ext := llm.EnsureOpenAIResponsesProviderExtensions(llmReq)
+		if ext != nil {
+			fragments := buildRawOnlyInputFragments(req.Input, rawInputItems)
+			ext.Request = &llm.OpenAIResponsesRequestExtensions{
+				RawInputItems:           fragments,
+				OmittedInputItemIndices: buildOmittedInputItemIndices(req.Input, len(fragments) > 0),
+			}
+		}
 	}
 	attachOpenAIResponsesRawRequestFields(llmReq, httpReq.Body, rawCompactRequestFields)
 
@@ -139,10 +150,9 @@ func (t *CompactInboundTransformer) TransformResponse(ctx context.Context, llmRe
 func convertCompactMessagesToItems(msgs []llm.Message) []Item {
 	items := make([]Item, 0, len(msgs))
 
-	for _, msg := range msgs {
-		items = append(items, buildReasoningItems(msg)...)
-
-		items = append(items, convertCompactMessageToItems(msg)...)
+	for msg := range responsesInputOrder(msgs) {
+		items = append(items, buildReasoningItems(*msg)...)
+		items = append(items, convertCompactMessageToItems(*msg)...)
 	}
 
 	return items
@@ -155,7 +165,7 @@ func convertCompactMessageToItems(msg llm.Message) []Item {
 	}
 
 	var items []Item
-	var contentItems []Item
+	contentItems := initialMessageContent(&msg)
 	annotationsAttached := false
 
 	textItemType := "input_text"
@@ -164,7 +174,7 @@ func convertCompactMessageToItems(msg llm.Message) []Item {
 	}
 
 	flushMessage := func() {
-		if len(contentItems) == 0 {
+		if contentItems == nil {
 			return
 		}
 		if !annotationsAttached {
@@ -176,6 +186,7 @@ func convertCompactMessageToItems(msg llm.Message) []Item {
 			ID:      msg.ID,
 			Type:    "message",
 			Role:    role,
+			Phase:   msg.ResponsesPhase,
 			Content: &Input{Items: contentItems},
 			Status:  lo.ToPtr("completed"),
 		})

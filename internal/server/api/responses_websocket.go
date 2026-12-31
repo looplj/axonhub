@@ -7,15 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"github.com/gorilla/websocket"
+	"github.com/tidwall/gjson"
 
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/server/orchestrator"
@@ -24,16 +24,19 @@ import (
 )
 
 const (
-	responseCreateWebSocketEventType   = "response.create"
-	responsesWebSocketMaxMessageSize   = 1 << 20
-	responsesWebSocketIdleTimeout      = 5 * time.Minute
-	responsesWebSocketPingInterval     = responsesWebSocketIdleTimeout / 2
-	responsesWebSocketPingWriteTimeout = 10 * time.Second
-	responsesWebSocketWriteTimeout     = 10 * time.Second
-	responsesWebSocketMaxActive        = 16
-	responsesWebSocketMaxPending       = 64
-	responsesWebSocketMaxNamedStreams  = 32
+	responseCreateWebSocketEventType    = "response.create"
+	responseInterruptWebSocketEventType = "response.interrupt"
+	responsesWebSocketMaxMessageSize    = 128 << 20 // 128 MiB
+	responsesWebSocketIdleTimeout       = 5 * time.Minute
+	responsesWebSocketPingInterval      = responsesWebSocketIdleTimeout / 2
+	responsesWebSocketPingWriteTimeout  = 10 * time.Second
+	responsesWebSocketWriteTimeout      = 10 * time.Second
+	responsesWebSocketMaxActive         = 16
+	responsesWebSocketMaxPending        = 64
+	responsesWebSocketMaxNamedStreams   = 32
 )
+
+var errResponsesWebSocketInterrupted = errors.New("responses websocket response interrupted")
 
 type responsesWebSocketProcessFunc func(context.Context, *httpclient.Request) (orchestrator.ChatCompletionResult, error)
 
@@ -46,7 +49,17 @@ func serveResponsesWebSocket(
 	process responsesWebSocketProcessFunc,
 	transformError responsesWebSocketErrorFunc,
 ) {
-	if !websocket.IsWebSocketUpgrade(c.Request) {
+	hasToken := func(header, want string) bool {
+		for _, value := range c.Request.Header.Values(header) {
+			for token := range strings.SplitSeq(value, ",") {
+				if strings.EqualFold(strings.TrimSpace(token), want) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if !hasToken("Connection", "upgrade") || !hasToken("Upgrade", "websocket") {
 		JSONError(c, http.StatusBadRequest, errors.New("websocket upgrade required"))
 		return
 	}
@@ -58,24 +71,21 @@ func serveResponsesWebSocket(
 	}
 	c.Request = c.Request.WithContext(ctx)
 
-	responseHeaders := c.Writer.Header().Clone()
-	upgrader := new(websocket.Upgrader)
-	conn, err := upgrader.Upgrade(c.Writer, c.Request, responseHeaders)
+	idleTimer := time.AfterFunc(responsesWebSocketIdleTimeout, cancelSession)
+	defer idleTimer.Stop()
+	conn, err := websocket.Accept(c.Writer, c.Request, &websocket.AcceptOptions{
+		OnPongReceived: func(context.Context, []byte) {
+			idleTimer.Reset(responsesWebSocketIdleTimeout)
+		},
+	})
 	if err != nil {
 		log.Warn(ctx, "Failed to upgrade Responses WebSocket", log.Cause(err))
 		return
 	}
-	defer conn.Close()
+	defer func() { _ = conn.CloseNow() }()
 	writer := &responsesWebSocketWriter{conn: conn}
 
 	conn.SetReadLimit(responsesWebSocketMaxMessageSize)
-	if err := conn.SetReadDeadline(time.Now().Add(responsesWebSocketIdleTimeout)); err != nil {
-		log.Warn(ctx, "Failed to set Responses WebSocket read deadline", log.Cause(err))
-		return
-	}
-	conn.SetPongHandler(func(string) error {
-		return conn.SetReadDeadline(time.Now().Add(responsesWebSocketIdleTimeout))
-	})
 
 	pingDone := make(chan struct{})
 	defer close(pingDone)
@@ -84,60 +94,61 @@ func serveResponsesWebSocket(
 	dispatcher := newResponsesWebSocketDispatcher(ctx, cancelSession, conn, writer, c.Request, requestTimeout, process, transformError)
 	defer dispatcher.wait()
 	for {
-		messageType, message, readErr := conn.ReadMessage()
+		messageType, message, readErr := conn.Read(ctx)
 		if readErr != nil {
-			if !websocket.IsCloseError(readErr, websocket.CloseNormalClosure, websocket.CloseGoingAway) &&
+			if websocket.CloseStatus(readErr) != websocket.StatusNormalClosure && websocket.CloseStatus(readErr) != websocket.StatusGoingAway &&
 				!errors.Is(readErr, io.EOF) && ctx.Err() == nil {
 				log.Warn(ctx, "Failed to read Responses WebSocket message", log.Cause(readErr))
 			}
 			return
 		}
-		if err := conn.SetReadDeadline(time.Now().Add(responsesWebSocketIdleTimeout)); err != nil {
-			log.Warn(ctx, "Failed to refresh Responses WebSocket read deadline", log.Cause(err))
-			return
-		}
+		idleTimer.Reset(responsesWebSocketIdleTimeout)
 
-		if messageType != websocket.TextMessage {
+		if messageType != websocket.MessageText {
 			if err := writeResponsesWebSocketError(writer, invalidResponsesWebSocketRequest("response.create must be sent as a text message", ""), ""); err != nil {
 				return
 			}
 			continue
 		}
 
-		streamID, envelopeErr := responsesWebSocketEnvelopeStreamID(message)
+		envelope, envelopeErr := parseResponsesWebSocketEnvelope(message)
 		if envelopeErr != nil {
 			if err := writeResponsesWebSocketError(writer, envelopeErr, ""); err != nil {
 				return
 			}
 			continue
 		}
+		if envelope.EventType == responseInterruptWebSocketEventType {
+			dispatcher.interrupt(envelope)
+			continue
+		}
 
-		lane, laneErr := dispatcher.lane(streamID)
+		lane, laneErr := dispatcher.admit(envelope.StreamID, len(message))
 		if laneErr != nil {
-			if err := writeResponsesWebSocketError(writer, laneErr, streamID); err != nil {
+			if err := writeResponsesWebSocketError(writer, laneErr, envelope.StreamID); err != nil {
 				return
 			}
 			continue
 		}
-		if !dispatcher.reserve() {
-			if err := writeResponsesWebSocketError(writer, responsesWebSocketQueueLimitError(), streamID); err != nil {
-				return
-			}
-			continue
-		}
-
-		dispatcher.dispatch(lane, streamID, append([]byte(nil), message...))
+		dispatcher.dispatch(lane, envelope.StreamID, append([]byte(nil), message...))
 	}
 }
 
 type responsesWebSocketWriter struct {
-	conn *websocket.Conn
+	conn responsesWebSocketMessageWriter
 	mu   sync.Mutex
 }
 
+type responsesWebSocketMessageWriter interface {
+	Write(context.Context, websocket.MessageType, []byte) error
+}
+
 type responsesWebSocketLane struct {
-	session responsesWebSocketSession
-	tail    <-chan struct{}
+	session    responsesWebSocketSession
+	tail       <-chan struct{}
+	owner      *shared.ResponsesLane
+	mu         sync.Mutex
+	activeTurn *responsesWebSocketActiveTurn
 }
 
 type responsesWebSocketDispatcher struct {
@@ -155,6 +166,8 @@ type responsesWebSocketDispatcher struct {
 	namedStreams   int
 	wg             sync.WaitGroup
 	closeOnce      sync.Once
+	queueBudget    *shared.ResponsesBudget
+	retainedBudget *shared.ResponsesBudget
 }
 
 func newResponsesWebSocketDispatcher(
@@ -179,23 +192,27 @@ func newResponsesWebSocketDispatcher(
 		active:         make(chan struct{}, responsesWebSocketMaxActive),
 		pending:        make(chan struct{}, responsesWebSocketMaxPending),
 		lanes:          make(map[string]*responsesWebSocketLane),
+		queueBudget:    shared.NewResponsesBudget(128 << 20),
+		retainedBudget: shared.NewResponsesBudget(64 << 20),
 	}
 }
 
-func (d *responsesWebSocketDispatcher) reserve() bool {
+func (d *responsesWebSocketDispatcher) reserve(size int) bool {
+	if !d.queueBudget.Replace(0, size) {
+		return false
+	}
 	select {
 	case d.pending <- struct{}{}:
 		return true
 	default:
+		d.queueBudget.Replace(size, 0)
 		return false
 	}
 }
 
-func (d *responsesWebSocketDispatcher) lane(streamID string) (*responsesWebSocketLane, *httpclient.Error) {
-	if lane := d.lanes[streamID]; lane != nil {
-		return lane, nil
-	}
-	if streamID != "" && d.namedStreams >= responsesWebSocketMaxNamedStreams {
+func (d *responsesWebSocketDispatcher) admit(streamID string, size int) (*responsesWebSocketLane, *httpclient.Error) {
+	lane := d.lanes[streamID]
+	if lane == nil && streamID != "" && d.namedStreams >= responsesWebSocketMaxNamedStreams {
 		return nil, responsesWebSocketRequestError(
 			"This WebSocket connection has reached its maximum number of distinct stream IDs (32). Reuse an existing stream_id or open a new WebSocket connection.",
 			"stream_id",
@@ -203,9 +220,17 @@ func (d *responsesWebSocketDispatcher) lane(streamID string) (*responsesWebSocke
 		)
 	}
 
+	if !d.reserve(size) {
+		return nil, responsesWebSocketQueueLimitError()
+	}
+	if lane != nil {
+		return lane, nil
+	}
 	ready := make(chan struct{})
 	close(ready)
-	lane := &responsesWebSocketLane{tail: ready}
+	lane = &responsesWebSocketLane{tail: ready}
+	lane.owner = shared.NewResponsesLane("responses-lane-"+uuid.NewString(), d.retainedBudget)
+	lane.session.budget = d.retainedBudget
 	d.lanes[streamID] = lane
 	if streamID != "" {
 		d.namedStreams++
@@ -220,13 +245,14 @@ func (d *responsesWebSocketDispatcher) dispatch(lane *responsesWebSocketLane, st
 	lane.tail = done
 	d.wg.Go(func() {
 		defer func() { <-d.pending }()
+		defer d.queueBudget.Replace(len(message), 0)
 		defer close(done)
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				log.Error(d.ctx, "Panic while processing Responses WebSocket request", log.Any("panic", recovered))
 				d.closeOnce.Do(func() {
 					d.cancel()
-					_ = d.conn.Close()
+					_ = d.conn.CloseNow()
 				})
 			}
 		}()
@@ -243,20 +269,26 @@ func (d *responsesWebSocketDispatcher) dispatch(lane *responsesWebSocketLane, st
 			return
 		}
 
-		if err := d.processMessage(&lane.session, streamID, message); err != nil {
+		if err := d.processMessage(lane, streamID, message); err != nil {
 			if !errors.Is(err, context.Canceled) && d.ctx.Err() == nil {
 				log.Warn(d.ctx, "Failed to write Responses WebSocket result", log.Cause(err))
 			}
 			d.closeOnce.Do(func() {
 				d.cancel()
-				_ = d.conn.Close()
+				_ = d.conn.CloseNow()
 			})
 		}
 	})
 }
 
-func (d *responsesWebSocketDispatcher) processMessage(session *responsesWebSocketSession, streamID string, message []byte) error {
-	request, warmup, requestErr := session.prepareRequest(d.rawRequest, message)
+func (d *responsesWebSocketDispatcher) processMessage(lane *responsesWebSocketLane, streamID string, message []byte) error {
+	request, warmup, requestErr := lane.session.prepareRequest(d.rawRequest, message)
+	defer func() {
+		if lane.session.mergedBytes > 0 {
+			lane.session.budget.Replace(lane.session.mergedBytes, 0)
+			lane.session.mergedBytes = 0
+		}
+	}()
 	if requestErr != nil {
 		return writeResponsesWebSocketError(d.writer, requestErr, streamID)
 	}
@@ -264,28 +296,254 @@ func (d *responsesWebSocketDispatcher) processMessage(session *responsesWebSocke
 		return writeResponsesWebSocketWarmup(d.writer, warmup, streamID)
 	}
 
-	requestCtx := d.ctx
-	cancel := func() {}
-	if d.requestTimeout > 0 {
-		requestCtx, cancel = context.WithTimeout(d.ctx, d.requestTimeout)
+	requestCtx := shared.WithResponsesLane(d.ctx, lane.owner)
+	if lane.session.mergedBytes > 0 {
+		requestCtx = orchestrator.WithResponsesWarmupAccepted(requestCtx, lane.session.releaseWarmup)
 	}
-	defer cancel()
+	if d.requestTimeout > 0 {
+		var timeoutCancel context.CancelFunc
+		requestCtx, timeoutCancel = context.WithTimeout(requestCtx, d.requestTimeout)
+		defer timeoutCancel()
+	}
+	var cancel context.CancelCauseFunc
+	requestCtx, cancel = context.WithCancelCause(requestCtx)
+	defer cancel(nil)
+
+	turn := &responsesWebSocketActiveTurn{
+		streamID: streamID,
+		cancel:   cancel,
+		budget:   d.retainedBudget,
+	}
+	lane.setActiveTurn(turn)
+	defer lane.clearActiveTurn(turn)
+	defer turn.releaseRetained()
+
 	if request.RawRequest != nil {
 		request.RawRequest = request.RawRequest.WithContext(requestCtx)
 	}
 
 	result, processErr := d.process(requestCtx, request)
 	if processErr != nil {
+		if lane.session.mergedBytes == 0 || lane.session.warmupID == "" {
+			lane.owner.RetireLeases()
+		}
+		if turn.isInterrupted() && d.ctx.Err() == nil {
+			return writeResponsesWebSocketInterrupted(d.ctx, d.writer, turn, streamID)
+		}
 		httpErr := transformResponsesWebSocketError(requestCtx, processErr, d.transformError)
 		return writeResponsesWebSocketError(d.writer, httpErr, streamID)
 	}
 
-	return writeResponsesWebSocketResult(requestCtx, d.writer, result, d.transformError, streamID)
+	if lane.session.mergedBytes > 0 {
+		lane.session.releaseWarmup()
+	}
+	return writeResponsesWebSocketResultWithTurn(d.ctx, requestCtx, d.writer, result, d.transformError, streamID, turn)
+}
+
+func (d *responsesWebSocketDispatcher) interrupt(envelope responsesWebSocketEnvelope) {
+	if envelope.StreamID != "" {
+		if lane := d.lanes[envelope.StreamID]; lane != nil {
+			if turn := lane.currentTurn(); turn != nil {
+				turn.tryInterrupt(envelope.ResponseID, envelope.Mode)
+			}
+		}
+		return
+	}
+
+	if lane := d.lanes[""]; lane != nil {
+		if turn := lane.currentTurn(); turn != nil {
+			if turn.tryInterrupt(envelope.ResponseID, envelope.Mode) {
+				return
+			}
+		}
+	}
+
+	if envelope.ResponseID == "" {
+		return
+	}
+	for streamID, lane := range d.lanes {
+		if streamID == "" || lane == nil {
+			continue
+		}
+		if turn := lane.currentTurn(); turn != nil {
+			if turn.tryInterrupt(envelope.ResponseID, envelope.Mode) {
+				return
+			}
+		}
+	}
+}
+
+func (l *responsesWebSocketLane) setActiveTurn(turn *responsesWebSocketActiveTurn) {
+	l.mu.Lock()
+	l.activeTurn = turn
+	l.mu.Unlock()
+}
+
+func (l *responsesWebSocketLane) clearActiveTurn(turn *responsesWebSocketActiveTurn) {
+	l.mu.Lock()
+	if l.activeTurn == turn {
+		l.activeTurn = nil
+	}
+	l.mu.Unlock()
+}
+
+func (l *responsesWebSocketLane) currentTurn() *responsesWebSocketActiveTurn {
+	l.mu.Lock()
+	turn := l.activeTurn
+	l.mu.Unlock()
+	return turn
+}
+
+type responsesWebSocketActiveTurn struct {
+	mu                  sync.Mutex
+	streamID            string
+	cancel              context.CancelCauseFunc
+	budget              *shared.ResponsesBudget
+	retainedBytes       int
+	completedItemsBytes int
+	responseID          string
+	responseRaw         json.RawMessage
+	completedItems      []json.RawMessage
+	outputTruncated     bool
+	nextSequence        int64
+	interrupted         bool
+	interruptMode       string
+}
+
+func (t *responsesWebSocketActiveTurn) tryInterrupt(responseID, mode string) bool {
+	t.mu.Lock()
+	if responseID != "" && t.responseID != responseID {
+		t.mu.Unlock()
+		return false
+	}
+	if t.interrupted {
+		t.mu.Unlock()
+		return true
+	}
+	t.interrupted = true
+	t.interruptMode = mode
+	cancel := t.cancel
+	t.mu.Unlock()
+
+	if cancel != nil {
+		cancel(errResponsesWebSocketInterrupted)
+	}
+	return true
+}
+
+func (t *responsesWebSocketActiveTurn) isInterrupted() bool {
+	if t == nil {
+		return false
+	}
+	t.mu.Lock()
+	interrupted := t.interrupted
+	t.mu.Unlock()
+	return interrupted
+}
+
+func (t *responsesWebSocketActiveTurn) reserveRetainedLocked(nextBytes int) bool {
+	if t.budget == nil {
+		t.retainedBytes = nextBytes
+		return true
+	}
+	if !t.budget.Replace(t.retainedBytes, nextBytes) {
+		return false
+	}
+	t.retainedBytes = nextBytes
+	return true
+}
+
+func (t *responsesWebSocketActiveTurn) releaseRetained() {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	if t.budget != nil && t.retainedBytes > 0 {
+		t.budget.Replace(t.retainedBytes, 0)
+	}
+	t.retainedBytes = 0
+	t.responseRaw = nil
+	t.completedItems = nil
+	t.completedItemsBytes = 0
+	t.outputTruncated = false
+	t.mu.Unlock()
+}
+
+func (t *responsesWebSocketActiveTurn) observeResponse(data []byte) {
+	if t == nil || len(data) == 0 {
+		return
+	}
+	eventType := gjson.GetBytes(data, "type").String()
+	respResult := gjson.GetBytes(data, "response")
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if respResult.Exists() && respResult.IsObject() {
+		if id := respResult.Get("id").String(); id != "" {
+			t.responseID = id
+		}
+		if eventType == "response.created" || eventType == "response.in_progress" || len(t.responseRaw) == 0 {
+			nextRaw := []byte(respResult.Raw)
+			if t.reserveRetainedLocked(t.completedItemsBytes + len(nextRaw)) {
+				t.responseRaw = append(json.RawMessage(nil), nextRaw...)
+			}
+		}
+	}
+}
+
+func (t *responsesWebSocketActiveTurn) observeDeliveredEvent(data []byte) {
+	if t == nil || len(data) == 0 {
+		return
+	}
+	eventType := gjson.GetBytes(data, "type").String()
+	seq := gjson.GetBytes(data, "sequence_number")
+	item := gjson.GetBytes(data, "item")
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if seq.Exists() && seq.Int()+1 > t.nextSequence {
+		t.nextSequence = seq.Int() + 1
+	}
+	if eventType == "response.output_item.done" && item.Exists() && item.IsObject() {
+		if t.outputTruncated {
+			return
+		}
+		rawItem := []byte(item.Raw)
+		nextItemsBytes := t.completedItemsBytes + len(rawItem)
+		if t.reserveRetainedLocked(len(t.responseRaw) + nextItemsBytes) {
+			t.completedItems = append(t.completedItems, append(json.RawMessage(nil), rawItem...))
+			t.completedItemsBytes = nextItemsBytes
+			return
+		}
+		// Do not retain a partial prefix of completed items when the shared budget
+		// is exhausted; release item copies and mark output as truncated so an
+		// interrupt reports the omission explicitly instead of dropping items silently.
+		t.outputTruncated = true
+		t.completedItems = nil
+		t.completedItemsBytes = 0
+		if t.budget != nil && t.retainedBytes > len(t.responseRaw) {
+			t.budget.Replace(t.retainedBytes, len(t.responseRaw))
+			t.retainedBytes = len(t.responseRaw)
+		}
+	}
+}
+
+func (t *responsesWebSocketActiveTurn) snapshotForIncomplete() (string, int64, json.RawMessage, []json.RawMessage, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	items := make([]json.RawMessage, len(t.completedItems))
+	copy(items, t.completedItems)
+	raw := append(json.RawMessage(nil), t.responseRaw...)
+	return t.responseID, t.nextSequence, raw, items, t.outputTruncated
 }
 
 func (d *responsesWebSocketDispatcher) wait() {
 	d.cancel()
 	d.wg.Wait()
+	for _, lane := range d.lanes {
+		lane.owner.Close()
+		lane.session.releaseWarmup()
+	}
 }
 
 func runResponsesWebSocketPings(ctx context.Context, conn *websocket.Conn, done <-chan struct{}) {
@@ -301,8 +559,12 @@ func runResponsesWebSocketPings(ctx context.Context, conn *websocket.Conn, done 
 	for {
 		select {
 		case <-ticker.C:
-			deadline := time.Now().Add(responsesWebSocketPingWriteTimeout)
-			if err := conn.WriteControl(websocket.PingMessage, nil, deadline); err != nil {
+			pingCtx, cancel := context.WithTimeout(ctx, responsesWebSocketPingWriteTimeout)
+			err := conn.Ping(pingCtx)
+			cancel()
+			// A missing pong is governed by the refreshed session idle timer.
+			// Ping also waits for the pong, unlike a control-frame-only write.
+			if err != nil && !errors.Is(err, context.DeadlineExceeded) {
 				return
 			}
 		case <-done:
@@ -313,31 +575,68 @@ func runResponsesWebSocketPings(ctx context.Context, conn *websocket.Conn, done 
 	}
 }
 
-func responsesWebSocketEnvelopeStreamID(message []byte) (string, *httpclient.Error) {
+type responsesWebSocketEnvelope struct {
+	EventType  string
+	StreamID   string
+	ResponseID string
+	Mode       string
+}
+
+func parseResponsesWebSocketEnvelope(message []byte) (responsesWebSocketEnvelope, *httpclient.Error) {
 	var payload map[string]json.RawMessage
 	if err := json.Unmarshal(message, &payload); err != nil || payload == nil {
-		return "", invalidResponsesWebSocketRequest("invalid response.create JSON payload", "")
+		return responsesWebSocketEnvelope{}, invalidResponsesWebSocketRequest("invalid response.create JSON payload", "")
 	}
 
 	var eventType string
-	if rawType, ok := payload["type"]; !ok || json.Unmarshal(rawType, &eventType) != nil || eventType != responseCreateWebSocketEventType {
-		return "", invalidResponsesWebSocketRequest("expected a response.create event", "type")
+	if rawType, ok := payload["type"]; !ok || json.Unmarshal(rawType, &eventType) != nil {
+		return responsesWebSocketEnvelope{}, invalidResponsesWebSocketRequest("expected a response.create event", "type")
 	}
 
-	rawStreamID, ok := payload["stream_id"]
-	if !ok {
-		return "", nil
+	switch eventType {
+	case responseCreateWebSocketEventType, responseInterruptWebSocketEventType:
+	default:
+		return responsesWebSocketEnvelope{}, invalidResponsesWebSocketRequest("expected a response.create event", "type")
 	}
+
 	var streamID string
-	if json.Unmarshal(rawStreamID, &streamID) != nil || !validResponsesWebSocketStreamID(streamID) {
-		return "", responsesWebSocketRequestError(
-			"The 'stream_id' field must be a non-empty string with at most 256 characters and may only contain letters, numbers, underscores, hyphens, and periods.",
-			"stream_id",
-			"invalid_stream_id",
-		)
+	if rawStreamID, ok := payload["stream_id"]; ok {
+		if json.Unmarshal(rawStreamID, &streamID) != nil || !validResponsesWebSocketStreamID(streamID) {
+			return responsesWebSocketEnvelope{}, responsesWebSocketRequestError(
+				"The 'stream_id' field must be a non-empty string with at most 256 characters and may only contain letters, numbers, underscores, hyphens, and periods.",
+				"stream_id",
+				"invalid_stream_id",
+			)
+		}
 	}
 
-	return streamID, nil
+	envelope := responsesWebSocketEnvelope{
+		EventType: eventType,
+		StreamID:  streamID,
+	}
+
+	if eventType == responseInterruptWebSocketEventType {
+		if rawResponseID, ok := payload["response_id"]; ok {
+			if json.Unmarshal(rawResponseID, &envelope.ResponseID) != nil {
+				return responsesWebSocketEnvelope{}, invalidResponsesWebSocketRequest("response_id must be a string", "response_id")
+			}
+		}
+		if rawMode, ok := payload["mode"]; ok {
+			if json.Unmarshal(rawMode, &envelope.Mode) != nil {
+				return responsesWebSocketEnvelope{}, invalidResponsesWebSocketRequest("mode must be a string", "mode")
+			}
+		}
+	}
+
+	return envelope, nil
+}
+
+func responsesWebSocketEnvelopeStreamID(message []byte) (string, *httpclient.Error) {
+	envelope, err := parseResponsesWebSocketEnvelope(message)
+	if err != nil {
+		return "", err
+	}
+	return envelope.StreamID, nil
 }
 
 func validResponsesWebSocketStreamID(streamID string) bool {
@@ -357,6 +656,9 @@ func validResponsesWebSocketStreamID(streamID string) bool {
 type responsesWebSocketSession struct {
 	warmupID      string
 	warmupPayload map[string]json.RawMessage
+	budget        *shared.ResponsesBudget
+	warmupBytes   int
+	mergedBytes   int
 }
 
 type responsesWebSocketWarmup struct {
@@ -385,13 +687,6 @@ func (s *responsesWebSocketSession) prepareRequest(
 			return nil, nil, invalidResponsesWebSocketRequest("generate must be a boolean", "generate")
 		}
 	}
-	displayControls := make(map[string]json.RawMessage, 3)
-	for _, key := range []string{"generate", "background", "stream_id"} {
-		if value, ok := payload[key]; ok {
-			displayControls[key] = append(json.RawMessage(nil), value...)
-		}
-	}
-
 	delete(payload, "type")
 	delete(payload, "generate")
 	delete(payload, "background")
@@ -399,13 +694,19 @@ func (s *responsesWebSocketSession) prepareRequest(
 
 	previousResponseID := responseWebSocketStringField(payload, "previous_response_id")
 	if s.warmupID != "" && previousResponseID == s.warmupID {
+		mergedBytes := responsesWarmupBytes(payload) + s.warmupBytes
+		if mergedBytes > 64<<20 || (s.budget != nil && !s.budget.Replace(0, mergedBytes)) {
+			return nil, nil, responsesWebSocketRetentionLimitError()
+		}
 		var err error
 		payload, err = mergeResponsesWebSocketWarmup(s.warmupPayload, payload)
 		if err != nil {
+			if s.budget != nil {
+				s.budget.Replace(mergedBytes, 0)
+			}
 			return nil, nil, invalidResponsesWebSocketRequest(err.Error(), "input")
 		}
-		s.warmupID = ""
-		s.warmupPayload = nil
+		s.mergedBytes = mergedBytes
 	}
 
 	if !generate {
@@ -415,6 +716,15 @@ func (s *responsesWebSocketSession) prepareRequest(
 		}
 
 		id := "resp_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+		if s.budget == nil {
+			s.budget = shared.NewResponsesBudget(64 << 20)
+		}
+		size := responsesWarmupBytes(payload)
+		if !s.budget.Replace(s.warmupBytes+s.mergedBytes, size) {
+			return nil, nil, responsesWebSocketRetentionLimitError()
+		}
+		s.mergedBytes = 0
+		s.warmupBytes = size
 		s.warmupID = id
 		s.warmupPayload = cloneResponsesWebSocketPayload(payload)
 
@@ -443,19 +753,7 @@ func (s *responsesWebSocketSession) prepareRequest(
 		return nil, nil, invalidResponsesWebSocketRequest(fmt.Sprintf("failed to read response.create payload: %v", err), "")
 	}
 
-	// Body is the normalized HTTP payload consumed by the orchestrator. Keep a
-	// separate JSON representation of the WebSocket frame for request history and
-	// curl previews so the protocol event type is not lost and the implicit stream
-	// flag is not presented as client input.
-	displayPayload := cloneResponsesWebSocketPayload(payload)
-	delete(displayPayload, "stream")
-	maps.Copy(displayPayload, displayControls)
-	displayPayload["type"] = json.RawMessage(`"response.create"`)
-	displayBody, err := json.Marshal(displayPayload)
-	if err != nil {
-		return nil, nil, invalidResponsesWebSocketRequest("failed to encode response.create display payload", "")
-	}
-	genericRequest.JSONBody = displayBody
+	genericRequest.JSONBody = append([]byte(nil), message...)
 
 	return genericRequest, nil, nil
 }
@@ -608,36 +906,98 @@ func writeResponsesWebSocketResult(
 	transformError responsesWebSocketErrorFunc,
 	streamID string,
 ) error {
+	return writeResponsesWebSocketResultWithTurn(ctx, ctx, writer, result, transformError, streamID, nil)
+}
+
+func writeResponsesWebSocketResultWithTurn(
+	sessionCtx context.Context,
+	ctx context.Context,
+	writer *responsesWebSocketWriter,
+	result orchestrator.ChatCompletionResult,
+	transformError responsesWebSocketErrorFunc,
+	streamID string,
+	turn *responsesWebSocketActiveTurn,
+) error {
 	if result.ChatCompletionStream != nil {
 		stream := result.ChatCompletionStream
 		defer stream.Close()
 
 		terminalSeen := false
+		terminalTracker := orchestrator.NewStreamTerminalTracker(streamExpectedChoices(stream))
 		for stream.Next() {
+			if err := ctx.Err(); err != nil {
+				if terminalSeen {
+					return nil
+				}
+				if turn.isInterrupted() {
+					return writeResponsesWebSocketInterrupted(sessionCtx, writer, turn, streamID)
+				}
+				if errors.Is(err, context.Canceled) {
+					return nil
+				}
+				return writeResponsesWebSocketError(writer, transformResponsesWebSocketError(ctx, err, transformError), streamID)
+			}
 			event := stream.Current()
 			if event == nil || len(event.Data) == 0 {
 				continue
 			}
-			if orchestrator.IsTerminalStreamEvent(event) {
-				terminalSeen = true
-			}
+			turn.observeResponse(event.Data)
 			data, err := withResponsesWebSocketStreamID(event.Data, streamID)
 			if err != nil {
 				return err
 			}
-			if err := writeResponsesWebSocketMessage(writer, websocket.TextMessage, data); err != nil {
+			eventType := gjson.GetBytes(event.Data, "type").String()
+			status := gjson.GetBytes(event.Data, "response.status").String()
+			if err := writeStreamDelivery(ctx, stream, func() (bool, error) {
+				if err := writeResponsesWebSocketMessage(writer, websocket.MessageText, data); err != nil {
+					return false, err
+				}
+				turn.observeDeliveredEvent(event.Data)
+				terminal := !terminalSeen && terminalTracker.Observe(event)
+				if terminal {
+					terminalSeen = true
+				}
+				return terminal && (event.Type == "response.completed" || eventType == "response.completed") &&
+					(event.Type == "response.completed" || event.Type == "") &&
+					(eventType == "response.completed" || eventType == "") &&
+					(status == "completed" || status == ""), nil
+			}); err != nil {
+				if turn.isInterrupted() && errors.Is(err, context.Canceled) {
+					if terminalSeen {
+						return nil
+					}
+					return writeResponsesWebSocketInterrupted(sessionCtx, writer, turn, streamID)
+				}
 				return err
 			}
 		}
 
 		if err := stream.Err(); err != nil && !terminalSeen {
+			if turn.isInterrupted() {
+				return writeResponsesWebSocketInterrupted(sessionCtx, writer, turn, streamID)
+			}
 			return writeResponsesWebSocketError(writer, transformResponsesWebSocketError(ctx, err, transformError), streamID)
 		}
 
+		if !terminalSeen {
+			if turn.isInterrupted() {
+				return writeResponsesWebSocketInterrupted(sessionCtx, writer, turn, streamID)
+			}
+			if !errors.Is(ctx.Err(), context.Canceled) {
+				err := ctx.Err()
+				if err == nil {
+					err = orchestrator.ErrStreamIncomplete
+				}
+				return writeResponsesWebSocketError(writer, transformResponsesWebSocketError(ctx, err, transformError), streamID)
+			}
+		}
 		return nil
 	}
 
 	if result.ChatCompletion != nil {
+		if turn.isInterrupted() {
+			return writeResponsesWebSocketInterrupted(sessionCtx, writer, turn, streamID)
+		}
 		var response json.RawMessage
 		if !json.Valid(result.ChatCompletion.Body) {
 			return writeResponsesWebSocketError(writer, invalidResponsesWebSocketRequest("invalid Responses result", ""), streamID)
@@ -651,10 +1011,73 @@ func writeResponsesWebSocketResult(
 		}))
 	}
 
+	if turn.isInterrupted() {
+		return writeResponsesWebSocketInterrupted(sessionCtx, writer, turn, streamID)
+	}
 	return writeResponsesWebSocketError(writer, invalidResponsesWebSocketRequest("Responses request returned no result", ""), streamID)
 }
 
+func writeResponsesWebSocketInterrupted(
+	sessionCtx context.Context,
+	writer *responsesWebSocketWriter,
+	turn *responsesWebSocketActiveTurn,
+	streamID string,
+) error {
+	if sessionCtx != nil && sessionCtx.Err() != nil {
+		return nil
+	}
+	responseID, nextSeq, responseRaw, completedItems, outputTruncated := turn.snapshotForIncomplete()
+	if outputTruncated {
+		return writeResponsesWebSocketError(writer, responsesWebSocketRetainedBudgetError(), streamID)
+	}
+	if responseID == "" {
+		responseID = "resp_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	}
+
+	responseObj := make(map[string]any)
+	if len(responseRaw) > 0 {
+		_ = json.Unmarshal(responseRaw, &responseObj)
+	}
+	responseObj["id"] = responseID
+	responseObj["object"] = "response"
+	responseObj["status"] = "incomplete"
+	responseObj["incomplete_details"] = map[string]any{"reason": "interrupted"}
+	if len(completedItems) == 0 {
+		responseObj["output"] = []any{}
+	} else {
+		responseObj["output"] = completedItems
+	}
+
+	return writeResponsesWebSocketJSON(writer, responsesWebSocketEvent(streamID, gin.H{
+		"type":            "response.incomplete",
+		"sequence_number": nextSeq,
+		"response":        responseObj,
+	}))
+}
+
+func responsesWebSocketRetainedBudgetError() *httpclient.Error {
+	body, _ := json.Marshal(map[string]any{
+		"error": map[string]any{
+			"message": "The interrupted response exceeded the WebSocket retained-output budget, so a complete response.incomplete payload cannot be constructed.",
+			"type":    "server_error",
+			"code":    "responses_incomplete_output_budget_exceeded",
+		},
+	})
+
+	return &httpclient.Error{
+		StatusCode: http.StatusInternalServerError,
+		Status:     http.StatusText(http.StatusInternalServerError),
+		Body:       body,
+		Headers:    nil,
+	}
+}
+
 func transformResponsesWebSocketError(ctx context.Context, err error, transformError responsesWebSocketErrorFunc) *httpclient.Error {
+	if errors.Is(err, shared.ErrResponsesContinuationUnavailable) {
+		if recovery, ok := errors.AsType[*httpclient.Error](err); ok {
+			return recovery
+		}
+	}
 	if transformError != nil {
 		if transformed := transformError(ctx, err); transformed != nil {
 			return transformed
@@ -698,7 +1121,7 @@ func responsesWebSocketRequestError(message, param, code string) *httpclient.Err
 
 func responsesWebSocketQueueLimitError() *httpclient.Error {
 	httpErr := responsesWebSocketRequestError(
-		"This WebSocket connection has reached its pending response limit (64). Wait for an active response to finish before sending more response.create events.",
+		"This WebSocket connection has reached its pending response limit (64) or queued raw-frame byte limit (128 MiB). Wait for an active response to finish before sending more response.create events.",
 		"",
 		"websocket_queue_limit_reached",
 	)
@@ -760,15 +1183,13 @@ func withResponsesWebSocketStreamID(data []byte, streamID string) ([]byte, error
 	return json.Marshal(event)
 }
 
-func writeResponsesWebSocketMessage(writer *responsesWebSocketWriter, messageType int, data []byte) error {
+func writeResponsesWebSocketMessage(writer *responsesWebSocketWriter, messageType websocket.MessageType, data []byte) error {
 	writer.mu.Lock()
 	defer writer.mu.Unlock()
 
-	if err := writer.conn.SetWriteDeadline(time.Now().Add(responsesWebSocketWriteTimeout)); err != nil {
-		return err
-	}
-
-	return writer.conn.WriteMessage(messageType, data)
+	ctx, cancel := context.WithTimeout(context.Background(), responsesWebSocketWriteTimeout)
+	defer cancel()
+	return writer.conn.Write(ctx, messageType, data)
 }
 
 func writeResponsesWebSocketJSON(writer *responsesWebSocketWriter, value any) error {
@@ -777,5 +1198,5 @@ func writeResponsesWebSocketJSON(writer *responsesWebSocketWriter, value any) er
 		return err
 	}
 
-	return writeResponsesWebSocketMessage(writer, websocket.TextMessage, data)
+	return writeResponsesWebSocketMessage(writer, websocket.MessageText, data)
 }

@@ -2,6 +2,7 @@ package biz
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -400,19 +401,46 @@ func (s *DataStorageService) InvalidateFsCache(id int) error {
 // operations under load. The client is shared by createS3Fs (the afero adapter
 // used by GetFileSystem) and the native s3ObjectStore (byte Save/Load/Delete).
 func newS3Client(ctx context.Context, s3Config *objects.S3) (*awss3.Client, error) {
+	return newS3ClientWithHTTPClient(ctx, s3Config, nil)
+}
+
+// newS3ClientWithHTTPClient is newS3Client with an optional custom HTTP client.
+// Production passes nil so the SDK builds its own client; tests inject the
+// httptest TLS server's client to exercise the real request-signing path.
+func newS3ClientWithHTTPClient(ctx context.Context, s3Config *objects.S3, httpClient aws.HTTPClient) (*awss3.Client, error) {
 	credProvider := awscredentials.NewStaticCredentialsProvider(
 		s3Config.AccessKey,
 		s3Config.SecretKey,
 		"",
 	)
 
-	awsCfg, err := awsconfig.LoadDefaultConfig(ctx,
+	loadOptions := []func(*awsconfig.LoadOptions) error{
 		awsconfig.WithRegion(s3Config.Region),
 		awsconfig.WithCredentialsProvider(credProvider),
+		// Disable the SDK's default trailing (streaming) checksums. Since
+		// aws-sdk-go-v2 v1.26 the default is RequestChecksumCalculationWhenSupported,
+		// which makes PutObject compute a CRC32 and, over HTTPS, send it as an
+		// aws-chunked trailer (Content-Encoding: aws-chunked, x-amz-trailer, and
+		// x-amz-content-sha256: STREAMING-UNSIGNED-PAYLOAD-TRAILER). Aliyun OSS's
+		// S3-compatible API does not implement aws-chunked trailers: it accepted
+		// the upload with HTTP 200 but stored a 0-byte object, while Cloudflare R2
+		// (which does support the trailer) worked. WhenRequired keeps checksums
+		// available for callers that explicitly ask for one (e.g.
+		// ChecksumAlgorithm on the input) while sending a plain signed payload by
+		// default, which every S3-compatible store accepts.
+		awsconfig.WithRequestChecksumCalculation(aws.RequestChecksumCalculationWhenRequired),
+		// Likewise only validate response checksums when the operation requires
+		// it, so stores that omit x-amz-checksum-* headers are not rejected.
+		awsconfig.WithResponseChecksumValidation(aws.ResponseChecksumValidationWhenRequired),
 		awsconfig.WithRetryer(func() aws.Retryer {
 			return retry.AddWithMaxAttempts(retry.NewAdaptiveMode(), 3)
 		}),
-	)
+	}
+	if httpClient != nil {
+		loadOptions = append(loadOptions, awsconfig.WithHTTPClient(httpClient))
+	}
+
+	awsCfg, err := awsconfig.LoadDefaultConfig(ctx, loadOptions...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load AWS config: %w", err)
 	}
@@ -553,6 +581,12 @@ func (s *DataStorageService) SaveData(ctx context.Context, ds *ent.DataStorage, 
 			if err != nil {
 				return fmt.Errorf("failed to create directory: %w, key: %s", err, key)
 			}
+
+			if err := writeFileAtomic(fs, key, data); err != nil {
+				return fmt.Errorf("failed to write file: %w, key: %s", err, key)
+			}
+
+			return nil
 		} else if ds.Type == datastorage.TypeWebdav {
 			// For WebDAV, remove leading slash to avoid 405 error on some servers (e.g., Synology)
 			key = strings.TrimPrefix(key, "/")
@@ -616,6 +650,13 @@ func (s *DataStorageService) SaveDataFromReader(ctx context.Context, ds *ent.Dat
 			if err := fs.MkdirAll(filepath.Dir(key), 0o777); err != nil {
 				return "", 0, fmt.Errorf("failed to create directory: %w, key: %s", err, key)
 			}
+
+			n, err := writeReaderAtomic(fs, key, r)
+			if err != nil {
+				return "", 0, fmt.Errorf("failed to write file: %w, key: %s", err, key)
+			}
+
+			return key, n, nil
 		} else if ds.Type == datastorage.TypeWebdav {
 			// For WebDAV, remove leading slash to avoid 405 error on some servers (e.g., Synology)
 			key = strings.TrimPrefix(key, "/")
@@ -644,6 +685,99 @@ func (s *DataStorageService) SaveDataFromReader(ctx context.Context, ds *ent.Dat
 	default:
 		return "", 0, fmt.Errorf("unsupported storage type: %s", ds.Type)
 	}
+}
+
+const atomicWriteTempPrefix = ".tmp-"
+
+func writeFileAtomic(fs afero.Fs, key string, data []byte) error {
+	_, err := writeAtomic(fs, key, func(f afero.File) (int64, error) {
+		n, err := f.Write(data)
+		if err == nil && n != len(data) {
+			return int64(n), io.ErrShortWrite
+		}
+
+		return int64(n), err
+	})
+
+	return err
+}
+
+func writeReaderAtomic(fs afero.Fs, key string, r io.Reader) (int64, error) {
+	return writeAtomic(fs, key, func(f afero.File) (int64, error) {
+		return io.Copy(f, r)
+	})
+}
+
+func writeAtomic(fs afero.Fs, key string, write func(afero.File) (int64, error)) (int64, error) {
+	tempKey, f, err := createAtomicTempFile(fs, key)
+	if err != nil {
+		return 0, fmt.Errorf("failed to create temporary file: %w", err)
+	}
+
+	removeTemp := true
+	defer func() {
+		if removeTemp {
+			_ = fs.Remove(tempKey)
+		}
+	}()
+
+	written, writeErr := write(f)
+	closeErr := f.Close()
+	if writeErr != nil {
+		if closeErr != nil {
+			writeErr = errors.Join(writeErr, closeErr)
+		}
+
+		return 0, fmt.Errorf("failed to write temporary file: %w", writeErr)
+	}
+
+	if closeErr != nil {
+		return 0, fmt.Errorf("failed to close temporary file: %w", closeErr)
+	}
+
+	if err := fs.Rename(tempKey, key); err != nil {
+		return 0, fmt.Errorf("failed to rename temporary file: %w", err)
+	}
+
+	removeTemp = false
+
+	return written, nil
+}
+
+func createAtomicTempFile(fs afero.Fs, key string) (string, afero.File, error) {
+	suffix := make([]byte, 8)
+	if _, err := rand.Read(suffix); err != nil {
+		return "", nil, err
+	}
+
+	perm := os.FileMode(0o777)
+	preservePerm := false
+	if info, err := fs.Stat(key); err == nil {
+		perm = info.Mode().Perm()
+		preservePerm = true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", nil, err
+	}
+
+	tempKey := filepath.Join(
+		filepath.Dir(key),
+		fmt.Sprintf("%s%x", atomicWriteTempPrefix, suffix),
+	)
+
+	f, err := fs.OpenFile(tempKey, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		return tempKey, nil, err
+	}
+
+	if preservePerm {
+		if err := fs.Chmod(tempKey, perm); err != nil {
+			_ = f.Close()
+			_ = fs.Remove(tempKey)
+			return "", nil, err
+		}
+	}
+
+	return tempKey, f, nil
 }
 
 // DeleteData removes data stored under the provided key for the given data storage.
@@ -729,6 +863,44 @@ func (s *DataStorageService) LoadData(ctx context.Context, ds *ent.DataStorage, 
 		return data, nil
 	default:
 		return nil, fmt.Errorf("unsupported storage type: %s", ds.Type)
+	}
+}
+
+// StatData returns the stored object size without loading its contents.
+func (s *DataStorageService) StatData(ctx context.Context, ds *ent.DataStorage, key string) (int64, error) {
+	if ds == nil {
+		return 0, errors.New("data storage is nil")
+	}
+
+	switch ds.Type {
+	case datastorage.TypeDatabase:
+		return 0, errors.New("database storage does not support stat")
+	case datastorage.TypeFs, datastorage.TypeS3, datastorage.TypeGcs, datastorage.TypeWebdav:
+		if store, ok, err := s.objectStoreFor(ctx, ds); err != nil {
+			return 0, err
+		} else if ok {
+			return store.StatObject(ctx, normalizeObjectKey(key))
+		}
+
+		fs, err := s.GetFileSystem(ctx, ds)
+		if err != nil {
+			return 0, fmt.Errorf("failed to get file system: %w", err)
+		}
+
+		if ds.Type == datastorage.TypeFs {
+			key = filepath.FromSlash(key)
+		} else if isS3PathStyle(ds) {
+			key = strings.TrimPrefix(key, "/")
+		}
+
+		info, err := fs.Stat(key)
+		if err != nil {
+			return 0, fmt.Errorf("failed to stat file: %w", err)
+		}
+
+		return info.Size(), nil
+	default:
+		return 0, fmt.Errorf("unsupported storage type: %s", ds.Type)
 	}
 }
 

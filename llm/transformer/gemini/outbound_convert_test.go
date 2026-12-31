@@ -244,6 +244,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with reasoning effort low",
 			input: &llm.Request{
+				Model:           "gemini-3.8-flash",
 				ReasoningEffort: "low",
 				Messages: []llm.Message{
 					{
@@ -266,6 +267,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with reasoning effort medium",
 			input: &llm.Request{
+				Model:           "gemini-3.8-flash",
 				ReasoningEffort: "medium",
 				Messages: []llm.Message{
 					{
@@ -288,6 +290,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with reasoning effort high",
 			input: &llm.Request{
+				Model:           "gemini-3.8-flash",
 				ReasoningEffort: "high",
 				Messages: []llm.Message{
 					{
@@ -310,6 +313,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with reasoning effort xhigh maps to high ThinkingLevel",
 			input: &llm.Request{
+				Model:           "gemini-3.8-flash",
 				ReasoningEffort: "xhigh",
 				Messages: []llm.Message{
 					{
@@ -333,6 +337,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with reasoning effort and budget preservation",
 			input: &llm.Request{
+				Model:           "gemini-2.5-flash",
 				ReasoningEffort: "medium",
 				ReasoningBudget: lo.ToPtr(int64(12000)),
 				Messages: []llm.Message{
@@ -355,6 +360,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with reasoning effort and budget exceeding max",
 			input: &llm.Request{
+				Model:           "gemini-2.5-flash",
 				ReasoningEffort: "high",
 				ReasoningBudget: lo.ToPtr(int64(50000)),
 				Messages: []llm.Message{
@@ -378,6 +384,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with reasoning budget priority - budget exceeds max",
 			input: &llm.Request{
+				Model:           "gemini-2.5-flash",
 				ReasoningBudget: lo.ToPtr(int64(50000)),
 				Messages: []llm.Message{
 					{
@@ -398,6 +405,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with reasoning budget priority - budget overrides effort",
 			input: &llm.Request{
+				Model:           "gemini-2.5-flash",
 				ReasoningEffort: "low",                  // Would map to 1024
 				ReasoningBudget: lo.ToPtr(int64(20000)), // Budget should take priority
 				Messages: []llm.Message{
@@ -420,6 +428,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with reasoning budget only - no effort",
 			input: &llm.Request{
+				Model:           "gemini-2.5-flash",
 				ReasoningBudget: lo.ToPtr(int64(15000)),
 				Messages: []llm.Message{
 					{
@@ -441,6 +450,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with reasoning effort only - no budget",
 			input: &llm.Request{
+				Model:           "gemini-3.8-flash",
 				ReasoningEffort: "high",
 				Messages: []llm.Message{
 					{
@@ -463,6 +473,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with ExtraBody ThinkingLevel priority",
 			input: &llm.Request{
+				Model: "gemini-3.8-flash",
 				Messages: []llm.Message{
 					{
 						Role: "user",
@@ -485,6 +496,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with ExtraBody minimal mapping to low",
 			input: &llm.Request{
+				Model: "gemini-3.8-flash",
 				Messages: []llm.Message{
 					{
 						Role: "user",
@@ -507,6 +519,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with ExtraBody string budget converts to level",
 			input: &llm.Request{
+				Model: "gemini-3.8-flash",
 				Messages: []llm.Message{
 					{
 						Role: "user",
@@ -1455,6 +1468,61 @@ func TestConvertLLMToolMessageToGeminiContent(t *testing.T) {
 	}
 }
 
+func TestConvertLLMToolResultToGeminiContent_JSONSchemaRef(t *testing.T) {
+	msg := &llm.Message{
+		Role:         "tool",
+		ToolCallID:   lo.ToPtr("call_schema"),
+		ToolCallName: lo.ToPtr("tool_describe"),
+		Content: llm.MessageContent{
+			Content: lo.ToPtr(`{
+				"tools": {
+					"terminals_open": {
+						"parameters": {
+							"source": {"$ref": "#/$defs/TerminalOpenSource"},
+							"items": [{"$ref": "#/$defs/Item"}],
+							"$defs": {"TerminalOpenSource": {"type": "string"}}
+						}
+					}
+				},
+				"kept": {"_ref": "existing", "$ref": "#/$defs/Other"},
+				"temperature": 72
+			}`),
+		},
+	}
+
+	result := convertLLMToolResultToGeminiContent(msg, nil)
+	require.NotNil(t, result)
+	require.NotNil(t, result.Parts[0].FunctionResponse)
+
+	response := result.Parts[0].FunctionResponse.Response
+	require.Len(t, response, 1)
+	require.Equal(t, *msg.Content.Content, response["result"])
+	require.Contains(t, response["result"], `"$ref"`)
+	require.Contains(t, response["result"], `"$defs"`)
+
+	encoded, err := json.Marshal(result.Parts[0].FunctionResponse.Response)
+	require.NoError(t, err)
+	require.NotContains(t, string(encoded), `"$ref":`)
+}
+
+func TestConvertLLMToolResultToGeminiContent_DefsWithoutRefStayStructured(t *testing.T) {
+	msg := &llm.Message{
+		Role:       "tool",
+		ToolCallID: lo.ToPtr("call_defs"),
+		Content: llm.MessageContent{
+			Content: lo.ToPtr(`{"$defs":{"TerminalOpenSource":{"type":"string"}},"temperature":72}`),
+		},
+	}
+
+	result := convertLLMToolResultToGeminiContent(msg, nil)
+	require.NotNil(t, result)
+
+	response := result.Parts[0].FunctionResponse.Response
+	require.Equal(t, 72.0, response["temperature"])
+	defs := response["$defs"].(map[string]any)
+	require.Equal(t, "string", defs["TerminalOpenSource"].(map[string]any)["type"])
+}
+
 func TestConvertLLMToolResultToGeminiContent_VertexAI(t *testing.T) {
 	// Test that Vertex AI doesn't include ID field in function response
 	req := &GenerateContentRequest{
@@ -2114,12 +2182,19 @@ func TestConvertLLMMessageToGeminiContent_ThoughtSignature(t *testing.T) {
 
 func TestConvertGeminiToLLMResponse_FinishReasons(t *testing.T) {
 	finishReasons := map[string]string{
-		"STOP":                    "stop",
-		"MAX_TOKENS":              "length",
-		"SAFETY":                  "content_filter",
-		"RECITATION":              "content_filter",
-		"MALFORMED_FUNCTION_CALL": "stop", // Error condition, maps to stop
-		"UNKNOWN":                 "stop",
+		"STOP":                     "stop",
+		"MAX_TOKENS":               "length",
+		"SAFETY":                   "content_filter",
+		"RECITATION":               "content_filter",
+		"LANGUAGE":                 "content_filter",
+		"BLOCKLIST":                "content_filter",
+		"PROHIBITED_CONTENT":       "content_filter",
+		"SPII":                     "content_filter",
+		"IMAGE_SAFETY":             "content_filter",
+		"IMAGE_PROHIBITED_CONTENT": "content_filter",
+		"IMAGE_RECITATION":         "content_filter",
+		"MALFORMED_FUNCTION_CALL":  "stop", // Error condition, maps to stop
+		"UNKNOWN":                  "stop",
 	}
 
 	for geminiReason, expectedLLMReason := range finishReasons {
@@ -2734,128 +2809,6 @@ func TestThinkingBudgetToReasoningEffort(t *testing.T) {
 	for _, tt := range tests {
 		t.Run("budget_"+string(rune(tt.budget)), func(t *testing.T) {
 			result := thinkingBudgetToReasoningEffort(tt.budget)
-			require.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-func TestReasoningEffortToThinkingBudget(t *testing.T) {
-	tests := []struct {
-		effort   string
-		expected int64
-	}{
-		{"low", 1024},
-		{"medium", 8192},
-		{"high", 32768},
-		{"unknown", 8192},
-		{"", 8192},
-	}
-
-	for _, tt := range tests {
-		t.Run("effort_"+tt.effort, func(t *testing.T) {
-			result := reasoningEffortToThinkingBudget(tt.effort)
-			require.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-func TestReasoningEffortToThinkingBudgetWithConfig(t *testing.T) {
-	tests := []struct {
-		name     string
-		effort   string
-		config   *Config
-		expected int64
-	}{
-		{
-			name:     "low effort with no config",
-			effort:   "low",
-			config:   nil,
-			expected: 1024,
-		},
-		{
-			name:     "medium effort with no config",
-			effort:   "medium",
-			config:   nil,
-			expected: 8192,
-		},
-		{
-			name:     "high effort with no config",
-			effort:   "high",
-			config:   nil,
-			expected: 32768,
-		},
-		{
-			name:   "low effort with custom config",
-			effort: "low",
-			config: &Config{
-				ReasoningEffortToBudget: map[string]int64{
-					"low":    2000,
-					"medium": 9000,
-					"high":   35000,
-				},
-			},
-			expected: 2000,
-		},
-		{
-			name:   "medium effort with custom config",
-			effort: "medium",
-			config: &Config{
-				ReasoningEffortToBudget: map[string]int64{
-					"low":    2000,
-					"medium": 9000,
-					"high":   35000,
-				},
-			},
-			expected: 9000,
-		},
-		{
-			name:   "high effort with custom config",
-			effort: "high",
-			config: &Config{
-				ReasoningEffortToBudget: map[string]int64{
-					"low":    2000,
-					"medium": 9000,
-					"high":   35000,
-				},
-			},
-			expected: 35000,
-		},
-		{
-			name:   "unknown effort falls back to default",
-			effort: "unknown",
-			config: &Config{
-				ReasoningEffortToBudget: map[string]int64{
-					"low":    2000,
-					"medium": 9000,
-					"high":   35000,
-				},
-			},
-			expected: 8192, // default medium
-		},
-		{
-			name:   "effort not in config falls back to default",
-			effort: "medium",
-			config: &Config{
-				ReasoningEffortToBudget: map[string]int64{
-					"low":  2000,
-					"high": 35000,
-				},
-			},
-			expected: 8192, // default medium
-		},
-		{
-			name:   "empty config mapping",
-			effort: "high",
-			config: &Config{
-				ReasoningEffortToBudget: map[string]int64{},
-			},
-			expected: 32768, // default high
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := reasoningEffortToThinkingBudgetWithConfig(tt.effort, tt.config)
 			require.Equal(t, tt.expected, result)
 		})
 	}
@@ -3660,7 +3613,7 @@ func TestConvertLLMToGeminiRequest_ImageConfig(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := convertLLMToGeminiRequestWithConfig(tt.input, nil)
+			result := convertLLMToGeminiRequestWithConfig(t.Context(), tt.input, nil)
 			tt.validate(t, result)
 		})
 	}

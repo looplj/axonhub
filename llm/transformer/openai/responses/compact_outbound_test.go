@@ -160,6 +160,99 @@ func TestCompactTransformRequest_PreservesOfficialOptionalFields(t *testing.T) {
 	require.Equal(t, "auto", gjson.GetBytes(outboundRequest.Body, "service_tier").String())
 }
 
+func TestCompactTransformRequest_PreservesRawInputItems(t *testing.T) {
+	inbound := NewCompactInboundTransformer()
+	outbound, err := NewOutboundTransformer("https://api.openai.com/v1", "test-key")
+	require.NoError(t, err)
+
+	body := []byte(`{"model":"gpt-5.6","input":[{"type":"additional_tools","id":"at_1","tools":[{"type":"custom","name":"exec","x_nested":{"enabled":true}}]},{"type":"message","role":"user","content":"Hello"}]}`)
+	llmRequest, err := inbound.TransformRequest(t.Context(), &httpclient.Request{
+		Headers: http.Header{"Content-Type": []string{"application/json"}},
+		Body:    body,
+	})
+	require.NoError(t, err)
+
+	outboundRequest, err := outbound.TransformRequest(t.Context(), llmRequest)
+	require.NoError(t, err)
+
+	var payload struct {
+		Input []json.RawMessage `json:"input"`
+	}
+	require.NoError(t, json.Unmarshal(outboundRequest.Body, &payload))
+	require.Len(t, payload.Input, 2)
+	assert.Equal(t, "additional_tools", gjson.GetBytes(payload.Input[0], "type").String())
+	assert.True(t, gjson.GetBytes(payload.Input[0], "tools.0.x_nested.enabled").Bool())
+	assert.Equal(t, "message", gjson.GetBytes(payload.Input[1], "type").String())
+}
+
+func TestCompactTransformRequest_PreservesRawInputOrderAfterSkippedReasoning(t *testing.T) {
+	inbound := NewCompactInboundTransformer()
+	outbound, err := NewOutboundTransformer("https://api.openai.com/v1", "test-key")
+	require.NoError(t, err)
+
+	body := []byte(`{"model":"gpt-5.6","input":[{"type":"reasoning","summary":[]},{"type":"additional_tools","id":"at_1","tools":[{"type":"custom","name":"exec"}]},{"type":"message","role":"user","content":"Hello"}]}`)
+	llmRequest, err := inbound.TransformRequest(t.Context(), &httpclient.Request{
+		Headers: http.Header{"Content-Type": []string{"application/json"}},
+		Body:    body,
+	})
+	require.NoError(t, err)
+
+	outboundRequest, err := outbound.TransformRequest(t.Context(), llmRequest)
+	require.NoError(t, err)
+
+	var payload struct {
+		Input []json.RawMessage `json:"input"`
+	}
+	require.NoError(t, json.Unmarshal(outboundRequest.Body, &payload))
+	require.Len(t, payload.Input, 2)
+	assert.Equal(t, "additional_tools", gjson.GetBytes(payload.Input[0], "type").String())
+	assert.Equal(t, "message", gjson.GetBytes(payload.Input[1], "type").String())
+}
+
+func TestCompactResponsePreservesEmptyPhasedMessage(t *testing.T) {
+	outbound, err := NewOutboundTransformer("https://example.invalid", "test-key")
+	require.NoError(t, err)
+	const empty = `{"id":"m1","type":"message","role":"assistant","phase":"commentary","status":"completed","content":[]}`
+	decoded, err := outbound.TransformResponse(t.Context(), &httpclient.Response{
+		Request:    &httpclient.Request{RequestType: string(llm.RequestTypeCompact)},
+		StatusCode: http.StatusOK,
+		Body: []byte(`{"object":"response.compaction","output":[` + empty + `,
+			{"type":"message","role":"assistant","phase":"commentary","content":[{"type":"unsupported"}]},
+			{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"done"}]}
+		]}`),
+	})
+	require.NoError(t, err)
+
+	encoded, err := NewCompactInboundTransformer().TransformResponse(t.Context(), decoded)
+	require.NoError(t, err)
+	output := gjson.GetBytes(encoded.Body, "output").Array()
+	require.Len(t, output, 2)
+	require.JSONEq(t, empty, output[0].Raw)
+	require.Equal(t, "final_answer", output[1].Get("phase").String())
+	require.Equal(t, "done", output[1].Get("content.0.text").String())
+}
+
+func TestCompactResponseKeepsAssistantMessagesBeforeToolResult(t *testing.T) {
+	outbound, err := NewOutboundTransformer("https://example.invalid", "test-key")
+	require.NoError(t, err)
+	decoded, err := outbound.TransformResponse(t.Context(), &httpclient.Response{
+		Request:    &httpclient.Request{RequestType: string(llm.RequestTypeCompact)},
+		StatusCode: http.StatusOK,
+		Body: []byte(`{"object":"response.compaction","output":[
+			{"type":"reasoning","id":"rs","summary":[],"encrypted_content":"gAAAA_TEST"},
+			{"type":"message","role":"assistant","id":"before","content":[{"type":"output_text","text":"first"}]},
+			{"type":"function_call","call_id":"c","name":"check","arguments":"{}"},
+			{"type":"message","role":"assistant","id":"after","content":[{"type":"output_text","text":"second"}]},
+			{"type":"function_call_output","id":"result","call_id":"c","output":"ok"}
+		]}`),
+	})
+	require.NoError(t, err)
+
+	encoded, err := NewCompactInboundTransformer().TransformResponse(t.Context(), decoded)
+	require.NoError(t, err)
+	require.JSONEq(t, `["rs","before","after","result"]`, gjson.GetBytes(encoded.Body, "output.#.id").Raw)
+}
+
 func TestOutboundTransformer_TransformCompactResponse(t *testing.T) {
 	transformer, err := NewOutboundTransformer("https://api.openai.com/v1", "test-key")
 	require.NoError(t, err)

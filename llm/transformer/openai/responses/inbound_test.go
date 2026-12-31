@@ -1818,6 +1818,121 @@ func TestConvertInputToMessages_DoesNotGroupToolCallsAcrossBoundaries(t *testing
 	})
 }
 
+// A Responses client may place a message item between a tool call and its output.
+// Chat-compatible upstreams reject the resulting assistant(tool_calls) -> message ->
+// tool sequence with "tool_calls must be followed by tool messages", so the output
+// has to sit next to the assistant message that requested it.
+func TestConvertInputToMessages_KeepsToolOutputAdjacentAcrossAnInterveningMessage(t *testing.T) {
+	roles := func(messages []llm.Message) []string {
+		out := make([]string, 0, len(messages))
+		for _, msg := range messages {
+			out = append(out, msg.Role)
+		}
+		return out
+	}
+
+	t.Run("system message between call and output", func(t *testing.T) {
+		input := &Input{Items: []Item{
+			{Type: "function_call", CallID: "call_a", Name: "run_command", Arguments: `{"cmd":"ls"}`},
+			{Role: "system", Content: &Input{Text: lo.ToPtr("Approved command prefix saved")}},
+			{Type: "function_call_output", CallID: "call_a", Output: &Input{Text: lo.ToPtr("first result")}},
+		}}
+
+		messages, err := convertInputToMessages(input)
+		require.NoError(t, err)
+		require.Equal(t, []string{"assistant", "tool", "system"}, roles(messages))
+		require.Equal(t, "call_a", messages[0].ToolCalls[0].ID)
+		require.Equal(t, "call_a", lo.FromPtr(messages[1].ToolCallID))
+		require.Equal(t, "first result", lo.FromPtr(messages[1].Content.Content))
+		require.Equal(t, "Approved command prefix saved", lo.FromPtr(messages[2].Content.Content))
+	})
+
+	t.Run("user message between call and output", func(t *testing.T) {
+		input := &Input{Items: []Item{
+			{Type: "function_call", CallID: "call_a", Name: "first_tool", Arguments: `{}`},
+			{Role: "user", Content: &Input{Text: lo.ToPtr("New turn.")}},
+			{Type: "function_call_output", CallID: "call_a", Output: &Input{Text: lo.ToPtr("first result")}},
+		}}
+
+		messages, err := convertInputToMessages(input)
+		require.NoError(t, err)
+		require.Equal(t, []string{"assistant", "tool", "user"}, roles(messages))
+		require.Equal(t, "call_a", lo.FromPtr(messages[1].ToolCallID))
+		require.Equal(t, "New turn.", lo.FromPtr(messages[2].Content.Content))
+	})
+
+	t.Run("custom tool call output", func(t *testing.T) {
+		input := &Input{Items: []Item{
+			{Type: "custom_tool_call", CallID: "call_custom", Name: "custom_tool", Input: lo.ToPtr("freeform")},
+			{Role: "user", Content: &Input{Text: lo.ToPtr("Interjected.")}},
+			{Type: "custom_tool_call_output", CallID: "call_custom", Output: &Input{Text: lo.ToPtr("custom result")}},
+		}}
+
+		messages, err := convertInputToMessages(input)
+		require.NoError(t, err)
+		require.Equal(t, []string{"assistant", "tool", "user"}, roles(messages))
+		require.Equal(t, "call_custom", lo.FromPtr(messages[1].ToolCallID))
+		require.Equal(t, "custom result", lo.FromPtr(messages[1].Content.Content))
+	})
+
+	t.Run("reasoning merged call keeps its output adjacent", func(t *testing.T) {
+		input := &Input{Items: []Item{
+			{
+				ID:      "reasoning_1",
+				Type:    "reasoning",
+				Summary: []ReasoningSummary{{Text: "thinking"}},
+			},
+			{Type: "function_call", CallID: "call_a", Name: "first_tool", Arguments: `{}`},
+			{Role: "system", Content: &Input{Text: lo.ToPtr("Note.")}},
+			{Type: "function_call_output", CallID: "call_a", Output: &Input{Text: lo.ToPtr("first result")}},
+		}}
+
+		messages, err := convertInputToMessages(input)
+		require.NoError(t, err)
+		require.Equal(t, []string{"assistant", "tool", "system"}, roles(messages))
+		require.Len(t, messages[0].ToolCalls, 1)
+		require.Equal(t, "call_a", messages[0].ToolCalls[0].ID)
+		require.Equal(t, "call_a", lo.FromPtr(messages[1].ToolCallID))
+	})
+
+	t.Run("grouped calls collect their outputs in item order", func(t *testing.T) {
+		input := &Input{Items: []Item{
+			{Type: "function_call", CallID: "call_a", Name: "first_tool", Arguments: `{}`},
+			{Type: "function_call", CallID: "call_b", Name: "second_tool", Arguments: `{}`},
+			{Role: "user", Content: &Input{Text: lo.ToPtr("Interjected.")}},
+			{Type: "function_call_output", CallID: "call_b", Output: &Input{Text: lo.ToPtr("second result")}},
+			{Type: "function_call_output", CallID: "call_a", Output: &Input{Text: lo.ToPtr("first result")}},
+			{Role: "user", Content: &Input{Text: lo.ToPtr("Continue.")}},
+		}}
+
+		messages, err := convertInputToMessages(input)
+		require.NoError(t, err)
+		require.Equal(t, []string{"assistant", "tool", "tool", "user", "user"}, roles(messages))
+		require.Len(t, messages[0].ToolCalls, 2)
+		require.Equal(t, "call_b", lo.FromPtr(messages[1].ToolCallID))
+		require.Equal(t, "second result", lo.FromPtr(messages[1].Content.Content))
+		require.Equal(t, "call_a", lo.FromPtr(messages[2].ToolCallID))
+		require.Equal(t, "Interjected.", lo.FromPtr(messages[3].Content.Content))
+		require.Equal(t, "Continue.", lo.FromPtr(messages[4].Content.Content))
+	})
+
+	t.Run("an output belonging to a later call is not hoisted", func(t *testing.T) {
+		input := &Input{Items: []Item{
+			{Type: "function_call", CallID: "call_a", Name: "first_tool", Arguments: `{}`},
+			{Role: "user", Content: &Input{Text: lo.ToPtr("Interjected.")}},
+			{Type: "function_call", CallID: "call_b", Name: "second_tool", Arguments: `{}`},
+			{Type: "function_call_output", CallID: "call_b", Output: &Input{Text: lo.ToPtr("second result")}},
+		}}
+
+		messages, err := convertInputToMessages(input)
+		require.NoError(t, err)
+		require.Equal(t, []string{"assistant", "user", "assistant", "tool"}, roles(messages))
+		require.Equal(t, "call_a", messages[0].ToolCalls[0].ID)
+		require.Equal(t, "call_b", messages[2].ToolCalls[0].ID)
+		require.Equal(t, "call_b", lo.FromPtr(messages[3].ToolCallID))
+	})
+}
+
 func TestConvertReasoningWithFollowing(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -2321,6 +2436,53 @@ func TestInboundTransformer_TransformResponse_WithReasoningContent(t *testing.T)
 				if tt.validate != nil {
 					tt.validate(t, result)
 				}
+			}
+		})
+	}
+}
+
+func TestInboundTransformer_TransformResponse_FinishReasonStatus(t *testing.T) {
+	trans := NewInboundTransformer()
+
+	tests := []struct {
+		name          string
+		finishReason  string
+		wantStatus    string
+		wantIncReason string
+	}{
+		{"content_filter", "content_filter", "incomplete", "content_filter"},
+		{"length", "length", "incomplete", "max_output_tokens"},
+		{"cancelled", "cancelled", "cancelled", ""},
+		{"stop", "stop", "completed", ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := trans.TransformResponse(context.Background(), &llm.Response{
+				ID:     "chatcmpl-1",
+				Object: "chat.completion",
+				Model:  "gpt-4",
+				Choices: []llm.Choice{{
+					Index: 0,
+					Message: &llm.Message{
+						Role:    "assistant",
+						Content: llm.MessageContent{Content: lo.ToPtr("partial")},
+					},
+					FinishReason: lo.ToPtr(tt.finishReason),
+				}},
+			})
+			require.NoError(t, err)
+
+			var resp Response
+			require.NoError(t, json.Unmarshal(result.Body, &resp))
+			require.NotNil(t, resp.Status)
+			require.Equal(t, tt.wantStatus, *resp.Status)
+
+			if tt.wantIncReason == "" {
+				require.Nil(t, resp.IncompleteDetails)
+			} else {
+				require.NotNil(t, resp.IncompleteDetails)
+				require.Equal(t, tt.wantIncReason, resp.IncompleteDetails.Reason)
 			}
 		})
 	}

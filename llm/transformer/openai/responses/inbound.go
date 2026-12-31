@@ -23,15 +23,24 @@ import (
 var _ transformer.Inbound = (*InboundTransformer)(nil)
 
 // InboundTransformer implements transformer.Inbound for OpenAI Responses API format.
-type InboundTransformer struct{}
+type InboundTransformer struct {
+	webSocket bool
+}
 
 // NewInboundTransformer creates a new OpenAI Responses InboundTransformer.
 func NewInboundTransformer() *InboundTransformer {
 	return &InboundTransformer{}
 }
 
+func NewWebSocketInboundTransformer() *InboundTransformer {
+	return &InboundTransformer{webSocket: true}
+}
+
 // APIFormat returns the API format of the transformer.
 func (t *InboundTransformer) APIFormat() llm.APIFormat {
+	if t.webSocket {
+		return llm.APIFormatOpenAIResponseWebSocket
+	}
 	return llm.APIFormatOpenAIResponse
 }
 
@@ -43,6 +52,15 @@ func (t *InboundTransformer) TransformRequest(ctx context.Context, httpReq *http
 
 	if len(httpReq.Body) == 0 {
 		return nil, fmt.Errorf("%w: request body is empty", transformer.ErrInvalidRequest)
+	}
+	if t.webSocket {
+		body, err := AdaptRequestBody(httpReq.Body, t.APIFormat(), llm.APIFormatOpenAIResponse)
+		if err != nil {
+			return nil, err
+		}
+		cloned := *httpReq
+		cloned.Body = body
+		httpReq = &cloned
 	}
 	if gjson.GetBytes(httpReq.Body, "stream_id").Exists() {
 		return nil, &llm.ResponseError{
@@ -71,7 +89,12 @@ func (t *InboundTransformer) TransformRequest(ctx context.Context, httpReq *http
 		return nil, fmt.Errorf("%w: model is required", transformer.ErrInvalidRequest)
 	}
 
-	return convertToLLMRequest(&req, httpReq.Body)
+	converted, err := convertToLLMRequest(&req, httpReq.Body)
+	if err != nil {
+		return nil, err
+	}
+	converted.APIFormat = t.APIFormat()
+	return converted, nil
 }
 
 // TransformResponse transforms llm.Response to OpenAI Responses API HTTP response.
@@ -358,9 +381,17 @@ func convertInputToMessages(input *Input) ([]llm.Message, error) {
 
 	// If input is an array of items
 	messages := make([]llm.Message, 0, len(input.Items))
+	// The first item of each message maps to its one-based Chat position.
+	// This also marks tool results collected ahead of the input cursor.
+	emitted := make([]int, len(input.Items))
 	i := 0
 
 	for i < len(input.Items) {
+		if emitted[i] != 0 {
+			i++
+			continue
+		}
+
 		item := &input.Items[i]
 
 		// Handle reasoning item - merge with subsequent function_call or text items
@@ -372,6 +403,13 @@ func convertInputToMessages(input *Input) ([]llm.Message, error) {
 
 			if msg != nil {
 				messages = append(messages, *msg)
+				emitted[i] = len(messages)
+
+				outputs, err := collectToolCallOutputs(input.Items, emitted, i+consumed, len(messages), msg.ToolCalls)
+				if err != nil {
+					return nil, err
+				}
+				messages = append(messages, outputs...)
 			}
 
 			i += consumed
@@ -381,6 +419,7 @@ func convertInputToMessages(input *Input) ([]llm.Message, error) {
 
 		if item.Type == "function_call" || item.Type == "custom_tool_call" {
 			msg := llm.Message{Role: "assistant"}
+			emitted[i] = len(messages) + 1
 
 			for i < len(input.Items) {
 				callItem := &input.Items[i]
@@ -388,17 +427,17 @@ func convertInputToMessages(input *Input) ([]llm.Message, error) {
 					break
 				}
 
-				callMsg, err := convertItemToMessage(callItem)
-				if err != nil {
-					return nil, err
-				}
-				if callMsg != nil {
-					msg.ToolCalls = append(msg.ToolCalls, callMsg.ToolCalls...)
-				}
+				msg.ToolCalls = append(msg.ToolCalls, convertInputToolCall(callItem))
 				i++
 			}
 
 			messages = append(messages, msg)
+
+			outputs, err := collectToolCallOutputs(input.Items, emitted, i, len(messages), msg.ToolCalls)
+			if err != nil {
+				return nil, err
+			}
+			messages = append(messages, outputs...)
 
 			continue
 		}
@@ -411,12 +450,89 @@ func convertInputToMessages(input *Input) ([]llm.Message, error) {
 
 		if msg != nil {
 			messages = append(messages, *msg)
+			emitted[i] = len(messages)
 		}
-
 		i++
 	}
 
+	recordResponseOrder(messages, emitted)
 	return messages, nil
+}
+
+// recordResponseOrder keeps only runs where Chat moved results across other
+// messages. Positions are local to the run so separately decoded histories
+// can be concatenated without mixing their indexes.
+func recordResponseOrder(messages []llm.Message, emitted []int) {
+	order := emitted[:0]
+	for _, pos := range emitted {
+		if pos != 0 {
+			order = append(order, pos-1)
+		}
+	}
+
+	for start := 0; start < len(order); {
+		if order[start] == start {
+			start++
+			continue
+		}
+
+		// Include overlapping moves in the same permutation.
+		end := order[start]
+		for i := start + 1; i <= end; i++ {
+			end = max(end, order[i])
+		}
+		group := &llm.ResponsesMessageGroup{InputOrder: make([]int, end-start+1)}
+		positions := make([]llm.ResponsesMessageOrder, len(group.InputOrder))
+		for i, pos := range order[start : end+1] {
+			group.InputOrder[i] = pos - start
+			positions[i] = llm.ResponsesMessageOrder{Group: group, GroupedIndex: i}
+			messages[start+i].ResponsesOrder = &positions[i]
+		}
+		start = end + 1
+	}
+}
+
+// collectToolCallOutputs returns the tool results belonging to toolCalls, in input
+// order, and marks them emitted. Chat-compatible upstreams reject a tool message
+// that is not adjacent to the assistant message carrying its tool_calls, while the
+// Responses API lets a client place a message item between a call and its output.
+// Outputs belonging to a different assistant message are left where they are.
+func collectToolCallOutputs(items []Item, emitted []int, from, offset int, toolCalls []llm.ToolCall) ([]llm.Message, error) {
+	pending := lo.KeyBy(
+		lo.Filter(toolCalls, func(toolCall llm.ToolCall, _ int) bool { return toolCall.ID != "" }),
+		func(toolCall llm.ToolCall) string { return toolCall.ID },
+	)
+	if len(pending) == 0 {
+		return nil, nil
+	}
+
+	var outputs []llm.Message
+	for j := from; j < len(items) && len(pending) > 0; j++ {
+		if emitted[j] != 0 {
+			continue
+		}
+
+		item := &items[j]
+		if item.Type != "function_call_output" && item.Type != "custom_tool_call_output" {
+			continue
+		}
+		if _, ok := pending[item.CallID]; !ok {
+			continue
+		}
+
+		msg, err := convertItemToMessage(item)
+		if err != nil {
+			return nil, err
+		}
+		if msg != nil {
+			outputs = append(outputs, *msg)
+			emitted[j] = offset + len(outputs)
+		}
+
+		delete(pending, item.CallID)
+	}
+
+	return outputs, nil
 }
 
 // convertReasoningWithFollowing converts a reasoning item and merges it with subsequent
@@ -461,59 +577,30 @@ func convertReasoningWithFollowing(items []Item, startIdx int) (*llm.Message, in
 		msg.ReasoningSignature = lo.ToPtr(signature)
 	}
 
-	// Look ahead for subsequent function_call items to merge
+	// Look ahead for subsequent function_call items and assistant content to merge.
+	var mergedAssistantMessage bool
 	for i := startIdx + consumed; i < len(items); i++ {
 		nextItem := &items[i]
 
 		switch nextItem.Type {
-		case "function_call":
-			// Merge function_call into the same assistant message
-			msg.ToolCalls = append(msg.ToolCalls, llm.ToolCall{
-				ID:   nextItem.CallID,
-				Type: "function",
-				Function: llm.FunctionCall{
-					Name:      nextItem.Name,
-					Namespace: nextItem.Namespace,
-					Arguments: nextItem.Arguments,
-				},
-			})
-			consumed++
-
-		case "custom_tool_call":
-			// Merge custom_tool_call into the same assistant message
-			inputStr := ""
-			if nextItem.Input != nil {
-				inputStr = *nextItem.Input
-			}
-
-			msg.ToolCalls = append(msg.ToolCalls, llm.ToolCall{
-				ID:   nextItem.CallID,
-				Type: llm.ToolTypeResponsesCustomTool,
-				ResponseCustomToolCall: &llm.ResponseCustomToolCall{
-					CallID: nextItem.CallID,
-					Name:   nextItem.Name,
-					Input:  inputStr,
-				},
-			})
+		case "function_call", "custom_tool_call":
+			msg.ToolCalls = append(msg.ToolCalls, convertInputToolCall(nextItem))
 			consumed++
 
 		case "message", "input_text", "":
-			// If we encounter a text message with assistant role, merge its content
-			if nextItem.Role == "assistant" {
-				msg.ID = nextItem.ID
-				if nextItem.Content != nil && len(nextItem.Content.Items) > 0 && nextItem.isOutputMessageContent() {
-					msg.Content = convertContentItemsToMessageContent(nextItem.GetContentItems())
-				} else if nextItem.Content != nil {
-					msg.Content = convertToMessageContent(*nextItem.Content)
-				} else if nextItem.Text != nil {
-					msg.Content = llm.MessageContent{Content: nextItem.Text}
-				}
-
-				consumed++
-			} else {
-				// Non-assistant message, stop merging
+			// A Chat message has only one content field. Even without a phase,
+			// consuming a second assistant item would overwrite the first.
+			if nextItem.Role != "assistant" || mergedAssistantMessage {
 				return msg, consumed, nil
 			}
+			if nextItem.Content != nil || nextItem.Text != nil {
+				for j := range msg.ToolCalls {
+					msg.ToolCalls[j].ResponsesBeforeContent = true
+				}
+			}
+			applyMessageItem(msg, nextItem)
+			mergedAssistantMessage = true
+			consumed++
 
 		default:
 			// Any other type (including function_call_output), stop merging
@@ -524,6 +611,50 @@ func convertReasoningWithFollowing(items []Item, startIdx int) (*llm.Message, in
 	return msg, consumed, nil
 }
 
+func applyMessageItem(msg *llm.Message, item *Item) {
+	msg.ID = item.ID
+	if msg.Role == "assistant" {
+		msg.ResponsesPhase = item.Phase
+	}
+
+	if item.isOutputMessageContent() {
+		msg.Content = convertContentItemsToMessageContent(item.GetContentItems())
+	} else if item.Content != nil {
+		msg.Content = convertToMessageContent(*item.Content)
+		// Only an originally empty array represents an empty message.
+		// Unsupported parts may all have been dropped during conversion.
+		if len(item.Content.Items) > 0 && len(msg.Content.MultipleContent) == 0 {
+			msg.Content.MultipleContent = nil
+		}
+	} else if item.Text != nil {
+		msg.Content = llm.MessageContent{Content: item.Text}
+	}
+}
+
+func convertInputToolCall(item *Item) llm.ToolCall {
+	call := llm.ToolCall{
+		ID:                  item.CallID,
+		ResponsesItemID:     item.ID,
+		ResponsesItemStatus: item.Status,
+	}
+	if item.Type == "custom_tool_call" {
+		call.Type = llm.ToolTypeResponsesCustomTool
+		call.ResponseCustomToolCall = &llm.ResponseCustomToolCall{
+			CallID: item.CallID,
+			Name:   item.Name,
+			Input:  lo.FromPtr(item.Input),
+		}
+	} else {
+		call.Type = llm.ToolTypeFunction
+		call.Function = llm.FunctionCall{
+			Name:      item.Name,
+			Namespace: item.Namespace,
+			Arguments: item.Arguments,
+		}
+	}
+	return call
+}
+
 // convertItemToMessage converts a single input item to an llm.Message.
 func convertItemToMessage(item *Item) (*llm.Message, error) {
 	if item == nil {
@@ -532,19 +663,8 @@ func convertItemToMessage(item *Item) (*llm.Message, error) {
 
 	switch item.Type {
 	case "message", "input_text", "":
-		msg := &llm.Message{
-			ID:   item.ID,
-			Role: item.Role,
-		}
-
-		// Handle content - check Content.Items first (output message format from JSON)
-		if item.Content != nil && len(item.Content.Items) > 0 && item.isOutputMessageContent() {
-			msg.Content = convertContentItemsToMessageContent(item.GetContentItems())
-		} else if item.Content != nil {
-			msg.Content = convertToMessageContent(*item.Content)
-		} else if item.Text != nil {
-			msg.Content = llm.MessageContent{Content: item.Text}
-		}
+		msg := &llm.Message{Role: item.Role}
+		applyMessageItem(msg, item)
 
 		return msg, nil
 	case "input_image":
@@ -570,51 +690,13 @@ func convertItemToMessage(item *Item) (*llm.Message, error) {
 	case "input_file":
 		return responseInputFileMessage(item), nil
 
-	case "function_call":
-		// Function call from assistant - convert to tool call
-		return &llm.Message{
-			Role: "assistant",
-			ToolCalls: []llm.ToolCall{
-				{
-					ID:   item.CallID,
-					Type: "function",
-					Function: llm.FunctionCall{
-						Name:      item.Name,
-						Namespace: item.Namespace,
-						Arguments: item.Arguments,
-					},
-				},
-			},
-		}, nil
-
-	case "custom_tool_call":
-		// Custom tool call from assistant - convert to tool call with ResponseCustomToolCall
-		inputStr := ""
-		if item.Input != nil {
-			inputStr = *item.Input
-		}
-
-		return &llm.Message{
-			Role: "assistant",
-			ToolCalls: []llm.ToolCall{
-				{
-					ID:   item.CallID,
-					Type: llm.ToolTypeResponsesCustomTool,
-					ResponseCustomToolCall: &llm.ResponseCustomToolCall{
-						CallID: item.CallID,
-						Name:   item.Name,
-						Input:  inputStr,
-					},
-				},
-			},
-		}, nil
-
 	case "function_call_output":
 		if item.Output == nil {
 			return nil, fmt.Errorf("%w: %s", transformer.ErrInvalidRequest, "function_call_output item must have non-nil Output")
 		}
 		// Function call output - convert to tool message
 		msg := &llm.Message{
+			ID:         item.ID,
 			Role:       "tool",
 			ToolCallID: lo.ToPtr(item.CallID),
 			Content:    convertToMessageContent(*item.Output),
@@ -631,6 +713,7 @@ func convertItemToMessage(item *Item) (*llm.Message, error) {
 		}
 		// Custom tool call output - convert to tool message
 		msg := &llm.Message{
+			ID:         item.ID,
 			Role:       "tool",
 			ToolCallID: lo.ToPtr(item.CallID),
 			Content:    convertToMessageContent(*item.Output),
@@ -928,7 +1011,11 @@ func getResponseWebSearchCallsFromMetadata(metadata map[string]any) []Item {
 
 	result := make([]Item, 0, len(items))
 	for _, item := range items {
-		if item.Type != "web_search_call" || item.Action == nil || item.Action.WebSearch == nil {
+		if item.Type != "web_search_call" || item.ID == "" {
+			continue
+		}
+		if item.Action == nil || item.Action.WebSearch == nil {
+			result = append(result, Item{Type: item.Type, ID: item.ID, Status: item.Status})
 			continue
 		}
 
@@ -1127,10 +1214,16 @@ func convertToResponsesAPIResponse(chatResp *llm.Response) *Response {
 				resp.Status = lo.ToPtr("completed")
 			case "length":
 				resp.Status = lo.ToPtr("incomplete")
+				resp.IncompleteDetails = &ResponseIncompleteDetails{Reason: "max_output_tokens"}
+			case "content_filter":
+				resp.Status = lo.ToPtr("incomplete")
+				resp.IncompleteDetails = &ResponseIncompleteDetails{Reason: "content_filter"}
 			case "tool_calls":
 				resp.Status = lo.ToPtr("completed")
 			case "error":
 				resp.Status = lo.ToPtr("failed")
+			case "cancelled", "canceled":
+				resp.Status = lo.ToPtr("cancelled")
 			}
 		}
 	}

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { graphqlRequest, GraphQLRequestError } from '@/gql/graphql';
+import { GRAPHQL_ENDPOINT, graphqlRequest, GraphQLRequestError } from '@/gql/graphql';
 import { toast } from 'sonner';
 import { getTokenFromStorage, useAuthStore } from '@/stores/authStore';
 import i18n from '@/lib/i18n';
@@ -69,6 +69,8 @@ const STORAGE_POLICY_QUERY = `
       storeChunks
       livePreview
       storeRequestBody
+      discardBase64Media
+      requestBodyZstd
       storeResponseBody
       cleanupOptions {
         resourceType
@@ -272,6 +274,8 @@ export interface StoragePolicy {
   storeChunks: boolean;
   livePreview: boolean;
   storeRequestBody: boolean;
+  discardBase64Media: boolean;
+  requestBodyZstd: boolean;
   storeResponseBody: boolean;
   cleanupOptions: CleanupOption[];
 }
@@ -292,7 +296,10 @@ export interface UpdateStoragePolicyInput {
   storeChunks?: boolean;
   livePreview?: boolean;
   storeRequestBody?: boolean;
+  discardBase64Media?: boolean;
+  requestBodyZstd?: boolean;
   storeResponseBody?: boolean;
+
   cleanupOptions?: CleanupOptionInput[];
 }
 
@@ -515,8 +522,8 @@ export function useUpdateStoragePolicy() {
       const data = await graphqlRequest<{ updateStoragePolicy: boolean }>(UPDATE_STORAGE_POLICY_MUTATION, { input });
       return data.updateStoragePolicy;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['storagePolicy'] });
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['storagePolicy'] });
       toast.success(i18n.t('common.success.systemUpdated'));
     },
     onError: () => {
@@ -556,11 +563,12 @@ export async function previewGcCleanup(input: TriggerGcCleanupInput, signal?: Ab
   return data.previewGcCleanup;
 }
 
-export function useRetryPolicy() {
+export function useRetryPolicy(options?: { enabled?: boolean }) {
   const { handleError } = useErrorHandler();
 
   return useQuery({
     queryKey: ['retryPolicy'],
+    enabled: options?.enabled ?? true,
     queryFn: async () => {
       try {
         const data = await graphqlRequest<{ retryPolicy: RetryPolicy }>(RETRY_POLICY_QUERY);
@@ -1317,7 +1325,7 @@ export function useRestore() {
       formData.append('0', file);
 
       const token = getTokenFromStorage();
-      const response = await fetch('/admin/graphql', {
+      const response = await fetch(GRAPHQL_ENDPOINT, {
         method: 'POST',
         headers: {
           Authorization: token ? `Bearer ${token}` : '',
@@ -1893,7 +1901,6 @@ const CATALOG_SETTINGS_QUERY = `
   query CatalogSettings {
     catalogSettings {
       upstreamURL
-      refreshSeconds
     }
   }
 `;
@@ -1906,12 +1913,10 @@ const UPDATE_CATALOG_SETTINGS_MUTATION = `
 
 export interface CatalogSettings {
   upstreamURL: string;
-  refreshSeconds: number;
 }
 
 export interface UpdateCatalogSettingsInput {
   upstreamURL?: string;
-  refreshSeconds?: number;
 }
 
 export function useCatalogSettings() {
@@ -1944,6 +1949,7 @@ export function useUpdateCatalogSettings() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['catalogSettings'] });
       queryClient.invalidateQueries({ queryKey: ['providers-catalog'] });
+      queryClient.invalidateQueries({ queryKey: ['catalog-import'] });
       toast.success(i18n.t('common.success.systemUpdated'));
     },
     onError: () => {

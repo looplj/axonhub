@@ -18,12 +18,14 @@ import (
 	"github.com/looplj/axonhub/internal/ent/trace"
 	"github.com/looplj/axonhub/internal/ent/usagelog"
 	"github.com/looplj/axonhub/internal/log"
+	"github.com/looplj/axonhub/internal/pkg/xcache"
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/auth"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/transformer"
 	"github.com/looplj/axonhub/llm/transformer/anthropic"
 	"github.com/looplj/axonhub/llm/transformer/gemini"
+	"github.com/looplj/axonhub/llm/transformer/interactions"
 	"github.com/looplj/axonhub/llm/transformer/openai"
 	decisions "github.com/looplj/axonhub/llm/transformer/openai/decisions"
 	"github.com/looplj/axonhub/llm/transformer/openai/responses"
@@ -38,6 +40,7 @@ const (
 type TraceServiceParams struct {
 	fx.In
 
+	CacheConfig    xcache.Config
 	RequestService *RequestService
 	Ent            *ent.Client
 }
@@ -48,6 +51,7 @@ func NewTraceService(params TraceServiceParams) *TraceService {
 			db: params.Ent,
 		},
 		requestService: params.RequestService,
+		identities:     newRequestIdentityCache(params.Ent, params.CacheConfig),
 	}
 }
 
@@ -55,6 +59,7 @@ type TraceService struct {
 	*AbstractService
 
 	requestService *RequestService
+	identities     *requestIdentityCache
 }
 
 // GetOrCreateTrace retrieves an existing trace by trace_id and project_id,
@@ -1622,6 +1627,8 @@ func getInboundTransformer(format llm.APIFormat) (transformer.Inbound, error) {
 		return anthropic.NewInboundTransformer(), nil
 	case llm.APIFormatGeminiContents:
 		return gemini.NewInboundTransformer(), nil
+	case llm.APIFormatGeminiInteractions:
+		return interactions.NewInboundTransformer(), nil
 	case llm.APIFormatOpenAIDecisions:
 		return decisions.NewInboundTransformer(), nil
 	default:
@@ -1660,6 +1667,10 @@ func getOutboundTransformer(format llm.APIFormat) (transformer.Outbound, error) 
 		}
 
 		return gemini.NewOutboundTransformerWithConfig(config)
+	case llm.APIFormatGeminiInteractions:
+		return interactions.NewOutboundTransformerWithConfig(interactions.Config{
+			BaseURL: "https://generativelanguage.googleapis.com", APIKeyProvider: auth.NewStaticKeyProvider("dummy"),
+		})
 	case llm.APIFormatOpenAIDecisions:
 		return decisions.NewOutboundTransformer("https://api.openai.com/v1", "dummy")
 	default:

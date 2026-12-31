@@ -24,6 +24,10 @@ func RecoveryWithWriter() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		defer func() {
 			if err := recover(); err != nil {
+				if panicErr, ok := err.(error); ok && errors.Is(panicErr, http.ErrAbortHandler) {
+					panic(http.ErrAbortHandler)
+				}
+
 				// Get stack trace
 				stack := stack(3)
 

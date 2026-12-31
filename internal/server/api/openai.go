@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -19,7 +20,9 @@ import (
 	entprivacy "github.com/looplj/axonhub/internal/ent/privacy"
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/server/biz"
+	"github.com/looplj/axonhub/internal/server/middleware"
 	"github.com/looplj/axonhub/internal/server/orchestrator"
+	"github.com/looplj/axonhub/internal/server/plugin"
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/transformer"
@@ -46,6 +49,7 @@ type OpenAIHandlersParams struct {
 	LiveStreamRegistry          *biz.LiveStreamRegistry
 	ChannelLimiterManager       *orchestrator.ChannelLimiterManager
 	ProviderQuotaStatusProvider orchestrator.ProviderQuotaStatusProvider
+	PluginManager               *plugin.Manager
 	Client                      *ent.Client
 	SSEKeepAliveConfig          SSEKeepAliveConfig
 }
@@ -99,7 +103,7 @@ func NewOpenAIHandlers(params OpenAIHandlersParams) *OpenAIHandlers {
 				params.LiveStreamRegistry,
 				params.ChannelLimiterManager,
 				params.ProviderQuotaStatusProvider,
-			),
+				orchestratorPlugins(params.PluginManager)),
 		},
 		CompletionHandlers: &ChatCompletionHandlers{
 			ChatCompletionOrchestrator: orchestrator.NewChatCompletionOrchestrator(
@@ -116,7 +120,7 @@ func NewOpenAIHandlers(params OpenAIHandlersParams) *OpenAIHandlers {
 				params.LiveStreamRegistry,
 				params.ChannelLimiterManager,
 				params.ProviderQuotaStatusProvider,
-			),
+				orchestratorPlugins(params.PluginManager)),
 		},
 		ResponseCompletionHandlers: &ChatCompletionHandlers{
 			streamAdapterFactory: newResponsesStreamAdapter,
@@ -134,7 +138,7 @@ func NewOpenAIHandlers(params OpenAIHandlersParams) *OpenAIHandlers {
 				params.LiveStreamRegistry,
 				params.ChannelLimiterManager,
 				params.ProviderQuotaStatusProvider,
-			),
+				orchestratorPlugins(params.PluginManager)),
 		},
 		CompactHandlers: &ChatCompletionHandlers{
 			ChatCompletionOrchestrator: orchestrator.NewChatCompletionOrchestrator(
@@ -151,7 +155,7 @@ func NewOpenAIHandlers(params OpenAIHandlersParams) *OpenAIHandlers {
 				params.LiveStreamRegistry,
 				params.ChannelLimiterManager,
 				params.ProviderQuotaStatusProvider,
-			),
+				orchestratorPlugins(params.PluginManager)),
 		},
 		EmbeddingHandlers: &ChatCompletionHandlers{
 			ChatCompletionOrchestrator: orchestrator.NewChatCompletionOrchestrator(
@@ -168,7 +172,7 @@ func NewOpenAIHandlers(params OpenAIHandlersParams) *OpenAIHandlers {
 				params.LiveStreamRegistry,
 				params.ChannelLimiterManager,
 				params.ProviderQuotaStatusProvider,
-			),
+				orchestratorPlugins(params.PluginManager)),
 		},
 		ModerationHandlers: &ChatCompletionHandlers{
 			ChatCompletionOrchestrator: orchestrator.NewChatCompletionOrchestrator(
@@ -185,7 +189,7 @@ func NewOpenAIHandlers(params OpenAIHandlersParams) *OpenAIHandlers {
 				params.LiveStreamRegistry,
 				params.ChannelLimiterManager,
 				params.ProviderQuotaStatusProvider,
-			),
+				orchestratorPlugins(params.PluginManager)),
 		},
 		AlphaSearchHandlers: &ChatCompletionHandlers{
 			ChatCompletionOrchestrator: orchestrator.NewChatCompletionOrchestrator(
@@ -202,7 +206,7 @@ func NewOpenAIHandlers(params OpenAIHandlersParams) *OpenAIHandlers {
 				params.LiveStreamRegistry,
 				params.ChannelLimiterManager,
 				params.ProviderQuotaStatusProvider,
-			),
+				orchestratorPlugins(params.PluginManager)),
 		},
 		DecisionsHandlers: &ChatCompletionHandlers{
 			ChatCompletionOrchestrator: orchestrator.NewChatCompletionOrchestrator(
@@ -219,7 +223,7 @@ func NewOpenAIHandlers(params OpenAIHandlersParams) *OpenAIHandlers {
 				params.LiveStreamRegistry,
 				params.ChannelLimiterManager,
 				params.ProviderQuotaStatusProvider,
-			),
+				orchestratorPlugins(params.PluginManager)),
 		},
 		ImageGenerationHandlers: &ChatCompletionHandlers{
 			ChatCompletionOrchestrator: orchestrator.NewChatCompletionOrchestrator(
@@ -236,7 +240,7 @@ func NewOpenAIHandlers(params OpenAIHandlersParams) *OpenAIHandlers {
 				params.LiveStreamRegistry,
 				params.ChannelLimiterManager,
 				params.ProviderQuotaStatusProvider,
-			),
+				orchestratorPlugins(params.PluginManager)),
 		},
 		ImageEditHandlers: &ChatCompletionHandlers{
 			ChatCompletionOrchestrator: orchestrator.NewChatCompletionOrchestrator(
@@ -253,7 +257,7 @@ func NewOpenAIHandlers(params OpenAIHandlersParams) *OpenAIHandlers {
 				params.LiveStreamRegistry,
 				params.ChannelLimiterManager,
 				params.ProviderQuotaStatusProvider,
-			),
+				orchestratorPlugins(params.PluginManager)),
 		},
 		ImageVariationHandlers: &ChatCompletionHandlers{
 			ChatCompletionOrchestrator: orchestrator.NewChatCompletionOrchestrator(
@@ -270,7 +274,7 @@ func NewOpenAIHandlers(params OpenAIHandlersParams) *OpenAIHandlers {
 				params.LiveStreamRegistry,
 				params.ChannelLimiterManager,
 				params.ProviderQuotaStatusProvider,
-			),
+				orchestratorPlugins(params.PluginManager)),
 		},
 		VideoHandlers: &ChatCompletionHandlers{
 			ChatCompletionOrchestrator: orchestrator.NewChatCompletionOrchestrator(
@@ -287,7 +291,7 @@ func NewOpenAIHandlers(params OpenAIHandlersParams) *OpenAIHandlers {
 				params.LiveStreamRegistry,
 				params.ChannelLimiterManager,
 				params.ProviderQuotaStatusProvider,
-			),
+				orchestratorPlugins(params.PluginManager)),
 		},
 		VideoInboundTransformer: videoInbound,
 		VideoService:            params.VideoService,
@@ -310,7 +314,7 @@ func NewOpenAIHandlers(params OpenAIHandlersParams) *OpenAIHandlers {
 				params.LiveStreamRegistry,
 				params.ChannelLimiterManager,
 				params.ProviderQuotaStatusProvider,
-			),
+				orchestratorPlugins(params.PluginManager)),
 		},
 		SpeechInboundTransformer: speechInbound,
 		TranscriptionHandlers: &ChatCompletionHandlers{
@@ -328,7 +332,7 @@ func NewOpenAIHandlers(params OpenAIHandlersParams) *OpenAIHandlers {
 				params.LiveStreamRegistry,
 				params.ChannelLimiterManager,
 				params.ProviderQuotaStatusProvider,
-			),
+				orchestratorPlugins(params.PluginManager)),
 		},
 		TranslationHandlers: &ChatCompletionHandlers{
 			ChatCompletionOrchestrator: orchestrator.NewChatCompletionOrchestrator(
@@ -345,7 +349,7 @@ func NewOpenAIHandlers(params OpenAIHandlersParams) *OpenAIHandlers {
 				params.LiveStreamRegistry,
 				params.ChannelLimiterManager,
 				params.ProviderQuotaStatusProvider,
-			),
+				orchestratorPlugins(params.PluginManager)),
 		},
 	}
 
@@ -378,12 +382,12 @@ func (handlers *OpenAIHandlers) CreateResponse(c *gin.Context) {
 	handlers.ResponseCompletionHandlers.ChatCompletion(c)
 }
 
-func (handlers *OpenAIHandlers) CreateResponseWebSocket(requestTimeout time.Duration) gin.HandlerFunc {
+func (handlers *OpenAIHandlers) CreateResponseWebSocket(streamTimeout time.Duration) gin.HandlerFunc {
 	orch := handlers.ResponseCompletionHandlers.ChatCompletionOrchestrator
 	return func(c *gin.Context) {
 		serveResponsesWebSocket(
 			c,
-			requestTimeout,
+			streamTimeout,
 			orch.Process,
 			func(ctx context.Context, err error) *httpclient.Error {
 				return transformOrchestratorError(ctx, err, orch)
@@ -487,6 +491,8 @@ func (handlers *OpenAIHandlers) CreateImageVariation(c *gin.Context) {
 }
 
 func (handlers *OpenAIHandlers) CreateVideo(c *gin.Context) {
+	cancel := middleware.SelectLLMTimeout(c, false)
+	defer cancel()
 	ctx := c.Request.Context()
 
 	genericReq, err := httpclient.ReadHTTPRequest(c.Request)
@@ -555,6 +561,99 @@ func (handlers *OpenAIHandlers) GetVideo(c *gin.Context) {
 	c.Data(httpResp.StatusCode, contentType, httpResp.Body)
 }
 
+var videoContentResponseHeaders = []string{
+	"Content-Type",
+	"Content-Length",
+	"Content-Disposition",
+	"Accept-Ranges",
+	"Content-Range",
+	"ETag",
+	"Last-Modified",
+	"Cache-Control",
+}
+
+var videoContentErrorHeaders = []string{
+	"Accept-Ranges",
+	"Content-Range",
+	"Retry-After",
+	"Cache-Control",
+}
+
+func (handlers *OpenAIHandlers) GetVideoContent(c *gin.Context) {
+	ctx := c.Request.Context()
+
+	externalID := c.Param("id")
+	if externalID == "" {
+		JSONError(c, http.StatusBadRequest, errors.New("invalid id"))
+		return
+	}
+
+	resp, err := handlers.VideoService.GetContentByExternalID(ctx, externalID, biz.VideoContentOptions{
+		Method:  c.Request.Method,
+		Variant: c.Query("variant"),
+		Headers: c.Request.Header,
+	})
+	if err != nil {
+		switch {
+		case ent.IsNotFound(err):
+			JSONError(c, http.StatusNotFound, errors.New("video not found"))
+		case errors.Is(err, biz.ErrVideoContentUnsupported):
+			JSONError(c, http.StatusNotImplemented, err)
+		default:
+			if httpErr, ok := errors.AsType[*httpclient.Error](err); ok && httpErr.StatusCode >= http.StatusBadRequest {
+				dstHeader := c.Writer.Header()
+				for _, key := range videoContentErrorHeaders {
+					if val := httpErr.Headers.Get(key); val != "" {
+						dstHeader.Set(key, val)
+					}
+				}
+				if len(httpErr.Body) > 0 && json.Valid(httpErr.Body) {
+					contentType := "application/json"
+					if ct := httpErr.Headers.Get("Content-Type"); ct != "" {
+						contentType = ct
+					}
+					c.Data(httpErr.StatusCode, contentType, httpErr.Body)
+					return
+				}
+				JSONError(c, httpErr.StatusCode, httpErr)
+				return
+			}
+			JSONError(c, http.StatusInternalServerError, err)
+		}
+		return
+	}
+
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			log.Warn(ctx, "Failed to close video content response body", log.Cause(closeErr))
+		}
+	}()
+
+	dstHeader := c.Writer.Header()
+	for _, key := range videoContentResponseHeaders {
+		if val := resp.Header.Get(key); val != "" {
+			dstHeader.Set(key, val)
+		}
+	}
+
+	if dstHeader.Get("Content-Type") == "" {
+		dstHeader.Set("Content-Type", "application/octet-stream")
+	}
+
+	c.Status(resp.StatusCode)
+	if c.Request.Method == http.MethodHead {
+		c.Writer.WriteHeaderNow()
+		return
+	}
+
+	if _, err := io.Copy(c.Writer, resp.Body); err != nil {
+		if !errors.Is(err, context.Canceled) {
+			log.Warn(ctx, "Failed to stream video content response", log.Cause(err))
+		}
+		panic(http.ErrAbortHandler)
+	}
+}
+
 func (handlers *OpenAIHandlers) DeleteVideo(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -584,12 +683,12 @@ type Capabilities struct {
 }
 
 type Pricing struct {
-	Input      float64 `json:"input"`
-	Output     float64 `json:"output"`
-	CacheRead  float64 `json:"cache_read"`
-	CacheWrite float64 `json:"cache_write"`
-	Unit       string  `json:"unit"`
-	Currency   string  `json:"currency"`
+	Input      *float64 `json:"input,omitempty"`
+	Output     *float64 `json:"output,omitempty"`
+	CacheRead  *float64 `json:"cache_read,omitempty"`
+	CacheWrite *float64 `json:"cache_write,omitempty"`
+	Unit       string   `json:"unit"`
+	Currency   string   `json:"currency"`
 }
 
 type OpenAIModel struct {
@@ -730,10 +829,10 @@ func convertModelToOpenAIExtended(m *ent.Model, include map[string]bool) OpenAIM
 		}
 		if shouldInclude("pricing") {
 			pricing := Pricing{
-				Input:      m.ModelCard.Cost.Input,
-				Output:     m.ModelCard.Cost.Output,
-				CacheRead:  m.ModelCard.Cost.CacheRead,
-				CacheWrite: m.ModelCard.Cost.CacheWrite,
+				Input:      m.ModelCard.ReferencePrice("input"),
+				Output:     m.ModelCard.ReferencePrice("output"),
+				CacheRead:  m.ModelCard.ReferencePrice("cacheRead"),
+				CacheWrite: m.ModelCard.ReferencePrice("cacheWrite"),
 				Unit:       "per_1m_tokens",
 				Currency:   "USD",
 			}

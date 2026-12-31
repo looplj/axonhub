@@ -2,6 +2,7 @@ package biz
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -135,6 +136,44 @@ func TestVideoService_ExternalIDLookupRespectsAPIKeyProjectScope(t *testing.T) {
 	require.Error(t, fixture.service.DeleteTaskByExternalID(projectTwoCtx, "project-one-task"))
 }
 
+func TestVideoService_InteractionsConversationIsNotVideoTask(t *testing.T) {
+	fixture := newVideoServiceFixture(t, channel.TypeZenmux, "https://example.invalid")
+	task := fixture.createTask(t, llm.APIFormatGeminiInteractions.String(), "conversation-id")
+	_, err := fixture.client.Request.UpdateOneID(task.ID).SetResponseBody(objects.JSONRawMessage(`{"object":"interaction","status":"completed"}`)).Save(fixture.ctx)
+	require.NoError(t, err)
+	ctx := contexts.WithProjectID(fixture.ctx, 1)
+	_, err = fixture.service.GetTaskByExternalID(ctx, task.ExternalID)
+	require.True(t, ent.IsNotFound(err), "conversation IDs must never be polled as video tasks: %v", err)
+	err = fixture.service.DeleteTaskByExternalID(ctx, task.ExternalID)
+	require.True(t, ent.IsNotFound(err), "conversation IDs must never delete provider state: %v", err)
+}
+
+func TestVideoService_InteractionsTaskWithoutBodyRetention(t *testing.T) {
+	fixture := newVideoServiceFixture(t, channel.TypeZenmux, "https://example.invalid")
+	format := llm.APIFormatGeminiInteractions.String()
+	task := fixture.createTask(t, format, VideoTaskExternalID(format, "provider-id"))
+	fixture.createExecution(t, task, llm.APIFormatZenmuxVideo.String(), "provider-id")
+	loaded, _, _, err := fixture.service.loadTask(fixture.ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, "provider-id", videoProviderID(loaded))
+}
+
+func TestInteractionsVideoCredentialSelection(t *testing.T) {
+	index, suffix := 2, "beta"
+	exec := &ent.RequestExecution{ChannelAPIKeyIndex: &index, ChannelAPIKeySuffix: &suffix}
+	ref, err := interactionTaskCredential([]string{"key-alpha", "key-beta"}, exec)
+	require.NoError(t, err)
+	require.Equal(t, "key-beta", ref)
+	_, err = interactionTaskCredential([]string{"key-beta", "key-alpha"}, exec)
+	require.Error(t, err)
+	exec.ChannelAPIKeyIndex = nil
+	_, err = interactionTaskCredential([]string{"key-alpha", "key-beta"}, exec)
+	require.Error(t, err)
+	ref, err = interactionTaskCredential([]string{"key-beta"}, exec)
+	require.NoError(t, err)
+	require.Equal(t, "key-beta", ref)
+}
+
 func (f videoServiceFixture) createExecution(t *testing.T, task *ent.Request, format, externalID string) {
 	t.Helper()
 
@@ -243,4 +282,85 @@ func TestVideoService_DeleteTask_CancelsZenMuxTaskLocallyWithoutUpstreamDelete(t
 	updated, err := fixture.client.Request.Get(fixture.ctx, task.ID)
 	require.NoError(t, err)
 	require.Equal(t, request.StatusCanceled, updated.Status)
+}
+
+func TestVideoService_GetContentByExternalID(t *testing.T) {
+	mp4Bytes := []byte("\x00\x00\x00\x18ftypmp42video-payload")
+
+	t.Run("streams content, forwards safe headers, and enforces project isolation", func(t *testing.T) {
+		var gotMethod, gotPath, gotQuery, gotAuth, gotRange, gotCookie string
+
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotMethod = r.Method
+			gotPath = r.URL.Path
+			gotQuery = r.URL.RawQuery
+			gotAuth = r.Header.Get("Authorization")
+			gotRange = r.Header.Get("Range")
+			gotCookie = r.Header.Get("Cookie")
+			w.Header().Set("Content-Type", "video/mp4")
+			w.Header().Set("Content-Disposition", `attachment; filename="video_abc.mp4"`)
+			w.WriteHeader(http.StatusOK)
+			if r.Method != http.MethodHead {
+				_, _ = w.Write(mp4Bytes)
+			}
+		}))
+		t.Cleanup(server.Close)
+
+		fixture := newVideoServiceFixture(t, channel.TypeOpenai, server.URL+"/v1")
+		fixture.service.ChannelService.httpClient = httpclient.NewHttpClientWithClient(server.Client())
+		task := fixture.createTaskInProject(t, 1, llm.APIFormatOpenAIVideo.String(), "video_abc")
+		fixture.createExecution(t, task, llm.APIFormatOpenAIVideo.String(), "video_abc")
+
+		ctxProject1 := contexts.WithProjectID(fixture.ctx, 1)
+		ctxProject2 := contexts.WithProjectID(fixture.ctx, 2)
+
+		resp, err := fixture.service.GetContentByExternalID(ctxProject1, "video_abc", VideoContentOptions{
+			Method:  http.MethodGet,
+			Variant: "video",
+			Headers: http.Header{
+				"Range":  []string{"bytes=0-10"},
+				"Cookie": []string{"secret=1"},
+			},
+		})
+		require.NoError(t, err)
+		body, readErr := io.ReadAll(resp.Body)
+		require.NoError(t, resp.Body.Close())
+		require.NoError(t, readErr)
+
+		require.Equal(t, http.MethodGet, gotMethod)
+		require.Equal(t, "/v1/videos/video_abc/content", gotPath)
+		require.Equal(t, "variant=video", gotQuery)
+		require.Equal(t, "Bearer test-key", gotAuth)
+		require.Equal(t, "bytes=0-10", gotRange)
+		require.Empty(t, gotCookie, "sensitive client headers must not be forwarded to upstream")
+		require.Equal(t, mp4Bytes, body)
+
+		// HEAD request preserves method
+		headResp, err := fixture.service.GetContentByExternalID(ctxProject1, "video_abc", VideoContentOptions{
+			Method: http.MethodHead,
+		})
+		require.NoError(t, err)
+		require.NoError(t, headResp.Body.Close())
+		require.Equal(t, http.MethodHead, gotMethod)
+
+		// Cross-project access must fail with NotFound
+		crossResp, err := fixture.service.GetContentByExternalID(ctxProject2, "video_abc", VideoContentOptions{})
+		if crossResp != nil {
+			_ = crossResp.Body.Close()
+		}
+		require.True(t, ent.IsNotFound(err))
+	})
+
+	t.Run("returns ErrVideoContentUnsupported for channels without content endpoint", func(t *testing.T) {
+		fixture := newVideoServiceFixture(t, channel.TypeDoubao, "https://ark.example.invalid/api/v3")
+		task := fixture.createTaskInProject(t, 1, llm.APIFormatSeedanceVideo.String(), "cgt_123")
+		fixture.createExecution(t, task, llm.APIFormatSeedanceVideo.String(), "cgt_123")
+
+		ctx := contexts.WithProjectID(fixture.ctx, 1)
+		unsupResp, err := fixture.service.GetContentByExternalID(ctx, "cgt_123", VideoContentOptions{})
+		if unsupResp != nil {
+			_ = unsupResp.Body.Close()
+		}
+		require.ErrorIs(t, err, ErrVideoContentUnsupported)
+	})
 }

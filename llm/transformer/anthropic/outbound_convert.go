@@ -93,7 +93,7 @@ func shouldDecodeAnthropicSignature(config *Config) bool {
 	}
 
 	switch config.Type {
-	case "", PlatformDirect, PlatformClaudeCode, PlatformVertex, PlatformBedrock, PlatformCommandCode:
+	case "", PlatformDirect, PlatformClaudeCode, PlatformVertex, PlatformBedrock, PlatformCommandCode, PlatformOpenCode:
 		return true
 	default:
 		return false
@@ -162,6 +162,8 @@ func buildBaseRequest(chatReq *llm.Request, config *Config) *MessageRequest {
 		req.Thinking = &Thinking{Type: "disabled"}
 	case "adaptive":
 		req.Thinking = &Thinking{Type: "adaptive"}
+	case "between_tools":
+		req.Thinking = &Thinking{Type: "between_tools"}
 	case "enabled":
 		// Native budget client: round-trip budget_tokens verbatim. buildThinking
 		// prefers ReasoningBudget, so no level-to-budget conversion happens here.
@@ -287,11 +289,12 @@ func convertToolsAnthropic(tools []llm.Tool, config *Config) []Tool {
 			}
 
 			anthropicTools = append(anthropicTools, Tool{
-				Name:         tool.Function.Name,
-				Description:  tool.Function.Description,
-				InputSchema:  inputSchema,
-				Strict:       tool.Function.Strict,
-				CacheControl: convertToAnthropicCacheControl(tool.CacheControl),
+				Name:           tool.Function.Name,
+				Description:    tool.Function.Description,
+				InputSchema:    inputSchema,
+				Strict:         tool.Function.Strict,
+				AllowedCallers: tool.Function.AllowedCallers,
+				CacheControl:   convertToAnthropicCacheControl(tool.CacheControl),
 			})
 		case llm.ToolTypeWebSearch:
 			// Already transformed Anthropic native tool type
@@ -301,7 +304,10 @@ func convertToolsAnthropic(tools []llm.Tool, config *Config) []Tool {
 			}
 
 			anthropicTool := Tool{
-				Type: ToolTypeWebSearch20250305,
+				// Known versions are preserved so that a same-protocol request keeps
+				// its dynamic filtering opt-in. Unknown versions fall back to the
+				// original tool instead of being echoed.
+				Type: nativeWebSearchToolType(tool.WebSearch),
 				Name: WebSearchFunctionName,
 			}
 			// Copy web search parameters if available
@@ -317,6 +323,7 @@ func convertToolsAnthropic(tools []llm.Tool, config *Config) []Tool {
 					Timezone: tool.WebSearch.UserLocation.Timezone,
 					Type:     tool.WebSearch.UserLocation.Type,
 				}
+				anthropicTool.AllowedCallers = tool.WebSearch.AllowedCallers
 			}
 
 			anthropicTools = append(anthropicTools, anthropicTool)
@@ -655,7 +662,7 @@ func extractUserContentBlocks(msg llm.Message) []MessageContentBlock {
 		})
 	} else if len(msg.Content.MultipleContent) > 0 {
 		for _, part := range msg.Content.MultipleContent {
-			if part.Type == "text" && part.Text != nil {
+			if part.Type == "text" && part.Text != nil && *part.Text != "" {
 				blocks = append(blocks, MessageContentBlock{
 					Type:         "text",
 					Text:         part.Text,
@@ -904,7 +911,7 @@ func convertToAnthropicTrivialContent(content llm.MessageContent) *MessageConten
 		for _, part := range content.MultipleContent {
 			switch part.Type {
 			case "text":
-				if part.Text != nil {
+				if part.Text != nil && *part.Text != "" {
 					blocks = append(blocks, MessageContentBlock{
 						Type:         "text",
 						Text:         part.Text,
@@ -1020,7 +1027,7 @@ func convertMultiplePartContent(msg llm.Message) (MessageContent, bool) {
 	for _, part := range msg.Content.MultipleContent {
 		switch part.Type {
 		case "text":
-			if part.Text != nil {
+			if part.Text != nil && *part.Text != "" {
 				appendOrdered(part.TransformerMetadata, MessageContentBlock{
 					Type:         "text",
 					Text:         part.Text,
@@ -1390,7 +1397,7 @@ func convertToLlmFinishReason(stopReason *string) *string {
 	switch *stopReason {
 	case "end_turn":
 		return lo.ToPtr("stop")
-	case "max_tokens":
+	case "max_tokens", "model_context_window_exceeded":
 		return lo.ToPtr("length")
 	case "stop_sequence", "pause_turn":
 		return lo.ToPtr("stop")

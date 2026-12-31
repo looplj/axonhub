@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -59,10 +60,19 @@ func showBuildInfo() {
 	fmt.Println(build.GetBuildInfo())
 }
 
-type logger struct{}
+type logger struct {
+	stderr io.Writer
+}
 
 func (l *logger) LogEvent(event fxevent.Event) {
 	log.Debug(context.Background(), "fx event", log.Any("event", event))
+
+	// fx only reports a startup failure through this event and then exits with
+	// code 1. The log config may not be applied yet, so also write to stderr.
+	if e, ok := event.(*fxevent.Started); ok && e.Err != nil {
+		log.Error(context.Background(), "failed to start server", log.Cause(e.Err))
+		fmt.Fprintf(l.stderr, "failed to start server: %v\n", e.Err)
+	}
 }
 
 func startServer() {
@@ -70,7 +80,7 @@ func startServer() {
 		fx.StartTimeout(60*time.Second),
 		fx.StopTimeout(30*time.Second),
 		fx.WithLogger(func() fxevent.Logger {
-			return &logger{}
+			return &logger{stderr: os.Stderr}
 		}),
 		conf.Module,
 		fx.Provide(metrics.NewProvider),

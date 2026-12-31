@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/aptible/supercronic/cronexpr"
+	"github.com/samber/lo"
 	"go.uber.org/fx"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/ent"
@@ -26,6 +28,7 @@ import (
 	"github.com/looplj/axonhub/internal/pkg/xerrors"
 	"github.com/looplj/axonhub/internal/scopes"
 	"github.com/looplj/axonhub/internal/server/biz/provider_quota"
+	"github.com/looplj/axonhub/internal/server/events"
 	"github.com/looplj/axonhub/internal/server/scheduler"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/transformer"
@@ -86,25 +89,38 @@ type Channel struct {
 	// apiKeyOverride, if non-empty, forces all outbound transformers to use this key
 	// instead of the channel's normal key selection. Used by the channel key test flow.
 	apiKeyOverride string
+
+	// apiKeyState holds the selection state shared with ChannelService for the
+	// strategies that remember which key is in use (fixed, round_robin_success).
+	// Nil for every other strategy.
+	apiKeyState *apiKeySelectionState
 }
 
 type ChannelServiceParams struct {
 	fx.In
 
+	Lifecycle  fx.Lifecycle
+	ModelCache *ModelCacheService
+
 	CacheConfig     xcache.Config
 	Ent             *ent.Client
 	SystemService   *SystemService
 	WebhookNotifier *WebhookNotifier
-	HttpClient      *httpclient.HttpClient
+	// EventBus publishes plugin events. Nil skips publication; the business
+	// operation still runs. Tests construct the service without a bus.
+	EventBus   *events.Bus `optional:"true"`
+	HttpClient *httpclient.HttpClient
 }
 
 func NewChannelService(params ChannelServiceParams) *ChannelService {
 	svc := &ChannelService{
+		modelCache: params.ModelCache,
 		AbstractService: &AbstractService{
 			db: params.Ent,
 		},
 		SystemService:             params.SystemService,
 		WebhookNotifier:           params.WebhookNotifier,
+		EventBus:                  params.EventBus,
 		httpClient:                params.HttpClient,
 		channelPerfMetrics:        make(map[int]*channelMetrics),
 		apiKeyErrorCounts:         make(map[int]map[string]map[int]int),
@@ -133,6 +149,13 @@ func NewChannelService(params ChannelServiceParams) *ChannelService {
 
 	svc.channelNotifier = notifier
 
+	// The plugin manager subscribes during construction, after this cache loads.
+	// Wait for Fx startup so an immediate OAuth rejection reaches installed plugins.
+	if params.Lifecycle != nil {
+		svc.deferTokenRefresh = true
+		params.Lifecycle.Append(fx.StartHook(svc.startPendingTokenProviders))
+	}
+
 	svc.enabledChannelsCache = live.NewCache(live.Options[[]*Channel]{
 		Name:            "axonhub:enabled_channels",
 		InitialValue:    []*Channel{},
@@ -156,13 +179,23 @@ func (svc *ChannelService) Stop() {
 type ChannelService struct {
 	*AbstractService
 
+	modelCache *ModelCacheService
+
 	SystemService   *SystemService
 	WebhookNotifier *WebhookNotifier
+	// EventBus publishes plugin events. Nil skips publication and does not
+	// skip the business operation.
+	EventBus *events.Bus
 
 	httpClient *httpclient.HttpClient
 
 	enabledChannelsCache *live.Cache[[]*Channel]
 	channelNotifier      watcher.Notifier[live.CacheEvent[struct{}]]
+
+	// Cache swaps can race startup. Only the latest pre-start snapshot should run.
+	tokenRefreshMu        sync.Mutex
+	deferTokenRefresh     bool
+	pendingTokenProviders []*Channel
 
 	// limiterForgetter is invoked after channel mutations so the orchestrator's
 	// ChannelLimiterManager can drop the limiter entry for the affected channel.
@@ -189,7 +222,17 @@ type ChannelService struct {
 	apiKeyErrorCountsLock     sync.Mutex
 	apiKeyOpsLock             sync.Mutex
 
-	modelSyncMu sync.Mutex
+	// apiKeyStates holds the per-channel key-selection state of the strategies
+	// that must remember their selection across channel snapshots (fixed,
+	// round_robin_success). Guarded by apiKeyStatesLock.
+	apiKeyStates     map[int]*apiKeySelectionState
+	apiKeyStatesLock sync.Mutex
+
+	modelSyncMu            sync.Mutex
+	codexVersions          codexVersionCache
+	codexCatalogSF         singleflight.Group
+	codexCatalogProviderSF singleflight.Group
+	codexCatalogOutbounds  sync.Map
 
 	lastModelSyncExecutionTime time.Time
 
@@ -214,12 +257,21 @@ func (svc *ChannelService) RegisterScheduledTasks(ctx context.Context, s *schedu
 	// Ticks every minute rather than every five so that a disable_until_cron rule
 	// recovers within a minute of the instant it scheduled, matching the finest
 	// granularity a crontab expression can express.
-	return s.Register(ctx, scheduler.TaskSpec{
+	if err := s.Register(ctx, scheduler.TaskSpec{
 		Name:        "channel-disabled-api-key-cleanup",
 		Description: "Recover temporarily disabled channel credentials and the channels they gated",
 		CronExpr:    "* * * * *",
 		Timezone:    "UTC",
-	}, svc.cleanupExpiredDisabledAPIKeys)
+	}, svc.cleanupExpiredDisabledAPIKeys); err != nil {
+		return err
+	}
+
+	return s.Register(ctx, scheduler.TaskSpec{
+		Name:        "channel-scheduled-disable",
+		Description: "Disable and re-enable channels on their configured wall-clock schedules",
+		CronExpr:    "* * * * *",
+		Timezone:    "UTC",
+	}, svc.runScheduledDisableSweep)
 }
 
 func (svc *ChannelService) reloadEnabledChannels(ctx context.Context, current []*Channel, lastUpdate time.Time) ([]*Channel, time.Time, bool, error) {
@@ -275,6 +327,10 @@ func (svc *ChannelService) reloadEnabledChannels(ctx context.Context, current []
 		// Preload model prices
 		svc.preloadModelPrices(ctx, channel)
 
+		// This build feeds the serving set, so let the success report read its
+		// key array from now on.
+		svc.publishAPIKeySelectionSnapshot(channel)
+
 		channels = append(channels, channel)
 	}
 
@@ -288,13 +344,32 @@ func (svc *ChannelService) reloadEnabledChannels(ctx context.Context, current []
 	return channels, updateTime, true, nil
 }
 
-func (svc *ChannelService) onEnabledChannelsSwap(old, new []*Channel) {
-	svc.cacheVersion.Add(1)
-
-	for _, ch := range new {
+func startTokenProviders(channels []*Channel) {
+	for _, ch := range channels {
 		if ch != nil && ch.startTokenProvider != nil {
 			ch.startTokenProvider()
 		}
+	}
+}
+
+func (svc *ChannelService) startPendingTokenProviders() {
+	svc.tokenRefreshMu.Lock()
+	defer svc.tokenRefreshMu.Unlock()
+
+	svc.deferTokenRefresh = false
+	startTokenProviders(svc.pendingTokenProviders)
+	svc.pendingTokenProviders = nil
+}
+
+func (svc *ChannelService) onEnabledChannelsSwap(old, new []*Channel) {
+	svc.cacheVersion.Add(1)
+
+	svc.tokenRefreshMu.Lock()
+	defer svc.tokenRefreshMu.Unlock()
+	if svc.deferTokenRefresh {
+		svc.pendingTokenProviders = new
+	} else {
+		startTokenProviders(new)
 	}
 
 	if len(old) == 0 {
@@ -525,6 +600,16 @@ func (svc *ChannelService) ListModels(ctx context.Context, input ListModelsInput
 // createChannel creates a new channel without triggering a reload.
 // This is useful for batch operations where reload should happen once at the end.
 func (svc *ChannelService) createChannel(ctx context.Context, input ent.CreateChannelInput) (*ent.Channel, error) {
+	// The xAI Subscription provider owns its URL and ignores custom endpoints.
+	// Reject channel-only Realtime input before that provider normalization so a
+	// direct biz caller cannot have an unsupported protocol silently discarded.
+	if input.Type == channel.TypeXaiSubscription {
+		for _, endpoint := range input.Endpoints {
+			if objects.IsRealtimeAPIFormat(endpoint.APIFormat) {
+				return nil, objects.RealtimeEndpointInputError()
+			}
+		}
+	}
 	sanitizedSettings, err := normalizeCommandCodeQuotaCookieSettings(input.Settings, input.Type)
 	if err != nil {
 		return nil, err
@@ -548,6 +633,24 @@ func (svc *ChannelService) createChannel(ctx context.Context, input ent.CreateCh
 	}
 
 	if err := NormalizeAPIKeyAutoDisableRules(input.Policies); err != nil {
+		return nil, err
+	}
+	if err := NormalizeScheduledDisable(input.Policies); err != nil {
+		return nil, err
+	}
+	baseURL := lo.FromPtr(input.BaseURL)
+	if err := validateEndpointsForChannelType(input.Type, input.Endpoints, baseURL); err != nil {
+		return nil, fmt.Errorf("invalid endpoints: %w", err)
+	}
+	if input.Settings != nil {
+		if err := ValidateChannelRealtime(input.Type, input.Settings.Realtime); err != nil {
+			return nil, err
+		}
+	}
+	input.Settings = normalizeModelProtocols(input.Settings, &ent.Channel{Type: input.Type, BaseURL: baseURL, Endpoints: input.Endpoints})
+	input.Settings = applyDefaultTransformOptions(input.Type, input.Settings)
+	input.Endpoints = NormalizeEndpoints(input.Endpoints, baseURL)
+	if err := validateVertexCredentialEndpoints(input.Type, input.Credentials, input.Endpoints); err != nil {
 		return nil, err
 	}
 
@@ -577,6 +680,10 @@ func (svc *ChannelService) createChannel(ctx context.Context, input ent.CreateCh
 			return nil, fmt.Errorf("invalid rate limit: %w", err)
 		}
 
+		if err := NormalizeResponseTimeout(input.Settings); err != nil {
+			return nil, fmt.Errorf("invalid response timeout: %w", err)
+		}
+
 		if err := NormalizeRetryableStatusCodes(input.Settings); err != nil {
 			return nil, err
 		}
@@ -585,15 +692,21 @@ func (svc *ChannelService) createChannel(ctx context.Context, input ent.CreateCh
 			return nil, err
 		}
 
-		if err := ValidateModelProtocols(input.Settings, input.Type, input.Endpoints); err != nil {
+		if err := ValidateMaxSingleChannelRetries(input.Settings); err != nil {
+			return nil, err
+		}
+
+		if err := ValidateTransformOptions(input.Settings); err != nil {
+			return nil, err
+		}
+
+		if err := validateModelProtocols(input.Settings, &ent.Channel{Type: input.Type, BaseURL: baseURL, Endpoints: input.Endpoints}); err != nil {
 			return nil, fmt.Errorf("invalid model protocols: %w", err)
 		}
 	}
 
-	if input.Endpoints != nil {
-		if err := validateEndpointsForChannelType(input.Type, input.Endpoints); err != nil {
-			return nil, fmt.Errorf("invalid endpoints: %w", err)
-		}
+	if err := ValidateVertexAPIKeys(input.Type, input.Credentials); err != nil {
+		return nil, err
 	}
 
 	createBuilder := svc.entFromContext(ctx).Channel.Create().
@@ -668,6 +781,74 @@ func (svc *ChannelService) CreateChannel(ctx context.Context, input ent.CreateCh
 	svc.reloadChannelsAfterCommit(ctx)
 
 	return created, nil
+}
+
+// ValidateMaxSingleChannelRetries rejects a per-channel same-channel retry
+// override outside the supported range, so a value written through the API can
+// neither break channel reads nor exceed the editor's bounds.
+func ValidateMaxSingleChannelRetries(settings *objects.ChannelSettings) error {
+	if settings == nil || settings.MaxSingleChannelRetries == nil {
+		return nil
+	}
+
+	value := *settings.MaxSingleChannelRetries
+	if value < 0 || value > 65535 {
+		return fmt.Errorf("invalid max single channel retries %d: must be between 0 and 65535", value)
+	}
+
+	return nil
+}
+
+const mistralDefaultMaxImages = 20
+
+// applyDefaultTransformOptions pre-populates an explicit default image cap
+// for newly created Mistral channels when neither image pruning field was
+// supplied by the caller (ImagePruneBatchSize stays nil so the orchestrator
+// automatically derives max(1, MaxImages/4)). Updates never re-apply this
+// default, so clearing MaxImages disables pruning cleanly.
+func applyDefaultTransformOptions(channelType channel.Type, settings *objects.ChannelSettings) *objects.ChannelSettings {
+	if channelType != channel.TypeMistralStudio && channelType != channel.TypeMistralVibe {
+		return settings
+	}
+	if settings != nil && (settings.TransformOptions.MaxImages != nil || settings.TransformOptions.ImagePruneBatchSize != nil) {
+		return settings
+	}
+
+	out := objects.ChannelSettings{
+		ModelMappings: []objects.ModelMapping{},
+	}
+	if settings != nil {
+		out = *settings
+	}
+	out.TransformOptions.MaxImages = lo.ToPtr(mistralDefaultMaxImages)
+
+	return &out
+}
+
+// ValidateTransformOptions rejects invalid image pruning settings on channel transform options.
+func ValidateTransformOptions(settings *objects.ChannelSettings) error {
+	if settings == nil {
+		return nil
+	}
+
+	opts := settings.TransformOptions
+	if opts.MaxImages != nil && *opts.MaxImages <= 0 {
+		return fmt.Errorf("invalid max images %d: must be greater than 0", *opts.MaxImages)
+	}
+
+	if opts.ImagePruneBatchSize != nil {
+		if *opts.ImagePruneBatchSize <= 0 {
+			return fmt.Errorf("invalid image prune batch size %d: must be greater than 0", *opts.ImagePruneBatchSize)
+		}
+		if opts.MaxImages == nil {
+			return fmt.Errorf("invalid image prune batch size %d: requires max images to be set", *opts.ImagePruneBatchSize)
+		}
+		if *opts.ImagePruneBatchSize > *opts.MaxImages {
+			return fmt.Errorf("invalid image prune batch size %d: must not exceed max images %d", *opts.ImagePruneBatchSize, *opts.MaxImages)
+		}
+	}
+
+	return nil
 }
 
 // NormalizeRetryableStatusCodes validates, deduplicates, and sorts additional
@@ -845,9 +1026,25 @@ func normalizeAutoDisableRules(rules []objects.APIKeyAutoDisableRule, allowDelet
 	return normalized, nil
 }
 
-// UpdateChannel updates an existing channel with the provided input.
+// UpdateChannel updates a channel with the provided input. Callers that
+// merge patches onto a previously read snapshot (see UpdateChannelSettings)
+// can carry the snapshot's version in the context via withChannelExpectedVersion;
+// the update is then optimistic-locked against that version and fails with
+// ErrChannelUpdatedConcurrently when the channel was updated concurrently.
 func (svc *ChannelService) UpdateChannel(ctx context.Context, id int, input *ent.UpdateChannelInput) (*ent.Channel, error) {
+	// Reject Realtime before provider normalization can discard submitted endpoints.
+	if slices.ContainsFunc(input.Endpoints, func(endpoint objects.ChannelEndpoint) bool {
+		return objects.IsRealtimeAPIFormat(endpoint.APIFormat)
+	}) {
+		return nil, objects.RealtimeEndpointInputError()
+	}
+	// Explicitly validate append payloads as well: SetInput must never silently
+	// swallow a forbidden realtime protocol at an endpoint boundary.
+	if err := ValidateEndpoints(input.AppendEndpoints); err != nil {
+		return nil, err
+	}
 	log.Debug(ctx, "UpdateChannel", log.Int("id", id))
+	expectedUpdatedAt, _ := ctx.Value(channelExpectedVersionKey{}).(*time.Time)
 	// Snapshot the provider identity before normalizing Command Code settings.
 	// Settings-only updates need this snapshot to reject a concurrent type
 	// change that could otherwise leave a quota cookie on the wrong channel.
@@ -869,7 +1066,8 @@ func (svc *ChannelService) UpdateChannel(ctx context.Context, id int, input *ent
 	commandCodeQuotaSettings := input.Settings != nil &&
 		(isCommandCodeChannelType(effectiveType) ||
 			(input.Settings.ProviderQuota != nil && input.Settings.ProviderQuota.CommandCode != nil))
-	guardProviderIdentity := input.Type != nil || input.BaseURL != nil || input.Endpoints != nil || commandCodeQuotaSettings
+	guardProviderIdentity := input.Type != nil || input.BaseURL != nil || input.Endpoints != nil || commandCodeQuotaSettings ||
+		expectedUpdatedAt != nil
 
 	// A cleared Command Code quota cookie must invalidate the old persisted
 	// status, regardless of whether the client sent null or an empty object.
@@ -888,9 +1086,20 @@ func (svc *ChannelService) UpdateChannel(ctx context.Context, id int, input *ent
 		if sanitizedSettings != nil {
 			input.Settings = sanitizedSettings
 		}
+
+		if err := ValidateMaxSingleChannelRetries(input.Settings); err != nil {
+			return nil, err
+		}
+
+		if err := ValidateTransformOptions(input.Settings); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := NormalizeAPIKeyAutoDisableRules(input.Policies); err != nil {
+		return nil, err
+	}
+	if err := NormalizeScheduledDisable(input.Policies); err != nil {
 		return nil, err
 	}
 	officialBaseURL := xaisubscription.DefaultBaseURL
@@ -975,6 +1184,10 @@ func (svc *ChannelService) UpdateChannel(ctx context.Context, id int, input *ent
 			return nil, fmt.Errorf("invalid rate limit: %w", err)
 		}
 
+		if err := NormalizeResponseTimeout(input.Settings); err != nil {
+			return nil, fmt.Errorf("invalid response timeout: %w", err)
+		}
+
 		if err := NormalizeRetryableStatusCodes(input.Settings); err != nil {
 			return nil, err
 		}
@@ -984,75 +1197,67 @@ func (svc *ChannelService) UpdateChannel(ctx context.Context, id int, input *ent
 		}
 	}
 
-	// Per-model protocol overrides must always reference the effective endpoint
-	// surface. They can arrive together with the settings, or already be stored in
-	// settings while this update only changes endpoints / channel type.
-	protocolSettings := input.Settings
-	if protocolSettings == nil && (input.Endpoints != nil || input.Type != nil) {
+	if input.Settings != nil || input.Endpoints != nil || input.Type != nil || input.BaseURL != nil || input.Credentials != nil {
 		existing, err := authz.RunWithScopeDecision(ctx, scopes.ScopeWriteChannels, func(queryCtx context.Context) (*ent.Channel, error) {
 			return svc.entFromContext(queryCtx).Channel.Query().
 				Where(channel.IDEQ(id)).
-				Select(channel.FieldSettings).
-				Only(queryCtx)
-		})
-		if err != nil {
-			return nil, fmt.Errorf("failed to load channel for model protocol validation: %w", err)
-		}
-
-		protocolSettings = existing.Settings
-	}
-
-	if protocolSettings != nil && len(protocolSettings.ModelProtocols) > 0 {
-		// Validation needs the effective channel type and endpoint surface: the
-		// update may change either of them alongside the settings.
-		existing, err := authz.RunWithScopeDecision(ctx, scopes.ScopeWriteChannels, func(queryCtx context.Context) (*ent.Channel, error) {
-			return svc.entFromContext(queryCtx).Channel.Query().
-				Where(channel.IDEQ(id)).
-				Select(channel.FieldType, channel.FieldEndpoints).
-				Only(queryCtx)
-		})
-		if err != nil {
-			return nil, fmt.Errorf("failed to load channel for model protocol validation: %w", err)
-		}
-
-		channelType := existing.Type
-		if input.Type != nil {
-			channelType = *input.Type
-		}
-
-		endpoints := existing.Endpoints
-		if input.Endpoints != nil {
-			endpoints = input.Endpoints
-		}
-
-		if err := ValidateModelProtocols(protocolSettings, channelType, endpoints); err != nil {
-			return nil, fmt.Errorf("invalid model protocols: %w", err)
-		}
-	}
-
-	if input.Endpoints != nil || input.Type != nil {
-		existing, err := authz.RunWithScopeDecision(ctx, scopes.ScopeWriteChannels, func(queryCtx context.Context) (*ent.Channel, error) {
-			return svc.entFromContext(queryCtx).Channel.Query().
-				Where(channel.IDEQ(id)).
-				Select(channel.FieldType, channel.FieldEndpoints).
+				Select(channel.FieldType, channel.FieldBaseURL, channel.FieldEndpoints, channel.FieldSettings, channel.FieldCredentials).
 				Only(queryCtx)
 		})
 		if err != nil {
 			return nil, fmt.Errorf("failed to load channel for endpoint validation: %w", err)
 		}
-
 		channelType := existing.Type
 		if input.Type != nil {
 			channelType = *input.Type
+		}
+		realtimeSettings := input.Settings
+		if realtimeSettings == nil {
+			realtimeSettings = existing.Settings
+		}
+		if realtimeSettings != nil {
+			if err := ValidateChannelRealtime(channelType, realtimeSettings.Realtime); err != nil {
+				return nil, err
+			}
+		}
+		baseURL := existing.BaseURL
+		if input.BaseURL != nil {
+			baseURL = *input.BaseURL
 		}
 		endpoints := existing.Endpoints
 		if input.Endpoints != nil {
 			endpoints = input.Endpoints
 		}
-
-		if err := validateEndpointsForChannelType(channelType, endpoints); err != nil {
+		if err := validateEndpointsForChannelType(channelType, endpoints, baseURL); err != nil {
 			return nil, fmt.Errorf("invalid endpoints: %w", err)
 		}
+		credentials := existing.Credentials
+		if input.Credentials != nil {
+			credentials = *input.Credentials
+		}
+		if err := validateVertexCredentialEndpoints(channelType, credentials, NormalizeEndpoints(endpoints, baseURL)); err != nil {
+			return nil, err
+		}
+		protocolSettings := input.Settings
+		protocolSource := &ent.Channel{Type: channelType, BaseURL: baseURL, Endpoints: endpoints}
+		if protocolSettings == nil {
+			protocolSettings = existing.Settings
+			protocolSource = existing
+		}
+		normalizedSettings := normalizeModelProtocols(protocolSettings, protocolSource)
+		if err := validateModelProtocols(normalizedSettings, &ent.Channel{Type: channelType, BaseURL: baseURL, Endpoints: endpoints}); err != nil {
+			return nil, fmt.Errorf("invalid model protocols: %w", err)
+		}
+		if input.Settings != nil || normalizedSettings != protocolSettings {
+			input.Settings = normalizedSettings
+		}
+		if input.Endpoints != nil {
+			input.Endpoints = NormalizeEndpoints(input.Endpoints, baseURL)
+		}
+	}
+
+	if input.Credentials != nil {
+		svc.apiKeyOpsLock.Lock()
 	}
 
 	var updated *ent.Channel
@@ -1062,8 +1267,9 @@ func (svc *ChannelService) UpdateChannel(ctx context.Context, id int, input *ent
 	err = svc.RunInTransaction(ctx, func(ctx context.Context) error {
 		db := svc.entFromContext(ctx)
 
-		// Only identity changes and Command Code quota-related settings need
-		// optimistic locking; unrelated channel edits retain their prior behavior.
+		// Only identity changes, Command Code quota-related settings and
+		// caller-supplied version expectations need optimistic locking;
+		// unrelated channel edits retain their prior behavior.
 		mut := db.Channel.UpdateOneID(id).
 			SetNillableType(input.Type).
 			SetNillableBaseURL(input.BaseURL).
@@ -1072,7 +1278,11 @@ func (svc *ChannelService) UpdateChannel(ctx context.Context, id int, input *ent
 			SetNillableOrderingWeight(input.OrderingWeight).
 			SetNillableAutoSyncSupportedModels(input.AutoSyncSupportedModels)
 		if guardProviderIdentity {
-			mut.Where(channel.UpdatedAtEQ(existingIdentity.UpdatedAt))
+			guardUpdatedAt := existingIdentity.UpdatedAt
+			if expectedUpdatedAt != nil {
+				guardUpdatedAt = *expectedUpdatedAt
+			}
+			mut.Where(channel.UpdatedAtEQ(guardUpdatedAt))
 		}
 
 		if input.SupportedModels != nil {
@@ -1107,11 +1317,11 @@ func (svc *ChannelService) UpdateChannel(ctx context.Context, id int, input *ent
 			mut.SetPolicies(*input.Policies)
 		}
 
-		if input.Credentials != nil {
-			credentials := *input.Credentials
+		if input.Credentials != nil || input.Type != nil {
 			existing, err := db.Channel.Query().
 				Where(channel.IDEQ(id)).
-				Select(channel.FieldType, channel.FieldCredentials).
+				Select(channel.FieldType, channel.FieldCredentials, channel.FieldDisabledAPIKeys,
+					channel.FieldStatus, channel.FieldErrorMessage, channel.FieldAutoDisabledAt, channel.FieldName).
 				Only(ctx)
 			if err != nil {
 				return fmt.Errorf("failed to load existing channel credentials: %w", err)
@@ -1120,10 +1330,27 @@ func (svc *ChannelService) UpdateChannel(ctx context.Context, id int, input *ent
 			if input.Type != nil {
 				effectiveType = *input.Type
 			}
+			credentials := existing.Credentials
+			if input.Credentials != nil {
+				credentials = *input.Credentials
+			}
 			if credentials.ManagementAPIKey == "" && isZenmuxChannelType(effectiveType) {
 				credentials.ManagementAPIKey = existing.Credentials.ManagementAPIKey
 			}
-			mut.SetCredentials(credentials)
+			if err := ValidateVertexAPIKeys(effectiveType, credentials); err != nil {
+				return err
+			}
+			if input.Credentials != nil {
+				mut.SetCredentials(credentials)
+				if len(existing.Credentials.VertexServiceAccounts) > 0 || len(credentials.VertexServiceAccounts) > 0 {
+					refs := credentials.GetAllCredentialRefs()
+					disabledKeys := lo.Filter(existing.DisabledAPIKeys, func(disabled objects.DisabledAPIKey, _ int) bool {
+						return lo.Contains(refs, disabled.Key)
+					})
+					mut.SetDisabledAPIKeys(disabledKeys)
+					mut = applyRecoveredChannelStatus(ctx, mut, existing, credentials, disabledKeys)
+				}
+			}
 		}
 
 		if input.Remark != nil {
@@ -1151,7 +1378,7 @@ func (svc *ChannelService) UpdateChannel(ctx context.Context, id int, input *ent
 		channel, err := mut.Save(ctx)
 		if err != nil {
 			if ent.IsNotFound(err) {
-				return fmt.Errorf("channel was updated concurrently; retry the operation")
+				return ErrChannelUpdatedConcurrently
 			}
 			return fmt.Errorf("failed to update channel: %w", err)
 		}
@@ -1170,6 +1397,9 @@ func (svc *ChannelService) UpdateChannel(ctx context.Context, id int, input *ent
 
 		return nil
 	})
+	if input.Credentials != nil {
+		svc.apiKeyOpsLock.Unlock()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1281,7 +1511,7 @@ func (svc *ChannelService) SaveChannelEndpoints(ctx context.Context, input SaveC
 	if err != nil {
 		return nil, fmt.Errorf("failed to get channel: %w", err)
 	}
-	if err := validateEndpointsForChannelType(ch.Type, input.Endpoints); err != nil {
+	if err := validateEndpointsForChannelType(ch.Type, input.Endpoints, ch.BaseURL); err != nil {
 		return nil, fmt.Errorf("invalid endpoints: %w", err)
 	}
 	if ch.Type == channel.TypeXaiSubscription {
@@ -1290,17 +1520,19 @@ func (svc *ChannelService) SaveChannelEndpoints(ctx context.Context, input SaveC
 
 	// Endpoint changes can invalidate per-model protocol overrides that reference
 	// removed api formats.
-	if err := ValidateModelProtocols(ch.Settings, ch.Type, input.Endpoints); err != nil {
+	settings := normalizeModelProtocols(ch.Settings, ch)
+	if err := validateModelProtocols(settings, &ent.Channel{Type: ch.Type, BaseURL: ch.BaseURL, Endpoints: input.Endpoints}); err != nil {
 		return nil, fmt.Errorf("invalid endpoints for configured model protocols: %w", err)
 	}
 
 	ch, err = svc.entFromContext(ctx).Channel.UpdateOneID(ch.ID).
 		Where(channel.UpdatedAtEQ(ch.UpdatedAt)).
-		SetEndpoints(input.Endpoints).
+		SetEndpoints(NormalizeEndpoints(input.Endpoints, ch.BaseURL)).
+		SetSettings(settings).
 		Save(ctx)
 	if err != nil {
 		if ent.IsNotFound(err) {
-			return nil, errors.New("channel was updated concurrently; retry the operation")
+			return nil, ErrChannelUpdatedConcurrently
 		}
 		return nil, fmt.Errorf("failed to update channel endpoints: %w", err)
 	}
@@ -1317,6 +1549,7 @@ func (svc *ChannelService) DeleteChannel(ctx context.Context, id int) error {
 	}
 
 	svc.forgetLimiter(id)
+	svc.forgetAPIKeySelectionState(id)
 	svc.reloadChannelsAfterCommit(ctx)
 
 	return nil

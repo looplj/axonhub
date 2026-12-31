@@ -89,7 +89,7 @@ func NewFromConfig[T any](cfg Config) Cache[T] {
 		}
 
 		redisExpiration := defaultIfZero(cfg.Redis.Expiration, 30*time.Minute) // Default longer for Redis
-		rdsStore := redis_store.NewRedisStore[T](client, store.WithExpiration(redisExpiration))
+		rdsStore := redis_store.NewRedisStoreWithDefaultPrefix[T](client, store.WithExpiration(redisExpiration))
 		rds = cachelib.New[T](rdsStore)
 	}
 
@@ -130,7 +130,7 @@ func defaultIfZero(d, def time.Duration) time.Duration {
 // NewRedis creates a pure Redis cache using github.com/redis/go-redis/v9 as the client.
 // You can pass store options like store.WithExpiration, store.WithTags, etc.
 func NewRedis[T any](client redis.UniversalClient, options ...Option) SetterCache[T] {
-	store := redis_store.NewRedisStore[T](client, options...)
+	store := redis_store.NewRedisStoreWithDefaultPrefix[T](client, options...)
 	return cachelib.New[T](store)
 }
 

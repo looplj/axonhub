@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import {
@@ -19,6 +19,7 @@ import { PageHeader } from '@/components/layout/page-header';
 import { RequestsTable, type RequestTableFilters } from './components';
 import { RequestsProvider } from './context';
 import { useRequests } from './data';
+import { buildRequestChannelWhereClause, splitRequestStatusFilter } from './utils/request-filters';
 
 const REQUEST_FILTER_SEARCH_KEYS = {
   status: 'status',
@@ -188,20 +189,24 @@ function RequestsContent() {
   );
   const debouncedModelIDFilter = useDebounce(modelIDFilter, 300);
   const [autoRefreshInterval, setAutoRefreshInterval] = useAutoRefreshInterval('requests-auto-refresh-interval-ms');
+  const [includeRequestBodySize, setIncludeRequestBodySize] = useState(false);
+
+  const { statuses: statusValues, hasRetries } = useMemo(() => splitRequestStatusFilter(statusFilter), [statusFilter]);
 
   // Build where clause with filters
   const whereClause = (() => {
     const where: { [key: string]: any } = {
       ...buildDateRangeWhereClause(dateRange),
     };
-    if (statusFilter.length > 0) {
-      where.statusIn = statusFilter;
+    if (statusValues.length > 0) {
+      where.statusIn = statusValues;
     }
     if (sourceFilter.length > 0) {
       where.sourceIn = sourceFilter;
     }
-    if (channelFilter.length > 0) {
-      where.channelIDIn = channelFilter;
+    const channelWhere = buildRequestChannelWhereClause(channelFilter);
+    if (channelWhere) {
+      where.or = channelWhere.or;
     }
     if (apiKeyFilter.length > 0) {
       where.apiKeyIDIn = apiKeyFilter;
@@ -215,6 +220,8 @@ function RequestsContent() {
   const { data, isLoading, refetch } = useRequests({
     ...paginationArgs,
     where: whereClause,
+    hasRetries,
+    includeRequestBodySize,
     orderBy: {
       field: 'CREATED_AT',
       direction: 'DESC',
@@ -350,6 +357,7 @@ function RequestsContent() {
         modelIDFilter={modelIDFilter}
         dateRange={dateRange}
         queryWhere={whereClause}
+        queryHasRetries={hasRetries}
         onNextPage={handleNextPage}
         onPreviousPage={handlePreviousPage}
         onPageSizeChange={handlePageSizeChange}
@@ -362,6 +370,7 @@ function RequestsContent() {
         autoRefreshInterval={autoRefreshInterval}
         autoRefreshResumeKey={autoRefreshResumeKey}
         onAutoRefreshIntervalChange={setAutoRefreshInterval}
+        onRequestBodySizeVisibilityChange={setIncludeRequestBodySize}
       />
     </div>
   );

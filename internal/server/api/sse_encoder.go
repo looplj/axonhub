@@ -29,13 +29,19 @@ func encodeStreamError(formatErr StreamErrorFormatter) StreamErrorEncoder {
 }
 
 func (h *ChatCompletionHandlers) writeSSEStream(c *gin.Context, stream streams.Stream[*httpclient.StreamEvent]) {
+	h.writeSSEStreamWithResponse(c, stream, false)
+}
+
+func (h *ChatCompletionHandlers) writeSSEStreamWithResponse(c *gin.Context, stream streams.Stream[*httpclient.StreamEvent], responseStarted bool) {
 	encodeErr := encodeStreamError(FormatStreamError)
 	if h.streamAdapterFactory != nil {
 		var systemService *biz.SystemService
 		if h.ChatCompletionOrchestrator != nil {
 			systemService = h.ChatCompletionOrchestrator.SystemService
 		}
+		source := stream
 		stream, encodeErr = h.streamAdapterFactory(c.Request.Context(), stream, systemService)
+		stream = preserveStreamDelivery(stream, source)
 	}
-	writeEncodedSSEStream(c, stream, encodeErr, h.sseKeepAlive, h.sseHeartbeatFormat)
+	writeEncodedSSEStreamWithResponse(c, stream, encodeErr, h.sseKeepAlive, h.sseHeartbeatFormat, responseStarted)
 }

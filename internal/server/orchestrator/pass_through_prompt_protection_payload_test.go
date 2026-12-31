@@ -44,6 +44,11 @@ func TestPromptProtectedPassThroughPayload(t *testing.T) {
 			unchanged: map[string]string{"messages.0.content": "secret-system", "messages.2.content.1.image_url.url": "https://example.com/image.png"},
 		},
 		{
+			name: "OpenAI chat assistant tool call arguments", format: llm.APIFormatOpenAIChatCompletion,
+			body:   `{"model":"alias","messages":[{"role":"assistant","content":"secret-text","tool_calls":[{"id":"call_1","type":"function","function":{"name":"run","arguments":"secret-args"}}]}],"provider_option":{"keep":true}}`,
+			masked: []string{"messages.0.content", "messages.0.tool_calls.0.function.arguments"},
+		},
+		{
 			name: "OpenAI Responses string input and instructions", format: llm.APIFormatOpenAIResponse,
 			body:   `{"model":"alias","instructions":"secret-system","input":"secret-user","provider_option":{"keep":true}}`,
 			masked: []string{"instructions", "input"},
@@ -202,6 +207,23 @@ func TestPromptProtectedPassThroughFallback(t *testing.T) {
 			assert.Contains(t, string(emitted.Body), "[MASKED]")
 		})
 	}
+}
+
+func TestPromptProtectionExpandedContinuationKeepsCurrentTurn(t *testing.T) {
+	// Given: prompt protection certified the current turn before Responses history expansion.
+	raw := &httpclient.Request{Body: []byte(`{"model":"alias","messages":[{"role":"user","content":"current"}]}`), Headers: http.Header{"Content-Type": {"application/json"}}}
+	check := &promptProtectionBodyCheck{
+		inbound:  openai.NewInboundTransformer(),
+		raw:      raw,
+		expected: []protectedPromptText{{role: "user", text: "[MASKED]"}},
+	}
+
+	// When: the replay body contains certified prior history and the protected current turn.
+	replay := []byte(`{"model":"alias","messages":[{"role":"assistant","content":"prior"},{"role":"user","content":"[MASKED]"}]}`)
+
+	// Then: expanded history is accepted, while strict same-turn validation remains strict.
+	require.NoError(t, check.validateExpanded(context.Background(), replay))
+	require.Error(t, check.validate(context.Background(), replay))
 }
 
 // TestPromptProtectedCompactReject blocks protected Compact input before a

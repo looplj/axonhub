@@ -30,6 +30,41 @@ func TestHasResponseContent(t *testing.T) {
 		require.False(t, hasResponseContent(&llm.Response{}))
 	})
 
+	t.Run("structured error is not empty", func(t *testing.T) {
+		require.True(t, hasResponseContent(&llm.Response{
+			Error: &llm.ResponseError{
+				StatusCode: 400,
+				Detail: llm.ErrorDetail{
+					Code:    "context_length_exceeded",
+					Message: "context too long",
+					Type:    "invalid_request_error",
+				},
+			},
+		}))
+	})
+
+	t.Run("moderation terminal without content", func(t *testing.T) {
+		require.True(t, hasResponseContent(&llm.Response{
+			Choices: []llm.Choice{{
+				Index:        0,
+				Message:      &llm.Message{Role: "assistant"},
+				FinishReason: lo.ToPtr("content_filter"),
+			}},
+		}))
+	})
+
+	t.Run("unknown finish reason without content stays empty", func(t *testing.T) {
+		for _, reason := range []string{"sensitive", "safety", "stop", "length", ""} {
+			require.False(t, hasResponseContent(&llm.Response{
+				Choices: []llm.Choice{{
+					Index:        0,
+					Message:      &llm.Message{Role: "assistant"},
+					FinishReason: lo.ToPtr(reason),
+				}},
+			}), "reason %q must not be treated as content", reason)
+		}
+	})
+
 	t.Run("decisions answers", func(t *testing.T) {
 		require.True(t, hasResponseContent(&llm.Response{
 			Decisions: &llm.DecisionsResponse{Answers: []json.RawMessage{json.RawMessage(`{"type":"refusal"}`)}},
@@ -73,6 +108,46 @@ func TestHasResponseContent(t *testing.T) {
 			Choices: []llm.Choice{{
 				Message: &llm.Message{
 					ReasoningContent: lo.ToPtr("thinking"),
+				},
+			}},
+		}))
+	})
+
+	t.Run("message audio data", func(t *testing.T) {
+		require.True(t, hasResponseContent(&llm.Response{
+			Choices: []llm.Choice{{
+				Message: &llm.Message{
+					Audio: &llm.OutputAudio{ID: "audio_1", Data: "UklGRiQAAABX"},
+				},
+			}},
+		}))
+	})
+
+	t.Run("message audio transcript only", func(t *testing.T) {
+		require.True(t, hasResponseContent(&llm.Response{
+			Choices: []llm.Choice{{
+				Message: &llm.Message{
+					Audio: &llm.OutputAudio{Transcript: "spoken answer"},
+				},
+			}},
+		}))
+	})
+
+	t.Run("empty message audio object", func(t *testing.T) {
+		require.False(t, hasResponseContent(&llm.Response{
+			Choices: []llm.Choice{{
+				Message: &llm.Message{
+					Audio: &llm.OutputAudio{},
+				},
+			}},
+		}))
+	})
+
+	t.Run("streamed delta audio", func(t *testing.T) {
+		require.True(t, hasResponseContent(&llm.Response{
+			Choices: []llm.Choice{{
+				Delta: &llm.Message{
+					Audio: &llm.OutputAudio{Data: "UklGRiQAAABX"},
 				},
 			}},
 		}))
@@ -544,6 +619,51 @@ func TestPipeline_Process_NonStreamEmptyResponseDetection(t *testing.T) {
 		res, err := p.Process(context.Background(), &httpclient.Request{})
 		require.NoError(t, err)
 		require.NotNil(t, res)
+		require.Equal(t, 1, execCalls)
+	})
+
+	t.Run("returns structured error instead of empty response", func(t *testing.T) {
+		execCalls := 0
+		executor := &mockExecutor{
+			do: func(ctx context.Context, req *httpclient.Request) (*httpclient.Response, error) {
+				execCalls++
+				return &httpclient.Response{}, nil
+			},
+		}
+
+		outbound := &mockOutbound{
+			transformResponse: func(ctx context.Context, resp *httpclient.Response) (*llm.Response, error) {
+				return &llm.Response{
+					Error: &llm.ResponseError{
+						StatusCode: 400,
+						Detail: llm.ErrorDetail{
+							Code:    "context_length_exceeded",
+							Message: "context too long",
+							Type:    "invalid_request_error",
+						},
+					},
+				}, nil
+			},
+			canRetry: func(err error) bool { return errors.Is(err, ErrEmptyResponse) },
+		}
+
+		p := &pipeline{
+			Executor:               executor,
+			Inbound:                &mockInbound{},
+			Outbound:               outbound,
+			maxSameChannelRetries:  1,
+			emptyResponseDetection: true,
+		}
+
+		res, err := p.Process(context.Background(), &httpclient.Request{})
+		require.Nil(t, res)
+		require.Error(t, err)
+		require.NotErrorIs(t, err, ErrEmptyResponse)
+
+		var responseErr *llm.ResponseError
+		require.ErrorAs(t, err, &responseErr)
+		require.Equal(t, "context_length_exceeded", responseErr.Detail.Code)
+		require.Equal(t, "context too long", responseErr.Detail.Message)
 		require.Equal(t, 1, execCalls)
 	})
 }

@@ -21,12 +21,21 @@ func main() {
 		log.Fatalf("creating custom entgql pagination template: %v", err)
 	}
 
+	customEdgeTemplate, err := gen.NewTemplate(entgql.EdgeTemplate.Name()).
+		Funcs(entgql.TemplateFuncs).
+		ParseFiles(filepath.Join(xfile.CurDir(), "template", "edge.tmpl"))
+	if err != nil {
+		log.Fatalf("creating custom entgql edge template: %v", err)
+	}
+
 	templates := make([]*gen.Template, len(entgql.AllTemplates))
 	copy(templates, entgql.AllTemplates)
 	for i, tmpl := range templates {
-		if tmpl.Name() == entgql.PaginationTemplate.Name() {
+		switch tmpl.Name() {
+		case entgql.PaginationTemplate.Name():
 			templates[i] = customPaginationTemplate
-			break
+		case entgql.EdgeTemplate.Name():
+			templates[i] = customEdgeTemplate
 		}
 	}
 

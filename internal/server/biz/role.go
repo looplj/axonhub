@@ -256,7 +256,7 @@ func (s *RoleService) BulkDeleteRoles(ctx context.Context, ids []int) error {
 }
 
 func revokeRoleInvitations(ctx context.Context, roleIDs ...int) error {
-	_, err := authz.RunWithSystemBypass(ctx, "revoke-role-invitations", func(ctx context.Context) (int, error) {
+	_, err := authz.RunAsHost(ctx, ent.FromContext(ctx), "revoke-role-invitations", func(ctx context.Context) (int, error) {
 		return ent.FromContext(ctx).Invitation.Delete().Where(invitation.RoleIDIn(roleIDs...)).Exec(ctx)
 	})
 	if err != nil {
@@ -294,5 +294,5 @@ func (s *RoleService) RoleNameExists(ctx context.Context, level role.Level, name
 // invalidateUserCache clears all user cache when a role is modified.
 // Since role changes affect user scopes, we clear the entire cache for simplicity.
 func (s *RoleService) invalidateUserCache(ctx context.Context) {
-	s.userService.clearUserCache(ctx)
+	runAfterCommit(ctx, s.userService.clearUserCache)
 }

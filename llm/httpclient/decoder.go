@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-
 	"sync"
 	"sync/atomic"
 
@@ -61,14 +60,105 @@ func NewSSEDecoderWithMaxEventSize(ctx context.Context, rc io.ReadCloser, maxEve
 		maxEventSize = defaultMaxSSEEventBytes
 	}
 
+	reader := newNewlineTerminatingReader(rc)
+
 	return &defaultSSEDecoder{
 		ctx:    ctx,
-		reader: rc,
-		sseStream: sse.NewStreamWithConfig(rc, &sse.StreamConfig{
+		reader: reader,
+		sseStream: sse.NewStreamWithConfig(reader, &sse.StreamConfig{
 			MaxEventSize: maxEventSize,
 		}),
 		maxEventSize: maxEventSize,
 	}
+}
+
+// newlineTerminatingReader guarantees the wrapped body ends with a newline.
+//
+// SSE fields are terminated by a newline; go-sse's field parser reports
+// ErrUnexpectedEOF and drops the field when the final buffered line has no
+// terminator, so a body whose last line is "data: [DONE]" (no trailing
+// newline, as sent by synthetic.new) loses its terminal event entirely. The
+// parser can only yield that field once the line is terminated, so this wrapper
+// synthesizes the missing newline at EOF. It is purely a framing repair: the
+// decoder consumes the bytes and emits decoded events, and no raw-pass-through
+// path forwards upstream bytes verbatim, so the synthesized newline never
+// reaches a client payload.
+type newlineTerminatingReader struct {
+	rc io.ReadCloser
+
+	// sawByte records whether the body produced any byte, so empty bodies stay empty.
+	sawByte bool
+	// lastByte is the final byte observed from the underlying reader.
+	lastByte byte
+	// pendingNewline is set when EOF arrived on a non-empty body whose last byte
+	// was not a newline; the newline is emitted before io.EOF is reported.
+	pendingNewline bool
+	// finished records that the synthesized newline was delivered and the next
+	// Read must report io.EOF.
+	finished bool
+}
+
+func newNewlineTerminatingReader(rc io.ReadCloser) io.ReadCloser {
+	return &newlineTerminatingReader{rc: rc}
+}
+
+func (r *newlineTerminatingReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+
+	if r.pendingNewline {
+		r.pendingNewline = false
+		r.finished = true
+		p[0] = '\n'
+
+		return 1, nil
+	}
+
+	if r.finished {
+		return 0, io.EOF
+	}
+
+	n, err := r.rc.Read(p)
+	if n > 0 {
+		r.sawByte = true
+		r.lastByte = p[n-1]
+	}
+
+	if err == nil {
+		return n, nil
+	}
+
+	if !errors.Is(err, io.EOF) {
+		return n, err
+	}
+
+	// The body ended. If it was non-empty and its last byte was not a newline
+	// ('\n' or '\r'; both terminate an SSE line), the final SSE field is
+	// unterminated: emit the missing newline before EOF.
+	if r.sawByte && r.lastByte != '\n' && r.lastByte != '\r' {
+		if n > 0 {
+			r.pendingNewline = true
+
+			return n, nil
+		}
+
+		r.finished = true
+		p[0] = '\n'
+
+		return 1, nil
+	}
+
+	if n > 0 {
+		// Let the caller consume the final bytes before observing EOF.
+		return n, nil
+	}
+
+	return 0, io.EOF
+}
+
+func (r *newlineTerminatingReader) Close() error {
+	return r.rc.Close()
 }
 
 // Ensure defaultSSEDecoder implements StreamDecoder.
@@ -146,7 +236,7 @@ func (s *defaultSSEDecoder) Next() bool {
 	// Pre-check ctx so we don't enter Recv after explicit cancellation.
 	select {
 	case <-s.ctx.Done():
-		s.err = s.ctx.Err()
+		s.err = StreamContextError(s.ctx)
 
 		return false
 	default:
@@ -165,7 +255,7 @@ func (s *defaultSSEDecoder) Next() bool {
 		// can distinguish cancellation from genuine transport errors.
 		if errors.Is(err, bufio.ErrTooLong) {
 			s.err = fmt.Errorf("%w: limit %d bytes", ErrStreamEventTooLarge, s.maxEventSize)
-		} else if ctxErr := s.ctx.Err(); ctxErr != nil {
+		} else if ctxErr := StreamContextError(s.ctx); ctxErr != nil {
 			s.err = ctxErr
 		} else {
 			s.err = err
@@ -259,6 +349,8 @@ type binaryChunkDecoder struct {
 
 var _ StreamDecoder = (*binaryChunkDecoder)(nil)
 
+// Next yields bytes before reporting a read's accompanying error on the next call.
+// A clean EOF yields one completion event; cancellation preserves the idle cause.
 func (d *binaryChunkDecoder) Next() bool {
 	if d.err != nil {
 		return false
@@ -277,7 +369,7 @@ func (d *binaryChunkDecoder) Next() bool {
 
 	select {
 	case <-d.ctx.Done():
-		d.err = d.ctx.Err()
+		d.err = StreamContextError(d.ctx)
 		return false
 	default:
 	}
@@ -285,7 +377,7 @@ func (d *binaryChunkDecoder) Next() bool {
 	n, err := d.reader.Read(d.buf)
 	if n > 0 {
 		if err != nil && !errors.Is(err, io.EOF) {
-			if ctxErr := d.ctx.Err(); ctxErr != nil {
+			if ctxErr := StreamContextError(d.ctx); ctxErr != nil {
 				d.pendingErr = ctxErr
 			} else {
 				d.pendingErr = err
@@ -317,7 +409,7 @@ func (d *binaryChunkDecoder) Next() bool {
 		return false
 	}
 
-	if ctxErr := d.ctx.Err(); ctxErr != nil {
+	if ctxErr := StreamContextError(d.ctx); ctxErr != nil {
 		d.err = ctxErr
 	} else {
 		d.err = err

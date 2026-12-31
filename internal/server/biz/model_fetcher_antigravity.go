@@ -18,6 +18,9 @@ import (
 // Like Codex discovery, it reuses saved credentials, proxy settings and token persistence.
 func (f *ModelFetcher) fetchAntigravityModels(ctx context.Context, input FetchModelsInput) ([]ModelIdentify, error) {
 	httpClient := f.httpClient
+	if input.Proxy != nil {
+		httpClient = httpClient.WithProxy(input.Proxy)
+	}
 	var ch *ent.Channel
 	var credentials *oauth.OAuthCredentials
 	var onRefreshed func(context.Context, *oauth.OAuthCredentials) error
@@ -31,7 +34,7 @@ func (f *ModelFetcher) fetchAntigravityModels(ctx context.Context, input FetchMo
 		if err != nil {
 			return nil, fmt.Errorf("failed to get Antigravity channel: %w", err)
 		}
-		if ch.Settings != nil && ch.Settings.Proxy != nil {
+		if input.Proxy == nil && ch.Settings != nil && ch.Settings.Proxy != nil {
 			httpClient = httpClient.WithProxy(ch.Settings.Proxy)
 		}
 		if raw == "" {

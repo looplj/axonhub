@@ -150,6 +150,18 @@ Use the `condition` field to implement conditional logic:
 ]
 ```
 
+Besides the built-in Go template functions, AxonHub provides:
+
+| Function | Description | Example |
+| :--- | :--- | :--- |
+| `contains` | Whether the value contains the given substring. Case-sensitive. | `{{contains "claude" .Model}}` |
+| `regexMatch` | Whether the value matches the given [Go regular expression](https://pkg.go.dev/regexp/syntax). The pattern is not anchored. | `{{regexMatch "^anthropic/claude-" .Model}}` |
+| `globMatch` | Whether the value matches a glob pattern in which only `/` separates segments: `*` and `?` stay within one segment, and a whole-segment `**/` matches zero or more segments. | `{{globMatch "**/claude-*" .Model}}` |
+
+The matched value is the last argument, so both functions also work in a pipeline: `{{.Model | regexMatch "(?i)sonnet"}}`.
+
+A condition that fails to render, such as one with an invalid regular expression, counts as `false`: the operation is skipped and a warning is logged.
+
 ### Field Renaming and Copying
 
 ```json
@@ -287,6 +299,21 @@ Use the `delete` operation to remove specified fields:
   }
 ]
 ```
+
+For body `delete` operations, `array.*.field` and `array[*].field` are equivalent. Both visit every array element and delete the field without deleting the elements themselves:
+
+```json
+[
+  {
+    "op": "delete",
+    "path": "messages.*.reasoning_content"
+  }
+]
+```
+
+This removes dynamically generated `reasoning_content` from every message without requiring its value in advance. The same path can be written as `messages[*].reasoning_content`. To clean Codex request metadata, use `input[*].internal_chat_message_metadata_passthrough` or `input.*.internal_chat_message_metadata_passthrough`.
+
+Wildcards can be nested and mixed, for example `messages[*].content[*].cache_control` or `messages.*.content.*.cache_control`. Missing fields, empty arrays, and non-array values are left unchanged. Array wildcards apply only to body `delete`; other operations and header paths retain their existing syntax.
 
 ## Override Headers
 

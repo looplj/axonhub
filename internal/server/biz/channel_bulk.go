@@ -353,6 +353,7 @@ func (svc *ChannelService) BulkDeleteChannels(ctx context.Context, ids []int) er
 
 	for _, id := range ids {
 		svc.forgetLimiter(id)
+		svc.forgetAPIKeySelectionState(id)
 	}
 
 	log.Info(ctx, "bulk deleted channels", log.Int("count", deleted))
@@ -517,14 +518,17 @@ func (svc *ChannelService) BulkImportChannels(ctx context.Context, items []*Bulk
 
 		var ch *ent.Channel
 		err := svc.RunInTransaction(ctx, func(ctx context.Context) error {
-			createdChannel, err := svc.entFromContext(ctx).Channel.Create().
+			createBuilder := svc.entFromContext(ctx).Channel.Create().
 				SetType(channelType).
 				SetName(item.Name).
 				SetBaseURL(*item.BaseURL).
 				SetCredentials(objects.ChannelCredentials{APIKey: *item.APIKey}).
 				SetSupportedModels(item.SupportedModels).
-				SetDefaultTestModel(item.DefaultTestModel).
-				Save(ctx)
+				SetDefaultTestModel(item.DefaultTestModel)
+			if settings := applyDefaultTransformOptions(channelType, nil); settings != nil {
+				createBuilder.SetSettings(settings)
+			}
+			createdChannel, err := createBuilder.Save(ctx)
 			if err != nil {
 				return err
 			}

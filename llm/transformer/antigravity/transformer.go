@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/samber/lo"
+
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/internal/pkg/xjson"
@@ -17,6 +19,8 @@ import (
 	"github.com/looplj/axonhub/llm/streams"
 	"github.com/looplj/axonhub/llm/transformer"
 	"github.com/looplj/axonhub/llm/transformer/gemini"
+	geminioai "github.com/looplj/axonhub/llm/transformer/gemini/openai"
+	"github.com/looplj/axonhub/llm/transformer/shared"
 )
 
 // Token exchange timeout - maximum time to wait for token refresh/retrieval.
@@ -39,6 +43,14 @@ func WithOnTokenRefreshed(onRefreshed func(ctx context.Context, refreshed *oauth
 	}
 }
 
+// WithOAuthCredentials sets persisted OAuth credentials (including access token and expiry)
+// so the transformer reuses them instead of forcing an immediate refresh on reload.
+func WithOAuthCredentials(creds *oauth.OAuthCredentials) Option {
+	return func(t *Transformer) {
+		t.oauthCredentials = creds
+	}
+}
+
 // GetTokenProvider returns the OAuth token provider.
 func (t *Transformer) GetTokenProvider() *oauth.TokenProvider {
 	return t.tokenProvider
@@ -57,6 +69,7 @@ type Transformer struct {
 	geminiTransformer transformer.Outbound
 	tokenProvider     *oauth.TokenProvider
 	httpClient        *httpclient.HttpClient
+	oauthCredentials  *oauth.OAuthCredentials
 	onTokenRefreshed  func(ctx context.Context, refreshed *oauth.OAuthCredentials) error
 }
 
@@ -77,10 +90,10 @@ func NewTransformer(config Config, opts ...Option) (*Transformer, error) {
 		opt(t)
 	}
 
-	if config.APIKey != "" {
+	if config.APIKey != "" || t.oauthCredentials != nil {
 		t.initTokenProvider(config.APIKey)
 		// If Project is not explicitly set, try to extract it from credentials
-		if t.config.Project == "" {
+		if config.APIKey != "" && t.config.Project == "" {
 			_, projectID := parseCredentials(config.APIKey)
 			if projectID != "" {
 				t.config.Project = projectID
@@ -93,8 +106,30 @@ func NewTransformer(config Config, opts ...Option) (*Transformer, error) {
 
 func (t *Transformer) initTokenProvider(apiKey string) {
 	refreshToken, _ := parseCredentials(apiKey)
-	if refreshToken == "" {
+
+	var creds *oauth.OAuthCredentials
+	if saved := t.oauthCredentials; saved != nil &&
+		(refreshToken == "" || saved.RefreshToken == "" || saved.RefreshToken == refreshToken) {
+		copied := *saved
+		creds = &copied
+	} else {
+		creds = &oauth.OAuthCredentials{}
+	}
+
+	if creds.RefreshToken == "" {
+		creds.RefreshToken = refreshToken
+	}
+
+	if creds.RefreshToken == "" && creds.AccessToken == "" {
 		return
+	}
+
+	if creds.ClientID == "" {
+		creds.ClientID = ClientID
+	}
+
+	if len(creds.Scopes) == 0 {
+		creds.Scopes = Scopes
 	}
 
 	httpClient := t.httpClient
@@ -111,11 +146,7 @@ func (t *Transformer) initTokenProvider(apiKey string) {
 	}
 
 	t.tokenProvider = NewTokenProvider(oauth.TokenProviderParams{
-		Credentials: &oauth.OAuthCredentials{
-			RefreshToken: refreshToken,
-			ClientID:     ClientID,
-			Scopes:       Scopes,
-		},
+		Credentials: creds,
 		HTTPClient:  httpClient,
 		OnRefreshed: t.onTokenRefreshed,
 	})
@@ -162,10 +193,11 @@ func (t *Transformer) TransformRequest(ctx context.Context, llmReq *llm.Request)
 		}
 	}
 
-	// 1. Use Gemini transformer to get the base request body (serialized)
-	// We pass the llmReq to geminiTransformer.TransformRequest.
-	// This gives us an httpclient.Request with Body being JSON of GenerateContentRequest.
-	geminiHttpReq, err := t.geminiTransformer.TransformRequest(ctx, llmReq)
+	// 1. Use the Gemini transformer to serialize the base request; it fits the
+	// thinking settings prepared for the Antigravity model.
+	geminiInput, claudeThinking := antigravityGeminiInput(llmReq)
+
+	geminiHttpReq, err := t.geminiTransformer.TransformRequest(ctx, &geminiInput)
 	if err != nil {
 		return nil, fmt.Errorf("gemini conversion failed: %w", err)
 	}
@@ -176,15 +208,29 @@ func (t *Transformer) TransformRequest(ctx context.Context, llmReq *llm.Request)
 		return nil, fmt.Errorf("failed to unmarshal gemini request body: %w", err)
 	}
 
+	if claudeThinking != nil {
+		if geminiReq.GenerationConfig == nil {
+			geminiReq.GenerationConfig = &gemini.GenerationConfig{}
+		}
+
+		geminiReq.GenerationConfig.ThinkingConfig = claudeThinking
+	}
+
 	// 3. Patch Gemini request for Antigravity
 	if err := t.patchGeminiRequest(ctx, &geminiReq, llmReq); err != nil {
 		return nil, err
 	}
 
 	// 4. Transform model name for Antigravity API compatibility
-	// Antigravity API requires tier suffixes for gemini-3-pro (e.g., gemini-3-pro-low)
+	// Antigravity API requires tier suffixes for gemini-3-pro (e.g., gemini-3-pro-low),
+	// chosen from the same fitted level as the request body.
 	// Store the original model name in metadata for the executor to use for routing
-	transformedModel := transformModelForAntigravity(llmReq.Model)
+	var thinkingLevel string
+	if geminiReq.GenerationConfig != nil && geminiReq.GenerationConfig.ThinkingConfig != nil {
+		thinkingLevel = geminiReq.GenerationConfig.ThinkingConfig.ThinkingLevel
+	}
+
+	transformedModel := transformModelForAntigravity(llmReq.Model, thinkingLevel)
 
 	// 5. Wrap in Antigravity Envelope
 	envelope := NewAntigravityEnvelope(t.config.Project, transformedModel, geminiReq)
@@ -244,6 +290,62 @@ func (t *Transformer) TransformRequest(ctx context.Context, llmReq *llm.Request)
 	httpReq.Metadata["antigravity_model"] = llmReq.Model
 
 	return httpReq, nil
+}
+
+// antigravityGeminiInput prepares the request the Gemini transformer serializes.
+// A Gemini 3 tier in the model name (e.g. gemini-3-pro-high) wins over any
+// requested effort, budget or explicit level; only the summary choice is kept.
+// Without any thinking request, Gemini 3 models default to low, as Antigravity
+// clients do. Claude models are not Gemini models: an explicit numeric budget for
+// a Claude thinking model is returned separately and forwarded unchanged.
+func antigravityGeminiInput(llmReq *llm.Request) (llm.Request, *gemini.ThinkingConfig) {
+	geminiInput := *llmReq
+	model := NormalizeModelName(llmReq.Model)
+	lowerModel := strings.ToLower(model)
+
+	var tier string
+
+	geminiInput.Model, tier = splitAntigravityTier(model)
+
+	var explicitConfig *geminioai.ThinkingConfig
+	if extraBody := geminioai.ParseExtraBody(llmReq.ExtraBody); extraBody != nil && extraBody.Google != nil {
+		explicitConfig = extraBody.Google.ThinkingConfig
+	}
+
+	switch {
+	case strings.HasPrefix(lowerModel, "claude"):
+		geminiInput.ReasoningEffort, geminiInput.ReasoningBudget, geminiInput.ExtraBody = "", nil, nil
+		if !strings.Contains(lowerModel, "thinking") {
+			return geminiInput, nil
+		}
+
+		input := shared.GeminiThinkingInput{Budget: llmReq.ReasoningBudget}
+		if explicitConfig != nil {
+			input = explicitConfig.ThinkingInput(input)
+		}
+
+		if input.Budget == nil {
+			return geminiInput, nil
+		}
+
+		return geminiInput, &gemini.ThinkingConfig{
+			IncludeThoughts: input.IncludeThoughts == nil || *input.IncludeThoughts,
+			ThinkingBudget:  lo.ToPtr(*input.Budget),
+		}
+	case tier != "":
+		geminiInput.ReasoningEffort, geminiInput.ReasoningBudget, geminiInput.ExtraBody = tier, nil, nil
+		if explicitConfig != nil {
+			geminiInput.ExtraBody = xjson.MustMarshal(geminioai.ExtraBody{Google: &geminioai.GoogleExtraBody{
+				ThinkingConfig: &geminioai.ThinkingConfig{IncludeThoughts: explicitConfig.IncludeThoughts},
+			}})
+		}
+	case llmReq.ReasoningEffort == "" && llmReq.ReasoningBudget == nil && explicitConfig == nil &&
+		strings.HasPrefix(lowerModel, "gemini-3") && shared.GeminiUsesThinkingLevel(geminiInput.Model):
+		// Do not add a default if an explicit setting is later rejected or omitted.
+		geminiInput.ReasoningEffort = "low"
+	}
+
+	return geminiInput, nil
 }
 
 func (t *Transformer) patchGeminiRequest(ctx context.Context, req *gemini.GenerateContentRequest, llmReq *llm.Request) error {
@@ -353,33 +455,8 @@ func (t *Transformer) patchGeminiRequest(ctx context.Context, req *gemini.Genera
 	// Crucial: Set role to "user" for system instruction
 	req.SystemInstruction.Role = "user"
 
-	// D. Thinking / Cross-Model Sanitization
+	// D. Cross-model sanitization
 	isClaude := strings.Contains(strings.ToLower(llmReq.Model), "claude")
-	isGemini3 := strings.Contains(strings.ToLower(llmReq.Model), "gemini-3")
-
-	// Fix Thinking Config for Gemini 3 vs 2.5
-	if isGemini3 {
-		if req.GenerationConfig == nil {
-			req.GenerationConfig = &gemini.GenerationConfig{}
-		}
-
-		if req.GenerationConfig.ThinkingConfig == nil {
-			// Default to 'low' thinking level for Gemini 3 as per reference
-			// Gemini 3 Flash/Pro require thinkingLevel (string) not budget
-			req.GenerationConfig.ThinkingConfig = &gemini.ThinkingConfig{
-				IncludeThoughts: true,
-				ThinkingLevel:   "low",
-			}
-		}
-	}
-
-	if req.GenerationConfig != nil && req.GenerationConfig.ThinkingConfig != nil {
-		if isGemini3 {
-			// Gemini 3 uses ThinkingLevel (string)
-			// Ensure Budget is nil if we are enforcing strictness
-			req.GenerationConfig.ThinkingConfig.ThinkingBudget = nil
-		}
-	}
 
 	if isClaude {
 		for _, content := range req.Contents {
@@ -545,5 +622,10 @@ func (t *Transformer) TransformStream(ctx context.Context, req *httpclient.Reque
 // CustomizeExecutor implements pipeline.ChannelCustomizedExecutor.
 // It wraps the standard executor with Antigravity-specific endpoint fallback logic.
 func (t *Transformer) CustomizeExecutor(executor pipeline.Executor) pipeline.Executor {
-	return NewExecutor(executor)
+	exec := NewExecutor(executor)
+	if t.config.BaseURL != "" {
+		exec.SetBaseURL(t.config.BaseURL)
+	}
+
+	return exec
 }

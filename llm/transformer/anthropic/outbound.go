@@ -39,6 +39,7 @@ const (
 	PlatformClaudeCode  PlatformType = "claudecode"  // Claude Code CLI
 	PlatformOllama      PlatformType = "ollama"      // Ollama with Anthropic format (Bearer auth)
 	PlatformCommandCode PlatformType = "commandcode" // Command Code provider (Bearer auth)
+	PlatformOpenCode    PlatformType = "opencode"    // OpenCode Console provider (Bearer auth)
 )
 
 // Config holds all configuration for the Anthropic outbound transformer.
@@ -175,6 +176,15 @@ func (t *OutboundTransformer) TransformRequest(
 		return nil, err
 	}
 
+	// A native web search tool with a version this package does not know is not
+	// downgraded to another API contract. The unified request can be filled from
+	// public JSON, so reject it here with the explicit invalid-request error.
+	if supportsAnthropicNativeTools(t.config) {
+		if err := validateNativeWebSearchToolVersions(llmReq.Tools); err != nil {
+			return nil, err
+		}
+	}
+
 	// Convert to Anthropic request format
 	anthropicReq := convertToAnthropicRequestWithConfig(llmReq, t.config)
 
@@ -193,8 +203,23 @@ func (t *OutboundTransformer) TransformRequest(
 	//      and intentionally skip our own breakpoint optimization pipeline.
 	//   2. Explicit cache breakpoints: per-block cache_control fields. We run
 	//      our optimization pipeline only in this mode.
-	if anthropicReq.CacheControl == nil && countCacheControls(anthropicReq) > 0 {
-		optimizeCacheControl(anthropicReq)
+	//   3. Converted requests without cache metadata: opt into Anthropic's
+	//      automatic caching because non-Anthropic protocols have no equivalent
+	//      cache-control field to carry through the unified request.
+	if anthropicReq.CacheControl == nil {
+		if countCacheControls(anthropicReq) > 0 {
+			optimizeCacheControl(anthropicReq)
+		} else if shouldEnableAutomaticCacheControl(llmReq) {
+			anthropicReq.CacheControl = &CacheControl{Type: "ephemeral"}
+		}
+	}
+
+	//nolint:exhaustive // Checked.
+	switch t.config.Type {
+	case PlatformVertex, PlatformBedrock:
+		if !moveTopLevelCacheControlToLastBlock(anthropicReq) {
+			return nil, fmt.Errorf("%w: cannot safely place top-level cache control on managed Anthropic platform", transformer.ErrInvalidRequest)
+		}
 	}
 
 	// Determine endpoint based on platform
@@ -231,12 +256,14 @@ func (t *OutboundTransformer) TransformRequest(
 	}
 
 	// Add beta header for web search feature only when:
-	// 1. Native web search tool is present, AND
+	// 1. The legacy native web search tool is present. Versioned tools that do not
+	//    need the 2025-03-05 beta (for example web_search_20260209) are sent
+	//    without it, and
 	// 2. Platform is direct Anthropic API or Bedrock (not Vertex which may not support this beta)
-	if containsNativeWebSearchTool(anthropicReq.Tools) {
+	if containsLegacyNativeWebSearchTool(anthropicReq.Tools) {
 		//nolint:exhaustive // Checked.
 		switch t.config.Type {
-		case PlatformDirect:
+		case PlatformDirect, PlatformOpenCode:
 			headers.Add("Anthropic-Beta", "web-search-2025-03-05")
 		case PlatformBedrock:
 			anthropicReq.AnthropicBeta = append(anthropicReq.AnthropicBeta, "web-search-2025-03-05")
@@ -247,8 +274,8 @@ func (t *OutboundTransformer) TransformRequest(
 	var authConfig *httpclient.AuthConfig
 
 	if apiKey != "" {
-		// LongCat and Ollama use Bearer token authentication instead of X-API-Key
-		if t.config.Type == PlatformLongCat || t.config.Type == PlatformOllama || t.config.Type == PlatformBedrock || t.config.Type == PlatformCommandCode {
+		// LongCat, Ollama, and OpenCode Console use Bearer token authentication instead of X-API-Key
+		if t.config.Type == PlatformLongCat || t.config.Type == PlatformOllama || t.config.Type == PlatformBedrock || t.config.Type == PlatformCommandCode || t.config.Type == PlatformOpenCode {
 			authConfig = &httpclient.AuthConfig{
 				Type:   httpclient.AuthTypeBearer,
 				APIKey: apiKey,
@@ -271,6 +298,14 @@ func (t *OutboundTransformer) TransformRequest(
 		APIFormat: string(llm.APIFormatAnthropicMessage),
 		Metadata:  nil,
 	}, nil
+}
+
+func shouldEnableAutomaticCacheControl(req *llm.Request) bool {
+	if req == nil {
+		return false
+	}
+
+	return req.APIFormat != "" && req.APIFormat != llm.APIFormatAnthropicMessage
 }
 
 // buildFullRequestURL constructs the appropriate URL based on the platform.
@@ -427,8 +462,10 @@ func (t *OutboundTransformer) TransformError(ctx context.Context, rawErr *httpcl
 	}
 }
 
-// containsNativeWebSearchTool checks if the Anthropic tools slice contains the native web search tool.
-func containsNativeWebSearchTool(tools []Tool) bool {
+// containsLegacyNativeWebSearchTool checks whether the Anthropic tools slice
+// contains the original native web search tool, which still needs the
+// web-search-2025-03-05 beta header. Newer versions are sent without it.
+func containsLegacyNativeWebSearchTool(tools []Tool) bool {
 	for _, tool := range tools {
 		if tool.Type == ToolTypeWebSearch20250305 {
 			return true

@@ -2,25 +2,31 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { z } from 'zod';
 import { useFieldArray, useForm, useWatch, type Control } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useVirtualizer } from '@tanstack/react-virtual';
 import { IconCopy, IconDownload, IconPlus, IconTrash, IconUpload } from '@tabler/icons-react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { AutoCompleteSelect } from '@/components/auto-complete-select';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { AutoCompleteSelect } from '@/components/auto-complete-select';
 import { ModelPriceEditor } from '@/components/model-price-editor';
 import { PriceScheduleEditor } from '@/components/price-schedule-editor';
-import { type ProviderModel, type ProvidersData } from '@/features/models/data/providers.schema';
 import { useProvidersData } from '@/features/models/data/providers';
+import { type ProviderModel } from '@/features/models/data/providers.schema';
 import { useGeneralSettings } from '@/features/system/data/system';
 import { useChannels } from '../context/channels-context';
 import { useChannelModelPrices, useSaveChannelModelPrices } from '../data/channels';
+import { isValidDefaultExchangeRate, resolveDefaultExchangeRate } from '../utils/default-exchange-rate';
+import {
+  findProviderModelById,
+  resolveDefaultProviderIdFromChannelType,
+  shouldBlockUnmatchedInlineModelSwitch,
+} from '../utils/provider-model';
 import {
   PricingMode,
   PriceItemCode,
@@ -29,9 +35,34 @@ import {
   type SaveChannelModelPriceInput,
 } from '../data/schema';
 
-const priceItemCodes = ['prompt_tokens', 'completion_tokens', 'prompt_cached_tokens', 'prompt_write_cached_tokens'] as const;
+const priceItemCodes = [
+  'prompt_tokens',
+  'completion_tokens',
+  'prompt_cached_tokens',
+  'prompt_write_cached_tokens',
+  'realtime_input_text_tokens',
+  'realtime_input_audio_tokens',
+  'realtime_output_text_tokens',
+  'realtime_output_audio_tokens',
+  'realtime_input_image_tokens',
+  'realtime_cached_input_text_tokens',
+  'realtime_cached_input_audio_tokens',
+  'realtime_translation_audio_samples',
+  'realtime_cached_input_image_tokens',
+] as const;
 const pricingModes = ['flat_fee', 'usage_per_unit', 'usage_tiered', 'usage_volume'] as const;
 const promptWriteCacheVariantCodes = ['five_min', 'one_hour'] as const;
+
+const EXCHANGE_RATE_STORAGE_KEY = 'channels-model-price-default-exchange-rate';
+
+function readDefaultExchangeRate(currencyCode?: string): number | null {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(EXCHANGE_RATE_STORAGE_KEY) ?? 'null');
+    return resolveDefaultExchangeRate(stored, currencyCode);
+  } catch {
+    return resolveDefaultExchangeRate(null, currencyCode);
+  }
+}
 
 const createPriceFormSchema = (t: (key: string) => string) =>
   z
@@ -43,8 +74,12 @@ const createPriceFormSchema = (t: (key: string) => string) =>
             items: z.array(
               z.object({
                 itemCode: z.enum(priceItemCodes),
+                // An empty mode is legal on cache-write items whose 5m/1h variants carry the rates.
                 pricing: z.object({
-                  mode: z.enum(pricingModes),
+                  mode: z
+                    .union([z.enum(pricingModes), z.literal('')])
+                    .optional()
+                    .nullable(),
                   flatFee: z.string().optional().nullable(),
                   usagePerUnit: z.string().optional().nullable(),
                   usageTiered: z
@@ -113,7 +148,11 @@ const createPriceFormSchema = (t: (key: string) => string) =>
                       z.object({
                         itemCode: z.enum(priceItemCodes),
                         pricing: z.object({
-                          mode: z.enum(pricingModes),
+                          // An empty mode is legal on cache-write items whose 5m/1h variants carry the rates.
+                          mode: z
+                            .union([z.enum(pricingModes), z.literal('')])
+                            .optional()
+                            .nullable(),
                           flatFee: z.string().optional().nullable(),
                           usagePerUnit: z.string().optional().nullable(),
                           usageTiered: z
@@ -145,7 +184,7 @@ const createPriceFormSchema = (t: (key: string) => string) =>
         pricePerUnit?: string;
       };
       type PricingLike = {
-        mode?: (typeof pricingModes)[number];
+        mode?: (typeof pricingModes)[number] | '' | null;
         flatFee?: string | null;
         usagePerUnit?: string | null;
         usageTiered?: {
@@ -156,6 +195,7 @@ const createPriceFormSchema = (t: (key: string) => string) =>
       const validatePricing = (pricing: PricingLike | null | undefined, pathPrefix: Array<string | number>) => {
         const requiredMsg = t('price.validation.priceRequired');
         const { mode, flatFee, usagePerUnit, usageTiered } = pricing || {};
+        if (!mode) return;
         if (mode === 'flat_fee' && !flatFee?.trim()) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
@@ -332,7 +372,7 @@ function mapPriceToForm(price: ModelPrice): PriceFormData['prices'][number]['pri
     items: price.items.map((item) => ({
       itemCode: item.itemCode,
       pricing: {
-        mode: item.pricing.mode,
+        mode: item.pricing.mode ?? '',
         flatFee: item.pricing.flatFee?.toString() || '',
         usagePerUnit: item.pricing.usagePerUnit?.toString() || '',
         usageTiered: item.pricing.usageTiered
@@ -376,7 +416,7 @@ function mapPriceToForm(price: ModelPrice): PriceFormData['prices'][number]['pri
             items: o.items.map((item) => ({
               itemCode: item.itemCode,
               pricing: {
-                mode: item.pricing.mode,
+                mode: item.pricing.mode ?? '',
                 flatFee: item.pricing.flatFee?.toString() || '',
                 usagePerUnit: item.pricing.usagePerUnit?.toString() || '',
                 usageTiered: item.pricing.usageTiered
@@ -413,34 +453,17 @@ function mapSaveInputsToFormData(inputs: SaveChannelModelPriceInput[]): PriceFor
   };
 }
 
-function normalizeProviderKeyFromChannelType(type?: string | null) {
-  if (!type) return '';
-  const first = type.split('_')[0] || '';
-  return first;
-}
-
 function getProviderModelLabel(model: ProviderModel) {
   const name = model.display_name || model.name || '';
   if (!name || name === model.id) return model.id;
   return `${name} (${model.id})`;
 }
 
-function findProviderModelById(providersData: ProvidersData, modelId: string, providerId?: string) {
-  const provider = providerId ? providersData.providers[providerId] : undefined;
-  if (provider?.models?.length) {
-    const found = provider.models.find((m) => m.id === modelId);
-    if (found) return { providerId, model: found };
-  }
-
-  for (const [pid, p] of Object.entries(providersData.providers)) {
-    const found = (p.models || []).find((m) => m.id === modelId);
-    if (found) return { providerId: pid, model: found };
-  }
-
-  return null;
-}
-
-function buildItemsFromProviderModel(model: ProviderModel, multiplier: number = 1): PriceFormData['prices'][number]['price']['items'] {
+function buildItemsFromProviderModel(
+  model: ProviderModel,
+  multiplier: number = 1,
+  exchangeRate: number = 1
+): PriceFormData['prices'][number]['price']['items'] {
   const items: PriceFormData['prices'][number]['price']['items'] = [];
   const cost = model.cost;
 
@@ -449,7 +472,7 @@ function buildItemsFromProviderModel(model: ProviderModel, multiplier: number = 
       itemCode,
       pricing: {
         mode: 'usage_per_unit',
-        usagePerUnit: (value * multiplier).toFixed(4),
+        usagePerUnit: (value * multiplier * exchangeRate).toFixed(4),
       },
     });
   };
@@ -472,7 +495,8 @@ function buildItemsFromProviderModel(model: ProviderModel, multiplier: number = 
 function mergeItemsWithProviderCost(
   currentItems: PriceFormData['prices'][number]['price']['items'],
   model: ProviderModel,
-  multiplier: number = 1
+  multiplier: number = 1,
+  exchangeRate: number = 1
 ): PriceFormData['prices'][number]['price']['items'] {
   const byCode = new Map<(typeof priceItemCodes)[number], PriceFormData['prices'][number]['price']['items'][number]>();
   currentItems.forEach((item) => {
@@ -486,7 +510,7 @@ function mergeItemsWithProviderCost(
         ...existing,
         pricing: {
           mode: 'usage_per_unit',
-          usagePerUnit: (value * multiplier).toFixed(4),
+          usagePerUnit: (value * multiplier * exchangeRate).toFixed(4),
           flatFee: '',
           usageTiered: null,
         },
@@ -495,7 +519,7 @@ function mergeItemsWithProviderCost(
     }
     byCode.set(itemCode, {
       itemCode,
-      pricing: { mode: 'usage_per_unit', usagePerUnit: (value * multiplier).toFixed(4) },
+      pricing: { mode: 'usage_per_unit', usagePerUnit: (value * multiplier * exchangeRate).toFixed(4) },
     });
   };
 
@@ -532,7 +556,8 @@ const PriceCard = memo(function PriceCard({
   defaultTimezone?: string;
   portalContainer?: HTMLElement | null;
   onAddItem: (priceIndex: number) => void;
-  onModelSelected: (priceIndex: number, modelId: string) => void;
+  /** Returns false when the selection must not be committed. */
+  onModelSelected: (priceIndex: number, modelId: string) => boolean;
   onDuplicatePrice: (priceIndex: number) => void;
   onRemoveItem: (priceIndex: number, itemIndex: number) => void;
   onRemovePrice: (priceIndex: number) => void;
@@ -573,13 +598,7 @@ const PriceCard = memo(function PriceCard({
           </div>
 
           <div className='hidden items-start justify-end md:flex'>
-            <Button
-              type='button'
-              variant='ghost'
-              size='icon-sm'
-              className='text-destructive'
-              onClick={() => onRemovePrice(priceIndex)}
-            >
+            <Button type='button' variant='ghost' size='icon-sm' className='text-destructive' onClick={() => onRemovePrice(priceIndex)}>
               <IconTrash size={16} />
             </Button>
           </div>
@@ -592,8 +611,8 @@ const PriceCard = memo(function PriceCard({
                 <FormItem>
                   <Select
                     onValueChange={(value) => {
-                      field.onChange(value);
-                      onModelSelected(priceIndex, value);
+                      // Keeping the old model avoids saving its prices under the new one.
+                      if (onModelSelected(priceIndex, value)) field.onChange(value);
                     }}
                     value={field.value}
                   >
@@ -723,10 +742,15 @@ export function ChannelsModelPriceDialog() {
     [providersData]
   );
 
-  const defaultProviderId = useMemo(() => normalizeProviderKeyFromChannelType(currentRow?.type), [currentRow?.type]);
+  const defaultProviderId = useMemo(
+    () => resolveDefaultProviderIdFromChannelType(currentRow?.type, providersData),
+    [currentRow?.type, providersData]
+  );
   const [selectedProviderId, setSelectedProviderId] = useState<string>('');
   const [selectedModelId, setSelectedModelId] = useState<string>('');
   const [multiplier, setMultiplier] = useState<number>(1);
+  // null until a rate is known: users without read_settings never learn the system currency.
+  const [exchangeRate, setExchangeRate] = useState<number | null>(() => readDefaultExchangeRate(settings?.currencyCode));
 
   useEffect(() => {
     if (!isOpen || !providersData) return;
@@ -735,6 +759,34 @@ export function ChannelsModelPriceDialog() {
     setSelectedModelId('');
     setMultiplier(1);
   }, [defaultProviderId, isOpen, providersData]);
+
+  // Reset once per open so a late catalog response preserves the user's current input.
+  // The system currency may load after the dialog opens; follow it until the user edits the rate.
+  const exchangeRateEdited = useRef(false);
+  const wasOpen = useRef(false);
+  const currencyCode = settings?.currencyCode;
+  useEffect(() => {
+    if (!isOpen) {
+      wasOpen.current = false;
+      return;
+    }
+    if (!wasOpen.current) {
+      wasOpen.current = true;
+      exchangeRateEdited.current = false;
+    }
+    if (!exchangeRateEdited.current) {
+      setExchangeRate(readDefaultExchangeRate(currencyCode));
+    }
+  }, [isOpen, currencyCode]);
+
+  function saveDefaultExchangeRate() {
+    try {
+      localStorage.setItem(EXCHANGE_RATE_STORAGE_KEY, JSON.stringify(exchangeRate));
+      toast.success(t('price.apply.defaultExchangeRateSaved', { rate: exchangeRate }));
+    } catch {
+      toast.error(t('price.apply.defaultExchangeRateSaveFailed'));
+    }
+  }
 
   const providerModels = useMemo(() => {
     if (!selectedProviderId || !providersData) return [];
@@ -788,7 +840,11 @@ export function ChannelsModelPriceDialog() {
     const blob = new Blob([`${JSON.stringify(payload, null, 2)}\n`], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
-    const safeName = currentRow.name.trim().replace(/[^\p{L}\p{N}._-]+/gu, '-').replace(/^-+|-+$/g, '') || 'channel';
+    const safeName =
+      currentRow.name
+        .trim()
+        .replace(/[^\p{L}\p{N}._-]+/gu, '-')
+        .replace(/^-+|-+$/g, '') || 'channel';
     anchor.href = url;
     anchor.download = `${safeName}-model-prices.json`;
     document.body.appendChild(anchor);
@@ -869,9 +925,7 @@ export function ChannelsModelPriceDialog() {
       // so scroll it into view before surfacing the error message.
       const priceErrors = errors?.prices;
       if (Array.isArray(priceErrors)) {
-        const firstIndex = priceErrors.findIndex(
-          (e) => e && typeof e === 'object' && Object.keys(e).length > 0
-        );
+        const firstIndex = priceErrors.findIndex((e) => e && typeof e === 'object' && Object.keys(e).length > 0);
         if (firstIndex >= 0) {
           rowVirtualizer.scrollToIndex(firstIndex, { align: 'start' });
         }
@@ -1005,28 +1059,38 @@ export function ChannelsModelPriceDialog() {
 
   const removePrice = useCallback((index: number) => remove(index), [remove]);
 
+  const requireExchangeRate = useCallback(() => {
+    if (exchangeRate === null) {
+      toast.error(t('price.apply.exchangeRateRequired'));
+    }
+    return exchangeRate;
+  }, [exchangeRate, t]);
+
   const applyProviderModelToIndex = useCallback(
-    (priceIndex: number, providerModel: ProviderModel) => {
+    (priceIndex: number, providerModel: ProviderModel, rate: number) => {
       const currentItems = getValues(`prices.${priceIndex}.price.items`) || [];
-      const merged = mergeItemsWithProviderCost(currentItems, providerModel, multiplier);
+      const merged = mergeItemsWithProviderCost(currentItems, providerModel, multiplier, rate);
       setValue(`prices.${priceIndex}.price.items`, merged, { shouldDirty: true, shouldValidate: true });
     },
     [getValues, setValue, multiplier]
   );
 
   const applyProviderModelById = useCallback(
-    (modelId: string, providerId?: string) => {
+    (modelId: string) => {
       if (!providersData) return;
-      const found = findProviderModelById(providersData, modelId, providerId);
+      const found = findProviderModelById(providersData, modelId, selectedProviderId);
       if (!found) {
         toast.error(t('price.apply.notFound', { modelId }));
         return;
       }
 
+      const rate = requireExchangeRate();
+      if (rate === null) return;
+
       const prices = getValues('prices') || [];
       const existingIndex = prices.findIndex((p) => p?.modelId === modelId);
       if (existingIndex >= 0) {
-        applyProviderModelToIndex(existingIndex, found.model);
+        applyProviderModelToIndex(existingIndex, found.model, rate);
         toast.success(t('price.apply.applied', { modelId }));
         return;
       }
@@ -1035,24 +1099,33 @@ export function ChannelsModelPriceDialog() {
       pendingScrollToNewCardRef.current = true;
       append({
         modelId,
-        price: { items: buildItemsFromProviderModel(found.model, multiplier) },
+        price: { items: buildItemsFromProviderModel(found.model, multiplier, rate) },
       });
       toast.success(t('price.apply.added', { modelId }));
     },
-    [append, applyProviderModelToIndex, getValues, providersData, t, multiplier]
+    [append, applyProviderModelToIndex, getValues, providersData, selectedProviderId, t, multiplier, requireExchangeRate]
   );
 
   const onModelSelected = useCallback(
     (priceIndex: number, modelId: string) => {
-      if (!modelId || !providersData) return;
-      const preferredProviderId =
-        defaultProviderId && providersData.providers[defaultProviderId] ? defaultProviderId : selectedProviderId;
-      const found = findProviderModelById(providersData, modelId, preferredProviderId);
-      if (!found) return;
-      applyProviderModelToIndex(priceIndex, found.model);
+      if (!modelId || !providersData) return true;
+      const currentModelId = getValues(`prices.${priceIndex}.modelId`);
+      const found = findProviderModelById(providersData, modelId, selectedProviderId);
+      if (!found) {
+        // Empty cards (new or duplicated) keep manually entered / copied prices;
+        // an existing model must not silently carry its price over to a model the
+        // selected provider does not list.
+        if (!shouldBlockUnmatchedInlineModelSwitch(currentModelId)) return true;
+        toast.error(t('price.apply.modelNotInProvider', { modelId }));
+        return false;
+      }
+      const rate = requireExchangeRate();
+      if (rate === null) return false;
+      applyProviderModelToIndex(priceIndex, found.model, rate);
       toast.success(t('price.apply.applied', { modelId }));
+      return true;
     },
-    [applyProviderModelToIndex, defaultProviderId, providersData, selectedProviderId, t]
+    [applyProviderModelToIndex, getValues, providersData, requireExchangeRate, selectedProviderId, t]
   );
 
   const addItem = useCallback(
@@ -1155,11 +1228,9 @@ export function ChannelsModelPriceDialog() {
           <form onSubmit={form.handleSubmit(onSubmit, onSubmitError)} className='flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden'>
             <Card className='mb-4 max-h-[15vh] shrink-0 overflow-y-auto md:max-h-none md:overflow-visible'>
               <CardContent className='pt-0 md:pt-4'>
-                <div className='mb-3 text-xs text-muted-foreground'>
-                  {t('price.apply.usdHint')}
-                </div>
-                <div className='grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_80px_auto] md:items-end'>
-                  <div className='min-w-0'>
+                <div className='text-muted-foreground mb-3 text-xs'>{t('price.apply.usdHint')}</div>
+                <div className='grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_80px_auto_auto] md:items-end'>
+                  <div className='min-w-0' data-testid='price-provider'>
                     <FormLabel className='text-sm'>{t('price.apply.provider')}</FormLabel>
                     <AutoCompleteSelect
                       selectedValue={selectedProviderId}
@@ -1180,7 +1251,7 @@ export function ChannelsModelPriceDialog() {
                       selectedValue={selectedModelId}
                       onSelectedValueChange={(value) => {
                         setSelectedModelId(value);
-                        if (value) applyProviderModelById(value, selectedProviderId);
+                        if (value) applyProviderModelById(value);
                       }}
                       items={providerModelOptions}
                       placeholder={t('price.apply.modelPlaceholder')}
@@ -1200,13 +1271,48 @@ export function ChannelsModelPriceDialog() {
                       min='0'
                     />
                   </div>
+                  <div className='min-w-0'>
+                    <FormLabel htmlFor='channel-price-exchange-rate' className='text-sm'>
+                      {t('price.apply.exchangeRate')}
+                    </FormLabel>
+                    <div className='flex items-center gap-1'>
+                      <Input
+                        id='channel-price-exchange-rate'
+                        data-testid='price-exchange-rate'
+                        type='number'
+                        value={exchangeRate ?? ''}
+                        onChange={(e) => {
+                          exchangeRateEdited.current = true;
+                          setExchangeRate(parseFloat(e.target.value) || 0);
+                        }}
+                        className='h-8 md:w-20'
+                        step='any'
+                        min='0'
+                      />
+                      <Button
+                        type='button'
+                        variant='outline'
+                        size='sm'
+                        data-testid='price-set-default-exchange-rate'
+                        disabled={!isValidDefaultExchangeRate(exchangeRate)}
+                        onClick={saveDefaultExchangeRate}
+                      >
+                        {t('price.apply.setDefaultExchangeRate')}
+                      </Button>
+                    </div>
+                  </div>
                   <div className='flex gap-2'>
                     <Button
                       type='button'
                       variant='outline'
                       onClick={() => {
                         if (!providersData) return;
-                        const providerId = selectedProviderId || defaultProviderId;
+                        if (!selectedProviderId) {
+                          toast.error(t('price.apply.providerRequired'));
+                          return;
+                        }
+                        const rate = requireExchangeRate();
+                        if (rate === null) return;
                         const prices = getValues('prices') || [];
                         const existingModelIds = new Set(prices.map((p) => p?.modelId).filter(Boolean));
 
@@ -1215,21 +1321,21 @@ export function ChannelsModelPriceDialog() {
                         let missed = 0;
 
                         supportedModels.forEach((modelId) => {
-                          const found = findProviderModelById(providersData, modelId, providerId);
+                          const found = findProviderModelById(providersData, modelId, selectedProviderId);
                           if (!found) {
                             missed += 1;
                             return;
                           }
                           const existingIndex = prices.findIndex((p) => p?.modelId === modelId);
                           if (existingIndex >= 0) {
-                            applyProviderModelToIndex(existingIndex, found.model);
+                            applyProviderModelToIndex(existingIndex, found.model, rate);
                             applied += 1;
                             return;
                           }
                           if (existingModelIds.has(modelId)) return;
                           append({
                             modelId,
-                            price: { items: buildItemsFromProviderModel(found.model, multiplier) },
+                            price: { items: buildItemsFromProviderModel(found.model, multiplier, rate) },
                           });
                           added += 1;
                         });
@@ -1255,11 +1361,7 @@ export function ChannelsModelPriceDialog() {
                 </div>
               </CardContent>
             </Card>
-            <div
-              ref={priceListRef}
-              data-testid='price-list'
-              className='min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden pt-4 pr-4'
-            >
+            <div ref={priceListRef} data-testid='price-list' className='min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto pt-4 pr-4'>
               {fields.length === 0 && !isLoading && (
                 <div className='text-muted-foreground flex flex-col items-center justify-center py-12'>
                   <p>{t('price.noPrices')}</p>
@@ -1300,7 +1402,7 @@ export function ChannelsModelPriceDialog() {
               </div>
             </div>
 
-            <DialogFooter className='mt-6 shrink-0 gap-2 sm:justify-between'>
+            <DialogFooter pinned align='between' className='mt-6'>
               <div className='flex flex-wrap items-center gap-2'>
                 <Button type='button' variant='outline' data-testid='price-add-button' onClick={addPrice}>
                   <IconPlus className='mr-2 h-4 w-4' />

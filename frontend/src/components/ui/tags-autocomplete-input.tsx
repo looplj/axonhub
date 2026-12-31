@@ -5,7 +5,7 @@ import { Check } from 'lucide-react';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { TruncatedText } from '@/components/truncated-text';
-import { Popover, PopoverContent, PopoverTrigger } from './popover';
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './popover';
 
 const MAX_DISPLAY = 100;
 
@@ -135,6 +135,7 @@ export const TagsAutocompleteInput = forwardRef<HTMLDivElement, TagsAutocomplete
           </div>
         ))}
         <Popover open={open} onOpenChange={setOpen} modal={false}>
+          <PopoverAnchor virtualRef={containerRef} />
           <PopoverTrigger asChild>
             <input
               ref={inputRef}
@@ -156,7 +157,8 @@ export const TagsAutocompleteInput = forwardRef<HTMLDivElement, TagsAutocomplete
           </PopoverTrigger>
           {(isLoading || filteredSuggestions.length > 0 || inputValue.trim()) && (
             <PopoverContent
-              className='w-[var(--radix-popover-trigger-width)] max-w-[var(--radix-popover-trigger-width)] p-0'
+              // Radix exposes the custom anchor's width through its trigger-width variable.
+              className='w-[var(--radix-popover-trigger-width)] max-w-[90vw] p-0'
               align='start'
               onOpenAutoFocus={(e) => e.preventDefault()}
               container={containerRef.current ?? undefined}

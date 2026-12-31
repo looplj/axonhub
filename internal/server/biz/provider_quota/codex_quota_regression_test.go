@@ -11,6 +11,56 @@ import (
 	"github.com/looplj/axonhub/internal/ent/providerquotastatus"
 )
 
+func TestCodexQuotaChecker_CreditsAreDisplayOnly(t *testing.T) {
+	t.Parallel()
+
+	const plan = `"rate_limit":{"allowed":false,"limit_reached":true,"primary_window":{"used_percent":100,"reset_at":4102444800}}`
+	checker := &CodexQuotaChecker{}
+	withoutCredits, err := checker.parseResponse([]byte(`{` + plan + `}`))
+	require.NoError(t, err)
+	require.NotContains(t, withoutCredits.RawData, "credits")
+	require.Equal(t, "exhausted", withoutCredits.Status)
+	require.False(t, withoutCredits.Ready)
+
+	for _, tc := range []struct {
+		name    string
+		credits string
+		want    map[string]any
+	}{
+		{"null", `null`, nil},
+		{"invalid shape", `[]`, nil},
+		{"missing balance", `{"has_credits":true}`, map[string]any{"has_credits": true}},
+		{"null balance", `{"has_credits":false,"balance":null}`, map[string]any{"has_credits": false}},
+		{"unlimited", `{"unlimited":true,"balance":null}`, map[string]any{"unlimited": true}},
+		{"zero", `{"has_credits":false,"unlimited":false,"balance":0}`, map[string]any{"has_credits": false, "unlimited": false, "balance": "0"}},
+		{"tiny decimal", `{"balance":0.0000000000000000123456789}`, map[string]any{"balance": "0.0000000000000000123456789"}},
+		{"tiny exponent", `{"balance":1e-325}`, map[string]any{"balance": "1e-325"}},
+		{"quoted exponent", `{"balance":"9.999999999999999999e-5"}`, map[string]any{"balance": "9.999999999999999999e-5"}},
+		{"signed zero", `{"balance":"-0.0000"}`, map[string]any{"balance": "-0.0000"}},
+		{"invalid fields", `{"has_credits":null,"unlimited":"true","balance":"unknown"}`, map[string]any{}},
+		{"invalid balance", `{"has_credits":true,"balance":{"account_id":"private"}}`, map[string]any{"has_credits": true}},
+		{
+			"only credit fields",
+			`{"has_credits":true,"unlimited":false,"balance":"12.3456","account_id":"private","history":[1]}`,
+			map[string]any{"has_credits": true, "unlimited": false, "balance": "12.3456"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			quota, err := checker.parseResponse([]byte(`{` + plan + `,"credits":` + tc.credits + `}`))
+			require.NoError(t, err)
+			if tc.want == nil {
+				require.NotContains(t, quota.RawData, "credits")
+			} else {
+				require.Equal(t, tc.want, quota.RawData["credits"])
+			}
+			delete(quota.RawData, "credits")
+			require.Equal(t, withoutCredits, quota)
+		})
+	}
+}
+
 func TestCodexQuotaChecker_ReportedExhaustionKeepsWeeklyUsage(t *testing.T) {
 	t.Parallel()
 
@@ -136,4 +186,63 @@ func TestCodexQuotaChecker_ExhaustedWindowWithoutUsageReportsZeroRemaining(t *te
 	require.False(t, quota.Ready)
 	require.True(t, quota.NextResetAt.Equal(resetAt))
 	require.True(t, quota.Limits[0].PeriodStart.Equal(resetAt.Add(-7*24*time.Hour)))
+}
+
+func TestCodexQuotaChecker_DeniedBelowLimitsStaysExhaustedAfterOverallReset(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now().Truncate(time.Second)
+	primaryReset := now.Add(time.Hour)
+	secondaryReset := now.Add(2 * time.Hour)
+
+	for _, tc := range []struct {
+		name         string
+		allowed      bool
+		limitReached bool
+		primaryPct   float64
+		secondaryPct float64
+	}{
+		{"denied below limits", false, false, 0, 36},
+		{"limit reached flag", true, true, 25, 36},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			body, err := json.Marshal(map[string]any{
+				"rate_limit": map[string]any{
+					"allowed":       tc.allowed,
+					"limit_reached": tc.limitReached,
+					"primary_window": map[string]any{
+						"used_percent":         tc.primaryPct,
+						"limit_window_seconds": 18000,
+						"reset_at":             primaryReset.Unix(),
+					},
+					"secondary_window": map[string]any{
+						"used_percent":         tc.secondaryPct,
+						"limit_window_seconds": 604800,
+						"reset_at":             secondaryReset.Unix(),
+					},
+				},
+			})
+			require.NoError(t, err)
+
+			quota, err := (&CodexQuotaChecker{}).parseResponse(body)
+			require.NoError(t, err)
+			require.Equal(t, "exhausted", quota.Status)
+			require.NotNil(t, quota.NextResetAt)
+
+			// No window is exhausted; the expired overall reset is not evidence
+			// that the account-level denial cleared.
+			state, reason := EvaluateQuotaRoutingWithReset(
+				quota.Limits,
+				quota.Status,
+				quota.NextResetAt,
+				quota.ProviderType,
+				QuotaLimitTypeToken,
+				now.Add(3*time.Hour),
+			)
+			require.Equal(t, RoutingExhausted, state)
+			require.Empty(t, reason)
+		})
+	}
 }

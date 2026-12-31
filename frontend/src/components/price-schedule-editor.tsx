@@ -4,6 +4,7 @@ import { IconPlus, IconTrash, IconClock, IconCalendar, IconChevronDown, IconChec
 import { format } from 'date-fns';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
+import { parseCalendarDate } from '@/utils/date-only';
 import { Button } from '@/components/ui/button';
 import { FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
@@ -20,8 +21,23 @@ const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7] as const;
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const MINUTES = Array.from({ length: 60 }, (_, i) => i);
 
-type PricingMode = 'flat_fee' | 'usage_per_unit' | 'usage_tiered' | 'usage_volume';
-const priceItemCodes = ['prompt_tokens', 'completion_tokens', 'prompt_cached_tokens', 'prompt_write_cached_tokens'] as const;
+// An empty mode marks cache-write items whose 5m/1h variants carry the rates (no aggregate).
+type PricingMode = '' | 'flat_fee' | 'usage_per_unit' | 'usage_tiered' | 'usage_volume';
+const priceItemCodes = [
+  'prompt_tokens',
+  'completion_tokens',
+  'prompt_cached_tokens',
+  'prompt_write_cached_tokens',
+  'realtime_input_text_tokens',
+  'realtime_input_audio_tokens',
+  'realtime_output_text_tokens',
+  'realtime_output_audio_tokens',
+  'realtime_input_image_tokens',
+  'realtime_cached_input_text_tokens',
+  'realtime_cached_input_audio_tokens',
+  'realtime_translation_audio_samples',
+  'realtime_cached_input_image_tokens',
+] as const;
 
 type DateRangeValue = { start: string; end: string };
 
@@ -32,7 +48,7 @@ type ScheduleFormValues = {
       items: Array<{
         itemCode: (typeof priceItemCodes)[number];
         pricing: {
-          mode: PricingMode;
+          mode?: PricingMode | null;
           flatFee?: string | null;
           usagePerUnit?: string | null;
           usageTiered?: {
@@ -56,7 +72,7 @@ type ScheduleFormValues = {
           items: Array<{
             itemCode: (typeof priceItemCodes)[number];
             pricing: {
-              mode: PricingMode;
+              mode?: PricingMode | null;
               flatFee?: string | null;
               usagePerUnit?: string | null;
               usageTiered?: {
@@ -102,7 +118,7 @@ type PriceScheduleEditorProps = {
   priceIndex: number;
   currencyCode?: string;
   defaultTimezone?: string;
-  // Portal target for popups opened inside a dialog; see .agent/rules/frontend-ui.md.
+  // Portal target for popups opened inside a dialog; see .agents/rules/frontend-ui.md.
   portalContainer?: HTMLElement | null;
 };
 
@@ -785,7 +801,7 @@ const DateRangeSinglePicker = memo(function DateRangeSinglePicker({
             <PopoverContent className='w-auto p-0' align='start'>
               <Calendar
                 mode='single'
-                selected={field.value ? new Date(field.value) : undefined}
+                selected={field.value ? parseCalendarDate(field.value as string) : undefined}
                 onSelect={(date) => field.onChange(date ? format(date, 'yyyy-MM-dd') : '')}
                 initialFocus
               />

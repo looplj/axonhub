@@ -311,6 +311,34 @@ func (svc *BackupService) streamUsageRequests(ctx context.Context, o *objWriter,
 			return rows, nextID, nil
 		},
 		func(req *ent.Request) ([]byte, bool, error) {
+			if req.RequestBodyChunked {
+				body, err := biz.LoadChunkedRequestBody(ctx, svc.db, req.ProjectID, req.ID, 0, req.RequestBody)
+				if err != nil {
+					return nil, false, fmt.Errorf("hydrate request body %d: %w", req.ID, err)
+				}
+				// Marshal would compact the archived JSON and escape HTML. Write
+				// the validated value directly, keeping the legacy request_body key.
+				if !json.Valid(body) {
+					return nil, false, fmt.Errorf("invalid archived JSON for request %d", req.ID)
+				}
+				row := backupUsageRequest(req, opts.IncludeAPIKeys)
+				row.RequestBody = nil
+				left := bytes.TrimLeft(body, " \r\n\t")
+				value := bytes.TrimRight(left, " \r\n\t")
+				if len(value) != len(body) {
+					row.BodyPadding = &[2]string{string(body[:len(body)-len(left)]), string(left[len(value):])}
+				}
+				metadata, err := json.Marshal(row)
+				if err != nil {
+					return nil, false, err
+				}
+				const key = `,"request_body":`
+				out := make([]byte, 0, len(metadata)+len(key)+len(value))
+				out = append(out, metadata[:len(metadata)-1]...)
+				out = append(out, key...)
+				out = append(out, value...)
+				return append(out, '}'), true, nil
+			}
 			b, err := json.Marshal(backupUsageRequest(req, opts.IncludeAPIKeys))
 			return b, true, err
 		},

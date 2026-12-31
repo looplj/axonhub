@@ -109,7 +109,13 @@ export function ApiKeysEditDialog() {
                   <FormItem>
                     <FormLabel>{t('apikeys.dialogs.fields.scopes.label')}</FormLabel>
                     <FormControl>
-                      <ScopesSelect value={field.value || []} onChange={field.onChange} portalContainer={dialogContent} />
+                      <ScopesSelect
+                        level='all'
+                        enablePermissionFilter
+                        value={field.value || []}
+                        onChange={field.onChange}
+                        portalContainer={dialogContent}
+                      />
                     </FormControl>
                   </FormItem>
                 )}
@@ -138,8 +144,8 @@ export function ApiKeysEditDialog() {
                 </FormItem>
               )}
             </div>
-            <div className='space-y-4'>
-              <div>
+            {selectedApiKey?.key && (
+              <div className='space-y-4'>
                 <div className='flex items-center justify-between'>
                   <label className='text-muted-foreground text-sm font-medium'>{t('apikeys.dialogs.fields.key.label')}</label>
                   <Button type='button' variant='ghost' size='sm' onClick={() => setShowApiKey(!showApiKey)} className='h-6 px-2'>
@@ -151,16 +157,14 @@ export function ApiKeysEditDialog() {
                   {showApiKey ? selectedApiKey?.key : '••••••••••••••••••••••••••••••••'}
                 </p>
               </div>
-            </div>
-            <DialogFooter className='flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:justify-end'>
-              <div className='flex w-full gap-2 sm:w-auto'>
-                <Button type='button' variant='outline' onClick={handleClose} disabled={isSubmitting}>
-                  {t('common.buttons.cancel')}
-                </Button>
-                <Button type='submit' disabled={isSubmitting}>
-                  {isSubmitting ? t('common.buttons.saving') : t('common.buttons.save')}
-                </Button>
-              </div>
+            )}
+            <DialogFooter>
+              <Button type='button' variant='outline' onClick={handleClose} disabled={isSubmitting}>
+                {t('common.buttons.cancel')}
+              </Button>
+              <Button type='submit' disabled={isSubmitting}>
+                {isSubmitting ? t('common.buttons.saving') : t('common.buttons.save')}
+              </Button>
             </DialogFooter>
           </form>
         </Form>

@@ -52,17 +52,74 @@ responseText := completion.Choices[0].Message.Content
 fmt.Println(responseText)
 ```
 
+### OpenAI Realtime API
+
+使用 WebSocket Upgrade 连接 `GET /v1/realtime?model={model}`。语音到语音翻译使用 `GET /v1/realtime/translations?model=gpt-realtime-translate`。渠道配置、SDK Base URL、事件行为和计费方式请参阅 [Realtime API 参考文档](realtime.md)。
+
 ### OpenAI Responses API
 
-AxonHub 提供对 OpenAI Responses API 的部分支持。该 API 为单轮交互提供了简化的接口。
+AxonHub 支持通过 HTTP 和 WebSocket 使用 OpenAI Responses API。两种渠道端点格式分别为
+HTTP 的 `openai/responses` 和 WebSocket 的 `openai/responses-ws`。两者使用相同的
+Responses 协议，只是传输封装不同。
 
 **端点：**
 - `POST /v1/responses` - 生成响应
+- WebSocket `/v1/responses` - 通过 WebSocket 创建 Responses 流
 
 **能力：**
-- ✅ 支持 `previous_response_id` 透传，可用于同一上游 channel 上的连续 Responses 对话复用
-- ✅ 基本响应生成完全可用
-- ✅ 支持流式响应
+- ✅ 支持基本响应生成和流式响应
+- ✅ 同一渠道内会先选择与入站传输匹配的端点格式
+- ✅ 没有匹配格式时，支持 HTTP 与 WebSocket Responses 之间的转换
+- ✅ 当来源上下文和身份可以验证时，支持通过 `previous_response_id` 继续对话
+
+### 端点选择与传输转换
+
+当一个渠道支持两种传输方式时，请将 `openai/responses` 和
+`openai/responses-ws` 配置为两个独立端点。AxonHub 会在同一渠道内优先选择与入站
+格式完全匹配的端点。如果没有允许的同格式端点，则按配置顺序选择第一个允许的端点，
+并转换 HTTP 或 WebSocket 的 Responses 封装。转换会保留 Responses item、提供商的
+response 和 item ID、工具数据、图像操作与结果，以及支持的未知字段。它不会把
+`/v1/images/generations`、`/v1/images/edits` 或 `/v1/models` 转换为 Responses 工具调用。
+
+模型协议覆盖必须引用渠道中已经存在的端点格式。例如：
+
+```json
+{
+  "model": "gpt-5",
+  "apiFormats": ["openai/responses", "openai/responses-ws"],
+  "enabled": true
+}
+```
+
+### 连续对话与恢复
+
+`previous_response_id` 不是可以跨渠道使用的全局令牌。AxonHub 会检查其渠道、端点来源、
+模型、认证身份，以及原生 WebSocket 续接所需的上游连接代次。原生 WebSocket 下一轮会在
+匹配的上游会话中发送增量内容。切换渠道或传输方式时，必须具备经过确认的完整输入历史。
+
+如果所需历史缺失、过期、超出预算或属于其他来源，AxonHub 会在发送上游请求前停止处理，
+返回 HTTP 400，或返回类似下面的 WebSocket 错误：
+
+```json
+{
+  "type": "error",
+  "status": 400,
+  "error": {
+    "type": "invalid_request_error",
+    "code": "previous_response_not_found",
+    "message": "Continuation context is unavailable; resend the full input without previous_response_id."
+  }
+}
+```
+
+此恢复错误不会进入普通渠道故障转移。恢复时，请删除 `previous_response_id` 并重新发送
+完整输入。当前有界默认值为：每条 HTTP 保留记录或流捕获 16 MiB、保留载荷总量 64 MiB、
+每个下游连接的单帧或排队帧 128 MiB。这些数值描述网关的恢复行为，不代表提供商的上下文窗口上限。
+
+原生 Images 始终使用 HTTP 边界。图像生成和编辑使用 OpenAI 兼容的
+`/v1/images/generations` 与 `/v1/images/edits`，模型发现使用 `/v1/models`；这些请求
+不会包装成 Responses `image_generation` 调用。原生 Images 的请求和响应约定请参阅
+[图像生成 API](image-generation.md)。
 
 **示例请求：**
 ```go
@@ -667,6 +724,84 @@ for model in models.data:
 ### 字段可用性说明
 
 > **注意：** 扩展字段仅在模型配置了 ModelCard 数据时才会填充。没有 ModelCard 数据的模型将为扩展字段返回 `null`。
+
+## API Key 用量
+
+使用 `GET /v1/usage` 可查询当前认证 API Key 的用量。该接口只使用 Bearer 凭证中的 Key，不能查询其他 Key 的用量；无需用户会话、关联用户账户或管理权限。
+
+未提供查询参数时，接口按原有的三字段结构返回历史累计用量：
+
+```bash
+curl http://localhost:8090/v1/usage \
+  -H "Authorization: Bearer $AXONHUB_API_KEY"
+```
+
+```json
+{
+  "request_count": 12,
+  "total_tokens": 34567,
+  "total_cost": 1.25
+}
+```
+
+统计使用与 API Key 限额相同的用量记录；没有用量记录的请求，以及未关联 API Key 的历史用量记录不计入统计。未定价的用量对数值字段 `total_cost` 的贡献为零。没有用量时，三个字段均返回零。
+
+### 时间范围与图表时间桶
+
+可选参数支持按时间筛选汇总，以及用于绘图的时间序列：
+
+| 参数 | 格式 | 行为 |
+|---|---|---|
+| `start_time` | RFC3339 时间戳 | 包含开始时间。仅提供此参数且不含 `bucket` 时，服务器获取当前时间作为结束时间。 |
+| `end_time` | RFC3339 时间戳 | 不包含结束时间。仅提供此参数时，统计严格早于该时间的全部记录。 |
+| `bucket` | `hour` 或 `day` | 返回汇总和按 UTC 对齐、填补空值的时间桶。提供此参数时必须同时显式提供 `start_time` 和 `end_time`。 |
+
+选定区间为 `[start_time, end_time)`。不含 `bucket` 时，汇总响应仍为原来的三字段结构。时间桶响应额外包含规范化后的范围、粒度和 `buckets` 数组。时间桶使用 UTC 时间戳，空桶各字段返回数值零，首尾时间桶按实际请求区间裁剪。
+
+时间桶请求的范围不能超过 366 天或 1,000 个时间桶。无法识别的时间格式、空值、重复的已知参数、无效区间、暂不支持的时间桶及过大范围返回 `400 Bad Request`。未提供凭证、凭证无效、Key 已禁用或使用保留的 no-auth 凭证时返回 `401 Unauthorized`。
+
+```bash
+curl --get http://localhost:8090/v1/usage \
+  -H "Authorization: Bearer $AXONHUB_API_KEY" \
+  --data-urlencode "start_time=2026-03-01T00:00:00Z" \
+  --data-urlencode "end_time=2026-03-03T00:00:00Z" \
+  --data-urlencode "bucket=day"
+```
+
+```json
+{
+  "request_count": 2,
+  "total_tokens": 300,
+  "total_cost": 2,
+  "start_time": "2026-03-01T00:00:00Z",
+  "end_time": "2026-03-03T00:00:00Z",
+  "bucket": "day",
+  "buckets": [
+    {
+      "start_time": "2026-03-01T00:00:00Z",
+      "end_time": "2026-03-02T00:00:00Z",
+      "request_count": 1,
+      "total_tokens": 100,
+      "total_cost": 0.75
+    },
+    {
+      "start_time": "2026-03-02T00:00:00Z",
+      "end_time": "2026-03-03T00:00:00Z",
+      "request_count": 1,
+      "total_tokens": 200,
+      "total_cost": 1.25
+    }
+  ]
+}
+```
+
+带正时区偏移的时间戳请使用 `--data-urlencode` 编码，因为查询字符串中的字面量 `+` 会被解码为空格。
+
+### 独立用量图表
+
+无需用户会话即可打开 `/api-key-usage` 使用图表。显式输入 API Key 后，可选择 24 个 UTC 小时时间桶、7 或 30 个 UTC 每日时间桶（包含当前尚未结束的时间桶），或本地时间的自定义区间。页面提供按小时/按天图表、汇总卡片和时间桶明细。
+
+页面仅通过 `Authorization` 请求头发送 Key，并将 Key 保存在内存中，不会放入 URL 或浏览器存储。刷新页面或清除 Key 后即会移除。图表时间桶以 UTC 显示。
 
 ## 认证
 

@@ -204,6 +204,8 @@ https://custom-proxy.example.com/api#
 # Actual request: /api/messages (no /v1 added)
 ```
 
+For a Gemini-compatible upstream that serves versionless paths, set the Base URL to `https://gateway.example.com/api/google#` and leave the endpoint Path empty. AxonHub inserts the selected upstream model into `/api/google/models/{model}` and appends `:generateContent` or `:streamGenerateContent?alt=sse` according to the request.
+
 **Fully raw mode**: Add `##` at the end
 ```
 https://custom-gateway.example.com/api##
@@ -239,8 +241,89 @@ Force the available outbound protocols for a single model in the **Model Protoco
 ```
 
 - `apiFormats` expresses priority in configuration order; when the client's inbound protocol is in the list it connects directly, otherwise the first listed protocol is used through the unified conversion pipeline.
+  If the upstream only supports Responses over HTTP and the model override allows it, inbound Responses WebSocket requests also prefer that HTTP endpoint.
 - Enabled overrides may only reference `api_format`s the channel already provides (default or custom endpoints), validated on save; overrides are cleaned up automatically when a model is removed from the channel's supported list.
 - Endpoints and protocol overrides are committed atomically in a single save.
+
+### Responses HTTP and WebSocket endpoints
+
+Responses has two distinct endpoint formats:
+
+| `api_format` | Transport | Default request path |
+|---|---|---|
+| `openai/responses` | HTTP | `/v1/responses` |
+| `openai/responses-ws` | WebSocket | `/v1/responses` |
+
+Configure both formats on the same channel when the channel can serve both
+transports. The endpoint format is the source of truth for the outbound
+transport. A WebSocket scheme in a legacy endpoint is normalized to
+`openai/responses-ws`; a legacy HTTP Responses endpoint remains
+`openai/responses`. Existing explicit HTTP-only and WebSocket-only endpoint
+sets remain single-mode until they are saved with a new configuration.
+
+For a request whose inbound format matches an allowed endpoint on the selected
+channel, AxonHub selects that exact format first. If no same-format endpoint is
+available, it selects the first allowed endpoint using the configured endpoint
+order and converts the Responses request, response, or event envelope between
+HTTP and WebSocket. This fallback does not change the channel ranking or make
+an Images or Models request a Responses request.
+
+For model protocol overrides, list the exact formats the model may use:
+
+```json
+{
+  "model": "gpt-5",
+  "apiFormats": ["openai/responses", "openai/responses-ws"],
+  "enabled": true
+}
+```
+
+The override may reference only endpoint formats already available on that
+channel. Use the same channel for a Responses continuation whenever possible.
+If the selected transport or channel changes and AxonHub cannot certify the
+complete prior input, the request is rejected before upstream dispatch rather
+than sent with incomplete history.
+
+### Responses continuation and bounded recovery
+
+For HTTP clients that resend full history, enable **Prefer Responses WebSocket**
+on a channel with both Responses transports to reduce repeated uploads. On the
+same live upstream socket, AxonHub checks the input fingerprint and the last
+response's output. A matching replay sends only new items with
+`previous_response_id`. The client may omit generated item IDs, completed
+status, and empty text annotations or log probabilities on supported output
+items. When comparing the last response's function calls, AxonHub ignores
+whitespace between JSON tokens in `arguments`. Whitespace inside strings, key
+order, and number spelling must still match. AxonHub sends full input on a fresh
+socket, when history or model changes, or when a conversation, stored prompt,
+or context management setting supplies server-side state. If the provider
+rejects a continuation, the recovery rules below apply.
+
+The fingerprint has a fixed size even when input exceeds 16 MiB. The previous
+output still shares the existing retention budget. Official Codex WebSocket
+connections also offer `permessage-deflate` without context takeover. If the
+server declines, the connection continues uncompressed. These optimizations
+apply to upstream transfers only. Client uploads and token usage limits remain
+unchanged.
+
+`previous_response_id` is bound to the channel, endpoint origin, model,
+authentication identity, and WebSocket connection generation that produced it.
+Native WebSocket continuation sends the next delta on its matching live
+upstream session. A stale, missing, expired, or over-budget context cannot be
+silently replayed on another endpoint or channel.
+
+When the complete context is unavailable, AxonHub returns HTTP 400 or a
+WebSocket error with code `previous_response_not_found` and asks the client to
+resend the full input without `previous_response_id`. This recovery error does
+not enter ordinary channel failover. One failed WebSocket lane does not close
+unrelated lanes on the same downstream connection.
+
+The current bounded defaults are 16 MiB for one retained HTTP record or stream
+capture, 64 MiB for aggregate retained payload, and 128 MiB for one frame or
+queued frame per downstream connection. Exceeding a retention budget removes
+optional replay history, but keeps valid native response identity when the
+provider session can continue. If a later turn needs history that was not
+retained, the client must resend the full input.
 
 **Example** (GLM Coding Plan channel, three endpoints + override):
 

@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem } from '@/components/ui/command';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { filterGrantableScopes } from '@/lib/permission-utils';
+import { filterGrantableScopes, hasScope } from '@/lib/permission-utils';
 import { useAuthStore } from '@/stores/authStore';
 import { useSelectedProjectId } from '@/stores/projectStore';
 
@@ -15,7 +15,10 @@ interface ScopesSelectProps {
   value: string[];
   onChange: (value: string[]) => void;
   portalContainer?: HTMLElement | null;
-  level?: 'system' | 'project';
+  // 'all' lists system- and project-level scopes together. Service account API
+  // keys can carry system-only scopes (e.g. read_channels), so their picker
+  // must not filter by a single level.
+  level?: 'system' | 'project' | 'all';
   enablePermissionFilter?: boolean;
 }
 
@@ -24,14 +27,24 @@ export function ScopesSelect({ value, onChange, portalContainer, level = 'projec
   const [open, setOpen] = useState(false);
   const currentUser = useAuthStore((state) => state.auth.user);
   const selectedProjectId = useSelectedProjectId();
-  const { data: allScopes } = useAllScopes(level);
+  const { data: allScopes } = useAllScopes(level === 'all' ? undefined : level);
 
   let filteredScopes = allScopes || [];
 
   if (enablePermissionFilter && currentUser) {
     const allScopeValues = allScopes?.map((s) => s.scope) || [];
-    const grantableScopes = filterGrantableScopes(currentUser, allScopeValues, selectedProjectId);
-    filteredScopes = allScopes?.filter((s) => grantableScopes.includes(s.scope)) || [];
+    const grantableScopes = new Set(filterGrantableScopes(currentUser, allScopeValues, selectedProjectId));
+
+    filteredScopes = (allScopes || []).filter((scope) => {
+      // API key scopes carry no project dimension, so a system-only scope must
+      // be held at system level even when the caller owns the project. The
+      // generic grantable filter treats project owners as all-powerful.
+      if (scope.levels.includes('system') && !scope.levels.includes('project')) {
+        return hasScope(currentUser, scope.scope);
+      }
+
+      return grantableScopes.has(scope.scope);
+    });
   }
 
   const handleSelect = (scopeValue: string) => {

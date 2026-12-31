@@ -228,6 +228,19 @@ func (s *outboundStream) transformStreamChunk(event *httpclient.StreamEvent) (*l
 				},
 			}
 			resp.Choices = []llm.Choice{choice}
+		case cb.Type == "redacted_thinking" && cb.Data != "":
+			// redacted_thinking arrives complete in content_block_start with no
+			// deltas; the non-streaming path keeps it in RedactedReasoningContent
+			// and it must be replayed verbatim on the next turn.
+			resp.Choices = []llm.Choice{
+				{
+					Index: 0,
+					Delta: &llm.Message{
+						Role:                     "assistant",
+						RedactedReasoningContent: lo.ToPtr(cb.Data),
+					},
+				},
+			}
 		default:
 			//nolint:nilnil // Ignore other content block starts (text, thinking, etc.).
 			return nil, nil
@@ -322,25 +335,8 @@ func (s *outboundStream) transformStreamChunk(event *httpclient.StreamEvent) (*l
 		}
 
 		if streamEvent.Delta != nil && streamEvent.Delta.StopReason != nil {
-			// Determine finish reason
-			var finishReason *string
-
-			switch *streamEvent.Delta.StopReason {
-			case "end_turn":
-				reason := "stop"
-				finishReason = &reason
-			case "max_tokens":
-				reason := "length"
-				finishReason = &reason
-			case "stop_sequence":
-				reason := "stop"
-				finishReason = &reason
-			case "tool_use":
-				reason := "tool_calls"
-				finishReason = &reason
-			default:
-				finishReason = streamEvent.Delta.StopReason
-			}
+			// Determine finish reason (shared with the non-streaming path).
+			finishReason := convertToLlmFinishReason(streamEvent.Delta.StopReason)
 
 			// CRITICAL: Always include Delta field (even if empty) when finish_reason is present.
 			//

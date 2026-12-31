@@ -58,13 +58,14 @@ test('payload mapping: BACKPRESSURE survives into the payload', () => {
 });
 
 test('clobber protection: unrelated edit keeps the stored mode, INHERIT selection clears it', () => {
-  const existing = { extraModelPrefix: 'prefix-', quotaRoutingMode: 'REMOVE_ON_EXHAUSTED' };
+  const existing = { extraModelPrefix: 'prefix-', quotaRoutingMode: 'REMOVE_ON_EXHAUSTED', manuallyRemoved: true };
 
   // Unrelated fields only: the patch omits quotaRoutingMode, so the merge
   // whitelist falls back to the stored mode.
   const unrelatedPatch = { passThroughUserAgent: true, passThroughBody: false };
   const merged = wire(mergeChannelSettingsForUpdate(existing, unrelatedPatch));
   assert.equal(merged.quotaRoutingMode, 'REMOVE_ON_EXHAUSTED');
+  assert.equal(merged.manuallyRemoved, true);
   assert.equal(merged.extraModelPrefix, 'prefix-');
 
   // Same edit while the select sits on INHERIT: the explicit value overrides

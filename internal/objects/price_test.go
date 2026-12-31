@@ -3,6 +3,7 @@ package objects
 import (
 	"testing"
 
+	"github.com/samber/lo"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -375,6 +376,84 @@ func TestModelPrice_Validate(t *testing.T) {
 		assert.Contains(t, err.Error(), "tiers[1].upTo must be null")
 	})
 
+	t.Run("tiered upTo must increase", func(t *testing.T) {
+		tests := []struct {
+			name    string
+			tiers   []PriceTier
+			wantErr string
+		}{
+			{
+				name: "increasing",
+				tiers: []PriceTier{
+					{UpTo: lo.ToPtr(int64(500)), PricePerUnit: decimal.NewFromFloat(0.01)},
+					{UpTo: lo.ToPtr(int64(1000)), PricePerUnit: decimal.NewFromFloat(0.02)},
+					{UpTo: nil, PricePerUnit: decimal.NewFromFloat(0.03)},
+				},
+			},
+			{
+				name: "decreasing",
+				tiers: []PriceTier{
+					{UpTo: lo.ToPtr(int64(1000)), PricePerUnit: decimal.NewFromFloat(0.01)},
+					{UpTo: lo.ToPtr(int64(500)), PricePerUnit: decimal.NewFromFloat(0.02)},
+					{UpTo: nil, PricePerUnit: decimal.NewFromFloat(0.03)},
+				},
+				wantErr: "tiers[1].upTo must be greater than tiers[0].upTo",
+			},
+			{
+				name: "equal",
+				tiers: []PriceTier{
+					{UpTo: lo.ToPtr(int64(1000)), PricePerUnit: decimal.NewFromFloat(0.01)},
+					{UpTo: lo.ToPtr(int64(1000)), PricePerUnit: decimal.NewFromFloat(0.02)},
+					{UpTo: nil, PricePerUnit: decimal.NewFromFloat(0.03)},
+				},
+				wantErr: "tiers[1].upTo must be greater than tiers[0].upTo",
+			},
+			{
+				name: "negative",
+				tiers: []PriceTier{
+					{UpTo: lo.ToPtr(int64(-5)), PricePerUnit: decimal.NewFromFloat(0.01)},
+					{UpTo: nil, PricePerUnit: decimal.NewFromFloat(0.02)},
+				},
+				wantErr: "tiers[0].upTo must be greater than 0",
+			},
+			{
+				name: "zero",
+				tiers: []PriceTier{
+					{UpTo: lo.ToPtr(int64(0)), PricePerUnit: decimal.NewFromFloat(0.01)},
+					{UpTo: nil, PricePerUnit: decimal.NewFromFloat(0.02)},
+				},
+				wantErr: "tiers[0].upTo must be greater than 0",
+			},
+		}
+
+		for _, mode := range []PricingMode{PricingModeTiered, PricingModeVolume} {
+			for _, tt := range tests {
+				t.Run(string(mode)+"/"+tt.name, func(t *testing.T) {
+					mp := ModelPrice{
+						Items: []ModelPriceItem{
+							{
+								ItemCode: PriceItemCodeUsage,
+								Pricing: Pricing{
+									Mode:        mode,
+									UsageTiered: &TieredPricing{Tiers: tt.tiers},
+								},
+							},
+						},
+					}
+
+					err := mp.Validate()
+					if tt.wantErr == "" {
+						require.NoError(t, err)
+						return
+					}
+
+					require.Error(t, err)
+					assert.Contains(t, err.Error(), tt.wantErr)
+				})
+			}
+		}
+	})
+
 	t.Run("volume requires usageTiered", func(t *testing.T) {
 		mp := ModelPrice{
 			Items: []ModelPriceItem{
@@ -436,5 +515,66 @@ func TestModelPrice_Validate(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "promptWriteCacheVariants[0]")
 		assert.Contains(t, err.Error(), "usagePerUnit is required")
+	})
+
+	t.Run("write-cache item with empty mode and variants is valid", func(t *testing.T) {
+		d5m := decimal.NewFromFloat(2.5)
+		d1h := decimal.NewFromFloat(3.5)
+		mp := ModelPrice{
+			Items: []ModelPriceItem{
+				{
+					ItemCode: PriceItemCodeUsage,
+					Pricing:  Pricing{Mode: PricingModeUsagePerUnit, UsagePerUnit: &d5m},
+				},
+				{
+					// Mixed-TTL cache write: no aggregate rate is a safe fallback,
+					// so the variants carry the only rates.
+					ItemCode: PriceItemCodeWriteCachedTokens,
+					Pricing:  Pricing{},
+					PromptWriteCacheVariants: []PromptWriteCacheVariant{
+						{
+							VariantCode: PromptWriteCacheVariantCode5Min,
+							Pricing:     Pricing{Mode: PricingModeUsagePerUnit, UsagePerUnit: &d5m},
+						},
+						{
+							VariantCode: PromptWriteCacheVariantCode1Hour,
+							Pricing:     Pricing{Mode: PricingModeUsagePerUnit, UsagePerUnit: &d1h},
+						},
+					},
+				},
+			},
+		}
+
+		require.NoError(t, mp.Validate())
+	})
+
+	t.Run("empty mode without variants is invalid", func(t *testing.T) {
+		mp := ModelPrice{
+			Items: []ModelPriceItem{
+				{
+					ItemCode: PriceItemCodeWriteCachedTokens,
+					Pricing:  Pricing{},
+				},
+			},
+		}
+
+		err := mp.Validate()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "mode is required")
+	})
+
+	t.Run("empty mode on non-write-cache item is invalid", func(t *testing.T) {
+		mp := ModelPrice{
+			Items: []ModelPriceItem{
+				{
+					ItemCode: PriceItemCodeUsage,
+					Pricing:  Pricing{},
+				},
+			},
+		}
+
+		err := mp.Validate()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "mode is required")
 	})
 }

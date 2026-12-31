@@ -149,7 +149,13 @@ export function ApiKeysCreateDialog() {
                   <FormItem>
                     <FormLabel>{t('apikeys.dialogs.fields.scopes.label')}</FormLabel>
                     <FormControl>
-                      <ScopesSelect value={field.value || []} onChange={field.onChange} portalContainer={dialogContent} />
+                      <ScopesSelect
+                        level='all'
+                        enablePermissionFilter
+                        value={field.value || []}
+                        onChange={field.onChange}
+                        portalContainer={dialogContent}
+                      />
                     </FormControl>
                     <FormDescription>{t('apikeys.dialogs.fields.scopes.description')}</FormDescription>
                     <FormMessage />
@@ -182,15 +188,13 @@ export function ApiKeysCreateDialog() {
               )}
             </div>
 
-            <DialogFooter className='flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:justify-end'>
-              <div className='flex w-full gap-2 sm:w-auto'>
-                <Button type='button' variant='outline' onClick={handleClose} disabled={isSubmitting}>
-                  {t('common.buttons.cancel')}
-                </Button>
-                <Button type='submit' disabled={isSubmitting}>
-                  {isSubmitting ? t('common.buttons.creating') : t('common.buttons.create')}
-                </Button>
-              </div>
+            <DialogFooter>
+              <Button type='button' variant='outline' onClick={handleClose} disabled={isSubmitting}>
+                {t('common.buttons.cancel')}
+              </Button>
+              <Button type='submit' disabled={isSubmitting}>
+                {isSubmitting ? t('common.buttons.creating') : t('common.buttons.create')}
+              </Button>
             </DialogFooter>
           </form>
         </Form>

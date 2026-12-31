@@ -120,6 +120,45 @@ test('Bailian exposes native Responses with the officially documented fully comp
   assert.equal(zh['channels.types.bailian_responses'], '百炼 (Responses)');
 });
 
+test('OpenCode Console exposes OpenAI, Responses, and Anthropic channel variants', () => {
+  const schema = read('features/channels/data/schema.ts');
+  const channelsConfig = read('features/channels/data/config_channels.ts');
+  const providersConfig = read('features/channels/data/config_providers.ts');
+
+  for (const type of ['opencode', 'opencode_responses', 'opencode_anthropic']) {
+    assert.match(schema, new RegExp(`'${type}'`), `channelTypeSchema should accept ${type}`);
+    assert.match(channelsConfig, new RegExp(`${type}:\\s*{`), `CHANNEL_CONFIGS should define ${type}`);
+    assert.match(providersConfig, new RegExp(`channelTypes:.*'${type}'`), `PROVIDER_CONFIGS should group ${type}`);
+  }
+  assert.match(
+    channelsConfig,
+    /opencode:\s*{[\s\S]*baseURL:\s*'https:\/\/opencode\.ai\/inference\/openai\/v1'[\s\S]*apiFormat:\s*OPENAI_CHAT_COMPLETIONS/
+  );
+  assert.match(
+    channelsConfig,
+    /opencode_responses:\s*{[\s\S]*baseURL:\s*'https:\/\/opencode\.ai\/inference\/openai\/v1'[\s\S]*apiFormat:\s*OPENAI_RESPONSES/
+  );
+  assert.match(
+    channelsConfig,
+    /opencode_anthropic:\s*{[\s\S]*baseURL:\s*'https:\/\/opencode\.ai\/inference\/anthropic'[\s\S]*apiFormat:\s*ANTHROPIC_MESSAGES/
+  );
+  assert.match(
+    channelsConfig,
+    /CHANNEL_TYPE_TO_PROVIDER[\s\S]*opencode:\s*'opencode'[\s\S]*opencode_responses:\s*'opencode'[\s\S]*opencode_anthropic:\s*'opencode'/
+  );
+  assert.match(
+    providersConfig,
+    /opencode:\s*{[\s\S]*provider:\s*'opencode'[\s\S]*channelTypes:\s*\[\s*'opencode',\s*'opencode_responses',\s*'opencode_anthropic'\s*\]/
+  );
+
+  for (const locale of ['en', 'zh-CN']) {
+    const messages = parseLocale(locale);
+    assert.equal(messages['channels.types.opencode'], 'OpenCode Console');
+    assert.equal(messages['channels.providers.opencode'], 'OpenCode Console');
+    assert.match(messages['channels.dialogs.bulkImport.supportedTypes'], /opencode, opencode_responses, opencode_anthropic/);
+  }
+});
+
 test('Cline has localized channel and provider labels', () => {
   for (const locale of ['en', 'zh-CN']) {
     const messages = parseLocale(locale);
@@ -199,6 +238,10 @@ test('quota selection follows quota column visibility and preserves normalized f
   assert.equal(zhSystem['quota.window.5h'], '5小时窗口');
   assert.equal(zhSystem['quota.window.7d'], '7天窗口');
   assert.equal(zhSystem['quota.window.cycle'], '周期窗口');
+  assert.equal(enSystem['quota.window.search_hourly'], 'Search · hourly');
+  assert.equal(zhSystem['quota.window.search_hourly'], '搜索 · 每小时');
+  assert.equal(enSystem['quota.label.search_requests'], 'Search requests');
+  assert.equal(zhSystem['quota.label.search_requests'], '搜索请求');
 });
 
 test('filter-only model column stays hidden while model filtering remains configured', () => {
@@ -369,16 +412,222 @@ test('Ollama exposes OpenAI and Anthropic channel variants with a quota cookie f
   );
 });
 
-test('Ollama has localized channel, provider, cookie field, and quota-collection labels', () => {
+test('Cloudflare Workers AI is available as a channel type in frontend schemas and configs', () => {
+  const schema = read('features/channels/data/schema.ts');
+  const channelsConfig = read('features/channels/data/config_channels.ts');
+  const providersConfig = read('features/channels/data/config_providers.ts');
+  const protocolOptions = read('features/channels/data/protocol-options.ts');
+
+  assert.match(schema, /channelTypeSchema[\s\S]*'cloudflare'/, 'channelTypeSchema should accept cloudflare');
+  assert.match(
+    channelsConfig,
+    /cloudflare:\s*{[\s\S]*?channelType:\s*'cloudflare'[\s\S]*?baseURL:\s*'https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/<account_id>\/ai'[\s\S]*?apiFormat:\s*OPENAI_CHAT_COMPLETIONS,/,
+    'Cloudflare should use the account-scoped Workers AI base URL with OpenAI chat completions'
+  );
+  assert.match(
+    channelsConfig,
+    /CHANNEL_TYPE_TO_PROVIDER[\s\S]*cloudflare:\s*'cloudflare'/,
+    'Cloudflare should map to the Cloudflare provider'
+  );
+  assert.match(
+    providersConfig,
+    /cloudflare:\s*{[\s\S]*?channelTypes:\s*\[\s*'cloudflare'\s*\]/,
+    'PROVIDER_CONFIGS should expose a Cloudflare provider'
+  );
+  assert.match(
+    protocolOptions,
+    /systemOneCompatibleChannelTypes:[\s\S]*'cloudflare'/,
+    'Cloudflare should be included among channels with configurable System One endpoints'
+  );
+  assert.match(
+    schema,
+    /Replace placeholders such as <account_id> with real values/,
+    'the channel base URL should reject unresolved placeholders'
+  );
+  assert.doesNotMatch(
+    channelsConfig,
+    /@cf\/cloudflare\/clef/,
+    'Cloudflare default models must be servable by the default endpoints'
+  );
+});
+
+test('Cloudflare has localized channel and provider labels', () => {
   for (const locale of ['en', 'zh-CN']) {
     const channels = parseLocale(locale);
-    const system = JSON.parse(read(`locales/${locale}/system.json`));
+
+    assert.equal(channels['channels.types.cloudflare'], 'Cloudflare');
+    assert.equal(channels['channels.providers.cloudflare'], 'Cloudflare');
+  }
+});
+
+test('Mistral Studio and Mistral Vibe are available as channel types in frontend schemas, configs, and locales', () => {
+  const schema = read('features/channels/data/schema.ts');
+  const channelsConfig = read('features/channels/data/config_channels.ts');
+  const providersConfig = read('features/channels/data/config_providers.ts');
+  const protocolOptions = read('features/channels/data/protocol-options.ts');
+
+  for (const type of ['mistral_studio', 'mistral_vibe']) {
+    assert.match(schema, new RegExp(`channelTypeSchema[\\s\\S]*'${type}'`), `channelTypeSchema should accept ${type}`);
+    assert.match(
+      channelsConfig,
+      new RegExp(`${type}:\\s*\\{[\\s\\S]*?channelType:\\s*'${type}'[\\s\\S]*?baseURL:\\s*'https:\\/\\/api\\.mistral\\.ai\\/v1'[\\s\\S]*?apiFormat:\\s*OPENAI_CHAT_COMPLETIONS,`),
+      `${type} should use the official API base URL with OpenAI chat completions`
+    );
+    assert.match(
+      channelsConfig,
+      new RegExp(`CHANNEL_TYPE_TO_PROVIDER[\\s\\S]*${type}:\\s*'${type}'`),
+      `${type} should map to its own provider`
+    );
+    assert.match(
+      providersConfig,
+      new RegExp(`${type}:\\s*\\{[\\s\\S]*?channelTypes:\\s*\\[\\s*'${type}'\\s*\\]`),
+      `PROVIDER_CONFIGS should expose ${type}`
+    );
+    assert.match(
+      protocolOptions,
+      new RegExp(`systemOneCompatibleChannelTypes:[\\s\\S]*'${type}'`),
+      `${type} should be included among channels with configurable System One endpoints`
+    );
+  }
+  assert.doesNotMatch(schema, /'mistral'/, 'legacy mistral channel type should be replaced');
+
+  for (const locale of ['en', 'zh-CN']) {
+    const channels = parseLocale(locale);
+
+    assert.equal(channels['channels.types.mistral_studio'], 'Mistral Studio');
+    assert.equal(channels['channels.providers.mistral_studio'], 'Mistral Studio');
+    assert.equal(channels['channels.types.mistral_vibe'], 'Mistral Vibe');
+    assert.equal(channels['channels.providers.mistral_vibe'], 'Mistral Vibe');
+  }
+});
+
+test('Ollama has localized channel, provider, and cookie-field labels', () => {
+  for (const locale of ['en', 'zh-CN']) {
+    const channels = parseLocale(locale);
 
     assert.equal(channels['channels.types.ollama'], 'Ollama');
     assert.equal(channels['channels.providers.ollama'], 'Ollama');
     assert.ok(channels['channels.types.ollama_anthropic']);
     assert.ok(channels['channels.dialogs.fields.ollamaQuota.authCookie.placeholder'].includes('__Secure-session'));
     assert.ok(channels['channels.dialogs.fields.ollamaQuota.authCookie.description']);
-    assert.ok(system['system.quota.collection.providers.ollama']);
+  }
+});
+
+test('Anthropic channel defaults do not preload retiring Claude models', () => {
+  const channelsConfig = read('features/channels/data/config_channels.ts');
+  const retiring = new Set(['claude-sonnet-4-5', 'claude-opus-4-5']);
+
+  for (const key of ['anthropic', 'claudecode']) {
+    const block = channelsConfig.match(new RegExp(`\\n  ${key}: {([\\s\\S]*?)\\n  },`))?.[1] ?? '';
+    const modelsBlock = block.match(/defaultModels:\s*\[([\s\S]*?)\]/)?.[1] ?? '';
+    const models = [...modelsBlock.matchAll(/'([^']+)'/g)].map((match) => match[1]);
+    assert.ok(models.length > 0, `${key} should define default models`);
+    assert.deepEqual(
+      models.filter((model) => retiring.has(model)),
+      [],
+      `${key} defaults should not include retiring models`
+    );
+  }
+});
+
+test('Gemini channels default to current models, not the retired 2.5 family', () => {
+  const channelsConfig = read('features/channels/data/config_channels.ts');
+
+  for (const channel of ['gemini_openai', 'gemini', 'gemini_vertex']) {
+    const match = channelsConfig.match(new RegExp(`\\n  ${channel}: {[\\s\\S]*?defaultModels: \\[([^\\]]*)\\]`));
+    assert.ok(match, `${channel} should define defaultModels`);
+    assert.doesNotMatch(match[1], /gemini-2\.5/, `${channel} should not default to retired gemini-2.5 models`);
+    assert.match(match[1], /gemini-3\.1-pro-preview/);
+    assert.match(match[1], /gemini-3\.8-flash/);
+  }
+});
+
+test('OpenAI and ZenMux Gemini channels default to current models, not retired ones', () => {
+  const channelsConfig = read('features/channels/data/config_channels.ts');
+  const defaultsOf = (channel) => {
+    const match = channelsConfig.match(new RegExp(`\\n  ${channel}: {[\\s\\S]*?defaultModels: \\[([^\\]]*)\\]`));
+    assert.ok(match, `${channel} should define defaultModels`);
+    return match[1];
+  };
+
+  for (const channel of ['openai', 'openai_responses']) {
+    const models = defaultsOf(channel);
+    assert.doesNotMatch(models, /'gpt-4o|'gpt-5'|'gpt-5\.1'/, `${channel} should not default to retired OpenAI models`);
+    assert.match(models, /gpt-5\.6-sol/);
+  }
+
+  assert.doesNotMatch(defaultsOf('zenmux_gemini'), /gemini-2\.5/);
+  assert.match(defaultsOf('zenmux_gemini'), /gemini-3\.1-pro-preview/);
+});
+
+test('Claude, ZenMux, AiHubMix and OpenRouter channels default to current models, not retired ones', () => {
+  const channelsConfig = read('features/channels/data/config_channels.ts');
+  const defaultsOf = (channel) => {
+    const match = channelsConfig.match(new RegExp(`\\n  ${channel}: {[\\s\\S]*?defaultModels: (\\[[^\\]]*\\]|[A-Z_]+)`));
+    assert.ok(match, `${channel} should define defaultModels`);
+    return match[1];
+  };
+
+  assert.match(defaultsOf('anthropic_aws'), /anthropic\.claude-opus-5-5/);
+  assert.doesNotMatch(defaultsOf('anthropic_aws'), /claude-(opus-4|sonnet-4|3-)/);
+  assert.match(defaultsOf('anthropic_gcp'), /'claude-opus-5-5'/);
+  assert.doesNotMatch(defaultsOf('anthropic_gcp'), /claude-(opus-4|sonnet-4|3-)/);
+
+  for (const channel of ['zenmux', 'zenmux_responses']) {
+    assert.doesNotMatch(defaultsOf(channel), /gpt-5'/, `${channel} should not default to retiring gpt-5`);
+    assert.match(defaultsOf(channel), /openai\/gpt-5\.6-sol/);
+  }
+  for (const channel of ['zenmux', 'zenmux_anthropic']) {
+    assert.doesNotMatch(defaultsOf(channel), /claude-sonnet-4/);
+  }
+
+  assert.doesNotMatch(defaultsOf('aihubmix_anthropic'), /claude-sonnet-4|gpt-4o/);
+  assert.doesNotMatch(defaultsOf('aihubmix'), /claude-sonnet-4|gpt-4o|'gemini-3-(pro|flash)'|DeepSeek-V3\.2-Exp|Kimi-K2-0905/);
+  assert.match(defaultsOf('aihubmix'), /'gemini-3\.8-flash'/);
+  assert.doesNotMatch(defaultsOf('aihubmix'), /gemini-3\.6-flash/);
+  assert.match(defaultsOf('aihubmix'), /'claude-sonnet-5-5'/);
+  assert.match(defaultsOf('aihubmix'), /'gpt-5\.6-sol'/);
+  assert.doesNotMatch(defaultsOf('aihubmix_anthropic'), /gemini-3-pro|DeepSeek-V3\.2-Exp/);
+
+  assert.doesNotMatch(defaultsOf('openrouter'), /claude-(opus|sonnet)-4'|kimi-k2:free/);
+  assert.match(defaultsOf('openrouter'), /anthropic\/claude-opus-5\.5/);
+  assert.match(defaultsOf('openrouter'), /anthropic\/claude-sonnet-5\.5/);
+});
+
+test('Image pruning transform options are wired across schema, GraphQL queries, dialog, and locales for all channels', () => {
+  const schema = read('features/channels/data/schema.ts');
+  const channelsGql = read('features/channels/data/channels.ts');
+  const dialog = read('features/channels/components/channels-transform-options-dialog.tsx');
+  const en = parseLocale('en');
+  const zh = parseLocale('zh-CN');
+
+  assert.match(schema, /transformOptionsSchema[\s\S]*maxImages:\s*z\.number\(\)\.int\(\)\.positive\(\)\.nullish\(\)/);
+  assert.match(schema, /transformOptionsSchema[\s\S]*imagePruneBatchSize:\s*z\.number\(\)\.int\(\)\.positive\(\)\.nullish\(\)/);
+
+  const transformOptionBlocks = [...channelsGql.matchAll(/transformOptions\s*\{([\s\S]*?)\n\s*\}/g)];
+  assert.ok(transformOptionBlocks.length >= 7, 'expected all channel GraphQL operations to select transformOptions');
+  for (const [, block] of transformOptionBlocks) {
+    assert.match(block, /\bmaxImages\b/, 'every transformOptions GraphQL selection must include maxImages');
+    assert.match(block, /\bimagePruneBatchSize\b/, 'every transformOptions GraphQL selection must include imagePruneBatchSize');
+  }
+
+  assert.doesNotMatch(dialog, /currentRow\.type === 'mistral(?:_studio|_vibe)?'/);
+  assert.match(dialog, /name='maxImages'/);
+  assert.match(dialog, /name='imagePruneBatchSize'/);
+
+  const keys = [
+    'channels.dialogs.fields.transformOptions.maxImages.label',
+    'channels.dialogs.fields.transformOptions.maxImages.placeholder',
+    'channels.dialogs.fields.transformOptions.maxImages.description',
+    'channels.dialogs.fields.transformOptions.maxImages.invalid',
+    'channels.dialogs.fields.transformOptions.imagePruneBatchSize.label',
+    'channels.dialogs.fields.transformOptions.imagePruneBatchSize.placeholder',
+    'channels.dialogs.fields.transformOptions.imagePruneBatchSize.description',
+    'channels.dialogs.fields.transformOptions.imagePruneBatchSize.invalid',
+    'channels.dialogs.fields.transformOptions.imagePruneBatchSize.exceedsMax',
+  ];
+  for (const key of keys) {
+    assert.ok(typeof en[key] === 'string' && en[key].trim().length > 0, `en missing ${key}`);
+    assert.ok(typeof zh[key] === 'string' && zh[key].trim().length > 0, `zh-CN missing ${key}`);
   }
 });

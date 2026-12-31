@@ -15,6 +15,12 @@ func normalizeQuotaDataAt(data QuotaData, now time.Time) QuotaData {
 	data.Limits = normalizeQuotaLimits(data.Limits, now)
 
 	status := normalizeOverallQuotaStatus(data.Status, data.Limits)
+	// A per-key pool knows which of its accounts can still serve; deriving the
+	// status from them keeps an exhausted-plus-unknown pool unknown instead of
+	// folding it into exhausted by the routable limits alone.
+	if len(data.APIKeyQuotas) > 0 {
+		status = aggregateAPIKeyQuotaStatus(data.APIKeyQuotas)
+	}
 
 	var nextResetAt *time.Time
 	if data.NextResetAt != nil && data.NextResetAt.After(now) {
@@ -22,6 +28,9 @@ func normalizeQuotaDataAt(data QuotaData, now time.Time) QuotaData {
 		nextResetAt = &resetAt
 	}
 	for _, limit := range data.Limits {
+		if isDisplayOnlyLimit(limit) {
+			continue
+		}
 		if limit.NextResetAt != nil && limit.NextResetAt.After(now) &&
 			(nextResetAt == nil || limit.NextResetAt.Before(*nextResetAt)) {
 			resetAt := *limit.NextResetAt
@@ -33,6 +42,29 @@ func normalizeQuotaDataAt(data QuotaData, now time.Time) QuotaData {
 	data.NextResetAt = nextResetAt
 	data.Ready = IsReadyStatus(status)
 	return data
+}
+
+// displayOnlyLimitTypes are listed for the operator but take no part in the
+// channel-level quota status or the channel reset. Routing already ignores
+// them: no RequestModality maps to these types, so routingGroups drops them
+// unless they share an AvailabilityGroup with a routable limit — hence the
+// group guard below.
+var displayOnlyLimitTypes = map[QuotaLimitType]struct{}{
+	QuotaLimitTypeSearch: {},
+	QuotaLimitTypeFreeEnergy: {},
+}
+
+// IsDisplayOnlyLimit reports whether a limit is display-only: listed for the
+// operator but excluded from the channel status, the overall reset, and the
+// webhook usage-ratio max.
+func IsDisplayOnlyLimit(limit QuotaLimitStatus) bool {
+	return isDisplayOnlyLimit(limit)
+}
+
+func isDisplayOnlyLimit(limit QuotaLimitStatus) bool {
+	_, ok := displayOnlyLimitTypes[limit.Type]
+
+	return ok && limit.AvailabilityGroup == ""
 }
 
 func normalizeOverallQuotaStatus(explicitStatus string, limits []QuotaLimitStatus) string {
@@ -48,6 +80,9 @@ func normalizeOverallQuotaStatus(explicitStatus string, limits []QuotaLimitStatu
 	hasExhausted := false
 
 	for _, limit := range limits {
+		if isDisplayOnlyLimit(limit) {
+			continue
+		}
 		switch {
 		case IsReadyStatus(limit.Status):
 			if bestReadyStatus == "" || normalizedQuotaStatusRank(limit.Status) > normalizedQuotaStatusRank(bestReadyStatus) {

@@ -214,10 +214,14 @@ var blockedHeaders = map[string]bool{
 	"X-Forwarded-Server": true,
 
 	// Browser-only / hop-by-hop-ish headers that should not be forwarded to upstream.
-	"Accept-Language":    true,
-	"Dnt":                true,
-	"Origin":             true,
-	"Referer":            true,
+	"Accept-Language": true,
+	"Dnt":             true,
+	"Origin":          true,
+	"Referer":         true,
+	// NOTE: Http-Referer is deliberately NOT blocked here. It is the header
+	// OpenRouter-style channels use for app attribution, so blocking it globally
+	// would silently disable that feature. Channels that must not leak client
+	// fingerprint headers (e.g. codex) scrub it themselves.
 	"Sec-Fetch-Dest":     true,
 	"Sec-Fetch-Mode":     true,
 	"Sec-Fetch-Site":     true,
@@ -232,8 +236,8 @@ var blockedHeaders = map[string]bool{
 	// policy layer runs; explicit pass-through owns client-UA forwarding.
 	"User-Agent": true,
 
-	// AxonHub customized headers that should not be forwarded to upstream to avoid recognition.
-	// NOTE: user customized trace/thread headers will be sent to upstream.
+	// AxonHub's internal headers are excluded from default inbound auto-merge.
+	// Client-defined trace/thread headers using non-Ah prefixes remain eligible for pass-through.
 	"Ah-Trace-Id":  true,
 	"Ah-Thread-Id": true,
 
@@ -242,11 +246,12 @@ var blockedHeaders = map[string]bool{
 	"X-Initiator": true,
 }
 
-// blockedHeaderPrefixes lists header prefixes that should not be forwarded to upstream.
-// For example, Cloudflare adds Cf-* and Cdn-* headers that can cause upstream providers to reject requests.
+// blockedHeaderPrefixes lists prefixes excluded from the default inbound auto-merge.
+// Explicit outbound channel headers are handled separately.
 var blockedHeaderPrefixes = []string{
 	"Cf-",
 	"Cdn-",
+	"Ah-",
 }
 
 // isBlockedHeader checks whether a header (in canonical form) should be blocked from forwarding.
@@ -297,7 +302,19 @@ func MergeInboundRequest(dest, src *Request) *Request {
 		return dest
 	}
 
-	dest.Headers = MergeHTTPHeaders(dest.Headers, src.Headers)
+	srcHeaders := src.Headers
+	if dest.SkipInboundHeaderFilter != nil && len(srcHeaders) > 0 {
+		filtered := make(http.Header, len(srcHeaders))
+		for k, v := range srcHeaders {
+			if dest.SkipInboundHeaderFilter(http.CanonicalHeaderKey(k)) {
+				continue
+			}
+			filtered[k] = v
+		}
+		srcHeaders = filtered
+	}
+
+	dest.Headers = MergeHTTPHeaders(dest.Headers, srcHeaders)
 
 	if !dest.SkipInboundQueryMerge {
 		dest.Query = MergeHTTPQuery(dest.Query, src.Query)
@@ -363,19 +380,27 @@ func FinalizeAuthHeaders(req *Request) (*Request, error) {
 // Otherwise, it overwrites the destination header with the source values.
 // Blocked, sensitive, and library-managed headers are not merged.
 func MergeHTTPHeaders(dest, src http.Header) http.Header {
+	if len(src) == 0 {
+		return dest
+	}
+	if dest == nil {
+		dest = make(http.Header)
+	}
+
 	for k, v := range src {
-		if IsSensitiveHeader(k) || libManagedHeaders[k] || isBlockedHeader(k) {
+		canonicalKey := http.CanonicalHeaderKey(k)
+		if IsSensitiveHeader(canonicalKey) || libManagedHeaders[canonicalKey] || isBlockedHeader(canonicalKey) {
 			continue
 		}
 
-		if mergeWithAppendHeaders[k] {
-			if existingValues, ok := dest[k]; ok {
-				dest[k] = lo.Uniq(append(existingValues, v...))
+		if mergeWithAppendHeaders[canonicalKey] {
+			if existingValues, ok := dest[canonicalKey]; ok {
+				dest[canonicalKey] = lo.Uniq(append(existingValues, v...))
 			} else {
-				dest[k] = v
+				dest[canonicalKey] = v
 			}
 		} else {
-			dest[k] = v
+			dest[canonicalKey] = v
 		}
 	}
 

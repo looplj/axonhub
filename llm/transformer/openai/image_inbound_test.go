@@ -66,6 +66,42 @@ func TestImageInboundTransformer_TransformRequest_Generation_JSON(t *testing.T) 
 	assert.Contains(t, string(outReq.Body), `"n":2`)
 }
 
+func TestImageInboundTransformer_TransformRequest_Generation_ProviderControls(t *testing.T) {
+	inbound := NewImageGenerationInboundTransformer()
+
+	httpReq := &httpclient.Request{
+		Method:  http.MethodPost,
+		URL:     "http://localhost/v1/images/generations",
+		Headers: http.Header{"Content-Type": []string{"application/json"}},
+		Body:    []byte(`{"prompt":"a cat","model":"sensenova-u1.5-lite","watermark":false,"prompt_extend":true}`),
+	}
+
+	llmReq, err := inbound.TransformRequest(context.Background(), httpReq)
+	require.NoError(t, err)
+	require.NotNil(t, llmReq.Image)
+	require.NotNil(t, llmReq.Image.Watermark)
+	assert.False(t, *llmReq.Image.Watermark)
+	require.NotNil(t, llmReq.Image.PromptExtend)
+	assert.True(t, *llmReq.Image.PromptExtend)
+}
+
+func TestImageInboundTransformer_TransformRequest_Generation_ProviderControlsAbsent(t *testing.T) {
+	inbound := NewImageGenerationInboundTransformer()
+
+	httpReq := &httpclient.Request{
+		Method:  http.MethodPost,
+		URL:     "http://localhost/v1/images/generations",
+		Headers: http.Header{"Content-Type": []string{"application/json"}},
+		Body:    []byte(`{"prompt":"a cat","model":"gpt-image-1"}`),
+	}
+
+	llmReq, err := inbound.TransformRequest(context.Background(), httpReq)
+	require.NoError(t, err)
+	require.NotNil(t, llmReq.Image)
+	assert.Nil(t, llmReq.Image.Watermark)
+	assert.Nil(t, llmReq.Image.PromptExtend)
+}
+
 func TestImageInboundTransformer_TransformRequest_Generation_WithSingleImage(t *testing.T) {
 	inbound := NewImageGenerationInboundTransformer()
 
@@ -470,6 +506,37 @@ func TestImageInboundTransformer_TransformRequest_Edit_JSON(t *testing.T) {
 	assert.Equal(t, pngBytes, llmReq.Image.Images[0])
 }
 
+func TestImageInboundTransformer_TransformRequest_Edit_JSON_ProviderControls(t *testing.T) {
+	inbound := NewImageEditInboundTransformer()
+
+	pngBytes := []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}
+	dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes)
+
+	reqBody, err := json.Marshal(map[string]any{
+		"prompt":        "make it blue",
+		"model":         "sensenova-u1.5-lite",
+		"image":         dataURL,
+		"watermark":     false,
+		"prompt_extend": true,
+	})
+	require.NoError(t, err)
+
+	httpReq := &httpclient.Request{
+		Method:  http.MethodPost,
+		URL:     "http://localhost/v1/images/edits",
+		Headers: http.Header{"Content-Type": []string{"application/json"}},
+		Body:    reqBody,
+	}
+
+	llmReq, err := inbound.TransformRequest(context.Background(), httpReq)
+	require.NoError(t, err)
+	require.NotNil(t, llmReq.Image)
+	require.NotNil(t, llmReq.Image.Watermark)
+	assert.False(t, *llmReq.Image.Watermark)
+	require.NotNil(t, llmReq.Image.PromptExtend)
+	assert.True(t, *llmReq.Image.PromptExtend)
+}
+
 func TestImageInboundTransformer_TransformRequest_Edit_JSON_MultipleImagesAndMask(t *testing.T) {
 	inbound := NewImageEditInboundTransformer()
 
@@ -833,7 +900,7 @@ func TestImageInboundTransformer_TransformRequest_Edit_JSON_ReportsInvalidImageW
 	}
 }
 
-func TestImageInboundTransformer_TransformRequest_Edit_JSON_RejectsRemoteImagesURL(t *testing.T) {
+func TestImageInboundTransformer_TransformRequest_Edit_JSON_PreservesRemoteImagesURL(t *testing.T) {
 	inbound := NewImageEditInboundTransformer()
 
 	reqBody, err := json.Marshal(map[string]any{
@@ -843,15 +910,15 @@ func TestImageInboundTransformer_TransformRequest_Edit_JSON_RejectsRemoteImagesU
 	})
 	require.NoError(t, err)
 
-	_, err = inbound.TransformRequest(context.Background(), &httpclient.Request{
+	llmReq, err := inbound.TransformRequest(context.Background(), &httpclient.Request{
 		Method:  http.MethodPost,
 		URL:     "http://localhost/v1/images/edits",
 		Headers: http.Header{"Content-Type": []string{"application/json"}},
 		Body:    reqBody,
 	})
-	require.Error(t, err)
-	assert.ErrorIs(t, err, transformer.ErrInvalidRequest)
-	assert.Contains(t, err.Error(), "images[0]: invalid request: image must be a data URL")
+	require.NoError(t, err)
+	require.Len(t, llmReq.Image.ImageReferences, 1)
+	assert.Equal(t, "https://example.com/cat.png", llmReq.Image.ImageReferences[0].ImageURL)
 }
 
 func TestImageInboundTransformer_TransformRequest_Edit_JSON_RejectsInvalidImagesElement(t *testing.T) {
@@ -872,7 +939,7 @@ func TestImageInboundTransformer_TransformRequest_Edit_JSON_RejectsInvalidImages
 	})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, transformer.ErrInvalidRequest)
-	assert.Contains(t, err.Error(), "images[0] must be a data URL or an object with image_url")
+	assert.Contains(t, err.Error(), `images[0]: invalid request: invalid image reference`)
 }
 
 func TestImageInboundTransformer_TransformRequest_Edit_JSON_TooManyImagesObjects(t *testing.T) {

@@ -425,3 +425,26 @@ func TestExtractMediaTypeFromDataURL(t *testing.T) {
 		})
 	}
 }
+
+func TestParseDataURL_Base64TokenIsCaseInsensitive(t *testing.T) {
+	for _, url := range []string{
+		"data:image/png;BASE64,iVBORw0KGgo=",
+		"data:image/png;Base64,iVBORw0KGgo=",
+		"data:image/png; base64 ,iVBORw0KGgo=",
+	} {
+		parsed := ParseDataURL(url)
+		if assert.NotNil(t, parsed, url) {
+			assert.True(t, parsed.IsBase64, url)
+			assert.Equal(t, "image/png", parsed.MediaType, url)
+			assert.Equal(t, "iVBORw0KGgo=", parsed.Data, url)
+		}
+	}
+}
+
+func TestParseDataURL_Base64TokenIgnoresUnicodeLookalikes(t *testing.T) {
+	// U+017F (long s) folds to "s" under Unicode rules but is not ASCII.
+	parsed := ParseDataURL("data:image/png;baſe64,iVBORw0KGgo=")
+	if assert.NotNil(t, parsed) {
+		assert.False(t, parsed.IsBase64)
+	}
+}

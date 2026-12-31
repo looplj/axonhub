@@ -24,6 +24,7 @@ const (
 	defaultImageTaskPollInterval = 2 * time.Second
 	defaultImageTaskTimeout      = 15 * time.Minute
 	defaultImageDownloadTimeout  = 2 * time.Minute
+	maxImageDownloadBytes        = 32 << 20
 
 	// defaultImageSize replaces the OpenAI "auto" size, which ModelScope does
 	// not accept. It is the resolution the gateway asks for when the caller does
@@ -78,6 +79,9 @@ type imageResponse struct {
 func (t *OutboundTransformer) buildImageRequest(ctx context.Context, req *llm.Request) (*httpclient.Request, error) {
 	if req == nil || req.Image == nil {
 		return nil, fmt.Errorf("%w: image request is required", transformer.ErrInvalidRequest)
+	}
+	if err := transformer.ValidateImageBytes(req.Image); err != nil {
+		return nil, err
 	}
 
 	switch req.APIFormat {
@@ -173,8 +177,14 @@ func (t *OutboundTransformer) transformImageResponse(ctx context.Context, httpRe
 		return nil, fmt.Errorf("ModelScope image response body is empty")
 	}
 
-	// Reuse the key that created the task for the whole round trip.
-	apiKey := imageTaskAPIKey(httpResp, t.apiKeyProvider.Get(ctx))
+	// Reuse the key that created the task for the whole round trip. Read the
+	// stored key before touching the provider: evaluating the provider eagerly
+	// would consume a second round-robin turn on every image response, even
+	// when the stored key is the one that gets used.
+	apiKey := imageTaskAPIKey(httpResp)
+	if apiKey == "" {
+		apiKey = t.apiKeyProvider.Get(ctx)
+	}
 
 	var payload imageResponse
 	if err := json.Unmarshal(httpResp.Body, &payload); err != nil {
@@ -310,17 +320,17 @@ func (t *OutboundTransformer) getImageTask(ctx context.Context, apiKey, taskURL 
 	return decodeImageTask(body)
 }
 
-// imageTaskAPIKey returns the key that created the task, falling back to the
-// provided key when the request metadata is unavailable. Every task-scoped call
-// must use the returned key so a multi-key channel cannot mix keys mid-task.
-func imageTaskAPIKey(httpResp *httpclient.Response, fallback string) string {
+// imageTaskAPIKey returns the key that created the task, or "" when the request
+// metadata is unavailable. Every task-scoped call must use the returned key so a
+// multi-key channel cannot mix keys mid-task; the caller supplies the fallback.
+func imageTaskAPIKey(httpResp *httpclient.Response) string {
 	if httpResp != nil && httpResp.Request != nil && httpResp.Request.TransformerMetadata != nil {
 		if key, ok := httpResp.Request.TransformerMetadata[imageTaskAPIKeyMeta].(string); ok && key != "" {
 			return key
 		}
 	}
 
-	return fallback
+	return ""
 }
 
 func decodeImageTask(body []byte) (*imageResponse, error) {
@@ -436,20 +446,13 @@ func (t *OutboundTransformer) downloadImageBase64(ctx context.Context, imageURL 
 	downloadCtx, cancel := context.WithTimeout(ctx, defaultImageDownloadTimeout)
 	defer cancel()
 
-	if t.httpClient != nil {
-		resp, err := t.httpClient.Do(downloadCtx, &httpclient.Request{
-			Method: http.MethodGet,
-			URL:    imageURL,
-		})
-		if err != nil {
-			return "", fmt.Errorf("failed to download ModelScope output image: %w", err)
-		}
+	var allowedHosts []string
+	if baseURL, err := url.Parse(t.baseURL); err == nil && baseURL.Hostname() != "" {
+		allowedHosts = append(allowedHosts, baseURL.Hostname())
+	}
 
-		if len(resp.Body) == 0 {
-			return "", fmt.Errorf("downloaded ModelScope output image is empty")
-		}
-
-		return base64.StdEncoding.EncodeToString(resp.Body), nil
+	if _, err := httpclient.ValidatePublicURL(downloadCtx, imageURL, allowedHosts...); err != nil {
+		return "", fmt.Errorf("unsafe ModelScope output image URL: %w", err)
 	}
 
 	req, err := http.NewRequestWithContext(downloadCtx, http.MethodGet, imageURL, nil)
@@ -457,7 +460,15 @@ func (t *OutboundTransformer) downloadImageBase64(ctx context.Context, imageURL 
 		return "", fmt.Errorf("failed to create image download request: %w", err)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	var client *http.Client
+	if t.httpClient != nil {
+		client = httpclient.WithSSRFProtection(t.httpClient.GetNativeClient(), allowedHosts...)
+	} else {
+		client = httpclient.NewSSRFSafeClient(allowedHosts...)
+	}
+	defer client.CloseIdleConnections()
+
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("failed to download ModelScope output image: %w", err)
 	}
@@ -467,7 +478,11 @@ func (t *OutboundTransformer) downloadImageBase64(ctx context.Context, imageURL 
 		return "", fmt.Errorf("failed to download ModelScope output image: HTTP %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	if resp.ContentLength > maxImageDownloadBytes {
+		return "", fmt.Errorf("downloaded ModelScope output image exceeds %d bytes", maxImageDownloadBytes)
+	}
+
+	body, err := httpclient.ReadAllLimited(resp.Body, maxImageDownloadBytes)
 	if err != nil {
 		return "", fmt.Errorf("failed to read ModelScope output image: %w", err)
 	}

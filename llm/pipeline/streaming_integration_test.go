@@ -777,7 +777,7 @@ func TestPipeline_NonStreaming_AutoAggregateUpgradedStream_EmptyJSONObjectAggreg
 		doStreamFunc: func(ctx context.Context, request *httpclient.Request) (streams.Stream[*httpclient.StreamEvent], error) {
 			require.Equal(t, http.MethodPost, request.Method)
 			require.Contains(t, request.URL, "/chat/completions")
-			return streams.SliceStream([]*httpclient.StreamEvent{{Data: []byte(`{"stub":true}`)}}), nil
+			return streams.SliceStream([]*httpclient.StreamEvent{{Data: []byte(`{"id":"chatcmpl-stub","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"stub"}}]}`)}}), nil
 		},
 	}
 

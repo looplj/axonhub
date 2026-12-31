@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/looplj/axonhub/llm/httpclient"
+	"github.com/looplj/axonhub/llm/streams"
 )
 
 // Process executes the non-streaming LLM pipeline
@@ -51,6 +52,13 @@ func (p *pipeline) notStream(
 		p.applyRawErrorResponseMiddlewares(ctx, err)
 
 		return nil, fmt.Errorf("failed to apply llm response middlewares: %w", err)
+	}
+
+	if llmResp != nil && llmResp.Error != nil {
+		upstreamErr := WrapUpstreamError(llmResp.Error)
+		p.applyRawErrorResponseMiddlewares(ctx, upstreamErr)
+
+		return nil, upstreamErr
 	}
 
 	if p.emptyResponseDetection && !hasResponseContent(llmResp) {
@@ -150,6 +158,9 @@ func (p *pipeline) autoAggregateStream(
 		return nil, fmt.Errorf("failed to apply inbound raw response middlewares: %w", err)
 	}
 	resp.Headers = httpclient.MergeForwardResponseHeaders(resp.Headers, responseHeaders)
+	if observer, ok := inboundStream.(streams.DeliveryAcknowledger); ok {
+		observer.AcknowledgeDelivery()
+	}
 
 	return resp, nil
 }

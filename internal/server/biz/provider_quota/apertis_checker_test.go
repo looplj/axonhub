@@ -2,6 +2,7 @@ package provider_quota
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -889,4 +890,59 @@ func TestApertis_RawDataContainsAllFields(t *testing.T) {
 	require.Equal(t, true, subscription["payg_fallback_enabled"])
 	require.Equal(t, 2.5, subscription["payg_spent_usd"])
 	require.Equal(t, 10.0, subscription["payg_limit_usd"])
+}
+
+func TestApertis_CheckQuota_SuspendedSubscriptionStaysExhaustedAfterCycleEnd(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	cycleStart := now.Add(-29 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	cycleEnd := now.Add(time.Hour).UTC().Format(time.RFC3339)
+	body := fmt.Sprintf(`{
+		"object": "billing_credits",
+		"is_subscriber": true,
+		"payg": {
+			"account_credits": 0,
+			"token_used": 10.0,
+			"token_total": 10.0,
+			"token_remaining": 0,
+			"token_is_unlimited": false
+		},
+		"subscription": {
+			"plan_type": "pro",
+			"status": "suspended",
+			"cycle_quota_limit": 1000,
+			"cycle_quota_used": 500,
+			"cycle_quota_remaining": 500,
+			"cycle_start": %q,
+			"cycle_end": %q,
+			"payg_fallback_enabled": false
+		}
+	}`, cycleStart, cycleEnd)
+
+	httpClient := httpclient.NewHttpClientWithClient(&http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(body)),
+			}, nil
+		}),
+	})
+
+	quota, err := NewApertisQuotaChecker(httpClient).CheckQuota(context.Background(), &ent.Channel{
+		Credentials: objects.ChannelCredentials{APIKey: "test-api-key"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "exhausted", quota.Status)
+	require.NotNil(t, quota.NextResetAt)
+
+	// The cycle end elapsed, but the subscription is suspended, not replenished.
+	state, _ := EvaluateQuotaRoutingWithReset(
+		quota.Limits,
+		quota.Status,
+		quota.NextResetAt,
+		quota.ProviderType,
+		QuotaLimitTypeToken,
+		now.Add(2*time.Hour),
+	)
+	require.Equal(t, RoutingExhausted, state)
 }

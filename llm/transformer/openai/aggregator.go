@@ -31,6 +31,7 @@ type choiceAggregator struct {
 	finishReason        *string
 	role                string
 	annotations         map[string]llm.Annotation // Map to track unique annotations by stable annotation key
+	reasoningOpaque     string                    // Latest non-empty Copilot reasoning_opaque. Later values replace earlier ones.
 }
 
 func buildAnnotationKey(annotation Annotation) string {
@@ -133,12 +134,25 @@ func AggregateStreamChunks(ctx context.Context, chunks []*httpclient.StreamEvent
 	var (
 		lastChunkResponse *Response
 		usage             *Usage
+		usageEvidence     = llm.AccountingEvidenceUnavailable
+		seenChoices       = make(map[int]struct{})
+		finishedChoices   = make(map[int]struct{})
+		zeroChoiceUsages  int
+		// outputSinceUsage records whether model output was streamed at or after
+		// the last chunk that carried usage. Such a usage block cannot be final:
+		// the tokens produced afterwards are not covered by it.
+		outputSinceUsage bool
+		// sawNonZeroUsage records that a real usage block was seen. Zero blocks
+		// after it are placeholders: they are ignored instead of overwriting the
+		// real counts, so a trailing zero cannot zero out the row.
+		sawNonZeroUsage   bool
 		systemFingerprint string
 		serviceTier       string
 		// Map to track choices by their index
 		choicesAggs = make(map[int]*choiceAggregator)
 		// Map to track unique citations
 		citationsMap = make(map[string]struct{})
+		indexer      = newToolCallIndexer()
 	)
 
 	for _, chunk := range chunks {
@@ -147,14 +161,22 @@ func AggregateStreamChunks(ctx context.Context, chunks []*httpclient.StreamEvent
 			continue
 		}
 
+		data := chunk.Data
+
 		chunk, err := chunkTransformer(ctx, chunk)
 		if err != nil {
 			continue // Skip invalid chunks
 		}
 
+		indexer.applyToChunk(data, chunk)
+
 		// Process each choice in the chunk
 		for _, choice := range chunk.Choices {
 			choiceIndex := choice.Index
+			seenChoices[choiceIndex] = struct{}{}
+			if choice.FinishReason != nil {
+				finishedChoices[choiceIndex] = struct{}{}
+			}
 
 			// Initialize choice aggregator if it doesn't exist
 			if _, ok := choicesAggs[choiceIndex]; !ok {
@@ -192,6 +214,22 @@ func AggregateStreamChunks(ctx context.Context, chunks []*httpclient.StreamEvent
 				if choice.Delta.Reasoning != nil {
 					choiceAgg.hasReasoning = true
 					choiceAgg.reasoning.WriteString(*choice.Delta.Reasoning)
+				}
+
+				// Match ToLLMMessage: reasoning_text is a fallback when neither
+				// of the other reasoning fields is present.
+				if choice.Delta.ReasoningContent == nil && choice.Delta.Reasoning == nil && choice.Delta.ReasoningText != nil {
+					choiceAgg.hasReasoningContent = true
+					choiceAgg.reasoningContent.WriteString(*choice.Delta.ReasoningText)
+					if *choice.Delta.ReasoningText != "" {
+						choiceAgg.hasReasoning = true
+						choiceAgg.reasoning.WriteString(*choice.Delta.ReasoningText)
+					}
+				}
+
+				// Opaque updates are complete state blobs, not text fragments.
+				if opaque := lo.FromPtr(choice.Delta.ReasoningOpaque); strings.TrimSpace(opaque) != "" {
+					choiceAgg.reasoningOpaque = opaque
 				}
 
 				// Handle refusal streamed as delta.refusal chunks.
@@ -275,8 +313,55 @@ func AggregateStreamChunks(ctx context.Context, chunks []*httpclient.StreamEvent
 		}
 
 		// Extract usage information if present
-		if chunk.Usage != nil {
+		chunkOutput := hasMeaningfulOutput(chunk.Choices)
+		switch {
+		case chunk.Usage != nil && isZeroUsage(chunk.Usage) && sawNonZeroUsage:
+			// A zero block after a real one is a placeholder: keep the earlier
+			// counts instead of zeroing them. Providers use these as finish-chunk
+			// / trailing sentinels, and accepting one would save an undercounted
+			// zero row.
+			//
+			// The earlier counts still only describe what was produced before
+			// that block, so any later output (or a stream that has not finished
+			// every choice) invalidates the evidence that block established.
+			if chunkOutput {
+				outputSinceUsage = true
+				usageEvidence = llm.AccountingEvidenceUnavailable
+			}
+			// Only a placeholder that carries choices can leave them unfinished.
+			// A choices-less sentinel adds nothing, so the evidence the earlier
+			// block established (e.g. a trailing usage-only clean-EOF candidate)
+			// must survive.
+			if len(chunk.Choices) > 0 && !allChoicesFinished(seenChoices, finishedChoices) {
+				usageEvidence = llm.AccountingEvidenceUnavailable
+			}
+		case chunk.Usage != nil:
 			usage = chunk.Usage
+			if !isZeroUsage(chunk.Usage) {
+				sawNonZeroUsage = true
+			}
+			usageEvidence = llm.AccountingEvidenceUnavailable
+			// A delta riding on the usage chunk is treated as output after it:
+			// whether that block already counts those tokens is up to the
+			// provider, so the conservative answer is not to trust it.
+			outputSinceUsage = chunkOutput
+			if len(chunk.Choices) > 0 && isZeroUsage(chunk.Usage) {
+				zeroChoiceUsages++
+			}
+			if len(chunk.Choices) == 0 && allChoicesFinished(seenChoices, finishedChoices) {
+				usageEvidence = llm.AccountingEvidenceExplicitFinal
+			} else if len(chunk.Choices) > 0 && allChoicesFinished(seenChoices, finishedChoices) {
+				usageEvidence = llm.AccountingEvidenceCleanEndCandidate
+			} else if len(chunk.Choices) == 0 && len(seenChoices) > 0 {
+				// A trailing usage-only chunk after observed output is a clean-EOF
+				// candidate even when the provider omitted finish_reason.
+				usageEvidence = llm.AccountingEvidenceCleanEndCandidate
+			}
+		case len(chunk.Choices) > 0:
+			usageEvidence = llm.AccountingEvidenceUnavailable
+			if chunkOutput {
+				outputSinceUsage = true
+			}
 		}
 
 		// Collect citations from chunk
@@ -354,6 +439,10 @@ func AggregateStreamChunks(ctx context.Context, chunks []*httpclient.StreamEvent
 			message.Reasoning = &reasoning
 		}
 
+		if choiceAgg.reasoningOpaque != "" {
+			message.ReasoningSignature = lo.ToPtr(choiceAgg.reasoningOpaque)
+		}
+
 		// Set refusal if any delta carried refusal text.
 		if choiceAgg.refusal.Len() > 0 {
 			message.Refusal = choiceAgg.refusal.String()
@@ -426,6 +515,22 @@ func AggregateStreamChunks(ctx context.Context, chunks []*httpclient.StreamEvent
 	if usage != nil {
 		responseUsage = usage.ToLLMUsage()
 	}
+	// Some providers (and proxies in front of them) do not follow OpenAI's
+	// include_usage shape: they send the usage block in a chunk that still
+	// carries choices, then deliver finish_reason in a later chunk without
+	// usage. Resolve the evidence against the whole stream instead of the
+	// chunk that happened to carry usage: once every observed choice has
+	// finished, a usage block seen anywhere in the stream is the final usage
+	// - provided no model output was streamed after it, since that output is
+	// not covered by the block.
+	if usage != nil && !outputSinceUsage && usageEvidence == llm.AccountingEvidenceUnavailable &&
+		allChoicesFinished(seenChoices, finishedChoices) {
+		usageEvidence = llm.AccountingEvidenceCleanEndCandidate
+	}
+
+	if usageEvidence == llm.AccountingEvidenceCleanEndCandidate && zeroChoiceUsages > 1 && isZeroUsage(usage) {
+		usageEvidence = llm.AccountingEvidenceUnavailable
+	}
 
 	response := &llm.Response{
 		ID:                lastChunkResponse.ID,
@@ -455,10 +560,53 @@ func AggregateStreamChunks(ctx context.Context, chunks []*httpclient.StreamEvent
 	}
 
 	return data, llm.ResponseMeta{
-		ID:        response.ID,
-		Usage:     responseUsage,
-		Completed: completed,
+		ID:                 response.ID,
+		Usage:              responseUsage,
+		Completed:          completed,
+		AccountingEvidence: usageEvidence,
 	}, nil
+}
+
+func allChoicesFinished(seen, finished map[int]struct{}) bool {
+	if len(seen) == 0 || len(seen) != len(finished) {
+		return false
+	}
+
+	return true
+}
+
+// hasMeaningfulOutput reports whether any choice delta in the chunk carries
+// model output. Roles, empty strings and metadata-only deltas are not output:
+// providers bookend streams with them, and they generate no completion tokens.
+func hasMeaningfulOutput(choices []Choice) bool {
+	for _, choice := range choices {
+		delta := choice.Delta
+		if delta == nil {
+			continue
+		}
+
+		if delta.Content.Content != nil && *delta.Content.Content != "" {
+			return true
+		}
+
+		if delta.ReasoningContent != nil && *delta.ReasoningContent != "" {
+			return true
+		}
+
+		if delta.Reasoning != nil && *delta.Reasoning != "" {
+			return true
+		}
+
+		if delta.Refusal != "" || len(delta.ToolCalls) > 0 || delta.Audio != nil {
+			return true
+		}
+	}
+
+	return false
+}
+
+func isZeroUsage(usage *Usage) bool {
+	return usage != nil && usage.PromptTokens == 0 && usage.CompletionTokens == 0 && usage.TotalTokens == 0
 }
 
 // aggregatedChatResponse is the client-facing shape of an aggregated chat

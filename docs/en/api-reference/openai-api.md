@@ -52,17 +52,85 @@ responseText := completion.Choices[0].Message.Content
 fmt.Println(responseText)
 ```
 
+### OpenAI Realtime API
+
+Connect with a WebSocket Upgrade to `GET /v1/realtime?model={model}`. For speech-to-speech translation, use `GET /v1/realtime/translations?model=gpt-realtime-translate`. Channel setup, SDK Base URLs, event behavior, and billing are covered in the [Realtime API Reference](realtime.md).
+
 ### OpenAI Responses API
 
-AxonHub provides partial support for the OpenAI Responses API. This API offers a simplified interface for single-turn interactions.
+AxonHub supports the OpenAI Responses API over HTTP and WebSocket. The two
+channel endpoint formats are `openai/responses` for HTTP and
+`openai/responses-ws` for WebSocket. Both use the Responses protocol; the
+transport envelope differs.
 
 **Endpoints:**
 - `POST /v1/responses` - Generate a response
+- WebSocket `/v1/responses` - Create a Responses stream over WebSocket
 
 **Capabilities:**
-- ✅ `previous_response_id` passthrough is supported for continued Responses conversations on the same upstream channel
-- ✅ Basic response generation is fully functional
-- ✅ Streaming responses are supported
+- ✅ Basic response generation and streaming are supported
+- ✅ A same-channel request first uses the endpoint format that matches its inbound transport
+- ✅ If the matching format is unavailable, HTTP and WebSocket Responses conversion is supported
+- ✅ `previous_response_id` continuation is supported when the originating context and identity can be verified
+
+### Endpoint selection and transport conversion
+
+Configure `openai/responses` and `openai/responses-ws` as separate endpoints when
+a channel supports both transports. AxonHub selects the exact inbound format
+first within the same channel. If no allowed endpoint has that format, it uses
+the first allowed endpoint in configured order and converts the HTTP or
+WebSocket Responses envelope. The conversion preserves Responses items,
+provider response and item IDs, tool data, image actions and results, and
+supported unknown fields. It does not convert `/v1/images/generations`,
+`/v1/images/edits`, or `/v1/models` into Responses tool calls.
+
+Model protocol overrides must name endpoint formats that already exist on the
+channel. For example:
+
+```json
+{
+  "model": "gpt-5",
+  "apiFormats": ["openai/responses", "openai/responses-ws"],
+  "enabled": true
+}
+```
+
+### Continuation and recovery
+
+`previous_response_id` is not a portable channel-wide token. AxonHub checks its
+channel, endpoint origin, model, authentication identity, and, for native
+WebSocket continuation, upstream connection generation. A native WebSocket
+turn uses the matching live upstream session and sends only the next delta.
+Switching channel or transport requires a certified complete input history.
+
+If the required history is missing, expired, over budget, or belongs to a
+different origin, AxonHub stops before upstream dispatch and returns HTTP 400,
+or a WebSocket error like:
+
+```json
+{
+  "type": "error",
+  "status": 400,
+  "error": {
+    "type": "invalid_request_error",
+    "code": "previous_response_not_found",
+    "message": "Continuation context is unavailable; resend the full input without previous_response_id."
+  }
+}
+```
+
+This recovery error is not retried through ordinary channel failover. Resend
+the full input without `previous_response_id` to recover. The current bounded
+defaults are 16 MiB per retained HTTP record or stream capture, 64 MiB for
+aggregate retained payload, and 128 MiB for one frame or queued frame per
+downstream connection. These bounds describe gateway recovery behavior, not a
+provider context-window guarantee.
+
+Native Images remains an HTTP boundary. Image generation and editing use the
+OpenAI-compatible `/v1/images/generations` and `/v1/images/edits` endpoints,
+and model discovery uses `/v1/models`; these requests are not wrapped as
+Responses `image_generation` calls. See [Image Generation API](image-generation.md)
+for the native Images request and response contract.
 
 **Example Request:**
 ```go
@@ -679,6 +747,84 @@ for model in models.data:
 ### Field Availability Note
 
 > **Note:** Extended fields are only populated if the model has ModelCard data configured in the database. Models without ModelCard data will return `null` for extended fields.
+
+## API Key Usage
+
+Use `GET /v1/usage` to retrieve usage recorded for the authenticated API key. The endpoint uses only the key from the Bearer credential, so it cannot query another key's usage. It does not require a user session, an associated user account, or management scopes.
+
+Without query parameters, it returns all-time totals in the original three-field response:
+
+```bash
+curl http://localhost:8090/v1/usage \
+  -H "Authorization: Bearer $AXONHUB_API_KEY"
+```
+
+```json
+{
+  "request_count": 12,
+  "total_tokens": 34567,
+  "total_cost": 1.25
+}
+```
+
+Totals use the same usage records as API-key quota enforcement; requests without a usage record and legacy usage records without an API-key association are not included. Unpriced usage contributes zero to the numeric `total_cost`. A key with no recorded usage receives zero for all three fields.
+
+### Time ranges and chart buckets
+
+Optional parameters support filtered totals and chart-ready time series:
+
+| Parameter | Format | Behavior |
+|---|---|---|
+| `start_time` | RFC3339 timestamp | Inclusive. When supplied without `end_time` and without `bucket`, the server captures the current time as the end. |
+| `end_time` | RFC3339 timestamp | Exclusive. When supplied alone, all records strictly before it are included. |
+| `bucket` | `hour` or `day` | Returns totals plus UTC-aligned, zero-filled buckets. Both `start_time` and `end_time` are required when present. |
+
+The selected interval is `[start_time, end_time)`. Totals without `bucket` retain the original three-field response. Bucketed responses add the normalized range, bucket width, and a `buckets` array. Buckets use UTC timestamps, empty buckets contain numeric zeros, and outer buckets are clipped to the exact requested interval.
+
+Bucketed ranges cannot exceed 366 days or 1,000 buckets. Malformed, blank, or duplicate recognized parameters, invalid ranges, unsupported buckets, and excessive ranges return `400 Bad Request`. Missing, invalid, disabled, and reserved no-auth credentials return `401 Unauthorized`.
+
+```bash
+curl --get http://localhost:8090/v1/usage \
+  -H "Authorization: Bearer $AXONHUB_API_KEY" \
+  --data-urlencode "start_time=2026-03-01T00:00:00Z" \
+  --data-urlencode "end_time=2026-03-03T00:00:00Z" \
+  --data-urlencode "bucket=day"
+```
+
+```json
+{
+  "request_count": 2,
+  "total_tokens": 300,
+  "total_cost": 2,
+  "start_time": "2026-03-01T00:00:00Z",
+  "end_time": "2026-03-03T00:00:00Z",
+  "bucket": "day",
+  "buckets": [
+    {
+      "start_time": "2026-03-01T00:00:00Z",
+      "end_time": "2026-03-02T00:00:00Z",
+      "request_count": 1,
+      "total_tokens": 100,
+      "total_cost": 0.75
+    },
+    {
+      "start_time": "2026-03-02T00:00:00Z",
+      "end_time": "2026-03-03T00:00:00Z",
+      "request_count": 1,
+      "total_tokens": 200,
+      "total_cost": 1.25
+    }
+  ]
+}
+```
+
+Use `--data-urlencode` for timestamps with positive offsets, because a literal `+` in a query string is decoded as a space.
+
+### Standalone usage chart
+
+Open `/api-key-usage` to use the chart without an account session. Enter an API key explicitly, then select 24 hourly UTC buckets, 7 or 30 daily UTC buckets (including the current partial bucket), or a custom local-time range. The page provides hourly/daily charts, summary cards, and bucket details.
+
+The page sends the key only in the `Authorization` header and keeps it in memory. It does not place the key in the URL or browser storage; reloading or clearing the key removes it. Chart bucket timestamps are displayed in UTC.
 
 ## Authentication
 

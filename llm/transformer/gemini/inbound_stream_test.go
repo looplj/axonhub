@@ -393,6 +393,71 @@ func TestInboundTransformer_TransformStream_AggregatesToolCallArguments(t *testi
 	require.Equal(t, "15 * 23", fc.Args["expression"])
 }
 
+func TestInboundTransformer_TransformStream_CarriesReasoningOpaqueOntoToolCall(t *testing.T) {
+	transformer := NewInboundTransformer()
+	opaque := "V+l5RhjeGPTC"
+
+	responses := []*llm.Response{
+		{
+			ID:     "chatcmpl-opaque-1",
+			Model:  "gemini-3.8-flash",
+			Object: "chat.completion.chunk",
+			Choices: []llm.Choice{{
+				Index: 0,
+				Delta: &llm.Message{
+					Role:             "assistant",
+					ReasoningContent: lo.ToPtr("thinking"),
+				},
+			}},
+		},
+		{
+			ID:     "chatcmpl-opaque-1",
+			Model:  "gemini-3.8-flash",
+			Object: "chat.completion.chunk",
+			Choices: []llm.Choice{{
+				Index: 0,
+				Delta: &llm.Message{
+					ReasoningSignature: lo.ToPtr(opaque),
+					ToolCalls: []llm.ToolCall{{
+						Index: 0,
+						ID:    "call_1",
+						Type:  "function",
+						Function: llm.FunctionCall{
+							Name:      "Read",
+							Arguments: `{"path":"a"}`,
+						},
+					}},
+				},
+				FinishReason: lo.ToPtr("tool_calls"),
+			}},
+		},
+	}
+
+	outputStream, err := transformer.TransformStream(context.Background(), streams.SliceStream(responses))
+	require.NoError(t, err)
+
+	var toolCallResp GenerateContentResponse
+	for outputStream.Next() {
+		var resp GenerateContentResponse
+		require.NoError(t, json.Unmarshal(outputStream.Current().Data, &resp))
+		for _, part := range resp.Candidates[0].Content.Parts {
+			if part.FunctionCall != nil {
+				toolCallResp = resp
+			}
+		}
+	}
+	require.NoError(t, outputStream.Err())
+
+	var functionPart *Part
+	for _, part := range toolCallResp.Candidates[0].Content.Parts {
+		if part.FunctionCall != nil {
+			functionPart = part
+		}
+	}
+	require.NotNil(t, functionPart)
+	require.Equal(t, opaque, functionPart.ThoughtSignature)
+}
+
 func TestInboundTransformer_TransformStream_FinishOnlyChunkWithReasoningSignature(t *testing.T) {
 	transformer := NewInboundTransformer()
 
@@ -457,7 +522,112 @@ func TestInboundTransformer_TransformStream_FinishOnlyChunkWithReasoningSignatur
 	require.Len(t, finishResp.Candidates, 1)
 	require.Equal(t, "STOP", finishResp.Candidates[0].FinishReason)
 	require.NotNil(t, finishResp.Candidates[0].Content)
-	require.Empty(t, finishResp.Candidates[0].Content.Parts)
+	require.Len(t, finishResp.Candidates[0].Content.Parts, 1)
+	require.Equal(t, "finish_only_signature", finishResp.Candidates[0].Content.Parts[0].ThoughtSignature)
+	require.Contains(t, string(results[1].Data), `"text":""`)
+}
+
+func TestInboundTransformer_TransformStream_KeepsCitationOnlyChunks(t *testing.T) {
+	transformer := NewInboundTransformer()
+
+	grounding := &GroundingMetadata{
+		WebSearchQueries: []string{"axonhub"},
+		GroundingChunks: []*GroundingChunk{
+			{Web: &GroundingChunkWeb{URI: "https://example.com/a", Title: "example.com"}},
+		},
+	}
+
+	responses := []*llm.Response{
+		{
+			ID:     "chatcmpl-grounding-1",
+			Model:  "gemini-2.5-flash",
+			Object: "chat.completion.chunk",
+			Choices: []llm.Choice{
+				{
+					Index: 0,
+					Delta: &llm.Message{
+						Role:    "assistant",
+						Content: llm.MessageContent{Content: lo.ToPtr("Answer")},
+					},
+				},
+			},
+		},
+		// Gemini sends grounding in a candidate without content; the outbound conversion leaves Delta nil.
+		convertGeminiToLLMResponse(&GenerateContentResponse{
+			ResponseID:   "chatcmpl-grounding-1",
+			ModelVersion: "gemini-2.5-flash",
+			Candidates:   []*Candidate{{Index: 0, GroundingMetadata: grounding}},
+		}, true),
+		{
+			ID:     "chatcmpl-grounding-1",
+			Model:  "gemini-2.5-flash",
+			Object: "chat.completion.chunk",
+			Choices: []llm.Choice{
+				{
+					Index: 0,
+					Delta: &llm.Message{
+						Role: "assistant",
+						Annotations: []llm.Annotation{
+							{
+								Type:        "url_citation",
+								StartIndex:  lo.ToPtr(int64(0)),
+								EndIndex:    lo.ToPtr(int64(6)),
+								URLCitation: &llm.URLCitation{URL: "https://example.com/b", Title: "example.com"},
+							},
+						},
+					},
+				},
+			},
+		},
+		{
+			ID:     "chatcmpl-grounding-1",
+			Model:  "gemini-2.5-flash",
+			Object: "chat.completion.chunk",
+			Choices: []llm.Choice{
+				{
+					Index:        0,
+					Delta:        &llm.Message{Role: "assistant"},
+					FinishReason: lo.ToPtr("stop"),
+				},
+			},
+		},
+	}
+
+	outputStream, err := transformer.TransformStream(context.Background(), streams.SliceStream(responses))
+	require.NoError(t, err)
+
+	var results []GenerateContentResponse
+	for outputStream.Next() {
+		var resp GenerateContentResponse
+		require.NoError(t, json.Unmarshal(outputStream.Current().Data, &resp))
+		results = append(results, resp)
+	}
+
+	require.NoError(t, outputStream.Err())
+	require.Len(t, results, 4)
+
+	groundingResp := results[1]
+	require.Len(t, groundingResp.Candidates, 1)
+	require.NotNil(t, groundingResp.Candidates[0].GroundingMetadata)
+	require.Equal(t, []string{"axonhub"}, groundingResp.Candidates[0].GroundingMetadata.WebSearchQueries)
+	require.Len(t, groundingResp.Candidates[0].GroundingMetadata.GroundingChunks, 1)
+	require.Equal(t, "https://example.com/a", groundingResp.Candidates[0].GroundingMetadata.GroundingChunks[0].Web.URI)
+
+	citationResp := results[2]
+	require.Len(t, citationResp.Candidates, 1)
+	require.NotNil(t, citationResp.Candidates[0].CitationMetadata)
+	require.Len(t, citationResp.Candidates[0].CitationMetadata.Citations, 1)
+	require.Equal(t, "https://example.com/b", citationResp.Candidates[0].CitationMetadata.Citations[0].URI)
+
+	aggregated, _, err := transformer.AggregateStreamChunks(context.Background(), lo.Map(results, func(resp GenerateContentResponse, _ int) *httpclient.StreamEvent {
+		data, err := json.Marshal(resp)
+		require.NoError(t, err)
+
+		return &httpclient.StreamEvent{Data: data}
+	}))
+	require.NoError(t, err)
+	require.Contains(t, string(aggregated), `"groundingMetadata"`)
+	require.Contains(t, string(aggregated), "https://example.com/a")
 }
 
 func TestInboundTransformer_AggregateStreamChunks(t *testing.T) {

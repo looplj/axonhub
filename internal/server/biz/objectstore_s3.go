@@ -34,7 +34,14 @@ type s3ObjectStore struct {
 }
 
 func newS3ObjectStore(ctx context.Context, cfg *objects.S3) (*s3ObjectStore, error) {
-	client, err := newS3Client(ctx, cfg)
+	return newS3ObjectStoreWithHTTPClient(ctx, cfg, nil)
+}
+
+// newS3ObjectStoreWithHTTPClient is newS3ObjectStore with an optional custom HTTP
+// client, mirroring newS3ClientWithHTTPClient so tests can point the real store
+// implementation at an httptest TLS server.
+func newS3ObjectStoreWithHTTPClient(ctx context.Context, cfg *objects.S3, httpClient aws.HTTPClient) (*s3ObjectStore, error) {
+	client, err := newS3ClientWithHTTPClient(ctx, cfg, httpClient)
 	if err != nil {
 		return nil, err
 	}
@@ -112,6 +119,22 @@ func (o *s3ObjectStore) OpenObject(ctx context.Context, key string) (io.ReadClos
 	}
 
 	return out.Body, aws.ToInt64(out.ContentLength), nil
+}
+
+func (o *s3ObjectStore) StatObject(ctx context.Context, key string) (int64, error) {
+	out, err := o.client.HeadObject(ctx, &awss3.HeadObjectInput{
+		Bucket: aws.String(o.bucket),
+		Key:    aws.String(key),
+	})
+	if err != nil {
+		if isS3NotFound(err) {
+			return 0, fmt.Errorf("%w: %s", os.ErrNotExist, key)
+		}
+
+		return 0, fmt.Errorf("s3 stat object %q: %w", key, err)
+	}
+
+	return aws.ToInt64(out.ContentLength), nil
 }
 
 func (o *s3ObjectStore) DeleteObject(ctx context.Context, key string) error {

@@ -25,7 +25,18 @@ import { Switch } from '@/components/ui/switch';
 import { AutoCompleteSelect } from '@/components/auto-complete-select';
 import { cn } from '@/lib/utils';
 import { useDetectChannelEndpoints, useUpdateChannelSettings } from '../data/channels';
-import { getAvailableProtocolFormats, getConfigurableApiFormatsForChannelType } from '../data/protocol-options';
+import {
+  buildCodexResponsesEndpoints,
+  getAvailableProtocolFormats,
+  getModelProtocolValidationFormats,
+  getCodexResponsesWebSocketState,
+  getCodexResponsesWebSocketURL,
+  hasCodexResponsesWebSocketOverrideReplacement,
+  getConfigurableApiFormatsForChannelType,
+  isResponsesFamilyFormat,
+  toHttpBaseURL,
+  translateLegacyCodexModelProtocols,
+} from '../data/protocol-options';
 import {
   Channel,
   ChannelEndpoint,
@@ -41,6 +52,18 @@ import {
   isRelayProtocol,
   type RelayProtocol,
 } from '../data/relay-protocols';
+import {
+  QWEN_REALTIME_API_FORMAT,
+  QWEN_REALTIME_REGIONS,
+  buildQwenRealtimeBaseURL,
+  buildQwenRealtimeEndpoint,
+  isQwenRealtimeEndpointAllowed,
+  isValidQwenRealtimeRegion,
+  isValidQwenRealtimeWorkspace,
+  parseQwenRealtimeBaseURL,
+  type QwenRealtimeRegion,
+} from '../data/qwen-realtime';
+import { getRealtimeDefaultEndpoint, hasLegacyRealtimeEndpoints, isRealtimeProtocol } from '../data/channel-realtime';
 import { ChatProtocolIcon, MessagesProtocolIcon, ResponsesProtocolIcon } from './endpoint-protocol-icons';
 
 const RELAY_PROTOCOL_ICONS: Record<RelayProtocol, React.ComponentType<{ size?: number | string; className?: string }>> = {
@@ -102,6 +125,23 @@ interface Props {
 }
 
 const ALLOWED_API_FORMATS = configurableChannelEndpointApiFormatSchema.options;
+const OPENAI_RESPONSES = 'openai/responses';
+const OPENAI_RESPONSES_WEBSOCKET = 'openai/responses-ws';
+const OPENAI_REALTIME_WEBSOCKET = 'openai/realtime-ws';
+// The official OpenAI Realtime upstream is fixed: the channel credentials and
+// model selection carry the rest of the configuration.
+const OPENAI_REALTIME_BASE_URL = 'wss://api.openai.com';
+const OPENAI_REALTIME_PATH = '/v1/realtime';
+// WebSocket Responses endpoints are valid persisted endpoints, but they are not
+// offered as custom endpoints: Codex manages them with its WebSocket checkbox.
+const RECOGNIZED_API_FORMATS: readonly string[] = [...ALLOWED_API_FORMATS, OPENAI_RESPONSES_WEBSOCKET];
+
+// Codex saves canonical Responses endpoints, so legacy WebSocket-only restrictions
+// are edited in their WebSocket identity (mirrors the backend legacy mapping).
+function getInitialModelProtocols(channel: Pick<Channel, 'type' | 'baseURL' | 'endpoints' | 'settings'>): ModelProtocol[] {
+  const protocols = channel.settings?.modelProtocols ?? [];
+  return (channel.type === 'codex' && translateLegacyCodexModelProtocols(channel, protocols)) || protocols;
+}
 
 function ProtocolFormatMultiSelect({
   formats,
@@ -189,7 +229,7 @@ function EndpointTable({
                   {t('channels.endpoints.primaryBadge')}
                 </Badge>
               )}
-              {!readOnly && !ALLOWED_API_FORMATS.includes(ep.apiFormat as (typeof ALLOWED_API_FORMATS)[number]) && (
+              {!readOnly && !RECOGNIZED_API_FORMATS.includes(ep.apiFormat) && (
                 <Badge variant='destructive' className='text-[10px]'>
                   {t('channels.endpoints.unsupportedBadge')}
                 </Badge>
@@ -216,19 +256,35 @@ export function ChannelsEndpointsDialog({ channel, open, onOpenChange }: Props) 
   const [dialogContentElement, setDialogContentElement] = useState<HTMLDivElement | null>(null);
   const wasOpenRef = useRef(false);
 
-  const defaultEndpoints = useMemo(() => channel.defaultEndpoints ?? [], [channel.defaultEndpoints]);
+  const isCodexChannel = channel.type === 'codex';
+  const realtimeDefaultEndpoint = useMemo(() => getRealtimeDefaultEndpoint(channel.settings?.realtime), [channel.settings?.realtime]);
+  // Codex Responses defaults are projected by the WebSocket checkbox, so only the
+  // remaining built-in defaults are listed and validated as defaults.
+  const defaultEndpoints = useMemo(() => {
+    if (realtimeDefaultEndpoint) return [realtimeDefaultEndpoint];
+    const defaults = channel.defaultEndpoints ?? [];
+    return channel.type === 'codex' ? defaults.filter((ep) => !isResponsesFamilyFormat(ep.apiFormat)) : defaults;
+  }, [channel.defaultEndpoints, channel.type, realtimeDefaultEndpoint]);
 
   const [endpoints, setEndpoints] = useState<ChannelEndpoint[]>(() => channel.endpoints ?? []);
+  const legacyRealtimeEndpoints = hasLegacyRealtimeEndpoints(channel.endpoints ?? []);
   const [newApiFormat, setNewApiFormat] = useState('');
   const [newPath, setNewPath] = useState('');
   const [newBaseURL, setNewBaseURL] = useState('');
-  const [modelProtocols, setModelProtocols] = useState<ModelProtocol[]>(() => channel.settings?.modelProtocols ?? []);
+  const [newHandshakeTimeout, setNewHandshakeTimeout] = useState('');
+  const [newQwenRegion, setNewQwenRegion] = useState<QwenRealtimeRegion>(QWEN_REALTIME_REGIONS[0]);
+  const [newQwenWorkspace, setNewQwenWorkspace] = useState('');
+  const [editingQwenIndex, setEditingQwenIndex] = useState<number | null>(null);
+  const [modelProtocols, setModelProtocols] = useState<ModelProtocol[]>(() => getInitialModelProtocols(channel));
   const [newProtocolModel, setNewProtocolModel] = useState('');
   const [newProtocolFormats, setNewProtocolFormats] = useState<string[]>([]);
   const [editingProtocolModel, setEditingProtocolModel] = useState<string | null>(null);
   const [blockedEndpointRemoval, setBlockedEndpointRemoval] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [detectionResults, setDetectionResults] = useState<DetectedChannelEndpoint[] | null>(null);
+  const initialCodexResponses = useMemo(() => getCodexResponsesWebSocketState(channel), [channel]);
+  const [codexResponsesWebSocket, setCodexResponsesWebSocket] = useState(initialCodexResponses.enabled);
+  const [preferResponsesWebSocket, setPreferResponsesWebSocket] = useState<boolean>();
 
   const supportedModelOptions = useMemo(
     () => Array.from(new Set([...channel.supportedModels, ...modelProtocols.map((mp) => mp.model)])).map((model) => ({ value: model, label: model })),
@@ -248,31 +304,131 @@ export function ChannelsEndpointsDialog({ channel, open, onOpenChange }: Props) 
     }
 
     setEndpoints(channel.endpoints ?? []);
+    setCodexResponsesWebSocket(initialCodexResponses.enabled);
+    setPreferResponsesWebSocket(undefined);
     setNewApiFormat('');
     setNewPath('');
     setNewBaseURL('');
-    setModelProtocols(channel.settings?.modelProtocols ?? []);
+    setNewHandshakeTimeout('');
+    setNewQwenRegion(QWEN_REALTIME_REGIONS[0]);
+    setNewQwenWorkspace('');
+    setEditingQwenIndex(null);
+    setModelProtocols(getInitialModelProtocols(channel));
     setNewProtocolModel('');
     setNewProtocolFormats([]);
     setEditingProtocolModel(null);
     setBlockedEndpointRemoval(null);
     setError(null);
     setDetectionResults(null);
-  }, [open, channel.endpoints, channel.settings]);
+  }, [open, channel, initialCodexResponses.enabled]);
 
   const usedApiFormats = useMemo(() => new Set(endpoints.map((ep) => ep.apiFormat)), [endpoints]);
 
   const availableApiFormats = useMemo(
-    () => getConfigurableApiFormatsForChannelType(channel.type, configurableChannelEndpointApiFormats).filter((f) => !usedApiFormats.has(f)),
-    [usedApiFormats, channel.type]
+    () =>
+      getConfigurableApiFormatsForChannelType(channel.type, configurableChannelEndpointApiFormats).filter(
+        (f) => !usedApiFormats.has(f) || f === newApiFormat
+      ),
+    [usedApiFormats, channel.type, newApiFormat]
   );
+
+  // Codex saves its Responses family from the checkbox through the same routine as
+  // the channel form; every other channel saves the endpoint list as edited.
+  const savedEndpoints = useMemo(
+    () => (isCodexChannel ? buildCodexResponsesEndpoints(endpoints, codexResponsesWebSocket) : endpoints),
+    [codexResponsesWebSocket, endpoints, isCodexChannel]
+  );
+  const codexWebSocketURL =
+    isCodexChannel && codexResponsesWebSocket ? getCodexResponsesWebSocketURL(toHttpBaseURL(channel.baseURL), endpoints) : undefined;
+
+  const isQwenRealtimeFormat = newApiFormat === QWEN_REALTIME_API_FORMAT;
+  const isOpenAIRealtimeFormat = newApiFormat === OPENAI_REALTIME_WEBSOCKET;
+
+  const qwenRealtimePreview = useMemo(() => {
+    if (!isQwenRealtimeFormat) return undefined;
+    if (!isValidQwenRealtimeWorkspace(newQwenWorkspace) || !isValidQwenRealtimeRegion(newQwenRegion)) return undefined;
+    try {
+      return buildQwenRealtimeBaseURL(newQwenWorkspace, newQwenRegion);
+    } catch {
+      return undefined;
+    }
+  }, [isQwenRealtimeFormat, newQwenRegion, newQwenWorkspace]);
+
+  const handleNewApiFormatChange = useCallback((format: string) => {
+    if (isRealtimeProtocol(format)) { setError(t('channels.realtime.legacyEndpoint')); return; }
+    setNewApiFormat(format);
+    setError(null);
+    if (format === OPENAI_REALTIME_WEBSOCKET) {
+      setNewBaseURL(OPENAI_REALTIME_BASE_URL);
+      setNewPath(OPENAI_REALTIME_PATH);
+    } else {
+      setNewBaseURL('');
+      setNewPath('');
+    }
+    if (format !== QWEN_REALTIME_API_FORMAT && format !== OPENAI_REALTIME_WEBSOCKET) {
+      setEditingQwenIndex(null);
+    }
+  }, [t]);
 
   const handleAddEndpoint = useCallback(() => {
     setError(null);
     if (!newApiFormat) return;
+    if (isRealtimeProtocol(newApiFormat)) { setError(t('channels.realtime.legacyEndpoint')); return; }
 
-    if (usedApiFormats.has(newApiFormat)) {
+    if (endpoints.some((ep, index) => ep.apiFormat === newApiFormat && index !== editingQwenIndex)) {
       setError(t('channels.endpoints.duplicateError'));
+      return;
+    }
+
+    const handshakeTimeoutMs = newHandshakeTimeout.trim() ? Number(newHandshakeTimeout) : undefined;
+    if ((newApiFormat === QWEN_REALTIME_API_FORMAT || newApiFormat === OPENAI_REALTIME_WEBSOCKET) && handshakeTimeoutMs !== undefined && (!Number.isInteger(handshakeTimeoutMs) || handshakeTimeoutMs < 1000 || handshakeTimeoutMs > 60000)) {
+      setError(t('channels.endpoints.realtime.invalidTimeout'));
+      return;
+    }
+    if (newApiFormat === QWEN_REALTIME_API_FORMAT) {
+      if (!isQwenRealtimeEndpointAllowed(channel.type)) {
+        setError(t('channels.endpoints.qwenRealtime.notAllowed'));
+        return;
+      }
+      const workspace = newQwenWorkspace.trim();
+      if (!isValidQwenRealtimeWorkspace(workspace)) {
+        setError(t('channels.endpoints.qwenRealtime.invalidWorkspace'));
+        return;
+      }
+      const endpoint = { ...buildQwenRealtimeEndpoint(workspace, newQwenRegion), ...(handshakeTimeoutMs !== undefined ? { handshakeTimeoutMs } : {}) };
+      if (editingQwenIndex !== null) {
+        setEndpoints((prev) => prev.map((ep, index) => (index === editingQwenIndex ? endpoint : ep)));
+      } else {
+        setEndpoints((prev) => [...prev, endpoint]);
+      }
+      setNewApiFormat('');
+      setNewHandshakeTimeout('');
+      setNewQwenWorkspace('');
+      setNewQwenRegion(QWEN_REALTIME_REGIONS[0]);
+      setEditingQwenIndex(null);
+      return;
+    }
+
+    if (newApiFormat === OPENAI_REALTIME_WEBSOCKET) {
+      if (channel.type !== 'openai') {
+        setError(t('channels.endpoints.openAIRealtime.notAllowed'));
+        return;
+      }
+      const parsed = channelEndpointSchema.safeParse({
+        apiFormat: newApiFormat,
+        baseURL: OPENAI_REALTIME_BASE_URL,
+        path: OPENAI_REALTIME_PATH,
+        handshakeTimeoutMs,
+        transport: 'websocket',
+      });
+      if (!parsed.success) {
+        setError(t('channels.endpoints.openAIRealtime.invalid'));
+        return;
+      }
+      setEndpoints((prev) => (editingQwenIndex !== null ? prev.map((ep, index) => (index === editingQwenIndex ? parsed.data : ep)) : [...prev, parsed.data]));
+      setNewApiFormat('');
+      setNewHandshakeTimeout('');
+      setEditingQwenIndex(null);
       return;
     }
 
@@ -296,14 +452,44 @@ export function ChannelsEndpointsDialog({ channel, open, onOpenChange }: Props) 
       return;
     }
 
-    setEndpoints((prev) => [...prev, parsed.data]);
+    if (editingQwenIndex !== null) {
+      setEndpoints((prev) => prev.map((ep, index) => (index === editingQwenIndex ? parsed.data : ep)));
+    } else {
+      setEndpoints((prev) => [...prev, parsed.data]);
+    }
     setNewApiFormat('');
     setNewPath('');
     setNewBaseURL('');
-  }, [newApiFormat, newPath, newBaseURL, usedApiFormats, t]);
+    setEditingQwenIndex(null);
+  }, [newApiFormat, newPath, newBaseURL, newHandshakeTimeout, t, channel.type, newQwenRegion, newQwenWorkspace, editingQwenIndex, endpoints]);
+
+  const handleEditQwenEndpoint = useCallback((index: number, apiFormat: string) => {
+    if (isRealtimeProtocol(apiFormat)) { setError(t('channels.realtime.legacyEndpoint')); return; }
+    setError(null);
+    setEditingQwenIndex(index);
+    setNewHandshakeTimeout(String(endpoints[index]?.handshakeTimeoutMs ?? ''));
+    if (apiFormat === QWEN_REALTIME_API_FORMAT) {
+      // Only the generated wss://{workspace}.{region}.maas.aliyuncs.com host is
+      // echoed back; any other override is hidden until a valid one is set.
+      setNewApiFormat(QWEN_REALTIME_API_FORMAT);
+      const parsed = (endpoints[index] as ChannelEndpoint | undefined)?.baseURL
+        ? parseQwenRealtimeBaseURL((endpoints[index] as ChannelEndpoint).baseURL)
+        : null;
+      setNewQwenWorkspace(parsed?.workspace ?? '');
+      setNewQwenRegion(parsed?.region ?? QWEN_REALTIME_REGIONS[0]);
+    } else if (apiFormat === OPENAI_REALTIME_WEBSOCKET) {
+      setNewApiFormat(OPENAI_REALTIME_WEBSOCKET);
+    }
+  }, [endpoints, t]);
 
   const handleRemoveEndpoint = useCallback((apiFormat: string) => {
     setEndpoints((prev) => prev.filter((ep) => ep.apiFormat !== apiFormat));
+    // Removing the endpoint being edited closes the editor instead of leaving a
+    // dangling override target.
+    setEditingQwenIndex((index) => (index === null ? null : null));
+    setNewApiFormat((format) => (format === apiFormat ? '' : format));
+    setNewQwenWorkspace('');
+    setNewQwenRegion(QWEN_REALTIME_REGIONS[0]);
     setBlockedEndpointRemoval(null);
     setError(null);
   }, []);
@@ -320,6 +506,19 @@ export function ChannelsEndpointsDialog({ channel, open, onOpenChange }: Props) 
     [defaultEndpoints, handleRemoveEndpoint, modelProtocols]
   );
 
+  // Disabling WebSocket follows the endpoint removal rule: enabled restrictions
+  // that still use it must be edited first.
+  const handleCodexWebSocketChange = useCallback(
+    (checked: boolean) => {
+      if (!checked && modelProtocols.some((mp) => mp.enabled !== false && mp.apiFormats.includes(OPENAI_RESPONSES_WEBSOCKET))) {
+        setBlockedEndpointRemoval(OPENAI_RESPONSES_WEBSOCKET);
+        return;
+      }
+      setCodexResponsesWebSocket(checked);
+    },
+    [modelProtocols]
+  );
+
   const handleDetectEndpoints = useCallback(async () => {
     setError(null);
 
@@ -330,7 +529,7 @@ export function ChannelsEndpointsDialog({ channel, open, onOpenChange }: Props) 
       // Add the supported relay protocols that the channel does not expose yet.
       // Default endpoints are built-in and read-only, so only the override list
       // is updated. The user still has to save to persist the change.
-      const available = getChannelRelayProtocols(defaultEndpoints, endpoints);
+      const available = getChannelRelayProtocols(defaultEndpoints, savedEndpoints);
       const additions = results
         .filter((result) => result.supported && isRelayProtocol(result.apiFormat) && !available.has(result.apiFormat))
         .map((result) => channelEndpointSchema.parse({ apiFormat: result.apiFormat }));
@@ -344,11 +543,13 @@ export function ChannelsEndpointsDialog({ channel, open, onOpenChange }: Props) 
     } catch {
       // error handled by the hook
     }
-  }, [channel.id, defaultEndpoints, endpoints, detectEndpoints]);
+  }, [channel.id, defaultEndpoints, savedEndpoints, detectEndpoints]);
 
   const availableProtocolFormats = useMemo(() => {
-    return getAvailableProtocolFormats(defaultEndpoints, endpoints);
-  }, [defaultEndpoints, endpoints]);
+    return getAvailableProtocolFormats(defaultEndpoints, savedEndpoints);
+  }, [defaultEndpoints, savedEndpoints]);
+  const canPreferResponsesWebSocket =
+    availableProtocolFormats.includes(OPENAI_RESPONSES) && availableProtocolFormats.includes(OPENAI_RESPONSES_WEBSOCKET);
 
   const affectedProtocolModels = useMemo(
     () =>
@@ -428,29 +629,54 @@ export function ChannelsEndpointsDialog({ channel, open, onOpenChange }: Props) 
 
   const handleSave = useCallback(async () => {
     setError(null);
+    if (legacyRealtimeEndpoints || hasLegacyRealtimeEndpoints(savedEndpoints)) {
+      setError(t('channels.realtime.legacyEndpoint'));
+      return;
+    }
 
-    const apiFormats = endpoints.map((ep) => ep.apiFormat);
+    const apiFormats = savedEndpoints.map((ep) => ep.apiFormat);
     const duplicates = apiFormats.filter((f, i) => apiFormats.indexOf(f) !== i);
     if (duplicates.length > 0) {
       setError(t('channels.endpoints.duplicateError'));
       return;
     }
 
-    const invalidApiFormat = apiFormats.find((format) => !ALLOWED_API_FORMATS.includes(format as (typeof ALLOWED_API_FORMATS)[number]));
+    const invalidApiFormat = apiFormats.find((format) => !RECOGNIZED_API_FORMATS.includes(format));
     if (invalidApiFormat) {
       setError(t('channels.endpoints.invalidApiFormat', 'Unsupported API format'));
+      return;
+    }
+
+    // Upstream realtime endpoints are channel-type specific: the Qwen endpoint
+    // only exists on Bailian, and the official OpenAI endpoint only on OpenAI.
+    const qwenEndpoint = savedEndpoints.find((ep) => ep.apiFormat === QWEN_REALTIME_API_FORMAT);
+    if (qwenEndpoint && !isQwenRealtimeEndpointAllowed(channel.type)) {
+      setError(t('channels.endpoints.qwenRealtime.notAllowed'));
+      return;
+    }
+    if (qwenEndpoint && !parseQwenRealtimeBaseURL(qwenEndpoint.baseURL)) {
+      setError(t('channels.endpoints.qwenRealtime.invalidWorkspace'));
+      return;
+    }
+    if (savedEndpoints.some((ep) => ep.apiFormat === OPENAI_REALTIME_WEBSOCKET) && channel.type !== 'openai') {
+      setError(t('channels.endpoints.openAIRealtime.notAllowed'));
       return;
     }
 
     // Every model protocol must reference an endpoint that exists after this save.
     // The backend validates against resolved endpoints (type defaults + custom), so
     // the check here must include the default endpoints too.
-    const savedFormats = new Set([...defaultEndpoints.map((ep) => ep.apiFormat), ...apiFormats]);
+    const modelProtocolValidationDefaults = realtimeDefaultEndpoint && !isCodexChannel ? channel.defaultEndpoints ?? [] : defaultEndpoints;
+    const savedFormats = getModelProtocolValidationFormats(modelProtocolValidationDefaults, savedEndpoints, channel.settings?.realtime);
     const invalidProtocolFormat = modelProtocols.find((mp) => mp.enabled !== false && mp.apiFormats.some((f) => !savedFormats.has(f)));
     if (invalidProtocolFormat) {
       setError(t('channels.endpoints.modelProtocols.formatsRequired'));
       return;
     }
+
+    // Canonical Codex Responses endpoints inherit the channel Base URL, so a legacy
+    // WS(S) Base URL is saved as its HTTP(S) equivalent.
+    const baseURL = isCodexChannel ? toHttpBaseURL(channel.baseURL) : channel.baseURL;
 
     try {
       // Endpoints and model protocol overrides must be committed together in one
@@ -461,14 +687,16 @@ export function ChannelsEndpointsDialog({ channel, open, onOpenChange }: Props) 
       await updateChannelSettings.mutateAsync({
         id: channel.id,
         input: {
-          endpoints: endpoints.map((ep) => ({
+          ...(baseURL !== channel.baseURL ? { baseURL } : {}),
+          endpoints: savedEndpoints.map((ep) => ({
             apiFormat: ep.apiFormat,
             path: ep.path || undefined,
             baseURL: ep.baseURL || undefined,
             transport: ep.transport || undefined,
+            handshakeTimeoutMs: ep.handshakeTimeoutMs ?? undefined,
           })),
         },
-        patch: { modelProtocols },
+        patch: { modelProtocols, preferResponsesWebSocket },
       });
 
       toast.success(t('channels.messages.updateSuccess'));
@@ -476,7 +704,18 @@ export function ChannelsEndpointsDialog({ channel, open, onOpenChange }: Props) 
     } catch {
       // error handled by hook
     }
-  }, [channel, defaultEndpoints, endpoints, modelProtocols, onOpenChange, updateChannelSettings, t]);
+  }, [
+    channel,
+    defaultEndpoints,
+    isCodexChannel,
+    legacyRealtimeEndpoints,
+    savedEndpoints,
+    modelProtocols,
+    preferResponsesWebSocket,
+    onOpenChange,
+    updateChannelSettings,
+    t,
+  ]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -498,6 +737,52 @@ export function ChannelsEndpointsDialog({ channel, open, onOpenChange }: Props) 
         </DialogHeader>
 
         <div className='min-h-0 flex-1 space-y-6 overflow-y-auto py-4'>
+          {realtimeDefaultEndpoint && <p className='text-muted-foreground rounded-md bg-muted/50 px-3 py-2 text-xs'>{t('channels.realtime.endpointsInactive')}</p>}
+          {legacyRealtimeEndpoints && <div role='alert' className='text-destructive bg-destructive/10 rounded-md p-3 text-sm'>{t('channels.realtime.legacyEndpoint')}</div>}
+          {isCodexChannel && (
+            <div className='space-y-3'>
+              <label className='text-sm font-medium'>{t('channels.dialogs.fields.apiFormat.label')}</label>
+              <div className='space-y-1 rounded-lg border px-3 py-2.5'>
+                <div className='flex min-h-8 items-center justify-between gap-4'>
+                  <span className='text-sm'>{t('channels.dialogs.fields.apiFormat.formats.openai/responses')}</span>
+                  <label className='flex cursor-pointer items-center gap-2 text-sm'>
+                    <Checkbox
+                      checked={codexResponsesWebSocket}
+                      onCheckedChange={(checked) => handleCodexWebSocketChange(checked === true)}
+                      data-testid='codex-endpoints-websocket-checkbox'
+                    />
+                    <span>{t('channels.dialogs.fields.apiFormat.codexWebSocket.label')}</span>
+                  </label>
+                </div>
+                {codexWebSocketURL && (
+                  <p className='text-muted-foreground text-xs break-all' data-testid='codex-endpoints-websocket-url'>
+                    {t('channels.dialogs.fields.apiFormat.codexWebSocket.derivedURL', { url: codexWebSocketURL })}
+                  </p>
+                )}
+                {codexResponsesWebSocket && (initialCodexResponses.webSocketOnly || hasCodexResponsesWebSocketOverrideReplacement(channel)) && (
+                  <p className='text-xs text-amber-600 dark:text-amber-400' data-testid='codex-endpoints-websocket-upgrade-note'>
+                    {t(initialCodexResponses.webSocketOnly
+                      ? 'channels.dialogs.fields.apiFormat.codexWebSocket.legacyUpgrade'
+                      : 'channels.dialogs.fields.apiFormat.codexWebSocket.overrideReplacement')}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {canPreferResponsesWebSocket && (
+            <label className='flex cursor-pointer items-center justify-between gap-4 rounded-lg border px-3 py-2.5'>
+              <span className='space-y-1'>
+                <span className='block text-sm font-medium'>{t('channels.endpoints.preferResponsesWebSocket.label')}</span>
+                <span className='text-muted-foreground block text-xs'>{t('channels.endpoints.preferResponsesWebSocket.description')}</span>
+              </span>
+              <Switch
+                checked={preferResponsesWebSocket ?? channel.settings?.preferResponsesWebSocket ?? false}
+                onCheckedChange={setPreferResponsesWebSocket}
+              />
+            </label>
+          )}
+
           {/* Default endpoints */}
           <div className='space-y-3'>
             <div className='flex items-center justify-between'>
@@ -522,9 +807,9 @@ export function ChannelsEndpointsDialog({ channel, open, onOpenChange }: Props) 
             <div className='flex items-center justify-between gap-2'>
               <label className='text-sm font-medium'>{t('channels.endpoints.currentEndpoints')}</label>
               <div className='flex items-center gap-2'>
-                {endpoints.length > 0 && (
+                {savedEndpoints.length > 0 && (
                   <span className='text-muted-foreground text-xs'>
-                    {t('channels.endpoints.configuredCount', { count: endpoints.length })}
+                    {t('channels.endpoints.configuredCount', { count: savedEndpoints.length })}
                   </span>
                 )}
                 <Button
@@ -545,24 +830,42 @@ export function ChannelsEndpointsDialog({ channel, open, onOpenChange }: Props) 
               </div>
             </div>
             <p className='text-muted-foreground text-xs'>{t('channels.endpoints.detect.description')}</p>
-            {endpoints.length === 0 ? (
+            {savedEndpoints.length === 0 ? (
               <div className='text-muted-foreground rounded-lg border border-dashed p-4 text-center text-sm'>
                 {t('channels.endpoints.noOverridesHint', 'No custom endpoint overrides configured.')}
               </div>
             ) : (
-              <EndpointTable endpoints={endpoints}>
-                {(ep) => (
-                  <Button
-                    type='button'
-                    variant='ghost'
-                    size='sm'
-                    className='hover:text-destructive hover:bg-destructive/10 h-7 w-7 p-0'
-                    onClick={() => handleRequestRemoveEndpoint(ep.apiFormat)}
-                    aria-label={t('channels.endpoints.removeEndpoint', { apiFormat: ep.apiFormat })}
-                  >
-                    <X className='h-3.5 w-3.5' />
-                  </Button>
-                )}
+              <EndpointTable endpoints={savedEndpoints}>
+                {(ep, index) =>
+                  isCodexChannel && isResponsesFamilyFormat(ep.apiFormat) ? (
+                    <span className='text-muted-foreground text-right text-[10px]'>{t('channels.endpoints.readOnly')}</span>
+                  ) : (
+                    <div className='flex items-center justify-end gap-1'>
+                      {(ep.apiFormat === QWEN_REALTIME_API_FORMAT || ep.apiFormat === OPENAI_REALTIME_WEBSOCKET) && (
+                        <Button
+                          type='button'
+                          variant='ghost'
+                          size='sm'
+                          className='hover:bg-accent h-7 w-7 p-0'
+                          onClick={() => handleEditQwenEndpoint(index, ep.apiFormat)}
+                          aria-label={t('channels.endpoints.editEndpoint', { apiFormat: ep.apiFormat })}
+                        >
+                          <Pencil className='h-3.5 w-3.5' />
+                        </Button>
+                      )}
+                      <Button
+                        type='button'
+                        variant='ghost'
+                        size='sm'
+                        className='hover:text-destructive hover:bg-destructive/10 h-7 w-7 p-0'
+                        onClick={() => handleRequestRemoveEndpoint(ep.apiFormat)}
+                        aria-label={t('channels.endpoints.removeEndpoint', { apiFormat: ep.apiFormat })}
+                      >
+                        <X className='h-3.5 w-3.5' />
+                      </Button>
+                    </div>
+                  )
+                }
               </EndpointTable>
             )}
             {detectionResults && (
@@ -577,6 +880,12 @@ export function ChannelsEndpointsDialog({ channel, open, onOpenChange }: Props) 
             )}
           </div>
 
+          {(isQwenRealtimeFormat || isOpenAIRealtimeFormat) && (
+            <div className='space-y-1'>
+              <label htmlFor='endpoint-handshake-timeout' className='text-sm font-medium'>{t('channels.endpoints.realtime.handshakeTimeout')}</label>
+              <Input id='endpoint-handshake-timeout' type='number' min={1000} max={60000} value={newHandshakeTimeout} onChange={(event) => setNewHandshakeTimeout(event.target.value)} placeholder={t('channels.endpoints.realtime.handshakeTimeoutHint')} />
+            </div>
+          )}
           {/* Add new endpoint */}
           <div className='space-y-3'>
             <label className='text-sm font-medium'>{t('channels.endpoints.addEndpoint')}</label>
@@ -585,7 +894,7 @@ export function ChannelsEndpointsDialog({ channel, open, onOpenChange }: Props) 
                 <label htmlFor='endpoint-api-format' className='text-muted-foreground block text-xs'>
                   {t('channels.endpoints.apiFormat')}
                 </label>
-                <Select value={newApiFormat} onValueChange={setNewApiFormat}>
+                <Select value={newApiFormat} onValueChange={handleNewApiFormatChange}>
                   <SelectTrigger id='endpoint-api-format' className='w-full'>
                     <SelectValue placeholder={t('channels.endpoints.apiFormat')} />
                   </SelectTrigger>
@@ -602,42 +911,91 @@ export function ChannelsEndpointsDialog({ channel, open, onOpenChange }: Props) 
                   </SelectContent>
                 </Select>
               </div>
-              <div className='min-w-0 space-y-1'>
-                <label htmlFor='endpoint-base-url' className='text-muted-foreground block text-xs'>
-                  {t('channels.endpoints.baseURL')}
-                </label>
-                <Input
-                  id='endpoint-base-url'
-                  placeholder={newApiFormat ? t('channels.endpoints.baseURLPlaceholder') : t('channels.endpoints.selectFormatFirst')}
-                  value={newBaseURL}
-                  onChange={(e) => setNewBaseURL(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  disabled={!newApiFormat}
-                  aria-describedby='endpoint-base-url-hint'
-                  className='disabled:opacity-50'
-                />
-                <p id='endpoint-base-url-hint' className='text-muted-foreground text-[11px] leading-4 break-words'>
-                  {t('channels.endpoints.baseURLHint')}
-                </p>
-              </div>
-              <div className='min-w-0 space-y-1'>
-                <label htmlFor='endpoint-path' className='text-muted-foreground block text-xs'>
-                  {t('channels.endpoints.path')}
-                </label>
-                <Input
-                  id='endpoint-path'
-                  placeholder={newApiFormat ? t('channels.endpoints.pathPlaceholder') : t('channels.endpoints.selectFormatFirst')}
-                  value={newPath}
-                  onChange={(e) => setNewPath(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  disabled={!newApiFormat}
-                  aria-describedby='endpoint-path-hint'
-                  className='disabled:opacity-50'
-                />
-                <p id='endpoint-path-hint' className='text-muted-foreground text-[11px] leading-4 break-words'>
-                  {t('channels.endpoints.pathHint')}
-                </p>
-              </div>
+              {isQwenRealtimeFormat ? (
+                <>
+                  <div className='min-w-0 space-y-1'>
+                    <label htmlFor='endpoint-qwen-region' className='text-muted-foreground block text-xs'>
+                      {t('channels.endpoints.qwenRealtime.region')}
+                    </label>
+                    <Select
+                      value={newQwenRegion}
+                      onValueChange={(value) => {
+                        if (isValidQwenRealtimeRegion(value)) setNewQwenRegion(value);
+                      }}
+                    >
+                      <SelectTrigger id='endpoint-qwen-region' className='w-full'>
+                        <SelectValue placeholder={t('channels.endpoints.qwenRealtime.region')} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {QWEN_REALTIME_REGIONS.map((region) => (
+                          <SelectItem key={region} value={region}>
+                            {region}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className='min-w-0 space-y-1'>
+                    <label htmlFor='endpoint-qwen-workspace' className='text-muted-foreground block text-xs'>
+                      {t('channels.endpoints.qwenRealtime.workspace')}
+                    </label>
+                    <Input
+                      id='endpoint-qwen-workspace'
+                      placeholder={t('channels.endpoints.qwenRealtime.workspacePlaceholder')}
+                      value={newQwenWorkspace}
+                      onChange={(e) => setNewQwenWorkspace(e.target.value)}
+                      onKeyDown={handleKeyDown}
+                      aria-describedby='endpoint-qwen-workspace-hint'
+                    />
+                    <p id='endpoint-qwen-workspace-hint' className='text-muted-foreground text-[11px] leading-4 break-words'>
+                      {qwenRealtimePreview
+                        ? t('channels.endpoints.qwenRealtime.derivedURL', { url: qwenRealtimePreview })
+                        : t('channels.endpoints.qwenRealtime.workspaceHint')}
+                    </p>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className='min-w-0 space-y-1'>
+                    <label htmlFor='endpoint-base-url' className='text-muted-foreground block text-xs'>
+                      {t('channels.endpoints.baseURL')}
+                    </label>
+                    <Input
+                      id='endpoint-base-url'
+                      placeholder={newApiFormat ? t('channels.endpoints.baseURLPlaceholder') : t('channels.endpoints.selectFormatFirst')}
+                      value={newBaseURL}
+                      onChange={(e) => setNewBaseURL(e.target.value)}
+                      onKeyDown={handleKeyDown}
+                      disabled={!newApiFormat || isOpenAIRealtimeFormat}
+                      readOnly={isOpenAIRealtimeFormat}
+                      aria-describedby='endpoint-base-url-hint'
+                      className='disabled:opacity-70'
+                    />
+                    <p id='endpoint-base-url-hint' className='text-muted-foreground text-[11px] leading-4 break-words'>
+                      {isOpenAIRealtimeFormat ? t('channels.endpoints.openAIRealtime.fixedHint') : t('channels.endpoints.baseURLHint')}
+                    </p>
+                  </div>
+                  <div className='min-w-0 space-y-1'>
+                    <label htmlFor='endpoint-path' className='text-muted-foreground block text-xs'>
+                      {t('channels.endpoints.path')}
+                    </label>
+                    <Input
+                      id='endpoint-path'
+                      placeholder={newApiFormat ? t('channels.endpoints.pathPlaceholder') : t('channels.endpoints.selectFormatFirst')}
+                      value={newPath}
+                      onChange={(e) => setNewPath(e.target.value)}
+                      onKeyDown={handleKeyDown}
+                      disabled={!newApiFormat || isOpenAIRealtimeFormat}
+                      readOnly={isOpenAIRealtimeFormat}
+                      aria-describedby='endpoint-path-hint'
+                      className='disabled:opacity-70'
+                    />
+                    <p id='endpoint-path-hint' className='text-muted-foreground text-[11px] leading-4 break-words'>
+                      {isOpenAIRealtimeFormat ? t('channels.endpoints.openAIRealtime.pathHint') : t('channels.endpoints.pathHint')}
+                    </p>
+                  </div>
+                </>
+              )}
               <Button
                 type='button'
                 variant='default'
@@ -728,6 +1086,7 @@ export function ChannelsEndpointsDialog({ channel, open, onOpenChange }: Props) 
                   >
                     <div className='flex min-w-0 items-center gap-2'>
                       <Switch
+                        disabled={mp.apiFormats.some(isRealtimeProtocol)}
                         checked={mp.enabled !== false}
                         onCheckedChange={(checked) => handleToggleModelProtocol(mp.model, checked)}
                         aria-label={t('channels.endpoints.modelProtocols.toggle', { model: mp.model })}
@@ -746,6 +1105,7 @@ export function ChannelsEndpointsDialog({ channel, open, onOpenChange }: Props) 
                         size='sm'
                         className='hover:bg-accent h-7 w-7 p-0'
                         onClick={() => handleStartEditModelProtocol(mp)}
+                        disabled={mp.apiFormats.some(isRealtimeProtocol)}
                         aria-label={t('channels.endpoints.modelProtocols.edit', { model: mp.model })}
                       >
                         <Pencil className='h-3.5 w-3.5' />
@@ -756,6 +1116,7 @@ export function ChannelsEndpointsDialog({ channel, open, onOpenChange }: Props) 
                         size='sm'
                         className='hover:text-destructive hover:bg-destructive/10 h-7 w-7 p-0'
                         onClick={() => handleRemoveModelProtocol(mp.model)}
+                        disabled={mp.apiFormats.some(isRealtimeProtocol)}
                         aria-label={t('channels.endpoints.modelProtocols.remove', { model: mp.model })}
                       >
                         <X className='h-3.5 w-3.5' />
@@ -775,11 +1136,11 @@ export function ChannelsEndpointsDialog({ channel, open, onOpenChange }: Props) 
           )}
         </div>
 
-        <DialogFooter className='shrink-0 border-t pt-4'>
+        <DialogFooter pinned divided>
           <Button variant='outline' onClick={() => onOpenChange(false)}>
             {t('common.buttons.cancel')}
           </Button>
-          <Button onClick={handleSave} disabled={updateChannelSettings.isPending}>
+          <Button onClick={handleSave} disabled={updateChannelSettings.isPending || legacyRealtimeEndpoints}>
             {updateChannelSettings.isPending ? t('common.buttons.saving') : t('common.buttons.save')}
           </Button>
         </DialogFooter>
