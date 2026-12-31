@@ -265,6 +265,16 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 	return req, nil
 }
 
+// toolCallID returns the ID Ollama gave the call. Older servers send none, so fall
+// back to one built from the model name and the position of the call.
+func toolCallID(tc ollamaToolCall, model string, index int) string {
+	if tc.ID != "" {
+		return tc.ID
+	}
+
+	return fmt.Sprintf("ollama-%s-%d", model, index)
+}
+
 // toolResultName returns the name of the tool whose result msg carries: its own
 // tool call name if set, otherwise the name of the earlier tool call it answers.
 func toolResultName(previous []llm.Message, msg llm.Message) string {
@@ -480,7 +490,7 @@ func (t *OutboundTransformer) TransformResponse(ctx context.Context, httpResp *h
 				}
 
 				toolCalls = append(toolCalls, llm.ToolCall{
-					ID:   fmt.Sprintf("ollama-%s-%d", ollamaResp.Model, i),
+					ID:   toolCallID(tc, ollamaResp.Model, i),
 					Type: "function",
 					Function: llm.FunctionCall{
 						Name:      tc.Function.Name,
@@ -578,7 +588,7 @@ func (t *OutboundTransformer) transformStreamChunk(_ context.Context, event *htt
 				}
 
 				toolCalls = append(toolCalls, llm.ToolCall{
-					ID:   fmt.Sprintf("ollama-%s-%d", ollamaResp.Model, i),
+					ID:   toolCallID(tc, ollamaResp.Model, i),
 					Type: "function",
 					Function: llm.FunctionCall{
 						Name:      tc.Function.Name,
@@ -718,7 +728,7 @@ func (t *OutboundTransformer) AggregateStreamChunks(ctx context.Context, _ *http
 			}
 
 			toolCalls = append(toolCalls, llm.ToolCall{
-				ID:   fmt.Sprintf("ollama-%s-%d", model, i),
+				ID:   toolCallID(tc, model, i),
 				Type: "function",
 				Function: llm.FunctionCall{
 					Name:      tc.Function.Name,
