@@ -24,6 +24,7 @@ import (
 	"github.com/looplj/axonhub/llm/pipeline"
 	"github.com/looplj/axonhub/llm/streams"
 	"github.com/looplj/axonhub/llm/transformer"
+	"github.com/looplj/axonhub/llm/transformer/decisionbridge"
 	"github.com/looplj/axonhub/llm/transformer/shared"
 )
 
@@ -568,6 +569,7 @@ var errSkipCandidateByCircuitBreaker = errors.New("skip candidate by circuit bre
 
 // PersistentOutboundTransformer wraps an outbound transformer with shared persistence state.
 type PersistentOutboundTransformer struct {
+	decisionBatch                 *decisionbridge.Batch
 	wrapped                       transformer.Outbound
 	state                         *PersistenceState
 	outboundLlmRequestMiddlewares []pipeline.OutboundLlmRequestMiddleware
@@ -750,6 +752,12 @@ func (p *PersistentOutboundTransformer) TransformRequest(ctx context.Context, ll
 		}
 	}
 
+	llmRequest, batch, err := decisionbridge.Convert(llmRequest, outboundFormat)
+	if err != nil {
+		return nil, err
+	}
+	p.decisionBatch = batch
+
 	transformStarted := time.Now()
 	httpRequest, err := p.wrapped.TransformRequest(ctx, llmRequest)
 	if err != nil {
@@ -834,7 +842,11 @@ func containsResponseCustomToolMessages(messages []llm.Message) bool {
 }
 
 func (p *PersistentOutboundTransformer) TransformResponse(ctx context.Context, response *httpclient.Response) (*llm.Response, error) {
-	return p.wrapped.TransformResponse(ctx, response)
+	resp, err := p.wrapped.TransformResponse(ctx, response)
+	if err != nil || p.decisionBatch == nil {
+		return resp, err
+	}
+	return p.decisionBatch.Response(resp, response.Body)
 }
 
 func (p *PersistentOutboundTransformer) TransformStream(ctx context.Context, req *httpclient.Request, stream streams.Stream[*httpclient.StreamEvent]) (streams.Stream[*llm.Response], error) {

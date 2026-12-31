@@ -16,7 +16,19 @@ import (
 	"github.com/looplj/axonhub/llm"
 )
 
-func TestGeminiDecisionsRequiresNativeEndpoint(t *testing.T) {
+func TestDecisionEndpointSelectionPrefersNativeAndRejectsLossyFallback(t *testing.T) {
+	native := objects.ChannelEndpoint{APIFormat: llm.APIFormatGeminiDecisions.String()}
+	system := objects.ChannelEndpoint{APIFormat: llm.APIFormatTypeSafeSystemOne.String()}
+	req := &llm.Request{APIFormat: llm.APIFormatGeminiDecisions, RequestType: llm.RequestTypeGeminiDecisions,
+		Decisions: &llm.DecisionsRequest{Body: []byte(`{"input":"test","questions":{"q":{"type":"noul","instructions":"ok?"}}}`)}}
+	require.Equal(t, native.APIFormat, SelectAPIFormat([]objects.ChannelEndpoint{system, native}, req))
+	require.Equal(t, system.APIFormat, SelectAPIFormat([]objects.ChannelEndpoint{system}, req))
+	req.Decisions.Body = []byte(`{"input":"test","questions":{"q":{"type":"noul","instructions":"ok?"}},"provider_extension":true}`)
+	require.Empty(t, SelectAPIFormat([]objects.ChannelEndpoint{system}, req))
+	require.Equal(t, native.APIFormat, SelectAPIFormat([]objects.ChannelEndpoint{system, native}, req))
+}
+
+func TestGeminiDecisionsWithoutConvertiblePayloadRequiresNativeEndpoint(t *testing.T) {
 	gemini := &llm.Request{RequestType: llm.RequestTypeGeminiDecisions, APIFormat: llm.APIFormatGeminiDecisions}
 	openAI := &llm.Request{RequestType: llm.RequestTypeDecisions, APIFormat: llm.APIFormatOpenAIDecisions}
 	native := biz.DefaultEndpointsForChannelType(channel.TypeGemini)
