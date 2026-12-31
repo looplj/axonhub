@@ -110,6 +110,46 @@ func TestUpdateSettingsKeepsMaskedSecret(t *testing.T) {
 	require.NotContains(t, listed[0].Config, "s3cret-value")
 }
 
+func TestUpdateSettingsEditsSecretList(t *testing.T) {
+	manager := newTestManager(t, newPluginDB(t))
+	ctx := pluginCtx()
+	installed := installUI(t, manager, uiZip(t, func(_ *testing.T, manifest map[string]any) {
+		manifest["configSchema"] = map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"tokens": map[string]any{
+					"type": "array", "items": map[string]any{"type": "string", "format": "secret"},
+				},
+			},
+		}
+	}, nil))
+	require.NoError(t, manager.UpdateSettings(ctx, installed.ID, 100, map[string]any{
+		"tokens": []string{"first-token", "second-token"},
+	}))
+	shown, err := manager.Get(ctx, installed.ID)
+	require.NoError(t, err)
+	refs := shown.Config["tokens"].([]string)
+	require.Len(t, refs, 2)
+	require.NotContains(t, refs[0], "first-token")
+	require.NotContains(t, refs[1], "second-token")
+	require.Equal(t, objects.ConfigFormatSecret, configField(t, shown, "tokens").Format)
+
+	require.NoError(t, manager.UpdateSettings(ctx, installed.ID, 100, map[string]any{
+		"tokens": []string{refs[1], "third-token"},
+	}))
+	require.ErrorContains(t, manager.UpdateSettings(ctx, installed.ID, 100, map[string]any{
+		"tokens": []string{refs[0]},
+	}), "reload plugin settings")
+	loaded := manager.Current().ByID(installed.ID)
+	require.Equal(t, []any{"second-token", "third-token"}, loaded.Config["tokens"])
+	require.Equal(t, []string{SecretMask, SecretMask}, maskConfig(loaded.Manifest.ConfigSchema, loaded.Config)["tokens"])
+
+	require.NoError(t, manager.UpdateSettings(ctx, installed.ID, 100, map[string]any{"tokens": []string{}}))
+	loaded = manager.Current().ByID(installed.ID)
+	require.Empty(t, loaded.Config["tokens"])
+	require.Contains(t, loaded.Config, "tokens")
+}
+
 func configField(t *testing.T, plugin *InstalledPlugin, name string) ConfigField {
 	t.Helper()
 	for _, field := range plugin.ConfigFields {

@@ -265,14 +265,14 @@ func CheckSecretDowngrade(oldSchema, newSchema *objects.PluginConfigSchema) erro
 		return nil
 	}
 	for _, name := range slices.Sorted(maps.Keys(oldSchema.Properties)) {
-		if oldSchema.Properties[name].Format != objects.ConfigFormatSecret {
+		if !oldSchema.Properties[name].IsSecret() {
 			continue
 		}
 		if newSchema == nil {
 			continue
 		}
 		next, ok := newSchema.Properties[name]
-		if !ok || next.Format == objects.ConfigFormatSecret {
+		if !ok || next.IsSecret() {
 			continue
 		}
 		return fmt.Errorf("config field %q must remain secret: secret fields cannot be downgraded", name)

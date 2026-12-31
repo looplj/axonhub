@@ -29,6 +29,20 @@ func (_c *PluginScheduleRunCreate) SetScheduleID(v int) *PluginScheduleRunCreate
 	return _c
 }
 
+// SetPlanID sets the "plan_id" field.
+func (_c *PluginScheduleRunCreate) SetPlanID(v string) *PluginScheduleRunCreate {
+	_c.mutation.SetPlanID(v)
+	return _c
+}
+
+// SetNillablePlanID sets the "plan_id" field if the given value is not nil.
+func (_c *PluginScheduleRunCreate) SetNillablePlanID(v *string) *PluginScheduleRunCreate {
+	if v != nil {
+		_c.SetPlanID(*v)
+	}
+	return _c
+}
+
 // SetScheduledAt sets the "scheduled_at" field.
 func (_c *PluginScheduleRunCreate) SetScheduledAt(v time.Time) *PluginScheduleRunCreate {
 	_c.mutation.SetScheduledAt(v)
@@ -111,6 +125,20 @@ func (_c *PluginScheduleRunCreate) SetNillableFinishedAt(v *time.Time) *PluginSc
 	return _c
 }
 
+// SetLeaseUntil sets the "lease_until" field.
+func (_c *PluginScheduleRunCreate) SetLeaseUntil(v int64) *PluginScheduleRunCreate {
+	_c.mutation.SetLeaseUntil(v)
+	return _c
+}
+
+// SetNillableLeaseUntil sets the "lease_until" field if the given value is not nil.
+func (_c *PluginScheduleRunCreate) SetNillableLeaseUntil(v *int64) *PluginScheduleRunCreate {
+	if v != nil {
+		_c.SetLeaseUntil(*v)
+	}
+	return _c
+}
+
 // SetStatus sets the "status" field.
 func (_c *PluginScheduleRunCreate) SetStatus(v string) *PluginScheduleRunCreate {
 	_c.mutation.SetStatus(v)
@@ -124,6 +152,9 @@ func (_c *PluginScheduleRunCreate) Mutation() *PluginScheduleRunMutation {
 
 // Save creates the PluginScheduleRun in the database.
 func (_c *PluginScheduleRunCreate) Save(ctx context.Context) (*PluginScheduleRun, error) {
+	if err := _c.defaults(); err != nil {
+		return nil, err
+	}
 	return withHooks(ctx, _c.sqlSave, _c.mutation, _c.hooks)
 }
 
@@ -149,6 +180,19 @@ func (_c *PluginScheduleRunCreate) ExecX(ctx context.Context) {
 	}
 }
 
+// defaults sets the default values of the builder before save.
+func (_c *PluginScheduleRunCreate) defaults() error {
+	if _, ok := _c.mutation.PlanID(); !ok {
+		v := pluginschedulerun.DefaultPlanID
+		_c.mutation.SetPlanID(v)
+	}
+	if _, ok := _c.mutation.LeaseUntil(); !ok {
+		v := pluginschedulerun.DefaultLeaseUntil
+		_c.mutation.SetLeaseUntil(v)
+	}
+	return nil
+}
+
 // check runs all checks and user-defined validators on the builder.
 func (_c *PluginScheduleRunCreate) check() error {
 	if _, ok := _c.mutation.ScheduleID(); !ok {
@@ -157,6 +201,14 @@ func (_c *PluginScheduleRunCreate) check() error {
 	if v, ok := _c.mutation.ScheduleID(); ok {
 		if err := pluginschedulerun.ScheduleIDValidator(v); err != nil {
 			return &ValidationError{Name: "schedule_id", err: fmt.Errorf(`ent: validator failed for field "PluginScheduleRun.schedule_id": %w`, err)}
+		}
+	}
+	if _, ok := _c.mutation.PlanID(); !ok {
+		return &ValidationError{Name: "plan_id", err: errors.New(`ent: missing required field "PluginScheduleRun.plan_id"`)}
+	}
+	if v, ok := _c.mutation.PlanID(); ok {
+		if err := pluginschedulerun.PlanIDValidator(v); err != nil {
+			return &ValidationError{Name: "plan_id", err: fmt.Errorf(`ent: validator failed for field "PluginScheduleRun.plan_id": %w`, err)}
 		}
 	}
 	if v, ok := _c.mutation.SubmitterID(); ok {
@@ -171,6 +223,9 @@ func (_c *PluginScheduleRunCreate) check() error {
 	}
 	if _, ok := _c.mutation.StartedAt(); !ok {
 		return &ValidationError{Name: "started_at", err: errors.New(`ent: missing required field "PluginScheduleRun.started_at"`)}
+	}
+	if _, ok := _c.mutation.LeaseUntil(); !ok {
+		return &ValidationError{Name: "lease_until", err: errors.New(`ent: missing required field "PluginScheduleRun.lease_until"`)}
 	}
 	if _, ok := _c.mutation.Status(); !ok {
 		return &ValidationError{Name: "status", err: errors.New(`ent: missing required field "PluginScheduleRun.status"`)}
@@ -211,6 +266,10 @@ func (_c *PluginScheduleRunCreate) createSpec() (*PluginScheduleRun, *sqlgraph.C
 		_spec.SetField(pluginschedulerun.FieldScheduleID, field.TypeInt, value)
 		_node.ScheduleID = value
 	}
+	if value, ok := _c.mutation.PlanID(); ok {
+		_spec.SetField(pluginschedulerun.FieldPlanID, field.TypeString, value)
+		_node.PlanID = value
+	}
 	if value, ok := _c.mutation.ScheduledAt(); ok {
 		_spec.SetField(pluginschedulerun.FieldScheduledAt, field.TypeTime, value)
 		_node.ScheduledAt = &value
@@ -238,6 +297,10 @@ func (_c *PluginScheduleRunCreate) createSpec() (*PluginScheduleRun, *sqlgraph.C
 	if value, ok := _c.mutation.FinishedAt(); ok {
 		_spec.SetField(pluginschedulerun.FieldFinishedAt, field.TypeTime, value)
 		_node.FinishedAt = &value
+	}
+	if value, ok := _c.mutation.LeaseUntil(); ok {
+		_spec.SetField(pluginschedulerun.FieldLeaseUntil, field.TypeInt64, value)
+		_node.LeaseUntil = value
 	}
 	if value, ok := _c.mutation.Status(); ok {
 		_spec.SetField(pluginschedulerun.FieldStatus, field.TypeString, value)
@@ -325,6 +388,24 @@ func (u *PluginScheduleRunUpsert) ClearFinishedAt() *PluginScheduleRunUpsert {
 	return u
 }
 
+// SetLeaseUntil sets the "lease_until" field.
+func (u *PluginScheduleRunUpsert) SetLeaseUntil(v int64) *PluginScheduleRunUpsert {
+	u.Set(pluginschedulerun.FieldLeaseUntil, v)
+	return u
+}
+
+// UpdateLeaseUntil sets the "lease_until" field to the value that was provided on create.
+func (u *PluginScheduleRunUpsert) UpdateLeaseUntil() *PluginScheduleRunUpsert {
+	u.SetExcluded(pluginschedulerun.FieldLeaseUntil)
+	return u
+}
+
+// AddLeaseUntil adds v to the "lease_until" field.
+func (u *PluginScheduleRunUpsert) AddLeaseUntil(v int64) *PluginScheduleRunUpsert {
+	u.Add(pluginschedulerun.FieldLeaseUntil, v)
+	return u
+}
+
 // SetStatus sets the "status" field.
 func (u *PluginScheduleRunUpsert) SetStatus(v string) *PluginScheduleRunUpsert {
 	u.Set(pluginschedulerun.FieldStatus, v)
@@ -350,6 +431,9 @@ func (u *PluginScheduleRunUpsertOne) UpdateNewValues() *PluginScheduleRunUpsertO
 	u.create.conflict = append(u.create.conflict, sql.ResolveWith(func(s *sql.UpdateSet) {
 		if _, exists := u.create.mutation.ScheduleID(); exists {
 			s.SetIgnore(pluginschedulerun.FieldScheduleID)
+		}
+		if _, exists := u.create.mutation.PlanID(); exists {
+			s.SetIgnore(pluginschedulerun.FieldPlanID)
 		}
 		if _, exists := u.create.mutation.ScheduledAt(); exists {
 			s.SetIgnore(pluginschedulerun.FieldScheduledAt)
@@ -432,6 +516,27 @@ func (u *PluginScheduleRunUpsertOne) ClearFinishedAt() *PluginScheduleRunUpsertO
 	})
 }
 
+// SetLeaseUntil sets the "lease_until" field.
+func (u *PluginScheduleRunUpsertOne) SetLeaseUntil(v int64) *PluginScheduleRunUpsertOne {
+	return u.Update(func(s *PluginScheduleRunUpsert) {
+		s.SetLeaseUntil(v)
+	})
+}
+
+// AddLeaseUntil adds v to the "lease_until" field.
+func (u *PluginScheduleRunUpsertOne) AddLeaseUntil(v int64) *PluginScheduleRunUpsertOne {
+	return u.Update(func(s *PluginScheduleRunUpsert) {
+		s.AddLeaseUntil(v)
+	})
+}
+
+// UpdateLeaseUntil sets the "lease_until" field to the value that was provided on create.
+func (u *PluginScheduleRunUpsertOne) UpdateLeaseUntil() *PluginScheduleRunUpsertOne {
+	return u.Update(func(s *PluginScheduleRunUpsert) {
+		s.UpdateLeaseUntil()
+	})
+}
+
 // SetStatus sets the "status" field.
 func (u *PluginScheduleRunUpsertOne) SetStatus(v string) *PluginScheduleRunUpsertOne {
 	return u.Update(func(s *PluginScheduleRunUpsert) {
@@ -498,6 +603,7 @@ func (_c *PluginScheduleRunCreateBulk) Save(ctx context.Context) ([]*PluginSched
 	for i := range _c.builders {
 		func(i int, root context.Context) {
 			builder := _c.builders[i]
+			builder.defaults()
 			var mut Mutator = MutateFunc(func(ctx context.Context, m Mutation) (Value, error) {
 				mutation, ok := m.(*PluginScheduleRunMutation)
 				if !ok {
@@ -624,6 +730,9 @@ func (u *PluginScheduleRunUpsertBulk) UpdateNewValues() *PluginScheduleRunUpsert
 			if _, exists := b.mutation.ScheduleID(); exists {
 				s.SetIgnore(pluginschedulerun.FieldScheduleID)
 			}
+			if _, exists := b.mutation.PlanID(); exists {
+				s.SetIgnore(pluginschedulerun.FieldPlanID)
+			}
 			if _, exists := b.mutation.ScheduledAt(); exists {
 				s.SetIgnore(pluginschedulerun.FieldScheduledAt)
 			}
@@ -703,6 +812,27 @@ func (u *PluginScheduleRunUpsertBulk) UpdateFinishedAt() *PluginScheduleRunUpser
 func (u *PluginScheduleRunUpsertBulk) ClearFinishedAt() *PluginScheduleRunUpsertBulk {
 	return u.Update(func(s *PluginScheduleRunUpsert) {
 		s.ClearFinishedAt()
+	})
+}
+
+// SetLeaseUntil sets the "lease_until" field.
+func (u *PluginScheduleRunUpsertBulk) SetLeaseUntil(v int64) *PluginScheduleRunUpsertBulk {
+	return u.Update(func(s *PluginScheduleRunUpsert) {
+		s.SetLeaseUntil(v)
+	})
+}
+
+// AddLeaseUntil adds v to the "lease_until" field.
+func (u *PluginScheduleRunUpsertBulk) AddLeaseUntil(v int64) *PluginScheduleRunUpsertBulk {
+	return u.Update(func(s *PluginScheduleRunUpsert) {
+		s.AddLeaseUntil(v)
+	})
+}
+
+// UpdateLeaseUntil sets the "lease_until" field to the value that was provided on create.
+func (u *PluginScheduleRunUpsertBulk) UpdateLeaseUntil() *PluginScheduleRunUpsertBulk {
+	return u.Update(func(s *PluginScheduleRunUpsert) {
+		s.UpdateLeaseUntil()
 	})
 }
 

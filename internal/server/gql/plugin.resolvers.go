@@ -148,7 +148,7 @@ func (r *mutationResolver) DeletePlugin(ctx context.Context, id objects.GUID, pu
 }
 
 // UpdatePluginTask is the resolver for the updatePluginTask field.
-func (r *mutationResolver) UpdatePluginTask(ctx context.Context, id objects.GUID, key string, paused bool, cron *string, timezone *string) (*PluginTaskState, error) {
+func (r *mutationResolver) UpdatePluginTask(ctx context.Context, id objects.GUID, key string, paused bool, cron *string, timezone *string, maxConcurrency *int) (*PluginTaskState, error) {
 	if err := requirePluginOwner(ctx); err != nil {
 		return nil, err
 	}
@@ -160,7 +160,7 @@ func (r *mutationResolver) UpdatePluginTask(ctx context.Context, id objects.GUID
 	if err != nil {
 		return nil, err
 	}
-	state, err := manager.UpdateTask(ctx, rowID, key, paused, cron, timezone)
+	state, err := manager.UpdateTask(ctx, rowID, key, paused, cron, timezone, maxConcurrency)
 	if err != nil {
 		return nil, err
 	}
@@ -224,6 +224,42 @@ func (r *mutationResolver) EnqueueOwnPluginTask(ctx context.Context, key string,
 		return nil, err
 	}
 	return presentPluginTaskRun(run), nil
+}
+
+// SaveOwnPluginTaskPlan is the resolver for the saveOwnPluginTaskPlan field.
+func (r *mutationResolver) SaveOwnPluginTaskPlan(ctx context.Context, key string, plan PluginTaskPlanInput) (*PluginTaskPlan, error) {
+	call, err := pluginTaskPageCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	manager, err := r.pluginManagerOrErr()
+	if err != nil {
+		return nil, err
+	}
+	saved, err := manager.SaveTaskPlan(ctx, call.InstallationID, key, pluginTaskSubmitter(ctx), objects.PluginTaskPlan{
+		ID: lo.FromPtr(plan.ID), Name: plan.Name, Cron: plan.Cron, Timezone: lo.FromPtr(plan.Timezone),
+		Paused: plan.Paused, Input: plan.Input,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return presentPluginTaskPlan(saved), nil
+}
+
+// DeleteOwnPluginTaskPlan is the resolver for the deleteOwnPluginTaskPlan field.
+func (r *mutationResolver) DeleteOwnPluginTaskPlan(ctx context.Context, key string, planID string) (bool, error) {
+	call, err := pluginTaskPageCaller(ctx)
+	if err != nil {
+		return false, err
+	}
+	manager, err := r.pluginManagerOrErr()
+	if err != nil {
+		return false, err
+	}
+	if err := manager.DeleteTaskPlan(ctx, call.InstallationID, key, planID, pluginTaskSubmitter(ctx)); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // SetPluginKv is the resolver for the setPluginKV field.
@@ -358,6 +394,25 @@ func (r *queryResolver) OwnPluginTaskRuns(ctx context.Context, key string, runID
 	}
 	return lo.Map(runs, func(run *ent.PluginScheduleRun, _ int) *PluginTaskExecution {
 		return presentPluginTaskRun(run)
+	}), nil
+}
+
+// OwnPluginTaskPlans is the resolver for the ownPluginTaskPlans field.
+func (r *queryResolver) OwnPluginTaskPlans(ctx context.Context, key string) ([]*PluginTaskPlan, error) {
+	call, err := pluginTaskPageCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	manager, err := r.pluginManagerOrErr()
+	if err != nil {
+		return nil, err
+	}
+	plans, err := manager.ListTaskPlans(ctx, call.InstallationID, key, pluginTaskSubmitter(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return lo.Map(plans, func(plan objects.PluginTaskPlan, _ int) *PluginTaskPlan {
+		return presentPluginTaskPlan(plan)
 	}), nil
 }
 

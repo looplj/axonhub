@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/MoeForge/moejs"
+	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 	"github.com/samber/lo"
 	"go.uber.org/fx"
@@ -81,6 +82,7 @@ var pluginMetaColumns = []string{
 	entplugin.FieldGrantedPermissions,
 	entplugin.FieldGrantedNetwork,
 	entplugin.FieldConfig,
+	entplugin.FieldConfigRevision,
 }
 
 // RuntimeStatus is this process's view of one plugin. It is not stored.
@@ -669,6 +671,7 @@ func (m *Manager) upgradePlugin(ctx context.Context, current pluginRecord, zip [
 			SetGrantedPermissions(plan.Granted).
 			SetGrantedNetwork(plan.GrantedNetwork).
 			SetConfig(plan.Config).
+			SetConfigRevision(uuid.NewString()).
 			Save(txCtx)
 		if err != nil {
 			return err
@@ -762,6 +765,9 @@ func (m *Manager) UpdateSettings(ctx context.Context, id int, priority int, conf
 	isOwner := scopes.IsDirectOwner(ctx)
 	ctx = authz.WithSystemBypass(ctx, pluginBypassReason)
 	err := m.runInTx(ctx, func(txCtx context.Context) error {
+		if err := m.lockInstallation(txCtx, id); err != nil {
+			return err
+		}
 		row, err := m.oneRecord(txCtx, id)
 		if err != nil {
 			return err
@@ -770,6 +776,9 @@ func (m *Manager) UpdateSettings(ctx context.Context, id int, priority int, conf
 			return xerrors.ForbiddenError("only the Owner can configure a plugin with sql access")
 		}
 		config = keepSecretValues(row.Manifest.ConfigSchema, row.Config, config)
+		if err := restoreSecretLists(row.Manifest.ConfigSchema, row.Config, config, row.ConfigRevision); err != nil {
+			return err
+		}
 		if err := validateStoredConfig(row.Manifest.ConfigSchema, config); err != nil {
 			return err
 		}
@@ -781,6 +790,7 @@ func (m *Manager) UpdateSettings(ctx context.Context, id int, priority int, conf
 		return m.client(txCtx).Plugin.UpdateOneID(id).
 			SetPriority(priority).
 			SetConfig(config).
+			SetConfigRevision(uuid.NewString()).
 			Exec(txCtx)
 	})
 	if err != nil {
@@ -1690,6 +1700,7 @@ type pluginRecord struct {
 	Granted        []string
 	GrantedNetwork []string
 	Config         map[string]any
+	ConfigRevision string
 }
 
 func (row pluginRecord) loaded() *LoadedPlugin {
@@ -1737,6 +1748,7 @@ func (row pluginRecord) entity() *ent.Plugin {
 		GrantedPermissions: item.GrantedPermissions,
 		GrantedNetwork:     item.GrantedNetwork,
 		Config:             item.Config,
+		ConfigRevision:     row.ConfigRevision,
 	}
 }
 

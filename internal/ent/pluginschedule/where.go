@@ -97,6 +97,11 @@ func LeaseUntil(v int64) predicate.PluginSchedule {
 	return predicate.PluginSchedule(sql.FieldEQ(FieldLeaseUntil, v))
 }
 
+// MaxConcurrency applies equality check predicate on the "max_concurrency" field. It's identical to MaxConcurrencyEQ.
+func MaxConcurrency(v int) predicate.PluginSchedule {
+	return predicate.PluginSchedule(sql.FieldEQ(FieldMaxConcurrency, v))
+}
+
 // InstallationIDEQ applies the EQ predicate on the "installation_id" field.
 func InstallationIDEQ(v int) predicate.PluginSchedule {
 	return predicate.PluginSchedule(sql.FieldEQ(FieldInstallationID, v))
@@ -500,6 +505,56 @@ func LeaseUntilLT(v int64) predicate.PluginSchedule {
 // LeaseUntilLTE applies the LTE predicate on the "lease_until" field.
 func LeaseUntilLTE(v int64) predicate.PluginSchedule {
 	return predicate.PluginSchedule(sql.FieldLTE(FieldLeaseUntil, v))
+}
+
+// MaxConcurrencyEQ applies the EQ predicate on the "max_concurrency" field.
+func MaxConcurrencyEQ(v int) predicate.PluginSchedule {
+	return predicate.PluginSchedule(sql.FieldEQ(FieldMaxConcurrency, v))
+}
+
+// MaxConcurrencyNEQ applies the NEQ predicate on the "max_concurrency" field.
+func MaxConcurrencyNEQ(v int) predicate.PluginSchedule {
+	return predicate.PluginSchedule(sql.FieldNEQ(FieldMaxConcurrency, v))
+}
+
+// MaxConcurrencyIn applies the In predicate on the "max_concurrency" field.
+func MaxConcurrencyIn(vs ...int) predicate.PluginSchedule {
+	return predicate.PluginSchedule(sql.FieldIn(FieldMaxConcurrency, vs...))
+}
+
+// MaxConcurrencyNotIn applies the NotIn predicate on the "max_concurrency" field.
+func MaxConcurrencyNotIn(vs ...int) predicate.PluginSchedule {
+	return predicate.PluginSchedule(sql.FieldNotIn(FieldMaxConcurrency, vs...))
+}
+
+// MaxConcurrencyGT applies the GT predicate on the "max_concurrency" field.
+func MaxConcurrencyGT(v int) predicate.PluginSchedule {
+	return predicate.PluginSchedule(sql.FieldGT(FieldMaxConcurrency, v))
+}
+
+// MaxConcurrencyGTE applies the GTE predicate on the "max_concurrency" field.
+func MaxConcurrencyGTE(v int) predicate.PluginSchedule {
+	return predicate.PluginSchedule(sql.FieldGTE(FieldMaxConcurrency, v))
+}
+
+// MaxConcurrencyLT applies the LT predicate on the "max_concurrency" field.
+func MaxConcurrencyLT(v int) predicate.PluginSchedule {
+	return predicate.PluginSchedule(sql.FieldLT(FieldMaxConcurrency, v))
+}
+
+// MaxConcurrencyLTE applies the LTE predicate on the "max_concurrency" field.
+func MaxConcurrencyLTE(v int) predicate.PluginSchedule {
+	return predicate.PluginSchedule(sql.FieldLTE(FieldMaxConcurrency, v))
+}
+
+// PlansIsNil applies the IsNil predicate on the "plans" field.
+func PlansIsNil() predicate.PluginSchedule {
+	return predicate.PluginSchedule(sql.FieldIsNull(FieldPlans))
+}
+
+// PlansNotNil applies the NotNil predicate on the "plans" field.
+func PlansNotNil() predicate.PluginSchedule {
+	return predicate.PluginSchedule(sql.FieldNotNull(FieldPlans))
 }
 
 // And groups predicates with the AND operator between them.

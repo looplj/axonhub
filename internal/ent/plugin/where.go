@@ -109,6 +109,11 @@ func Priority(v int) predicate.Plugin {
 	return predicate.Plugin(sql.FieldEQ(FieldPriority, v))
 }
 
+// ConfigRevision applies equality check predicate on the "config_revision" field. It's identical to ConfigRevisionEQ.
+func ConfigRevision(v string) predicate.Plugin {
+	return predicate.Plugin(sql.FieldEQ(FieldConfigRevision, v))
+}
+
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.
 func CreatedAtEQ(v time.Time) predicate.Plugin {
 	return predicate.Plugin(sql.FieldEQ(FieldCreatedAt, v))
@@ -732,6 +737,71 @@ func ConfigIsNil() predicate.Plugin {
 // ConfigNotNil applies the NotNil predicate on the "config" field.
 func ConfigNotNil() predicate.Plugin {
 	return predicate.Plugin(sql.FieldNotNull(FieldConfig))
+}
+
+// ConfigRevisionEQ applies the EQ predicate on the "config_revision" field.
+func ConfigRevisionEQ(v string) predicate.Plugin {
+	return predicate.Plugin(sql.FieldEQ(FieldConfigRevision, v))
+}
+
+// ConfigRevisionNEQ applies the NEQ predicate on the "config_revision" field.
+func ConfigRevisionNEQ(v string) predicate.Plugin {
+	return predicate.Plugin(sql.FieldNEQ(FieldConfigRevision, v))
+}
+
+// ConfigRevisionIn applies the In predicate on the "config_revision" field.
+func ConfigRevisionIn(vs ...string) predicate.Plugin {
+	return predicate.Plugin(sql.FieldIn(FieldConfigRevision, vs...))
+}
+
+// ConfigRevisionNotIn applies the NotIn predicate on the "config_revision" field.
+func ConfigRevisionNotIn(vs ...string) predicate.Plugin {
+	return predicate.Plugin(sql.FieldNotIn(FieldConfigRevision, vs...))
+}
+
+// ConfigRevisionGT applies the GT predicate on the "config_revision" field.
+func ConfigRevisionGT(v string) predicate.Plugin {
+	return predicate.Plugin(sql.FieldGT(FieldConfigRevision, v))
+}
+
+// ConfigRevisionGTE applies the GTE predicate on the "config_revision" field.
+func ConfigRevisionGTE(v string) predicate.Plugin {
+	return predicate.Plugin(sql.FieldGTE(FieldConfigRevision, v))
+}
+
+// ConfigRevisionLT applies the LT predicate on the "config_revision" field.
+func ConfigRevisionLT(v string) predicate.Plugin {
+	return predicate.Plugin(sql.FieldLT(FieldConfigRevision, v))
+}
+
+// ConfigRevisionLTE applies the LTE predicate on the "config_revision" field.
+func ConfigRevisionLTE(v string) predicate.Plugin {
+	return predicate.Plugin(sql.FieldLTE(FieldConfigRevision, v))
+}
+
+// ConfigRevisionContains applies the Contains predicate on the "config_revision" field.
+func ConfigRevisionContains(v string) predicate.Plugin {
+	return predicate.Plugin(sql.FieldContains(FieldConfigRevision, v))
+}
+
+// ConfigRevisionHasPrefix applies the HasPrefix predicate on the "config_revision" field.
+func ConfigRevisionHasPrefix(v string) predicate.Plugin {
+	return predicate.Plugin(sql.FieldHasPrefix(FieldConfigRevision, v))
+}
+
+// ConfigRevisionHasSuffix applies the HasSuffix predicate on the "config_revision" field.
+func ConfigRevisionHasSuffix(v string) predicate.Plugin {
+	return predicate.Plugin(sql.FieldHasSuffix(FieldConfigRevision, v))
+}
+
+// ConfigRevisionEqualFold applies the EqualFold predicate on the "config_revision" field.
+func ConfigRevisionEqualFold(v string) predicate.Plugin {
+	return predicate.Plugin(sql.FieldEqualFold(FieldConfigRevision, v))
+}
+
+// ConfigRevisionContainsFold applies the ContainsFold predicate on the "config_revision" field.
+func ConfigRevisionContainsFold(v string) predicate.Plugin {
+	return predicate.Plugin(sql.FieldContainsFold(FieldConfigRevision, v))
 }
 
 // And groups predicates with the AND operator between them.

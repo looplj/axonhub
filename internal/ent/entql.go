@@ -331,6 +331,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			plugin.FieldGrantedPermissions: {Type: field.TypeJSON, Column: plugin.FieldGrantedPermissions},
 			plugin.FieldGrantedNetwork:     {Type: field.TypeJSON, Column: plugin.FieldGrantedNetwork},
 			plugin.FieldConfig:             {Type: field.TypeJSON, Column: plugin.FieldConfig},
+			plugin.FieldConfigRevision:     {Type: field.TypeString, Column: plugin.FieldConfigRevision},
 		},
 	}
 	graph.Nodes[12] = &sqlgraph.Node{
@@ -353,6 +354,8 @@ var schemaGraph = func() *sqlgraph.Schema {
 			pluginschedule.FieldActiveRunID:      {Type: field.TypeInt, Column: pluginschedule.FieldActiveRunID},
 			pluginschedule.FieldQueuedRunID:      {Type: field.TypeInt, Column: pluginschedule.FieldQueuedRunID},
 			pluginschedule.FieldLeaseUntil:       {Type: field.TypeInt64, Column: pluginschedule.FieldLeaseUntil},
+			pluginschedule.FieldMaxConcurrency:   {Type: field.TypeInt, Column: pluginschedule.FieldMaxConcurrency},
+			pluginschedule.FieldPlans:            {Type: field.TypeJSON, Column: pluginschedule.FieldPlans},
 		},
 	}
 	graph.Nodes[13] = &sqlgraph.Node{
@@ -367,6 +370,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 		Type: "PluginScheduleRun",
 		Fields: map[string]*sqlgraph.FieldSpec{
 			pluginschedulerun.FieldScheduleID:  {Type: field.TypeInt, Column: pluginschedulerun.FieldScheduleID},
+			pluginschedulerun.FieldPlanID:      {Type: field.TypeString, Column: pluginschedulerun.FieldPlanID},
 			pluginschedulerun.FieldScheduledAt: {Type: field.TypeTime, Column: pluginschedulerun.FieldScheduledAt},
 			pluginschedulerun.FieldQueuedAt:    {Type: field.TypeTime, Column: pluginschedulerun.FieldQueuedAt},
 			pluginschedulerun.FieldSubmitterID: {Type: field.TypeInt, Column: pluginschedulerun.FieldSubmitterID},
@@ -374,6 +378,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			pluginschedulerun.FieldInput:       {Type: field.TypeJSON, Column: pluginschedulerun.FieldInput},
 			pluginschedulerun.FieldStartedAt:   {Type: field.TypeTime, Column: pluginschedulerun.FieldStartedAt},
 			pluginschedulerun.FieldFinishedAt:  {Type: field.TypeTime, Column: pluginschedulerun.FieldFinishedAt},
+			pluginschedulerun.FieldLeaseUntil:  {Type: field.TypeInt64, Column: pluginschedulerun.FieldLeaseUntil},
 			pluginschedulerun.FieldStatus:      {Type: field.TypeString, Column: pluginschedulerun.FieldStatus},
 		},
 	}
@@ -3062,6 +3067,11 @@ func (f *PluginFilter) WhereConfig(p entql.BytesP) {
 	f.Where(p.Field(plugin.FieldConfig))
 }
 
+// WhereConfigRevision applies the entql string predicate on the config_revision field.
+func (f *PluginFilter) WhereConfigRevision(p entql.StringP) {
+	f.Where(p.Field(plugin.FieldConfigRevision))
+}
+
 // addPredicate implements the predicateAdder interface.
 func (_q *PluginScheduleQuery) addPredicate(pred func(s *sql.Selector)) {
 	_q.predicates = append(_q.predicates, pred)
@@ -3147,6 +3157,16 @@ func (f *PluginScheduleFilter) WhereLeaseUntil(p entql.Int64P) {
 	f.Where(p.Field(pluginschedule.FieldLeaseUntil))
 }
 
+// WhereMaxConcurrency applies the entql int predicate on the max_concurrency field.
+func (f *PluginScheduleFilter) WhereMaxConcurrency(p entql.IntP) {
+	f.Where(p.Field(pluginschedule.FieldMaxConcurrency))
+}
+
+// WherePlans applies the entql json.RawMessage predicate on the plans field.
+func (f *PluginScheduleFilter) WherePlans(p entql.BytesP) {
+	f.Where(p.Field(pluginschedule.FieldPlans))
+}
+
 // addPredicate implements the predicateAdder interface.
 func (_q *PluginScheduleRunQuery) addPredicate(pred func(s *sql.Selector)) {
 	_q.predicates = append(_q.predicates, pred)
@@ -3192,6 +3212,11 @@ func (f *PluginScheduleRunFilter) WhereScheduleID(p entql.IntP) {
 	f.Where(p.Field(pluginschedulerun.FieldScheduleID))
 }
 
+// WherePlanID applies the entql string predicate on the plan_id field.
+func (f *PluginScheduleRunFilter) WherePlanID(p entql.StringP) {
+	f.Where(p.Field(pluginschedulerun.FieldPlanID))
+}
+
 // WhereScheduledAt applies the entql time.Time predicate on the scheduled_at field.
 func (f *PluginScheduleRunFilter) WhereScheduledAt(p entql.TimeP) {
 	f.Where(p.Field(pluginschedulerun.FieldScheduledAt))
@@ -3225,6 +3250,11 @@ func (f *PluginScheduleRunFilter) WhereStartedAt(p entql.TimeP) {
 // WhereFinishedAt applies the entql time.Time predicate on the finished_at field.
 func (f *PluginScheduleRunFilter) WhereFinishedAt(p entql.TimeP) {
 	f.Where(p.Field(pluginschedulerun.FieldFinishedAt))
+}
+
+// WhereLeaseUntil applies the entql int64 predicate on the lease_until field.
+func (f *PluginScheduleRunFilter) WhereLeaseUntil(p entql.Int64P) {
+	f.Where(p.Field(pluginschedulerun.FieldLeaseUntil))
 }
 
 // WhereStatus applies the entql string predicate on the status field.

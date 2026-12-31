@@ -30,6 +30,10 @@ const (
 	FieldQueuedRunID = "queued_run_id"
 	// FieldLeaseUntil holds the string denoting the lease_until field in the database.
 	FieldLeaseUntil = "lease_until"
+	// FieldMaxConcurrency holds the string denoting the max_concurrency field in the database.
+	FieldMaxConcurrency = "max_concurrency"
+	// FieldPlans holds the string denoting the plans field in the database.
+	FieldPlans = "plans"
 	// Table holds the table name of the pluginschedule in the database.
 	Table = "plugin_schedules"
 )
@@ -46,6 +50,8 @@ var Columns = []string{
 	FieldActiveRunID,
 	FieldQueuedRunID,
 	FieldLeaseUntil,
+	FieldMaxConcurrency,
+	FieldPlans,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -88,6 +94,8 @@ var (
 	DefaultQueuedRunID int
 	// DefaultLeaseUntil holds the default value on creation for the "lease_until" field.
 	DefaultLeaseUntil int64
+	// DefaultMaxConcurrency holds the default value on creation for the "max_concurrency" field.
+	DefaultMaxConcurrency int
 )
 
 // OrderOption defines the ordering options for the PluginSchedule queries.
@@ -141,4 +149,9 @@ func ByQueuedRunID(opts ...sql.OrderTermOption) OrderOption {
 // ByLeaseUntil orders the results by the lease_until field.
 func ByLeaseUntil(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldLeaseUntil, opts...).ToFunc()
+}
+
+// ByMaxConcurrency orders the results by the max_concurrency field.
+func ByMaxConcurrency(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldMaxConcurrency, opts...).ToFunc()
 }

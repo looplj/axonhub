@@ -9,9 +9,11 @@ import (
 
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
+	"entgo.io/ent/dialect/sql/sqljson"
 	"entgo.io/ent/schema/field"
 	"github.com/looplj/axonhub/internal/ent/pluginschedule"
 	"github.com/looplj/axonhub/internal/ent/predicate"
+	"github.com/looplj/axonhub/internal/objects"
 )
 
 // PluginScheduleUpdate is the builder for updating PluginSchedule entities.
@@ -154,6 +156,45 @@ func (_u *PluginScheduleUpdate) AddLeaseUntil(v int64) *PluginScheduleUpdate {
 	return _u
 }
 
+// SetMaxConcurrency sets the "max_concurrency" field.
+func (_u *PluginScheduleUpdate) SetMaxConcurrency(v int) *PluginScheduleUpdate {
+	_u.mutation.ResetMaxConcurrency()
+	_u.mutation.SetMaxConcurrency(v)
+	return _u
+}
+
+// SetNillableMaxConcurrency sets the "max_concurrency" field if the given value is not nil.
+func (_u *PluginScheduleUpdate) SetNillableMaxConcurrency(v *int) *PluginScheduleUpdate {
+	if v != nil {
+		_u.SetMaxConcurrency(*v)
+	}
+	return _u
+}
+
+// AddMaxConcurrency adds value to the "max_concurrency" field.
+func (_u *PluginScheduleUpdate) AddMaxConcurrency(v int) *PluginScheduleUpdate {
+	_u.mutation.AddMaxConcurrency(v)
+	return _u
+}
+
+// SetPlans sets the "plans" field.
+func (_u *PluginScheduleUpdate) SetPlans(v []objects.PluginTaskPlan) *PluginScheduleUpdate {
+	_u.mutation.SetPlans(v)
+	return _u
+}
+
+// AppendPlans appends value to the "plans" field.
+func (_u *PluginScheduleUpdate) AppendPlans(v []objects.PluginTaskPlan) *PluginScheduleUpdate {
+	_u.mutation.AppendPlans(v)
+	return _u
+}
+
+// ClearPlans clears the value of the "plans" field.
+func (_u *PluginScheduleUpdate) ClearPlans() *PluginScheduleUpdate {
+	_u.mutation.ClearPlans()
+	return _u
+}
+
 // Mutation returns the PluginScheduleMutation object of the builder.
 func (_u *PluginScheduleUpdate) Mutation() *PluginScheduleMutation {
 	return _u.mutation
@@ -251,6 +292,23 @@ func (_u *PluginScheduleUpdate) sqlSave(ctx context.Context) (_node int, err err
 	}
 	if value, ok := _u.mutation.AddedLeaseUntil(); ok {
 		_spec.AddField(pluginschedule.FieldLeaseUntil, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.MaxConcurrency(); ok {
+		_spec.SetField(pluginschedule.FieldMaxConcurrency, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedMaxConcurrency(); ok {
+		_spec.AddField(pluginschedule.FieldMaxConcurrency, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.Plans(); ok {
+		_spec.SetField(pluginschedule.FieldPlans, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedPlans(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, pluginschedule.FieldPlans, value)
+		})
+	}
+	if _u.mutation.PlansCleared() {
+		_spec.ClearField(pluginschedule.FieldPlans, field.TypeJSON)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
@@ -400,6 +458,45 @@ func (_u *PluginScheduleUpdateOne) AddLeaseUntil(v int64) *PluginScheduleUpdateO
 	return _u
 }
 
+// SetMaxConcurrency sets the "max_concurrency" field.
+func (_u *PluginScheduleUpdateOne) SetMaxConcurrency(v int) *PluginScheduleUpdateOne {
+	_u.mutation.ResetMaxConcurrency()
+	_u.mutation.SetMaxConcurrency(v)
+	return _u
+}
+
+// SetNillableMaxConcurrency sets the "max_concurrency" field if the given value is not nil.
+func (_u *PluginScheduleUpdateOne) SetNillableMaxConcurrency(v *int) *PluginScheduleUpdateOne {
+	if v != nil {
+		_u.SetMaxConcurrency(*v)
+	}
+	return _u
+}
+
+// AddMaxConcurrency adds value to the "max_concurrency" field.
+func (_u *PluginScheduleUpdateOne) AddMaxConcurrency(v int) *PluginScheduleUpdateOne {
+	_u.mutation.AddMaxConcurrency(v)
+	return _u
+}
+
+// SetPlans sets the "plans" field.
+func (_u *PluginScheduleUpdateOne) SetPlans(v []objects.PluginTaskPlan) *PluginScheduleUpdateOne {
+	_u.mutation.SetPlans(v)
+	return _u
+}
+
+// AppendPlans appends value to the "plans" field.
+func (_u *PluginScheduleUpdateOne) AppendPlans(v []objects.PluginTaskPlan) *PluginScheduleUpdateOne {
+	_u.mutation.AppendPlans(v)
+	return _u
+}
+
+// ClearPlans clears the value of the "plans" field.
+func (_u *PluginScheduleUpdateOne) ClearPlans() *PluginScheduleUpdateOne {
+	_u.mutation.ClearPlans()
+	return _u
+}
+
 // Mutation returns the PluginScheduleMutation object of the builder.
 func (_u *PluginScheduleUpdateOne) Mutation() *PluginScheduleMutation {
 	return _u.mutation
@@ -527,6 +624,23 @@ func (_u *PluginScheduleUpdateOne) sqlSave(ctx context.Context) (_node *PluginSc
 	}
 	if value, ok := _u.mutation.AddedLeaseUntil(); ok {
 		_spec.AddField(pluginschedule.FieldLeaseUntil, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.MaxConcurrency(); ok {
+		_spec.SetField(pluginschedule.FieldMaxConcurrency, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedMaxConcurrency(); ok {
+		_spec.AddField(pluginschedule.FieldMaxConcurrency, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.Plans(); ok {
+		_spec.SetField(pluginschedule.FieldPlans, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedPlans(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, pluginschedule.FieldPlans, value)
+		})
+	}
+	if _u.mutation.PlansCleared() {
+		_spec.ClearField(pluginschedule.FieldPlans, field.TypeJSON)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	_node = &PluginSchedule{config: _u.config}

@@ -80,7 +80,7 @@ func presentPluginTask(state plugin.TaskState) *PluginTaskState {
 	}
 	return &PluginTaskState{
 		Key: state.Key, Cron: state.Cron, Timezone: state.Timezone, Overridden: state.Overridden,
-		Paused: state.Paused, NextRunAt: state.NextRunAt, Runs: runs,
+		Paused: state.Paused, NextRunAt: state.NextRunAt, Runs: runs, MaxConcurrency: state.MaxConcurrency,
 	}
 }
 
@@ -88,6 +88,14 @@ func presentPluginTaskRun(run *ent.PluginScheduleRun) *PluginTaskExecution {
 	return &PluginTaskExecution{
 		ID: run.ID, ScheduledAt: run.ScheduledAt, QueuedAt: run.QueuedAt,
 		StartedAt: run.StartedAt, FinishedAt: run.FinishedAt, Status: run.Status,
+		PlanID: lo.EmptyableToPtr(run.PlanID),
+	}
+}
+
+func presentPluginTaskPlan(plan objects.PluginTaskPlan) *PluginTaskPlan {
+	return &PluginTaskPlan{
+		ID: plan.ID, Name: plan.Name, Cron: plan.Cron, Timezone: plan.Timezone,
+		Paused: plan.Paused, Input: plan.Input,
 	}
 }
 

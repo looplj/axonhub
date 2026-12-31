@@ -59,6 +59,11 @@ func ScheduleID(v int) predicate.PluginScheduleRun {
 	return predicate.PluginScheduleRun(sql.FieldEQ(FieldScheduleID, v))
 }
 
+// PlanID applies equality check predicate on the "plan_id" field. It's identical to PlanIDEQ.
+func PlanID(v string) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldEQ(FieldPlanID, v))
+}
+
 // ScheduledAt applies equality check predicate on the "scheduled_at" field. It's identical to ScheduledAtEQ.
 func ScheduledAt(v time.Time) predicate.PluginScheduleRun {
 	return predicate.PluginScheduleRun(sql.FieldEQ(FieldScheduledAt, v))
@@ -87,6 +92,11 @@ func StartedAt(v time.Time) predicate.PluginScheduleRun {
 // FinishedAt applies equality check predicate on the "finished_at" field. It's identical to FinishedAtEQ.
 func FinishedAt(v time.Time) predicate.PluginScheduleRun {
 	return predicate.PluginScheduleRun(sql.FieldEQ(FieldFinishedAt, v))
+}
+
+// LeaseUntil applies equality check predicate on the "lease_until" field. It's identical to LeaseUntilEQ.
+func LeaseUntil(v int64) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldEQ(FieldLeaseUntil, v))
 }
 
 // Status applies equality check predicate on the "status" field. It's identical to StatusEQ.
@@ -132,6 +142,71 @@ func ScheduleIDLT(v int) predicate.PluginScheduleRun {
 // ScheduleIDLTE applies the LTE predicate on the "schedule_id" field.
 func ScheduleIDLTE(v int) predicate.PluginScheduleRun {
 	return predicate.PluginScheduleRun(sql.FieldLTE(FieldScheduleID, v))
+}
+
+// PlanIDEQ applies the EQ predicate on the "plan_id" field.
+func PlanIDEQ(v string) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldEQ(FieldPlanID, v))
+}
+
+// PlanIDNEQ applies the NEQ predicate on the "plan_id" field.
+func PlanIDNEQ(v string) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldNEQ(FieldPlanID, v))
+}
+
+// PlanIDIn applies the In predicate on the "plan_id" field.
+func PlanIDIn(vs ...string) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldIn(FieldPlanID, vs...))
+}
+
+// PlanIDNotIn applies the NotIn predicate on the "plan_id" field.
+func PlanIDNotIn(vs ...string) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldNotIn(FieldPlanID, vs...))
+}
+
+// PlanIDGT applies the GT predicate on the "plan_id" field.
+func PlanIDGT(v string) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldGT(FieldPlanID, v))
+}
+
+// PlanIDGTE applies the GTE predicate on the "plan_id" field.
+func PlanIDGTE(v string) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldGTE(FieldPlanID, v))
+}
+
+// PlanIDLT applies the LT predicate on the "plan_id" field.
+func PlanIDLT(v string) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldLT(FieldPlanID, v))
+}
+
+// PlanIDLTE applies the LTE predicate on the "plan_id" field.
+func PlanIDLTE(v string) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldLTE(FieldPlanID, v))
+}
+
+// PlanIDContains applies the Contains predicate on the "plan_id" field.
+func PlanIDContains(v string) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldContains(FieldPlanID, v))
+}
+
+// PlanIDHasPrefix applies the HasPrefix predicate on the "plan_id" field.
+func PlanIDHasPrefix(v string) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldHasPrefix(FieldPlanID, v))
+}
+
+// PlanIDHasSuffix applies the HasSuffix predicate on the "plan_id" field.
+func PlanIDHasSuffix(v string) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldHasSuffix(FieldPlanID, v))
+}
+
+// PlanIDEqualFold applies the EqualFold predicate on the "plan_id" field.
+func PlanIDEqualFold(v string) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldEqualFold(FieldPlanID, v))
+}
+
+// PlanIDContainsFold applies the ContainsFold predicate on the "plan_id" field.
+func PlanIDContainsFold(v string) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldContainsFold(FieldPlanID, v))
 }
 
 // ScheduledAtEQ applies the EQ predicate on the "scheduled_at" field.
@@ -432,6 +507,46 @@ func FinishedAtIsNil() predicate.PluginScheduleRun {
 // FinishedAtNotNil applies the NotNil predicate on the "finished_at" field.
 func FinishedAtNotNil() predicate.PluginScheduleRun {
 	return predicate.PluginScheduleRun(sql.FieldNotNull(FieldFinishedAt))
+}
+
+// LeaseUntilEQ applies the EQ predicate on the "lease_until" field.
+func LeaseUntilEQ(v int64) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldEQ(FieldLeaseUntil, v))
+}
+
+// LeaseUntilNEQ applies the NEQ predicate on the "lease_until" field.
+func LeaseUntilNEQ(v int64) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldNEQ(FieldLeaseUntil, v))
+}
+
+// LeaseUntilIn applies the In predicate on the "lease_until" field.
+func LeaseUntilIn(vs ...int64) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldIn(FieldLeaseUntil, vs...))
+}
+
+// LeaseUntilNotIn applies the NotIn predicate on the "lease_until" field.
+func LeaseUntilNotIn(vs ...int64) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldNotIn(FieldLeaseUntil, vs...))
+}
+
+// LeaseUntilGT applies the GT predicate on the "lease_until" field.
+func LeaseUntilGT(v int64) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldGT(FieldLeaseUntil, v))
+}
+
+// LeaseUntilGTE applies the GTE predicate on the "lease_until" field.
+func LeaseUntilGTE(v int64) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldGTE(FieldLeaseUntil, v))
+}
+
+// LeaseUntilLT applies the LT predicate on the "lease_until" field.
+func LeaseUntilLT(v int64) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldLT(FieldLeaseUntil, v))
+}
+
+// LeaseUntilLTE applies the LTE predicate on the "lease_until" field.
+func LeaseUntilLTE(v int64) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldLTE(FieldLeaseUntil, v))
 }
 
 // StatusEQ applies the EQ predicate on the "status" field.

@@ -48,8 +48,10 @@ type Plugin struct {
 	// Owner-granted subset of manifest.network.
 	GrantedNetwork []string `json:"granted_network,omitempty"`
 	// Plugin configuration object validated against manifest.configSchema.
-	Config       map[string]interface{} `json:"config,omitempty"`
-	selectValues sql.SelectValues
+	Config map[string]interface{} `json:"config,omitempty"`
+	// ConfigRevision holds the value of the "config_revision" field.
+	ConfigRevision string `json:"config_revision,omitempty"`
+	selectValues   sql.SelectValues
 }
 
 // scanValues returns the types for scanning values from sql.Rows.
@@ -63,7 +65,7 @@ func (*Plugin) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullBool)
 		case plugin.FieldID, plugin.FieldDeletedAt, plugin.FieldPriority:
 			values[i] = new(sql.NullInt64)
-		case plugin.FieldPluginID, plugin.FieldName, plugin.FieldVersion, plugin.FieldDescription, plugin.FieldPackageSha256:
+		case plugin.FieldPluginID, plugin.FieldName, plugin.FieldVersion, plugin.FieldDescription, plugin.FieldPackageSha256, plugin.FieldConfigRevision:
 			values[i] = new(sql.NullString)
 		case plugin.FieldCreatedAt, plugin.FieldUpdatedAt:
 			values[i] = new(sql.NullTime)
@@ -186,6 +188,12 @@ func (_m *Plugin) assignValues(columns []string, values []any) error {
 					return fmt.Errorf("unmarshal field config: %w", err)
 				}
 			}
+		case plugin.FieldConfigRevision:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field config_revision", values[i])
+			} else if value.Valid {
+				_m.ConfigRevision = value.String
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -266,6 +274,9 @@ func (_m *Plugin) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("config=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Config))
+	builder.WriteString(", ")
+	builder.WriteString("config_revision=")
+	builder.WriteString(_m.ConfigRevision)
 	builder.WriteByte(')')
 	return builder.String()
 }

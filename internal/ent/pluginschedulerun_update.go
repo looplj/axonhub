@@ -63,6 +63,27 @@ func (_u *PluginScheduleRunUpdate) ClearFinishedAt() *PluginScheduleRunUpdate {
 	return _u
 }
 
+// SetLeaseUntil sets the "lease_until" field.
+func (_u *PluginScheduleRunUpdate) SetLeaseUntil(v int64) *PluginScheduleRunUpdate {
+	_u.mutation.ResetLeaseUntil()
+	_u.mutation.SetLeaseUntil(v)
+	return _u
+}
+
+// SetNillableLeaseUntil sets the "lease_until" field if the given value is not nil.
+func (_u *PluginScheduleRunUpdate) SetNillableLeaseUntil(v *int64) *PluginScheduleRunUpdate {
+	if v != nil {
+		_u.SetLeaseUntil(*v)
+	}
+	return _u
+}
+
+// AddLeaseUntil adds value to the "lease_until" field.
+func (_u *PluginScheduleRunUpdate) AddLeaseUntil(v int64) *PluginScheduleRunUpdate {
+	_u.mutation.AddLeaseUntil(v)
+	return _u
+}
+
 // SetStatus sets the "status" field.
 func (_u *PluginScheduleRunUpdate) SetStatus(v string) *PluginScheduleRunUpdate {
 	_u.mutation.SetStatus(v)
@@ -161,6 +182,12 @@ func (_u *PluginScheduleRunUpdate) sqlSave(ctx context.Context) (_node int, err 
 	if _u.mutation.FinishedAtCleared() {
 		_spec.ClearField(pluginschedulerun.FieldFinishedAt, field.TypeTime)
 	}
+	if value, ok := _u.mutation.LeaseUntil(); ok {
+		_spec.SetField(pluginschedulerun.FieldLeaseUntil, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedLeaseUntil(); ok {
+		_spec.AddField(pluginschedulerun.FieldLeaseUntil, field.TypeInt64, value)
+	}
 	if value, ok := _u.mutation.Status(); ok {
 		_spec.SetField(pluginschedulerun.FieldStatus, field.TypeString, value)
 	}
@@ -217,6 +244,27 @@ func (_u *PluginScheduleRunUpdateOne) SetNillableFinishedAt(v *time.Time) *Plugi
 // ClearFinishedAt clears the value of the "finished_at" field.
 func (_u *PluginScheduleRunUpdateOne) ClearFinishedAt() *PluginScheduleRunUpdateOne {
 	_u.mutation.ClearFinishedAt()
+	return _u
+}
+
+// SetLeaseUntil sets the "lease_until" field.
+func (_u *PluginScheduleRunUpdateOne) SetLeaseUntil(v int64) *PluginScheduleRunUpdateOne {
+	_u.mutation.ResetLeaseUntil()
+	_u.mutation.SetLeaseUntil(v)
+	return _u
+}
+
+// SetNillableLeaseUntil sets the "lease_until" field if the given value is not nil.
+func (_u *PluginScheduleRunUpdateOne) SetNillableLeaseUntil(v *int64) *PluginScheduleRunUpdateOne {
+	if v != nil {
+		_u.SetLeaseUntil(*v)
+	}
+	return _u
+}
+
+// AddLeaseUntil adds value to the "lease_until" field.
+func (_u *PluginScheduleRunUpdateOne) AddLeaseUntil(v int64) *PluginScheduleRunUpdateOne {
+	_u.mutation.AddLeaseUntil(v)
 	return _u
 }
 
@@ -347,6 +395,12 @@ func (_u *PluginScheduleRunUpdateOne) sqlSave(ctx context.Context) (_node *Plugi
 	}
 	if _u.mutation.FinishedAtCleared() {
 		_spec.ClearField(pluginschedulerun.FieldFinishedAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.LeaseUntil(); ok {
+		_spec.SetField(pluginschedulerun.FieldLeaseUntil, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedLeaseUntil(); ok {
+		_spec.AddField(pluginschedulerun.FieldLeaseUntil, field.TypeInt64, value)
 	}
 	if value, ok := _u.mutation.Status(); ok {
 		_spec.SetField(pluginschedulerun.FieldStatus, field.TypeString, value)

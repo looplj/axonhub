@@ -112,7 +112,7 @@ func TestEnqueueOwnPluginTaskGraphQL(t *testing.T) {
   "schemaVersion":1, "id":"acme.page-task", "name":"Page task", "version":"1.0.0",
   "axonhubVersion":"^1.0.0", "pluginApiVersion":1,
   "tasks":{
-    "report":{"schedule":{"cron":"0 2 * * *"}, "allowPageSubmit":true},
+    "report":{"allowPageSubmit":true},
     "private":{"schedule":{"cron":"0 2 * * *"}}
   },
   "ui":{"pages":[{"key":"status","entry":"ui/page.html","title":"Status"}]}
@@ -156,6 +156,35 @@ func TestEnqueueOwnPluginTaskGraphQL(t *testing.T) {
 	_, outsideInstallation, raw := fx.post("/admin/plugins/"+pluginPagesID+"/graphql", fx.ownerToken, history, nil, proj.ID)
 	require.NotContains(t, outsideInstallation, "errors", raw)
 	require.Empty(t, outsideInstallation["data"].(map[string]any)["ownPluginTaskRuns"])
+
+	const plans = `query { ownPluginTaskPlans(key:"report") { id name cron paused input } }`
+	_, empty, raw := fx.post(path, fx.ownerToken, plans, nil, proj.ID)
+	require.NotContains(t, empty, "errors", raw)
+	require.Empty(t, empty["data"].(map[string]any)["ownPluginTaskPlans"])
+	const save = `mutation Save($plan: PluginTaskPlanInput!) {
+  saveOwnPluginTaskPlan(key:"report", plan:$plan) { id name cron paused input }
+}`
+	plan := map[string]any{"name": "Daily report", "cron": "30 3 * * *", "paused": false, "input": map[string]any{"label": "Daily"}}
+	_, createdPlan, raw := fx.post(path, fx.ownerToken, save, map[string]any{"plan": plan}, proj.ID)
+	require.NotContains(t, createdPlan, "errors", raw)
+	created := createdPlan["data"].(map[string]any)["saveOwnPluginTaskPlan"].(map[string]any)
+	require.Equal(t, "Daily report", created["name"])
+	plan["id"], plan["paused"] = created["id"], true
+	_, denied, raw = fx.post(path, fx.ownerToken, save, map[string]any{"plan": plan})
+	require.Contains(t, denied, "errors", raw)
+	_, updatedPlan, raw := fx.post(path, fx.ownerToken, save, map[string]any{"plan": plan}, proj.ID)
+	require.NotContains(t, updatedPlan, "errors", raw)
+	updated := updatedPlan["data"].(map[string]any)["saveOwnPluginTaskPlan"].(map[string]any)
+	require.Equal(t, created["id"], updated["id"])
+	require.Equal(t, true, updated["paused"])
+	_, listed, raw := fx.post(path, fx.ownerToken, plans, nil, proj.ID)
+	require.NotContains(t, listed, "errors", raw)
+	require.Equal(t, []any{updated}, listed["data"].(map[string]any)["ownPluginTaskPlans"])
+	_, deleted, raw := fx.post(path, fx.ownerToken, `mutation Delete($id: String!) {
+  deleteOwnPluginTaskPlan(key:"report", planId:$id)
+}`, map[string]any{"id": created["id"]}, proj.ID)
+	require.NotContains(t, deleted, "errors", raw)
+	require.Equal(t, true, deleted["data"].(map[string]any)["deleteOwnPluginTaskPlan"])
 }
 
 func TestPluginTaskGraphQLAndBadges(t *testing.T) {

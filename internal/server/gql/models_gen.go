@@ -415,6 +415,7 @@ type PassThroughSettings struct {
 
 type PluginTaskExecution struct {
 	ID          int        `json:"id"`
+	PlanID      *string    `json:"planId,omitempty"`
 	ScheduledAt *time.Time `json:"scheduledAt,omitempty"`
 	QueuedAt    *time.Time `json:"queuedAt,omitempty"`
 	StartedAt   time.Time  `json:"startedAt"`
@@ -422,14 +423,33 @@ type PluginTaskExecution struct {
 	Status      string     `json:"status"`
 }
 
+type PluginTaskPlan struct {
+	ID       string                 `json:"id"`
+	Name     string                 `json:"name"`
+	Cron     string                 `json:"cron"`
+	Timezone string                 `json:"timezone"`
+	Paused   bool                   `json:"paused"`
+	Input    objects.JSONRawMessage `json:"input,omitempty"`
+}
+
+type PluginTaskPlanInput struct {
+	ID       *string                `json:"id,omitempty"`
+	Name     string                 `json:"name"`
+	Cron     string                 `json:"cron"`
+	Timezone *string                `json:"timezone,omitempty"`
+	Paused   bool                   `json:"paused"`
+	Input    objects.JSONRawMessage `json:"input,omitempty"`
+}
+
 type PluginTaskState struct {
-	Key        string                 `json:"key"`
-	Cron       string                 `json:"cron"`
-	Timezone   string                 `json:"timezone"`
-	Overridden bool                   `json:"overridden"`
-	Paused     bool                   `json:"paused"`
-	NextRunAt  *time.Time             `json:"nextRunAt,omitempty"`
-	Runs       []*PluginTaskExecution `json:"runs"`
+	Key            string                 `json:"key"`
+	Cron           string                 `json:"cron"`
+	Timezone       string                 `json:"timezone"`
+	Overridden     bool                   `json:"overridden"`
+	Paused         bool                   `json:"paused"`
+	MaxConcurrency int                    `json:"maxConcurrency"`
+	NextRunAt      *time.Time             `json:"nextRunAt,omitempty"`
+	Runs           []*PluginTaskExecution `json:"runs"`
 }
 
 type PromptProtectionRulePreviewInput struct {

@@ -203,7 +203,7 @@ func (m *Manager) presentRecord(row pluginRecord, statuses map[int]RuntimeStatus
 		ManifestNetwork:     cloneStrings(row.Manifest.NetworkGrants()),
 		ManifestHooks:       presentHooks(row.Manifest.Hooks),
 		ConfigFields:        configFields(row.Manifest.ConfigSchema),
-		Config:              maskConfig(row.Manifest.ConfigSchema, row.Config),
+		Config:              editableConfig(row.Manifest.ConfigSchema, row.Config, row.ConfigRevision),
 		RuntimeStatus:       status,
 		RuntimeError:        reason,
 	}
@@ -238,6 +238,7 @@ func recordFromEntity(row *ent.Plugin) pluginRecord {
 		Granted:        cloneStrings(row.GrantedPermissions),
 		GrantedNetwork: cloneStrings(row.GrantedNetwork),
 		Config:         cloneConfig(row.Config),
+		ConfigRevision: row.ConfigRevision,
 	}
 }
 
@@ -265,16 +266,20 @@ func configFields(schema *objects.PluginConfigSchema) []ConfigField {
 	fields := make([]ConfigField, 0, len(names))
 	for _, name := range names {
 		prop := schema.Properties[name]
+		format, defaultValue := prop.Format, defaultJSON(prop.Default)
+		if prop.IsSecretList() {
+			format, defaultValue = objects.ConfigFormatSecret, ""
+		}
 		fields = append(fields, ConfigField{
 			Name:        name,
 			Type:        prop.Type,
 			Title:       prop.Title,
 			Description: prop.Description,
-			Format:      prop.Format,
+			Format:      format,
 			EnumValues:  enumStrings(prop.Enum),
 			Minimum:     prop.Minimum,
 			Maximum:     prop.Maximum,
-			DefaultJSON: defaultJSON(prop.Default),
+			DefaultJSON: defaultValue,
 			Required:    slices.Contains(schema.Required, name),
 		})
 	}

@@ -13,10 +13,12 @@ import (
 	"testing"
 	"time"
 
+	entsql "entgo.io/ent/dialect/sql"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/looplj/axonhub/internal/ent"
+	"github.com/looplj/axonhub/internal/ent/migrate"
 	"github.com/looplj/axonhub/internal/ent/pluginschedule"
 	"github.com/looplj/axonhub/internal/objects"
 )
@@ -113,7 +115,7 @@ export function onTask(ctx, run) {
 	duplicate, err = peer.claimTask(ctx, installed.ID, "report", taskTrigger{slot: &next}, next)
 	require.NoError(t, err)
 	require.Nil(t, duplicate)
-	require.NoError(t, manager.finishTask(ctx, run, "succeeded", slot.Add(30*time.Second)))
+	require.NoError(t, manager.finishTask(ctx, installed.ID, run, "succeeded", slot.Add(30*time.Second)))
 
 	// Another tick in the skipped minute cannot reclaim that slot.
 	duplicate, err = peer.claimTask(ctx, installed.ID, "report", taskTrigger{slot: &next}, next)
@@ -156,7 +158,7 @@ export function onTask(ctx, run) {
 	require.Equal(t, "succeeded", state[0].Runs[0].Status)
 
 	override := "0 2 * * *"
-	updated, err := peer.UpdateTask(ctx, installed.ID, "report", true, &override, nil)
+	updated, err := peer.UpdateTask(ctx, installed.ID, "report", true, &override, nil, nil)
 	require.NoError(t, err)
 	require.True(t, updated.Paused)
 	require.True(t, updated.Overridden)
@@ -211,6 +213,93 @@ func TestPluginTaskDispatchResumesWhenWorkerFreesSlot(t *testing.T) {
 	require.Equal(t, states[0].Runs[0].ScheduledAt, states[1].Runs[0].ScheduledAt)
 }
 
+func TestPluginTaskPlansShareConcurrencyWithManualRuns(t *testing.T) {
+	client := newPluginDB(t)
+	manager := newTestManager(t, client)
+	peer := newTestManager(t, client)
+	ctx := pluginCtx()
+	installed := installUI(t, manager, uiZip(t, func(_ *testing.T, manifest map[string]any) {
+		manifest["id"] = "acme.task-plans"
+		manifest["tasks"] = map[string]objects.PluginTaskSpec{"report": {AllowPageSubmit: true}}
+	}, map[string]string{
+		"plugin.js":    "export function onTask() {}",
+		"ui/page.html": "<html></html>",
+	}))
+	require.NoError(t, manager.Enable(ctx, installed.ID, nil, nil))
+	const key = "report"
+	state, err := manager.UpdateTask(ctx, installed.ID, key, false, nil, nil, new(2))
+	require.NoError(t, err)
+	require.Nil(t, state.NextRunAt)
+	require.Equal(t, 2, state.MaxConcurrency)
+	submitter := TaskSubmitter{UserID: 42}
+	first, err := manager.SaveTaskPlan(ctx, installed.ID, key, submitter, objects.PluginTaskPlan{
+		Name: "First", Cron: "* * * * *", Input: objects.JSONRawMessage(`{"label":"first"}`),
+	})
+	require.NoError(t, err)
+	second, err := manager.SaveTaskPlan(ctx, installed.ID, key, submitter, objects.PluginTaskPlan{Name: "Second", Cron: "* * * * *"})
+	require.NoError(t, err)
+	row := client.PluginSchedule.Query().Where(pluginschedule.InstallationIDEQ(installed.ID)).OnlyX(ctx)
+	// Simulate the first due minute after creation without waiting for a real minute boundary.
+	for i := range row.Plans {
+		row.Plans[i].LastSlot = 0
+	}
+	require.NoError(t, client.PluginSchedule.UpdateOneID(row.ID).SetPlans(row.Plans).Exec(ctx))
+	now := time.Now().UTC()
+	minute := now.Truncate(time.Minute)
+	require.NoError(t, manager.enqueueDueTaskPlans(ctx, installed.ID, row.ID, minute))
+	require.NoError(t, peer.enqueueDueTaskPlans(ctx, installed.ID, row.ID, minute))
+	runs, err := peer.ListSubmittedTaskRuns(ctx, installed.ID, key, submitter, nil)
+	require.NoError(t, err)
+	require.Len(t, runs, 2)
+	require.Equal(t, first.ID, runs[1].PlanID)
+	require.JSONEq(t, `{"label":"first"}`, string(runs[1].Input))
+	require.Equal(t, second.ID, runs[0].PlanID)
+
+	active, err := manager.claimTask(ctx, installed.ID, key, taskTrigger{queuedRunID: runs[1].ID}, now)
+	require.NoError(t, err)
+	require.Equal(t, runStatusRunning, active.Status)
+	parallel, err := peer.claimTask(ctx, installed.ID, key, taskTrigger{queuedRunID: runs[0].ID}, now)
+	require.NoError(t, err)
+	require.Equal(t, runStatusRunning, parallel.Status)
+	manual, err := manager.EnqueueTask(ctx, installed.ID, key, TaskSubmission{Submitter: submitter})
+	require.NoError(t, err)
+	_, err = peer.claimTask(ctx, installed.ID, key, taskTrigger{queuedRunID: manual.ID}, now)
+	require.ErrorIs(t, err, errTaskBusy)
+	require.NoError(t, manager.finishTask(ctx, installed.ID, active, "succeeded", now))
+	claimed, err := peer.claimTask(ctx, installed.ID, key, taskTrigger{queuedRunID: manual.ID}, now)
+	require.NoError(t, err)
+	require.Equal(t, manual.ID, claimed.ID)
+	require.Nil(t, claimed.ScheduledAt)
+	require.NoError(t, manager.DeleteTaskPlan(ctx, installed.ID, key, first.ID, submitter))
+}
+
+func TestPluginTaskPlanMigrationPreservesLegacyRuns(t *testing.T) {
+	client := newPluginDB(t)
+	ctx := pluginCtx()
+	db := client.Driver().(*entsql.Driver).DB()
+	for _, statement := range []string{
+		"DROP INDEX plugin_schedule_runs_by_schedule_plan_slot",
+		"ALTER TABLE plugin_schedule_runs DROP COLUMN plan_id",
+		"ALTER TABLE plugin_schedule_runs DROP COLUMN lease_until",
+		"CREATE UNIQUE INDEX plugin_schedule_runs_by_schedule_slot ON plugin_schedule_runs (schedule_id, scheduled_at)",
+	} {
+		_, err := db.ExecContext(ctx, statement)
+		require.NoError(t, err)
+	}
+	slot := time.Now().UTC().Truncate(time.Minute)
+	_, err := db.ExecContext(ctx, "INSERT INTO plugin_schedule_runs (schedule_id, scheduled_at, started_at, status) VALUES (?, ?, ?, ?)",
+		1, slot, slot, "succeeded")
+	require.NoError(t, err)
+
+	require.NoError(t, client.Schema.Create(ctx, migrate.WithDropIndex(true), migrate.WithDropColumn(true)))
+	legacy := client.PluginScheduleRun.Query().OnlyX(ctx)
+	require.Empty(t, legacy.PlanID)
+	require.Zero(t, legacy.LeaseUntil)
+	require.True(t, legacy.ScheduledAt.Equal(slot))
+	require.NoError(t, client.PluginScheduleRun.Create().SetScheduleID(legacy.ScheduleID).SetPlanID("new-plan").
+		SetScheduledAt(slot).SetStartedAt(slot).SetStatus(runStatusQueued).Exec(ctx))
+}
+
 func TestPluginTaskRunSurvivesUpgrade(t *testing.T) {
 	client := newPluginDB(t)
 	manager := newTestManager(t, client)
@@ -249,7 +338,7 @@ func TestPluginTaskRunSurvivesUpgrade(t *testing.T) {
 	require.NotEqual(t, installed.PackageSha256, upgrade.Plugin.PackageSha256)
 	require.NoError(t, runCtx.Err())
 
-	require.NoError(t, manager.finishTask(ctx, run, "succeeded", time.Now().UTC()))
+	require.NoError(t, manager.finishTask(ctx, installed.ID, run, "succeeded", time.Now().UTC()))
 	next, err := manager.RunTask(ctx, installed.ID, "report")
 	require.NoError(t, err)
 	require.Equal(t, "succeeded", next.Status)
@@ -287,9 +376,9 @@ func TestQueuedPluginTaskOutlivesSubmitter(t *testing.T) {
 		"ui/page.html": "<html></html>",
 	}))
 	require.NoError(t, manager.Enable(ctx, installed.ID, nil, []string{fetchExact}))
-	_, err := manager.UpdateTask(ctx, installed.ID, "report", true, nil, nil)
+	_, err := manager.UpdateTask(ctx, installed.ID, "report", true, nil, nil, nil)
 	require.NoError(t, err)
-	_, err = manager.UpdateTask(ctx, installed.ID, "scheduled", true, nil, nil)
+	_, err = manager.UpdateTask(ctx, installed.ID, "scheduled", true, nil, nil, nil)
 	require.NoError(t, err)
 
 	active, err := manager.claimTask(ctx, installed.ID, "report", taskTrigger{}, time.Now())
@@ -305,8 +394,6 @@ func TestQueuedPluginTaskOutlivesSubmitter(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, runStatusQueued, queued.Status)
 	require.NotNil(t, queued.QueuedAt)
-	_, err = manager.EnqueueTask(ctx, installed.ID, "report", submission)
-	require.ErrorIs(t, err, errTaskQueued)
 
 	peer := newTestManager(t, client)
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -316,7 +403,7 @@ func TestQueuedPluginTaskOutlivesSubmitter(t *testing.T) {
 	})
 	_, err = peer.claimTask(ctx, installed.ID, "report", taskTrigger{queuedRunID: queued.ID}, time.Now())
 	require.ErrorIs(t, err, errTaskBusy)
-	require.NoError(t, manager.finishTask(ctx, active, "succeeded", time.Now()))
+	require.NoError(t, manager.finishTask(ctx, installed.ID, active, "succeeded", time.Now()))
 	require.NoError(t, manager.Stop(ctx))
 
 	tickCtx, endTick := context.WithTimeout(context.Background(), time.Second)
@@ -327,7 +414,7 @@ func TestQueuedPluginTaskOutlivesSubmitter(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("queued run did not start")
 	}
-	_, err = peer.UpdateTask(ctx, installed.ID, "scheduled", false, nil, nil)
+	_, err = peer.UpdateTask(ctx, installed.ID, "scheduled", false, nil, nil, nil)
 	require.NoError(t, err)
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
 		peer.scanTasks(ctx)

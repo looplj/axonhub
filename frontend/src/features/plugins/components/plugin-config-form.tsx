@@ -38,7 +38,7 @@ export function PluginConfigForm({ plugin }: PluginConfigFormProps) {
     const nextValues: Record<string, FieldValue> = {};
     const nextSecrets: Record<string, { edited: boolean; value: string }> = {};
     for (const field of saved.fields) {
-      if (field.format === 'secret') {
+      if (field.format === 'secret' && field.type !== 'array') {
         nextSecrets[field.name] = { edited: false, value: '' };
         continue;
       }
@@ -56,7 +56,7 @@ export function PluginConfigForm({ plugin }: PluginConfigFormProps) {
     }
     const config: Record<string, unknown> = {};
     for (const field of plugin.configFields) {
-      if (field.format === 'secret') {
+      if (field.format === 'secret' && field.type !== 'array') {
         const secret = secrets[field.name];
         config[field.name] = secret?.edited && secret.value !== '' ? secret.value : PLUGIN_SECRET_MASK;
         continue;
@@ -68,7 +68,10 @@ export function PluginConfigForm({ plugin }: PluginConfigFormProps) {
       }
       if (field.type === 'array') {
         // Blank rows are dropped; an empty list is saved as [] so clearing a defaulted list sticks.
-        config[field.name] = (Array.isArray(raw) ? raw : []).map((item) => item.trim()).filter((item) => item !== '');
+        const items = Array.isArray(raw) ? raw : [];
+        config[field.name] = items
+          .map((item) => (field.format === 'secret' ? item : item.trim()))
+          .filter((item) => item.trim() !== '');
         continue;
       }
       // An empty input means unset; an empty string would fail enum checks and does not satisfy required.
@@ -161,7 +164,14 @@ function ConfigInput({
         )}
       </Label>
       {field.description && <p className='text-muted-foreground text-sm'>{field.description}</p>}
-      {field.format === 'secret' ? (
+      {field.type === 'array' ? (
+        <StringListInput
+          id={inputID}
+          items={Array.isArray(value) ? value : []}
+          onChange={onValueChange}
+          secret={field.format === 'secret'}
+        />
+      ) : field.format === 'secret' ? (
         <Input
           id={inputID}
           type='password'
@@ -184,8 +194,6 @@ function ConfigInput({
             ))}
           </SelectContent>
         </Select>
-      ) : field.type === 'array' ? (
-        <StringListInput id={inputID} items={Array.isArray(value) ? value : []} onChange={onValueChange} />
       ) : field.type === 'boolean' ? (
         <Switch id={inputID} checked={value === true} onCheckedChange={onValueChange} />
       ) : (
@@ -204,42 +212,57 @@ function ConfigInput({
   );
 }
 
-function StringListInput({ id, items, onChange }: { id: string; items: string[]; onChange: (items: string[]) => void }) {
+function StringListInput({
+  id,
+  items,
+  onChange,
+  secret,
+}: {
+  id: string;
+  items: string[];
+  onChange: (items: string[]) => void;
+  secret: boolean;
+}) {
   const { t } = useTranslation();
-  // Always render at least one row so an empty list still offers an input to type into.
-  const rows = items.length > 0 ? items : [''];
+  // Keep ordinary list inputs available when empty. Secret entries are added explicitly.
+  const rows = secret || items.length > 0 ? items : [''];
 
   return (
     <div className='space-y-2'>
-      {rows.map((item, index) => (
-        <div key={index} className='flex items-center gap-2'>
-          <Input
-            id={index === 0 ? id : undefined}
-            value={item}
-            placeholder={t('plugins.config.itemPlaceholder', { index: index + 1 })}
-            onChange={(event) => onChange(rows.map((current, i) => (i === index ? event.target.value : current)))}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                onChange([...rows.slice(0, index + 1), '', ...rows.slice(index + 1)]);
-              }
-            }}
-          />
-          <Button
-            type='button'
-            variant='ghost'
-            size='icon'
-            className='text-muted-foreground hover:text-destructive size-9 shrink-0'
-            aria-label={t('plugins.config.removeItem')}
-            title={t('plugins.config.removeItem')}
-            disabled={rows.length === 1 && item === ''}
-            onClick={() => onChange(rows.filter((_, i) => i !== index))}
-          >
-            <IconX className='size-4' />
-          </Button>
-        </div>
-      ))}
-      <Button type='button' variant='outline' size='sm' onClick={() => onChange([...rows, ''])}>
+      {rows.map((item, index) => {
+        const masked = secret && item.startsWith(`${PLUGIN_SECRET_MASK}:`);
+        return (
+          <div key={index} className='flex items-center gap-2'>
+            <Input
+              id={index === 0 ? id : undefined}
+              type={secret ? 'password' : 'text'}
+              autoComplete={secret ? 'new-password' : undefined}
+              value={masked ? '' : item}
+              placeholder={masked ? t('plugins.config.secretPlaceholder') : t('plugins.config.itemPlaceholder', { index: index + 1 })}
+              onChange={(event) => onChange(rows.map((current, i) => (i === index ? event.target.value : current)))}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  onChange([...rows.slice(0, index + 1), '', ...rows.slice(index + 1)]);
+                }
+              }}
+            />
+            <Button
+              type='button'
+              variant='ghost'
+              size='icon'
+              className='text-muted-foreground hover:text-destructive size-9 shrink-0'
+              aria-label={t('plugins.config.removeItem')}
+              title={t('plugins.config.removeItem')}
+              disabled={!secret && rows.length === 1 && item === ''}
+              onClick={() => onChange(rows.filter((_, i) => i !== index))}
+            >
+              <IconX className='size-4' />
+            </Button>
+          </div>
+        );
+      })}
+      <Button id={rows.length === 0 ? id : undefined} type='button' variant='outline' size='sm' onClick={() => onChange([...rows, ''])}>
         <IconPlus className='size-4' />
         {t('plugins.config.addItem')}
       </Button>

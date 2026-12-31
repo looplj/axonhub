@@ -210,7 +210,7 @@ func skipGraphqlTransaction(oc *graphql.OperationContext) bool {
 		switch f.Name {
 		case "bulkImportChannels", "applyCatalogImport", "checkProviderQuotas", "resetChannelQuotaNow":
 			return true
-		case "runPluginTask", "enqueuePluginTask", "enqueueOwnPluginTask", "enablePlugin", "installPlugin", "installPluginFromMarket", "pluginTableOperation":
+		case "runPluginTask", "enqueuePluginTask", "enqueueOwnPluginTask", "saveOwnPluginTaskPlan", "deleteOwnPluginTaskPlan", "enablePlugin", "installPlugin", "installPluginFromMarket", "pluginTableOperation":
 			// Plugin tasks and storage operations manage their own transactions.
 			return true
 		}

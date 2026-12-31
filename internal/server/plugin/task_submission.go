@@ -16,7 +16,6 @@ import (
 	"errors"
 	"time"
 
-	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
 
 	"github.com/looplj/axonhub/internal/authz"
@@ -29,6 +28,7 @@ import (
 )
 
 const maxTaskInputBytes = 16 << 10
+const maxQueuedTaskRuns = 20
 
 type TaskSubmitter struct {
 	UserID    int
@@ -49,12 +49,9 @@ func (m *Manager) EnqueueTask(ctx context.Context, installationID int, key strin
 	if activeTaskPlugin(m.Current(), installationID) == nil {
 		return nil, errors.New("plugin is not active")
 	}
-	input := bytes.TrimSpace(submission.Input)
-	if len(submission.Input) > maxTaskInputBytes {
-		return nil, xerrors.ValidationError("plugin task input exceeds 16 KiB")
-	}
-	if len(input) > 0 && (input[0] != '{' || !json.Valid(input)) {
-		return nil, xerrors.ValidationError("plugin task input must be a JSON object")
+	input, err := validatedTaskInput(submission.Input)
+	if err != nil {
+		return nil, err
 	}
 
 	return authz.RunAsHost(ctx, m.db, "enqueue plugin task", func(ctx context.Context) (*ent.PluginScheduleRun, error) {
@@ -80,27 +77,17 @@ func (m *Manager) EnqueueTask(ctx context.Context, installationID int, key strin
 			}
 
 			client := m.client(ctx)
-			if id := submission.Submitter.ProjectID; id != nil {
-				exists, err := client.Project.Query().Where(project.IDEQ(*id), project.StatusEQ(project.StatusActive)).Exist(ctx)
-				if err != nil {
-					return err
-				}
-				if !exists {
-					return xerrors.ForbiddenError("plugin task project is unavailable")
-				}
+			if err := checkTaskProject(ctx, client, submission.Submitter.ProjectID); err != nil {
+				return err
 			}
-			query := client.PluginSchedule.Query().Where(
+			row, err := client.PluginSchedule.Query().Where(
 				pluginschedule.InstallationIDEQ(installationID), pluginschedule.KeyEQ(key),
-			)
-			if m.db.Driver().Dialect() != dialect.SQLite {
-				query.Modify(func(s *entsql.Selector) { s.ForUpdate() })
-			}
-			row, err := query.Only(ctx)
+			).Only(ctx)
 			if err != nil {
 				return err
 			}
-			if row.QueuedRunID != 0 {
-				return errTaskQueued
+			if err := checkTaskQueueCapacity(ctx, client, row.ID); err != nil {
+				return err
 			}
 			now := time.Now().UTC()
 			create := client.PluginScheduleRun.Create().SetScheduleID(row.ID).
@@ -113,16 +100,48 @@ func (m *Manager) EnqueueTask(ctx context.Context, installationID int, key strin
 			if err != nil {
 				return err
 			}
-			if err := client.PluginSchedule.UpdateOneID(row.ID).SetQueuedRunID(run.ID).Exec(ctx); err != nil {
-				return err
-			}
-			return pruneTaskHistory(ctx, client, row.ID, row.ActiveRunID)
+			return pruneTaskHistory(ctx, client, row.ID)
 		})
 		if err != nil {
 			return nil, err
 		}
 		return run, nil
 	})
+}
+
+func validatedTaskInput(value objects.JSONRawMessage) (objects.JSONRawMessage, error) {
+	if len(value) > maxTaskInputBytes {
+		return nil, xerrors.ValidationError("plugin task input exceeds 16 KiB")
+	}
+	input := bytes.TrimSpace(value)
+	if len(input) > 0 && (input[0] != '{' || !json.Valid(input)) {
+		return nil, xerrors.ValidationError("plugin task input must be a JSON object")
+	}
+	return input, nil
+}
+
+func checkTaskProject(ctx context.Context, client *ent.Client, id *int) error {
+	if id == nil {
+		return nil
+	}
+	exists, err := client.Project.Query().Where(project.IDEQ(*id), project.StatusEQ(project.StatusActive)).Exist(ctx)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return xerrors.ForbiddenError("plugin task project is unavailable")
+	}
+	return nil
+}
+
+func checkTaskQueueCapacity(ctx context.Context, client *ent.Client, scheduleID int) error {
+	count, err := client.PluginScheduleRun.Query().Where(
+		pluginschedulerun.ScheduleIDEQ(scheduleID), pluginschedulerun.StatusEQ(runStatusQueued),
+	).Count(ctx)
+	if err == nil && count >= maxQueuedTaskRuns {
+		return errTaskQueueFull
+	}
+	return err
 }
 
 // ListSubmittedTaskRuns returns history within the authorized installation, user and project.

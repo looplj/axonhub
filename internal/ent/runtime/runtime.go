@@ -581,6 +581,12 @@ func init() {
 	pluginDescConfig := pluginFields[11].Descriptor()
 	// plugin.DefaultConfig holds the default value on creation for the config field.
 	plugin.DefaultConfig = pluginDescConfig.Default.(map[string]interface{})
+	// pluginDescConfigRevision is the schema descriptor for config_revision field.
+	pluginDescConfigRevision := pluginFields[12].Descriptor()
+	// plugin.DefaultConfigRevision holds the default value on creation for the config_revision field.
+	plugin.DefaultConfigRevision = pluginDescConfigRevision.Default.(string)
+	// plugin.ConfigRevisionValidator is a validator for the "config_revision" field. It is called by the builders before save.
+	plugin.ConfigRevisionValidator = pluginDescConfigRevision.Validators[0].(func(string) error)
 	pluginschedule.Policy = privacy.NewPolicies(schema.PluginSchedule{})
 	pluginschedule.Hooks[0] = func(next ent.Mutator) ent.Mutator {
 		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
@@ -646,6 +652,10 @@ func init() {
 	pluginscheduleDescLeaseUntil := pluginscheduleFields[8].Descriptor()
 	// pluginschedule.DefaultLeaseUntil holds the default value on creation for the lease_until field.
 	pluginschedule.DefaultLeaseUntil = pluginscheduleDescLeaseUntil.Default.(int64)
+	// pluginscheduleDescMaxConcurrency is the schema descriptor for max_concurrency field.
+	pluginscheduleDescMaxConcurrency := pluginscheduleFields[9].Descriptor()
+	// pluginschedule.DefaultMaxConcurrency holds the default value on creation for the max_concurrency field.
+	pluginschedule.DefaultMaxConcurrency = pluginscheduleDescMaxConcurrency.Default.(int)
 	pluginschedulerun.Policy = privacy.NewPolicies(schema.PluginScheduleRun{})
 	pluginschedulerun.Hooks[0] = func(next ent.Mutator) ent.Mutator {
 		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
@@ -661,16 +671,26 @@ func init() {
 	pluginschedulerunDescScheduleID := pluginschedulerunFields[0].Descriptor()
 	// pluginschedulerun.ScheduleIDValidator is a validator for the "schedule_id" field. It is called by the builders before save.
 	pluginschedulerun.ScheduleIDValidator = pluginschedulerunDescScheduleID.Validators[0].(func(int) error)
+	// pluginschedulerunDescPlanID is the schema descriptor for plan_id field.
+	pluginschedulerunDescPlanID := pluginschedulerunFields[1].Descriptor()
+	// pluginschedulerun.DefaultPlanID holds the default value on creation for the plan_id field.
+	pluginschedulerun.DefaultPlanID = pluginschedulerunDescPlanID.Default.(string)
+	// pluginschedulerun.PlanIDValidator is a validator for the "plan_id" field. It is called by the builders before save.
+	pluginschedulerun.PlanIDValidator = pluginschedulerunDescPlanID.Validators[0].(func(string) error)
 	// pluginschedulerunDescSubmitterID is the schema descriptor for submitter_id field.
-	pluginschedulerunDescSubmitterID := pluginschedulerunFields[3].Descriptor()
+	pluginschedulerunDescSubmitterID := pluginschedulerunFields[4].Descriptor()
 	// pluginschedulerun.SubmitterIDValidator is a validator for the "submitter_id" field. It is called by the builders before save.
 	pluginschedulerun.SubmitterIDValidator = pluginschedulerunDescSubmitterID.Validators[0].(func(int) error)
 	// pluginschedulerunDescProjectID is the schema descriptor for project_id field.
-	pluginschedulerunDescProjectID := pluginschedulerunFields[4].Descriptor()
+	pluginschedulerunDescProjectID := pluginschedulerunFields[5].Descriptor()
 	// pluginschedulerun.ProjectIDValidator is a validator for the "project_id" field. It is called by the builders before save.
 	pluginschedulerun.ProjectIDValidator = pluginschedulerunDescProjectID.Validators[0].(func(int) error)
+	// pluginschedulerunDescLeaseUntil is the schema descriptor for lease_until field.
+	pluginschedulerunDescLeaseUntil := pluginschedulerunFields[9].Descriptor()
+	// pluginschedulerun.DefaultLeaseUntil holds the default value on creation for the lease_until field.
+	pluginschedulerun.DefaultLeaseUntil = pluginschedulerunDescLeaseUntil.Default.(int64)
 	// pluginschedulerunDescStatus is the schema descriptor for status field.
-	pluginschedulerunDescStatus := pluginschedulerunFields[8].Descriptor()
+	pluginschedulerunDescStatus := pluginschedulerunFields[10].Descriptor()
 	// pluginschedulerun.StatusValidator is a validator for the "status" field. It is called by the builders before save.
 	pluginschedulerun.StatusValidator = func() func(string) error {
 		validators := pluginschedulerunDescStatus.Validators

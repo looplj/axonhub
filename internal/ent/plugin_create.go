@@ -193,6 +193,20 @@ func (_c *PluginCreate) SetConfig(v map[string]interface{}) *PluginCreate {
 	return _c
 }
 
+// SetConfigRevision sets the "config_revision" field.
+func (_c *PluginCreate) SetConfigRevision(v string) *PluginCreate {
+	_c.mutation.SetConfigRevision(v)
+	return _c
+}
+
+// SetNillableConfigRevision sets the "config_revision" field if the given value is not nil.
+func (_c *PluginCreate) SetNillableConfigRevision(v *string) *PluginCreate {
+	if v != nil {
+		_c.SetConfigRevision(*v)
+	}
+	return _c
+}
+
 // Mutation returns the PluginMutation object of the builder.
 func (_c *PluginCreate) Mutation() *PluginMutation {
 	return _c.mutation
@@ -288,6 +302,10 @@ func (_c *PluginCreate) defaults() error {
 		v := plugin.DefaultConfig
 		_c.mutation.SetConfig(v)
 	}
+	if _, ok := _c.mutation.ConfigRevision(); !ok {
+		v := plugin.DefaultConfigRevision
+		_c.mutation.SetConfigRevision(v)
+	}
 	return nil
 }
 
@@ -334,6 +352,14 @@ func (_c *PluginCreate) check() error {
 	}
 	if _, ok := _c.mutation.Priority(); !ok {
 		return &ValidationError{Name: "priority", err: errors.New(`ent: missing required field "Plugin.priority"`)}
+	}
+	if _, ok := _c.mutation.ConfigRevision(); !ok {
+		return &ValidationError{Name: "config_revision", err: errors.New(`ent: missing required field "Plugin.config_revision"`)}
+	}
+	if v, ok := _c.mutation.ConfigRevision(); ok {
+		if err := plugin.ConfigRevisionValidator(v); err != nil {
+			return &ValidationError{Name: "config_revision", err: fmt.Errorf(`ent: validator failed for field "Plugin.config_revision": %w`, err)}
+		}
 	}
 	return nil
 }
@@ -421,6 +447,10 @@ func (_c *PluginCreate) createSpec() (*Plugin, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Config(); ok {
 		_spec.SetField(plugin.FieldConfig, field.TypeJSON, value)
 		_node.Config = value
+	}
+	if value, ok := _c.mutation.ConfigRevision(); ok {
+		_spec.SetField(plugin.FieldConfigRevision, field.TypeString, value)
+		_node.ConfigRevision = value
 	}
 	return _node, _spec
 }
@@ -693,6 +723,18 @@ func (u *PluginUpsert) UpdateConfig() *PluginUpsert {
 // ClearConfig clears the value of the "config" field.
 func (u *PluginUpsert) ClearConfig() *PluginUpsert {
 	u.SetNull(plugin.FieldConfig)
+	return u
+}
+
+// SetConfigRevision sets the "config_revision" field.
+func (u *PluginUpsert) SetConfigRevision(v string) *PluginUpsert {
+	u.Set(plugin.FieldConfigRevision, v)
+	return u
+}
+
+// UpdateConfigRevision sets the "config_revision" field to the value that was provided on create.
+func (u *PluginUpsert) UpdateConfigRevision() *PluginUpsert {
+	u.SetExcluded(plugin.FieldConfigRevision)
 	return u
 }
 
@@ -1000,6 +1042,20 @@ func (u *PluginUpsertOne) UpdateConfig() *PluginUpsertOne {
 func (u *PluginUpsertOne) ClearConfig() *PluginUpsertOne {
 	return u.Update(func(s *PluginUpsert) {
 		s.ClearConfig()
+	})
+}
+
+// SetConfigRevision sets the "config_revision" field.
+func (u *PluginUpsertOne) SetConfigRevision(v string) *PluginUpsertOne {
+	return u.Update(func(s *PluginUpsert) {
+		s.SetConfigRevision(v)
+	})
+}
+
+// UpdateConfigRevision sets the "config_revision" field to the value that was provided on create.
+func (u *PluginUpsertOne) UpdateConfigRevision() *PluginUpsertOne {
+	return u.Update(func(s *PluginUpsert) {
+		s.UpdateConfigRevision()
 	})
 }
 
@@ -1473,6 +1529,20 @@ func (u *PluginUpsertBulk) UpdateConfig() *PluginUpsertBulk {
 func (u *PluginUpsertBulk) ClearConfig() *PluginUpsertBulk {
 	return u.Update(func(s *PluginUpsert) {
 		s.ClearConfig()
+	})
+}
+
+// SetConfigRevision sets the "config_revision" field.
+func (u *PluginUpsertBulk) SetConfigRevision(v string) *PluginUpsertBulk {
+	return u.Update(func(s *PluginUpsert) {
+		s.SetConfigRevision(v)
+	})
+}
+
+// UpdateConfigRevision sets the "config_revision" field to the value that was provided on create.
+func (u *PluginUpsertBulk) UpdateConfigRevision() *PluginUpsertBulk {
+	return u.Update(func(s *PluginUpsert) {
+		s.UpdateConfigRevision()
 	})
 }
 

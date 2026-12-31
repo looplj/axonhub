@@ -35,6 +35,8 @@ func (PluginSchedule) Fields() []ent.Field {
 		field.Int("active_run_id").Default(0),
 		field.Int("queued_run_id").Default(0),
 		field.Int64("lease_until").Default(0),
+		field.Int("max_concurrency").Default(0),
+		field.JSON("plans", []objects.PluginTaskPlan{}).Optional(),
 	}
 }
 
@@ -60,6 +62,7 @@ type PluginScheduleRun struct{ ent.Schema }
 func (PluginScheduleRun) Fields() []ent.Field {
 	return []ent.Field{
 		field.Int("schedule_id").Immutable().Positive(),
+		field.String("plan_id").MaxLen(36).Immutable().Default(""),
 		field.Time("scheduled_at").Immutable().Optional().Nillable(),
 		field.Time("queued_at").Immutable().Optional().Nillable(),
 		field.Int("submitter_id").Positive().Immutable().Optional().Nillable(),
@@ -67,13 +70,14 @@ func (PluginScheduleRun) Fields() []ent.Field {
 		field.JSON("input", objects.JSONRawMessage{}).Immutable().Optional(),
 		field.Time("started_at"),
 		field.Time("finished_at").Optional().Nillable(),
+		field.Int64("lease_until").Default(0),
 		field.String("status").MaxLen(16).NotEmpty(),
 	}
 }
 
 func (PluginScheduleRun) Indexes() []ent.Index {
 	return []ent.Index{
-		index.Fields("schedule_id", "scheduled_at").StorageKey("plugin_schedule_runs_by_schedule_slot").Unique(),
+		index.Fields("schedule_id", "plan_id", "scheduled_at").StorageKey("plugin_schedule_runs_by_schedule_plan_slot").Unique(),
 		index.Fields("schedule_id", "id").StorageKey("plugin_schedule_runs_by_schedule_id"),
 	}
 }

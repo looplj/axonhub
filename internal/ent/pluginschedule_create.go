@@ -11,6 +11,7 @@ import (
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	"entgo.io/ent/schema/field"
 	"github.com/looplj/axonhub/internal/ent/pluginschedule"
+	"github.com/looplj/axonhub/internal/objects"
 )
 
 // PluginScheduleCreate is the builder for creating a PluginSchedule entity.
@@ -131,6 +132,26 @@ func (_c *PluginScheduleCreate) SetNillableLeaseUntil(v *int64) *PluginScheduleC
 	return _c
 }
 
+// SetMaxConcurrency sets the "max_concurrency" field.
+func (_c *PluginScheduleCreate) SetMaxConcurrency(v int) *PluginScheduleCreate {
+	_c.mutation.SetMaxConcurrency(v)
+	return _c
+}
+
+// SetNillableMaxConcurrency sets the "max_concurrency" field if the given value is not nil.
+func (_c *PluginScheduleCreate) SetNillableMaxConcurrency(v *int) *PluginScheduleCreate {
+	if v != nil {
+		_c.SetMaxConcurrency(*v)
+	}
+	return _c
+}
+
+// SetPlans sets the "plans" field.
+func (_c *PluginScheduleCreate) SetPlans(v []objects.PluginTaskPlan) *PluginScheduleCreate {
+	_c.mutation.SetPlans(v)
+	return _c
+}
+
 // Mutation returns the PluginScheduleMutation object of the builder.
 func (_c *PluginScheduleCreate) Mutation() *PluginScheduleMutation {
 	return _c.mutation
@@ -196,6 +217,10 @@ func (_c *PluginScheduleCreate) defaults() error {
 		v := pluginschedule.DefaultLeaseUntil
 		_c.mutation.SetLeaseUntil(v)
 	}
+	if _, ok := _c.mutation.MaxConcurrency(); !ok {
+		v := pluginschedule.DefaultMaxConcurrency
+		_c.mutation.SetMaxConcurrency(v)
+	}
 	return nil
 }
 
@@ -247,6 +272,9 @@ func (_c *PluginScheduleCreate) check() error {
 	}
 	if _, ok := _c.mutation.LeaseUntil(); !ok {
 		return &ValidationError{Name: "lease_until", err: errors.New(`ent: missing required field "PluginSchedule.lease_until"`)}
+	}
+	if _, ok := _c.mutation.MaxConcurrency(); !ok {
+		return &ValidationError{Name: "max_concurrency", err: errors.New(`ent: missing required field "PluginSchedule.max_concurrency"`)}
 	}
 	return nil
 }
@@ -310,6 +338,14 @@ func (_c *PluginScheduleCreate) createSpec() (*PluginSchedule, *sqlgraph.CreateS
 	if value, ok := _c.mutation.LeaseUntil(); ok {
 		_spec.SetField(pluginschedule.FieldLeaseUntil, field.TypeInt64, value)
 		_node.LeaseUntil = value
+	}
+	if value, ok := _c.mutation.MaxConcurrency(); ok {
+		_spec.SetField(pluginschedule.FieldMaxConcurrency, field.TypeInt, value)
+		_node.MaxConcurrency = value
+	}
+	if value, ok := _c.mutation.Plans(); ok {
+		_spec.SetField(pluginschedule.FieldPlans, field.TypeJSON, value)
+		_node.Plans = value
 	}
 	return _node, _spec
 }
@@ -468,6 +504,42 @@ func (u *PluginScheduleUpsert) UpdateLeaseUntil() *PluginScheduleUpsert {
 // AddLeaseUntil adds v to the "lease_until" field.
 func (u *PluginScheduleUpsert) AddLeaseUntil(v int64) *PluginScheduleUpsert {
 	u.Add(pluginschedule.FieldLeaseUntil, v)
+	return u
+}
+
+// SetMaxConcurrency sets the "max_concurrency" field.
+func (u *PluginScheduleUpsert) SetMaxConcurrency(v int) *PluginScheduleUpsert {
+	u.Set(pluginschedule.FieldMaxConcurrency, v)
+	return u
+}
+
+// UpdateMaxConcurrency sets the "max_concurrency" field to the value that was provided on create.
+func (u *PluginScheduleUpsert) UpdateMaxConcurrency() *PluginScheduleUpsert {
+	u.SetExcluded(pluginschedule.FieldMaxConcurrency)
+	return u
+}
+
+// AddMaxConcurrency adds v to the "max_concurrency" field.
+func (u *PluginScheduleUpsert) AddMaxConcurrency(v int) *PluginScheduleUpsert {
+	u.Add(pluginschedule.FieldMaxConcurrency, v)
+	return u
+}
+
+// SetPlans sets the "plans" field.
+func (u *PluginScheduleUpsert) SetPlans(v []objects.PluginTaskPlan) *PluginScheduleUpsert {
+	u.Set(pluginschedule.FieldPlans, v)
+	return u
+}
+
+// UpdatePlans sets the "plans" field to the value that was provided on create.
+func (u *PluginScheduleUpsert) UpdatePlans() *PluginScheduleUpsert {
+	u.SetExcluded(pluginschedule.FieldPlans)
+	return u
+}
+
+// ClearPlans clears the value of the "plans" field.
+func (u *PluginScheduleUpsert) ClearPlans() *PluginScheduleUpsert {
+	u.SetNull(pluginschedule.FieldPlans)
 	return u
 }
 
@@ -642,6 +714,48 @@ func (u *PluginScheduleUpsertOne) AddLeaseUntil(v int64) *PluginScheduleUpsertOn
 func (u *PluginScheduleUpsertOne) UpdateLeaseUntil() *PluginScheduleUpsertOne {
 	return u.Update(func(s *PluginScheduleUpsert) {
 		s.UpdateLeaseUntil()
+	})
+}
+
+// SetMaxConcurrency sets the "max_concurrency" field.
+func (u *PluginScheduleUpsertOne) SetMaxConcurrency(v int) *PluginScheduleUpsertOne {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.SetMaxConcurrency(v)
+	})
+}
+
+// AddMaxConcurrency adds v to the "max_concurrency" field.
+func (u *PluginScheduleUpsertOne) AddMaxConcurrency(v int) *PluginScheduleUpsertOne {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.AddMaxConcurrency(v)
+	})
+}
+
+// UpdateMaxConcurrency sets the "max_concurrency" field to the value that was provided on create.
+func (u *PluginScheduleUpsertOne) UpdateMaxConcurrency() *PluginScheduleUpsertOne {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.UpdateMaxConcurrency()
+	})
+}
+
+// SetPlans sets the "plans" field.
+func (u *PluginScheduleUpsertOne) SetPlans(v []objects.PluginTaskPlan) *PluginScheduleUpsertOne {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.SetPlans(v)
+	})
+}
+
+// UpdatePlans sets the "plans" field to the value that was provided on create.
+func (u *PluginScheduleUpsertOne) UpdatePlans() *PluginScheduleUpsertOne {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.UpdatePlans()
+	})
+}
+
+// ClearPlans clears the value of the "plans" field.
+func (u *PluginScheduleUpsertOne) ClearPlans() *PluginScheduleUpsertOne {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.ClearPlans()
 	})
 }
 
@@ -982,6 +1096,48 @@ func (u *PluginScheduleUpsertBulk) AddLeaseUntil(v int64) *PluginScheduleUpsertB
 func (u *PluginScheduleUpsertBulk) UpdateLeaseUntil() *PluginScheduleUpsertBulk {
 	return u.Update(func(s *PluginScheduleUpsert) {
 		s.UpdateLeaseUntil()
+	})
+}
+
+// SetMaxConcurrency sets the "max_concurrency" field.
+func (u *PluginScheduleUpsertBulk) SetMaxConcurrency(v int) *PluginScheduleUpsertBulk {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.SetMaxConcurrency(v)
+	})
+}
+
+// AddMaxConcurrency adds v to the "max_concurrency" field.
+func (u *PluginScheduleUpsertBulk) AddMaxConcurrency(v int) *PluginScheduleUpsertBulk {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.AddMaxConcurrency(v)
+	})
+}
+
+// UpdateMaxConcurrency sets the "max_concurrency" field to the value that was provided on create.
+func (u *PluginScheduleUpsertBulk) UpdateMaxConcurrency() *PluginScheduleUpsertBulk {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.UpdateMaxConcurrency()
+	})
+}
+
+// SetPlans sets the "plans" field.
+func (u *PluginScheduleUpsertBulk) SetPlans(v []objects.PluginTaskPlan) *PluginScheduleUpsertBulk {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.SetPlans(v)
+	})
+}
+
+// UpdatePlans sets the "plans" field to the value that was provided on create.
+func (u *PluginScheduleUpsertBulk) UpdatePlans() *PluginScheduleUpsertBulk {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.UpdatePlans()
+	})
+}
+
+// ClearPlans clears the value of the "plans" field.
+func (u *PluginScheduleUpsertBulk) ClearPlans() *PluginScheduleUpsertBulk {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.ClearPlans()
 	})
 }
 

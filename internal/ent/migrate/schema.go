@@ -416,6 +416,7 @@ var (
 		{Name: "granted_permissions", Type: field.TypeJSON, Nullable: true},
 		{Name: "granted_network", Type: field.TypeJSON, Nullable: true},
 		{Name: "config", Type: field.TypeJSON, Nullable: true},
+		{Name: "config_revision", Type: field.TypeString, Size: 36, Default: ""},
 	}
 	// PluginsTable holds the schema information for the "plugins" table.
 	PluginsTable = &schema.Table{
@@ -442,6 +443,8 @@ var (
 		{Name: "active_run_id", Type: field.TypeInt, Default: 0},
 		{Name: "queued_run_id", Type: field.TypeInt, Default: 0},
 		{Name: "lease_until", Type: field.TypeInt64, Default: 0},
+		{Name: "max_concurrency", Type: field.TypeInt, Default: 0},
+		{Name: "plans", Type: field.TypeJSON, Nullable: true},
 	}
 	// PluginSchedulesTable holds the schema information for the "plugin_schedules" table.
 	PluginSchedulesTable = &schema.Table{
@@ -460,6 +463,7 @@ var (
 	PluginScheduleRunsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt, Increment: true},
 		{Name: "schedule_id", Type: field.TypeInt},
+		{Name: "plan_id", Type: field.TypeString, Size: 36, Default: ""},
 		{Name: "scheduled_at", Type: field.TypeTime, Nullable: true},
 		{Name: "queued_at", Type: field.TypeTime, Nullable: true},
 		{Name: "submitter_id", Type: field.TypeInt, Nullable: true},
@@ -467,6 +471,7 @@ var (
 		{Name: "input", Type: field.TypeJSON, Nullable: true},
 		{Name: "started_at", Type: field.TypeTime},
 		{Name: "finished_at", Type: field.TypeTime, Nullable: true},
+		{Name: "lease_until", Type: field.TypeInt64, Default: 0},
 		{Name: "status", Type: field.TypeString, Size: 16},
 	}
 	// PluginScheduleRunsTable holds the schema information for the "plugin_schedule_runs" table.
@@ -476,9 +481,9 @@ var (
 		PrimaryKey: []*schema.Column{PluginScheduleRunsColumns[0]},
 		Indexes: []*schema.Index{
 			{
-				Name:    "plugin_schedule_runs_by_schedule_slot",
+				Name:    "plugin_schedule_runs_by_schedule_plan_slot",
 				Unique:  true,
-				Columns: []*schema.Column{PluginScheduleRunsColumns[1], PluginScheduleRunsColumns[2]},
+				Columns: []*schema.Column{PluginScheduleRunsColumns[1], PluginScheduleRunsColumns[2], PluginScheduleRunsColumns[3]},
 			},
 			{
 				Name:    "plugin_schedule_runs_by_schedule_id",
