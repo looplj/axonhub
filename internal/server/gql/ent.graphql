@@ -1320,6 +1320,8 @@ enum ChannelType @goModel(model: "github.com/looplj/axonhub/internal/ent/channel
   ollama_anthropic
   evolink
   evolink_anthropic
+  quicksilverpro
+  quicksilverpro_anthropic
   groq
   qiniu_anthropic
   fenno

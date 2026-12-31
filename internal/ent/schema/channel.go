@@ -101,6 +101,8 @@ func (Channel) Fields() []ent.Field {
 				"ollama_anthropic",
 				"evolink",
 				"evolink_anthropic",
+				"quicksilverpro",
+				"quicksilverpro_anthropic",
 				"groq",
 				"qiniu_anthropic",
 				"fenno",

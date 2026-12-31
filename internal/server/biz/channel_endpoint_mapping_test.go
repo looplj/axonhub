@@ -212,6 +212,21 @@ func TestDefaultEndpointsForChannelType_UseLLMAPIFormatValues(t *testing.T) {
 			expected: []string{llm.APIFormatAnthropicMessage.String()},
 		},
 		{
+			name: "quicksilverpro exposes chat, image generation, speech, and transcription",
+			typ:  channel.TypeQuicksilverpro,
+			expected: []string{
+				llm.APIFormatOpenAIChatCompletion.String(),
+				llm.APIFormatOpenAIImageGeneration.String(),
+				llm.APIFormatOpenAISpeech.String(),
+				llm.APIFormatOpenAITranscription.String(),
+			},
+		},
+		{
+			name:     "quicksilverpro anthropic defaults to anthropic messages",
+			typ:      channel.TypeQuicksilverproAnthropic,
+			expected: []string{llm.APIFormatAnthropicMessage.String()},
+		},
+		{
 			name: "modelscope exposes chat and the native async image format",
 			typ:  channel.TypeModelscope,
 			expected: []string{

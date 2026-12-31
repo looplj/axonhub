@@ -460,6 +460,38 @@ test('Cloudflare has localized channel and provider labels', () => {
   }
 });
 
+test('QuickSilver Pro exposes OpenAI and Anthropic channel variants', () => {
+  const schema = read('features/channels/data/schema.ts');
+  const channelsConfig = read('features/channels/data/config_channels.ts');
+  const providersConfig = read('features/channels/data/config_providers.ts');
+
+  for (const type of ['quicksilverpro', 'quicksilverpro_anthropic']) {
+    assert.match(schema, new RegExp(`channelTypeSchema[\\s\\S]*'${type}'`), `channelTypeSchema should accept ${type}`);
+    assert.match(
+      channelsConfig,
+      new RegExp(`CHANNEL_TYPE_TO_PROVIDER[\\s\\S]*${type}:\\s*'quicksilverpro'`),
+      `${type} should map to the QuickSilver Pro provider`
+    );
+  }
+  assert.match(
+    channelsConfig,
+    /quicksilverpro:\s*{[\s\S]*?baseURL:\s*'https:\/\/api\.quicksilverpro\.io\/v1'[\s\S]*?apiFormat:\s*OPENAI_CHAT_COMPLETIONS,/
+  );
+  assert.match(
+    channelsConfig,
+    /quicksilverpro_anthropic:\s*{[\s\S]*?baseURL:\s*'https:\/\/api\.quicksilverpro\.io'[\s\S]*?apiFormat:\s*ANTHROPIC_MESSAGES,/
+  );
+  assert.match(providersConfig, /quicksilverpro:\s*{[\s\S]*?channelTypes:\s*\[\s*'quicksilverpro',\s*'quicksilverpro_anthropic'\s*\]/);
+
+  for (const locale of ['en', 'zh-CN']) {
+    const channels = parseLocale(locale);
+
+    assert.equal(channels['channels.types.quicksilverpro'], 'QuickSilver Pro');
+    assert.match(channels['channels.types.quicksilverpro_anthropic'], /^QuickSilver Pro.*Anthropic/);
+    assert.equal(channels['channels.providers.quicksilverpro'], 'QuickSilver Pro');
+  }
+});
+
 test('Mistral Studio and Mistral Vibe are available as channel types in frontend schemas, configs, and locales', () => {
   const schema = read('features/channels/data/schema.ts');
   const channelsConfig = read('features/channels/data/config_channels.ts');

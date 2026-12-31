@@ -153,6 +153,8 @@ export const channelTypeSchema = z.enum([
   'ollama_anthropic',
   'evolink',
   'evolink_anthropic',
+  'quicksilverpro',
+  'quicksilverpro_anthropic',
   'groq',
   'zenmux',
   'zenmux_responses',
