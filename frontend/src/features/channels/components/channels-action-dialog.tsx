@@ -40,7 +40,7 @@ import {
 } from '@/features/system/data/system';
 import { isSuggestedModel } from '../../models/data/model-suggestions';
 import { ANTIGRAVITY_BASE_URLS, antigravityOAuthExchange, antigravityOAuthStart } from '../data/antigravity';
-import { filterChannelModelGroups, groupChannelModelEntries } from '../data/channel-model-aliases';
+import { filterChannelModelGroups, getMissingChannelModels, groupChannelModelEntries } from '../data/channel-model-aliases';
 import {
   useCreateChannel,
   useDuplicateChannel,
@@ -391,6 +391,68 @@ const FetchedModelItem = memo(
 );
 FetchedModelItem.displayName = 'FetchedModelItem';
 
+function MissingModelsReview({
+  models,
+  onClose,
+  onRemove,
+}: {
+  models: ReturnType<typeof getMissingChannelModels>;
+  onClose: () => void;
+  onRemove: (ids: Set<string>) => void;
+}) {
+  const { t } = useTranslation();
+  const [selection, setSelection] = useState(new Set<string>());
+  const removable = models.filter(({ manual, mapped }) => !manual && !mapped).map(({ model }) => model);
+  const selected = new Set(removable.filter((model) => selection.has(model)));
+
+  return (
+    <ConfirmDialog
+      open
+      onOpenChange={onClose}
+      title={t('channels.dialogs.fetchModels.missingTitle')}
+      desc={t('channels.dialogs.fetchModels.missingDescription')}
+      cancelBtnText={t('common.buttons.cancel')}
+      confirmText={t('channels.dialogs.fetchModels.removeSelected', { count: selected.size })}
+      destructive
+      disabled={selected.size === 0}
+      handleConfirm={() => {
+        onRemove(selected);
+        onClose();
+      }}
+    >
+      {removable.length > 0 && (
+        <label className='flex items-center gap-2 text-sm font-medium'>
+          <Checkbox
+            checked={selected.size === removable.length}
+            onCheckedChange={(checked) => setSelection(new Set(checked ? removable : []))}
+          />
+          {t('channels.dialogs.buttons.selectAll')}
+        </label>
+      )}
+      <div className='max-h-[40vh] space-y-2 overflow-y-auto'>
+        {models.map(({ model, manual, mapped }) => (
+          <label key={model} className='flex items-center gap-2 text-sm'>
+            <Checkbox
+              aria-label={model}
+              disabled={manual || mapped}
+              checked={selected.has(model)}
+              onCheckedChange={(checked) => {
+                const next = new Set(selected);
+                if (checked) next.add(model);
+                else next.delete(model);
+                setSelection(next);
+              }}
+            />
+            <span className='min-w-0 break-all'>{model}</span>
+            <ManualModelBadge isManual={manual} />
+            {mapped && <Badge variant='secondary'>{t('channels.dialogs.fetchModels.aliasTarget')}</Badge>}
+          </label>
+        ))}
+      </div>
+    </ConfirmDialog>
+  );
+}
+
 // Memoized SupportedModelItem component
 const SupportedModelItem = memo(({ model, isManual, onRemove }: { model: string; isManual: boolean; onRemove: () => void }) => (
   <div className='hover:bg-accent flex items-center gap-2 rounded-md p-2 text-sm'>
@@ -627,6 +689,7 @@ export function ChannelsActionDialog({
 
   // Expandable panel states
   const [showFetchedModelsPanel, setShowFetchedModelsPanel] = useState(false);
+  const [reviewMissingModels, setReviewMissingModels] = useState(false);
   const [showSupportedModelsPanel, setShowSupportedModelsPanel] = useState(false);
   const [confirmOpenModelMapping, setConfirmOpenModelMapping] = useState(false);
   const modelPreview = useChannelModelPreview(supportedModels, initialRow?.settings, open && showSupportedModelsPanel);
@@ -881,6 +944,7 @@ export function ChannelsActionDialog({
   }, [open, resetCodexOAuth, resetClaudecodeOAuth, resetAntigravityOAuth, resetXaiOAuth, initialCodexResponses.enabled]);
 
   const resetFetchedCatalog = useCallback(() => {
+    setReviewMissingModels(false);
     setFetchedModels([]);
     setFetchedModelPrices({});
     setModelCatalog(undefined);
@@ -2173,12 +2237,15 @@ export function ChannelsActionDialog({
     });
     if (result.fallback) return [];
 
+    // A previous or still pending fetch cannot describe the newly synced models.
+    catalogGeneration.current++;
+    resetFetchedCatalog();
     // Sync is authoritative for both lists; refreshing only supportedModels
     // leaves manualModels stale and makes the header count drift from the badges.
     setSupportedModels(result.supportedModels || []);
     setManualModels(result.manualModels || []);
     return result.supportedModels || [];
-  }, [currentRow, form, patternError, syncChannelModels]);
+  }, [currentRow, form, patternError, syncChannelModels, resetFetchedCatalog]);
 
   const canFetchModels = () => {
     const baseURL = getModelFetchBaseURL(selectedApiFormat, form.watch('baseURL'), realtimeHost);
@@ -2330,26 +2397,11 @@ export function ChannelsActionDialog({
     [form, t]
   );
 
-  // Remove deprecated models (models in supportedModels but not in fetchedModels and not manual)
-  const removeDeprecatedModels = useCallback(() => {
-    if (modelCatalog?.fallback) return;
-    const fetchedModelsSet = new Set(fetchedModels);
-    const manualModelsSet = new Set(manualModels);
-    // Deprecated = not fetched AND not manual
-    const deprecatedModels = supportedModels.filter((model) => !fetchedModelsSet.has(model) && !manualModelsSet.has(model));
-    // Keep fetched models and manual models in supportedModels
-    setSupportedModels((prev) => prev.filter((model) => fetchedModelsSet.has(model) || manualModelsSet.has(model)));
-    // Remove deprecated models from manualModels (should be none, but for consistency)
-    setManualModels((prev) => prev.filter((model) => !deprecatedModels.includes(model)));
-  }, [modelCatalog, fetchedModels, supportedModels, manualModels]);
-
-  // Count of deprecated models
-  const deprecatedModelsCount = useMemo(() => {
-    const fetchedModelsSet = new Set(fetchedModels);
-    const manualModelsSet = new Set(manualModels);
-    // Count only models that are neither fetched nor manual
-    return supportedModels.filter((model) => !fetchedModelsSet.has(model) && !manualModelsSet.has(model)).length;
-  }, [supportedModels, fetchedModels, manualModels]);
+  const catalog = showFetchedModelsPanel && useFetchedModels && !syncChannelModels.isPending ? fetchModels.data : undefined;
+  const missingModels = useMemo(
+    () => getMissingChannelModels(supportedModels, manualModels, initialRow?.settings?.modelMappings, catalog),
+    [supportedModels, manualModels, initialRow?.settings?.modelMappings, catalog]
+  );
 
   // Models to display (limited to MAX_MODELS_DISPLAY unless expanded)
   const displayedSupportedModels = useMemo(() => {
@@ -2477,6 +2529,13 @@ export function ChannelsActionDialog({
         }}
       >
         <DialogContent
+          onEscapeKeyDown={(event) => {
+            // The editor can still receive Escape while the review dialog is opening.
+            if (reviewMissingModels) {
+              event.preventDefault();
+              setReviewMissingModels(false);
+            }
+          }}
           className={`flex max-h-[90vh] flex-col overflow-hidden transition-all duration-300 ${showFetchedModelsPanel || showSupportedModelsPanel || showApiKeysPanel ? 'sm:max-w-6xl' : 'sm:max-w-4xl'}`}
         >
           <DialogHeader className='flex-shrink-0 text-left'>
@@ -4297,6 +4356,12 @@ export function ChannelsActionDialog({
                   </p>
                 )}
 
+                {missingModels.length > 0 && (
+                  <p role='status' data-testid='missing-models-notice' className='mb-2 text-xs text-amber-800 dark:text-amber-300'>
+                    {t('channels.dialogs.fetchModels.missingNotice', { count: missingModels.length })}
+                  </p>
+                )}
+
                 {/* Search */}
                 <div className='relative mb-3'>
                   <Search className='text-muted-foreground absolute top-1/2 left-2 h-4 w-4 -translate-y-1/2' />
@@ -4433,11 +4498,10 @@ export function ChannelsActionDialog({
                     className='flex-1'
                     size='sm'
                     data-testid='clean-fetched-models'
-                    onClick={removeDeprecatedModels}
-                    disabled={modelCatalog?.fallback || deprecatedModelsCount === 0}
+                    onClick={() => setReviewMissingModels(true)}
+                    disabled={missingModels.length === 0}
                   >
-                    <Trash2 className='mr-1 h-4 w-4' />
-                    {t('channels.dialogs.buttons.removeDeprecated', { count: deprecatedModelsCount })}
+                    {t('channels.dialogs.buttons.reviewMissing', { count: missingModels.length })}
                   </Button>
                 </div>
               </div>
@@ -4860,6 +4924,13 @@ export function ChannelsActionDialog({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {reviewMissingModels && (
+        <MissingModelsReview
+          models={missingModels}
+          onClose={() => setReviewMissingModels(false)}
+          onRemove={(ids) => setSupportedModels((prev) => prev.filter((model) => !ids.has(model)))}
+        />
+      )}
       <ConfirmDialog
         open={confirmOpenModelMapping}
         onOpenChange={setConfirmOpenModelMapping}

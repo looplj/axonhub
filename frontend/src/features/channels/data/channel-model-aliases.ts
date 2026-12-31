@@ -1,4 +1,4 @@
-import type { ChannelModelEntry } from './schema';
+import type { ChannelModelEntry, ModelMapping } from './schema';
 
 export interface ChannelModelGroup {
   model: string;
@@ -30,4 +30,20 @@ export function filterChannelModelGroups(groups: ChannelModelGroup[], search: st
   return groups.filter(
     (group) => group.model.toLowerCase().includes(query) || group.aliases.some((alias) => alias.requestModel.toLowerCase().includes(query))
   );
+}
+
+export function getMissingChannelModels(
+  supportedModels: string[],
+  manualModels: string[],
+  mappings: ModelMapping[] | null | undefined,
+  catalog: { models: { id: string }[]; fallback: boolean; error?: string | null } | undefined
+) {
+  if (!catalog || catalog.fallback || catalog.error) return [];
+
+  const fetched = new Set(catalog.models.map(({ id }) => id));
+  const manual = new Set(manualModels);
+  const targets = new Set(mappings?.map(({ to }) => to));
+  return [...new Set(supportedModels)]
+    .filter((model) => !fetched.has(model))
+    .map((model) => ({ model, manual: manual.has(model), mapped: targets.has(model) }));
 }

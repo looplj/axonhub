@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { filterChannelModelGroups, groupChannelModelEntries } from './channel-model-aliases.ts';
+import { filterChannelModelGroups, getMissingChannelModels, groupChannelModelEntries } from './channel-model-aliases.ts';
 
 const entries = [
   { requestModel: 'Vendor/GPT', actualModel: 'Vendor/GPT', source: 'direct' },
@@ -30,4 +30,24 @@ test('searching an alias keeps its real model and sibling aliases', () => {
 test('removed upstream models do not reappear through stale preview entries', () => {
   assert.deepEqual(groupChannelModelEntries([], entries), []);
   assert.equal(groupChannelModelEntries(['GPT-Mini', 'GPT-Mini'], entries).length, 1);
+});
+
+test('compares configured IDs with the full catalog and identifies manual models and alias targets', () => {
+  const result = { models: [{ id: 'live' }, { id: 'new' }, { id: 'vendor/gpt' }], fallback: false };
+  const models = ['live', 'retired', 'custom', 'Vendor/GPT', 'retired'];
+  const mappings = [{ from: 'chat', to: 'Vendor/GPT' }];
+  assert.deepEqual(getMissingChannelModels(models, ['custom'], mappings, result), [
+    { model: 'retired', manual: false, mapped: false },
+    { model: 'custom', manual: true, mapped: false },
+    { model: 'Vendor/GPT', manual: false, mapped: true },
+  ]);
+});
+
+test('distinguishes a successful empty catalog from unavailable or fallback results', () => {
+  const compare = (result) => getMissingChannelModels(['kept'], [], null, result);
+  assert.deepEqual(compare({ models: [], fallback: true }), []);
+  assert.deepEqual(compare({ models: [], fallback: false, error: 'timeout' }), []);
+  assert.deepEqual(compare(undefined), []);
+  assert.deepEqual(compare({ models: [{ id: 'kept' }], fallback: false }), []);
+  assert.deepEqual(compare({ models: [], fallback: false }), [{ model: 'kept', manual: false, mapped: false }]);
 });
