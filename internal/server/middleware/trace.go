@@ -56,8 +56,7 @@ func tryGetTraceIDFromBody(c *gin.Context, config tracing.Config) (string, error
 
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) {
+		if maxBytesErr, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			c.Request.Body = errReadCloser{err: maxBytesErr}
 			return "", nil
 		}
@@ -197,8 +196,7 @@ func tryExtractTraceIDFromClaudeCodeRequest(c *gin.Context, config tracing.Confi
 
 	bodyBytes, err := io.ReadAll(c.Request.Body)
 	if err != nil {
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) {
+		if maxBytesErr, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			c.Request.Body = errReadCloser{err: maxBytesErr}
 			return "", nil
 		}

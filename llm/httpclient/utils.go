@@ -194,8 +194,7 @@ func readRequestBody(r io.Reader, maxSize int64) ([]byte, error) {
 
 	body, err := io.ReadAll(reader)
 	if err != nil {
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) {
+		if maxBytesErr, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			return nil, fmt.Errorf("%w (limit: %s)", ErrRequestBodyTooLarge, FormatByteSize(maxBytesErr.Limit))
 		}
 		return nil, err
