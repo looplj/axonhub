@@ -182,7 +182,7 @@ ctx.kv.set("tokenLabels", JSON.stringify({
 }));
 ```
 
-`ctx.configRevision` is available in `onTask` after the settings have been saved. Compute `labels` from the same settings snapshot, with one string per saved entry in list order. An empty string leaves that row unlabeled. The form displays matching labels beside the masked inputs and falls back to row numbers when the KV entry is missing, expired, or for an earlier configuration revision.
+`ctx.configRevision` is available in `onTask` after the settings have been saved. Compute `labels` from the same settings snapshot, with one string per saved entry in list order. The form uses a matching label as the password input placeholder. An empty string, a missing or expired KV entry, or an earlier configuration revision uses the default placeholder. Each row keeps its list number.
 
 `ui.pages[]` requires `key`, `entry`, and `title`. `key` matches `^[a-z0-9][a-z0-9-]{0,31}$` and is unique in the plugin. `entry` is an existing `.html` file under `ui/`. `title` is a string, or a language map that includes a non-empty `en`. The sidebar prefers the current language, then `en`, then `key`.
 

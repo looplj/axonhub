@@ -248,26 +248,28 @@ function StringListInput({
       {rows.map((item, index) => {
         const masked = secret && item.startsWith(`${PLUGIN_SECRET_MASK}:`);
         const label = masked ? labels?.get(item) : undefined;
+        const placeholder = masked
+          ? label || t('plugins.config.secretPlaceholder')
+          : t('plugins.config.itemPlaceholder', { index: index + 1 });
         return (
-          <div key={index} className='flex items-end gap-2'>
+          <div key={index} className='flex items-center gap-2'>
             {secret && <span className='text-muted-foreground flex h-9 shrink-0 items-center text-xs tabular-nums'>#{index + 1}</span>}
-            <div className='min-w-0 flex-1 space-y-1'>
-              {label && <span className='block truncate text-sm' title={label}>{label}</span>}
-              <Input
-                id={index === 0 ? id : undefined}
-                type={secret ? 'password' : 'text'}
-                autoComplete={secret ? 'new-password' : undefined}
-                value={masked ? '' : item}
-                placeholder={masked ? t('plugins.config.secretPlaceholder') : t('plugins.config.itemPlaceholder', { index: index + 1 })}
-                onChange={(event) => onChange(rows.map((current, i) => (i === index ? event.target.value : current)))}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                    event.preventDefault();
-                    onChange([...rows.slice(0, index + 1), '', ...rows.slice(index + 1)]);
-                  }
-                }}
-              />
-            </div>
+            <Input
+              id={index === 0 ? id : undefined}
+              type={secret ? 'password' : 'text'}
+              autoComplete={secret ? 'new-password' : undefined}
+              className='min-w-0 flex-1'
+              value={masked ? '' : item}
+              placeholder={placeholder}
+              title={label}
+              onChange={(event) => onChange(rows.map((current, i) => (i === index ? event.target.value : current)))}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  onChange([...rows.slice(0, index + 1), '', ...rows.slice(index + 1)]);
+                }
+              }}
+            />
             <Button
               type='button'
               variant='ghost'
