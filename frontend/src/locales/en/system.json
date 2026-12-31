@@ -412,6 +412,8 @@
   "quota.label.dlnew.state.ok": "OK",
   "quota.label.dlnew.state.warning": "Warning",
   "quota.label.dlnew.state.used_up": "Used up",
+  "quota.label.dlnew.used": "{{count}} used",
+  "quota.label.dlnew.limit": "{{count}} limit",
   "quota.label.mistral.pool_monthly.vibe": "Vibe monthly budget",
   "quota.label.mistral.pool_monthly.studio": "Studio monthly budget",
   "quota.label.mistral.no_budget.vibe": "No Vibe budget configured",

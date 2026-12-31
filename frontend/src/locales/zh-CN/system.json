@@ -411,6 +411,8 @@
   "quota.label.dlnew.state.ok": "正常",
   "quota.label.dlnew.state.warning": "预警",
   "quota.label.dlnew.state.used_up": "已用尽",
+  "quota.label.dlnew.used": "已用 {{count}}",
+  "quota.label.dlnew.limit": "上限 {{count}}",
   "quota.label.mistral.pool_monthly.vibe": "Vibe 月度额度",
   "quota.label.mistral.pool_monthly.studio": "Studio 月度额度",
   "quota.label.mistral.no_budget.vibe": "未配置 Vibe 额度",

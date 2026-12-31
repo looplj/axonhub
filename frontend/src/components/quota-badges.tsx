@@ -3303,45 +3303,42 @@ function QuotaRow({
                 hasUsed && hasLimit
                   ? `${formatTokenCount(model.counted_used as number)} / ${formatTokenCount(model.counted_tokens_per_week as number)}`
                   : hasUsed
-                    ? `${formatTokenCount(model.counted_used as number)} used`
+                    ? t('quota.label.dlnew.used', { count: formatTokenCount(model.counted_used as number) })
                     : hasLimit
-                      ? `${formatTokenCount(model.counted_tokens_per_week as number)} limit`
+                      ? t('quota.label.dlnew.limit', { count: formatTokenCount(model.counted_tokens_per_week as number) })
                       : null;
+              const percentText = hasPercent
+                ? t('quota.label.percent_used', { percent: Math.round(model.percent as number) })
+                : t('quota.label.unavailable');
 
               items.push(
                 <div key={model.model} className='space-y-1.5'>
-                  <div className='flex items-center justify-between text-xs'>
-                    <span className='text-muted-foreground font-medium'>
-                      {model.model}
-                      {countsText ? <span className='font-normal opacity-70'> ({countsText})</span> : null}
-                    </span>
-                    <span className='flex items-center gap-1.5'>
-                      {stateLabel ? (
-                        <Badge
-                          variant={model.state === 'used_up' ? 'destructive' : model.state === 'warning' ? 'outline' : 'secondary'}
-                          className='h-4 px-1.5 py-0 text-[10px] font-medium'
-                        >
-                          {stateLabel}
-                        </Badge>
-                      ) : null}
-                      <span className='text-foreground font-medium'>
-                        {hasPercent
-                          ? t('quota.label.percent_used', { percent: Math.round(model.percent as number) })
-                          : t('quota.label.unavailable')}
-                      </span>
-                    </span>
+                  <div className='flex items-start justify-between gap-2 text-xs'>
+                    <span className='text-muted-foreground min-w-0 font-medium wrap-anywhere'>{model.model}</span>
+                    {stateLabel ? (
+                      <Badge
+                        variant={model.state === 'used_up' ? 'destructive' : model.state === 'warning' ? 'outline' : 'secondary'}
+                        className='h-4 shrink-0 px-1.5 py-0 text-[10px] font-medium'
+                      >
+                        {stateLabel}
+                      </Badge>
+                    ) : null}
+                  </div>
+                  <div className='flex items-baseline justify-between gap-2 text-xs'>
+                    <span className='text-muted-foreground min-w-0 text-[11px] tabular-nums wrap-anywhere'>{countsText}</span>
+                    <span className='text-foreground shrink-0 font-medium whitespace-nowrap tabular-nums'>{percentText}</span>
                   </div>
                   {hasPercent ? (
                     <UsageTimeBar
                       usagePercent={model.percent as number}
                       durationPercent={weekElapsed}
-                      ariaLabel={t('quota.label.percent_used', { percent: Math.round(model.percent as number) })}
+                      ariaLabel={percentText}
                       ariaValueText={`${model.percent}`}
                       tooltip={
                         <div className='space-y-0.5'>
                           <div className='font-medium'>{model.model}</div>
                           {countsText && <div>{countsText}</div>}
-                          <div>{t('quota.label.percent_used', { percent: Math.round(model.percent as number) })}</div>
+                          <div>{percentText}</div>
                           {weekElapsed !== undefined && (
                             <div>
                               {t('quota.label.time_elapsed')}: {Math.round(weekElapsed)}%
@@ -3351,9 +3348,7 @@ function QuotaRow({
                         </div>
                       }
                     />
-                  ) : (
-                    <div className='text-muted-foreground text-[11px]'>{t('quota.label.unavailable')}</div>
-                  )}
+                  ) : null}
                 </div>
               );
             }
@@ -3361,7 +3356,7 @@ function QuotaRow({
             if (weekReset) {
               items.push(
                 <div key='week-reset' className='text-muted-foreground pt-1 text-right text-[11px]'>
-                  {t('quota.label.resets_in')}: {formatTimeToReset(weekReset)}
+                  {formatTimeToReset(weekReset)}
                 </div>
               );
             }
