@@ -863,6 +863,223 @@ func TestPipeline_Process_StreamEventTooLargeBypassesAllRetries(t *testing.T) {
 	require.True(t, body.closed)
 }
 
+func TestPipeline_ExplicitClientError_SkipsModelAndChannelFailover(t *testing.T) {
+	t.Run("non-streaming explicit client errors skip same-channel retry and channel failover", func(t *testing.T) {
+		for _, tc := range []struct {
+			name       string
+			statusCode int
+			code       string
+			errType    string
+		}{
+			{
+				name:       "context_length_exceeded",
+				statusCode: http.StatusBadRequest,
+				code:       "context_length_exceeded",
+				errType:    "invalid_request_error",
+			},
+			{
+				name:       "context_length_exceeded uppercase with whitespace",
+				statusCode: http.StatusBadRequest,
+				code:       " CONTEXT_LENGTH_EXCEEDED ",
+				errType:    "invalid_request_error",
+			},
+			{
+				name:       "content_policy_violation",
+				statusCode: http.StatusBadRequest,
+				code:       "content_policy_violation",
+				errType:    "invalid_request_error",
+			},
+			{
+				name:       "moderation_blocked",
+				statusCode: http.StatusBadRequest,
+				code:       "moderation_blocked",
+				errType:    "invalid_request_error",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				attempts := 0
+				prepareForRetryCalls := 0
+				nextChannelCalls := 0
+
+				executor := &mockExecutor{
+					do: func(context.Context, *httpclient.Request) (*httpclient.Response, error) {
+						attempts++
+						return nil, &httpclient.Error{StatusCode: tc.statusCode}
+					},
+				}
+				outbound := &mockOutbound{
+					transformError: func(context.Context, *httpclient.Error) *llm.ResponseError {
+						return &llm.ResponseError{
+							StatusCode: tc.statusCode,
+							Detail: llm.ErrorDetail{
+								Code:    tc.code,
+								Type:    tc.errType,
+								Message: "request rejected",
+							},
+						}
+					},
+					hasMoreChannels: func() bool { return true },
+					nextChannel: func(context.Context) error {
+						nextChannelCalls++
+						return nil
+					},
+					canRetry: func(error) bool { return true },
+					prepareForRetry: func(context.Context) error {
+						prepareForRetryCalls++
+						return nil
+					},
+				}
+
+				p := NewFactory(executor).Pipeline(&mockInbound{}, outbound, WithRetry(2, 2, 0))
+				res, err := p.Process(context.Background(), &httpclient.Request{})
+				require.Nil(t, res)
+				require.Error(t, err)
+
+				var respErr *llm.ResponseError
+				require.ErrorAs(t, err, &respErr)
+				require.Equal(t, tc.code, respErr.Detail.Code)
+				require.Equal(t, 1, attempts)
+				require.Equal(t, 0, prepareForRetryCalls)
+				require.Equal(t, 0, nextChannelCalls)
+			})
+		}
+	})
+
+	t.Run("streaming pre-commit context_length_exceeded skips same-channel retry and channel failover", func(t *testing.T) {
+		attempts := 0
+		prepareForRetryCalls := 0
+		nextChannelCalls := 0
+
+		executor := &mockExecutor{
+			doStream: func(context.Context, *httpclient.Request) (streams.Stream[*httpclient.StreamEvent], error) {
+				attempts++
+				return streams.SliceStream([]*httpclient.StreamEvent{{Type: "response.failed"}}), nil
+			},
+		}
+		inbound := &mockInbound{
+			transformRequest: func(context.Context, *httpclient.Request) (*llm.Request, error) {
+				return &llm.Request{Stream: lo.ToPtr(true)}, nil
+			},
+		}
+		outbound := &mockOutbound{
+			transformStream: func(_ context.Context, _ *httpclient.Request, rawStream streams.Stream[*httpclient.StreamEvent]) (streams.Stream[*llm.Response], error) {
+				return streams.MapErr(rawStream, func(*httpclient.StreamEvent) (*llm.Response, error) {
+					return nil, &llm.ResponseError{
+						StatusCode: http.StatusBadGateway,
+						Detail: llm.ErrorDetail{
+							Code:    "context_length_exceeded",
+							Type:    "server_error",
+							Message: "context too long",
+						},
+					}
+				}), nil
+			},
+			hasMoreChannels: func() bool { return true },
+			nextChannel: func(context.Context) error {
+				nextChannelCalls++
+				return nil
+			},
+			canRetry: func(error) bool { return true },
+			prepareForRetry: func(context.Context) error {
+				prepareForRetryCalls++
+				return nil
+			},
+		}
+
+		p := NewFactory(executor).Pipeline(inbound, outbound, WithRetry(2, 2, 0))
+		res, err := p.Process(context.Background(), &httpclient.Request{})
+		require.Nil(t, res)
+		require.Error(t, err)
+
+		var respErr *llm.ResponseError
+		require.ErrorAs(t, err, &respErr)
+		require.Equal(t, "context_length_exceeded", respErr.Detail.Code)
+		require.Equal(t, 1, attempts)
+		require.Equal(t, 0, prepareForRetryCalls)
+		require.Equal(t, 0, nextChannelCalls)
+	})
+
+	t.Run("channel credential routing and transient errors still failover", func(t *testing.T) {
+		for _, tc := range []struct {
+			name       string
+			statusCode int
+			code       string
+			errType    string
+		}{
+			{
+				name:       "model_not_found",
+				statusCode: http.StatusNotFound,
+				code:       "model_not_found",
+				errType:    "invalid_request_error",
+			},
+			{
+				name:       "invalid_api_key",
+				statusCode: http.StatusUnauthorized,
+				code:       "invalid_api_key",
+				errType:    "authentication_error",
+			},
+			{
+				name:       "insufficient_quota",
+				statusCode: http.StatusTooManyRequests,
+				code:       "insufficient_quota",
+				errType:    "insufficient_quota",
+			},
+			{
+				name:       "generic 400 without non-failover code",
+				statusCode: http.StatusBadRequest,
+				code:       "",
+				errType:    "invalid_request_error",
+			},
+			{
+				name:       "500 server error",
+				statusCode: http.StatusInternalServerError,
+				code:       "server_error",
+				errType:    "server_error",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				attempts := 0
+				nextChannelCalls := 0
+
+				executor := &mockExecutor{
+					do: func(context.Context, *httpclient.Request) (*httpclient.Response, error) {
+						attempts++
+						if attempts == 1 {
+							return nil, &httpclient.Error{StatusCode: tc.statusCode}
+						}
+						return &httpclient.Response{StatusCode: http.StatusOK}, nil
+					},
+				}
+				outbound := &mockOutbound{
+					transformError: func(context.Context, *httpclient.Error) *llm.ResponseError {
+						return &llm.ResponseError{
+							StatusCode: tc.statusCode,
+							Detail: llm.ErrorDetail{
+								Code:    tc.code,
+								Type:    tc.errType,
+								Message: "upstream failure",
+							},
+						}
+					},
+					hasMoreChannels: func() bool { return nextChannelCalls < 1 },
+					nextChannel: func(context.Context) error {
+						nextChannelCalls++
+						return nil
+					},
+					canRetry: func(error) bool { return false },
+				}
+
+				p := NewFactory(executor).Pipeline(&mockInbound{}, outbound, WithRetry(1, 1, 0))
+				res, err := p.Process(context.Background(), &httpclient.Request{})
+				require.NoError(t, err)
+				require.NotNil(t, res)
+				require.Equal(t, 2, attempts)
+				require.Equal(t, 1, nextChannelCalls)
+			})
+		}
+	})
+}
+
 type pipelineTrackingReadCloser struct {
 	*bytes.Reader
 	closed bool

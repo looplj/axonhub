@@ -1,6 +1,11 @@
 package pipeline
 
-import "errors"
+import (
+	"errors"
+	"strings"
+
+	"github.com/looplj/axonhub/llm"
+)
 
 // UpstreamError marks errors that originate from the upstream provider path.
 type UpstreamError struct {
@@ -39,4 +44,27 @@ func WrapUpstreamError(err error) error {
 func IsUpstreamError(err error) bool {
 	var upstreamErr *UpstreamError
 	return errors.As(err, &upstreamErr)
+}
+
+// IsNonFailoverClientError reports whether err is an explicit client request
+// error that should fail fast without same-channel model retries or
+// cross-channel failover.
+func IsNonFailoverClientError(err error) bool {
+	if err == nil {
+		return false
+	}
+
+	respErr, ok := errors.AsType[*llm.ResponseError](err)
+	if !ok || respErr == nil {
+		return false
+	}
+
+	switch strings.ToLower(strings.TrimSpace(respErr.Detail.Code)) {
+	case "context_length_exceeded",
+		"content_policy_violation",
+		"moderation_blocked":
+		return true
+	default:
+		return false
+	}
 }
