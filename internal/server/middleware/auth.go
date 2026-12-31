@@ -275,7 +275,14 @@ func WithAdminGraphqlAuth(auth *biz.AuthService) gin.HandlerFunc {
 // https://ai.google.dev/api/generate-content?hl=zh-cn#text_gen_text_only_prompt-SHELL
 func WithGeminiKeyAuth(auth *biz.AuthService) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		key := c.Query("key")
+		query := c.Request.URL.Query()
+		key := query.Get("key")
+		// MergeInboundRequest forwards query parameters. Consume the gateway credential here.
+		if query.Has("key") {
+			query.Del("key")
+			c.Request.URL.RawQuery = query.Encode()
+			c.Request.RequestURI = c.Request.URL.RequestURI()
+		}
 		if key == "" {
 			var err error
 

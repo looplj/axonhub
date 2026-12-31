@@ -67,6 +67,7 @@ var attemptProtocolControls = map[llm.APIFormat]protocolControls{
 	llm.APIFormatOpenAIModeration:      modelControls,
 	llm.APIFormatOpenAIAlphaSearch:     modelControls,
 	llm.APIFormatOpenAIDecisions:       chatControls,
+	llm.APIFormatGeminiDecisions:       chatControls,
 	llm.APIFormatJinaRerank:            modelControls,
 	llm.APIFormatJinaEmbedding:         modelControls,
 	llm.APIFormatTypeSafeSystemOne:     modelControls,

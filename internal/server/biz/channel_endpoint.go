@@ -33,6 +33,7 @@ var SupportedAPIFormats = map[string]struct{}{
 	llm.APIFormatAnthropicMessage.String():        {},
 	llm.APIFormatGeminiContents.String():          {},
 	llm.APIFormatGeminiInteractions.String():      {},
+	llm.APIFormatGeminiDecisions.String():         {},
 	llm.APIFormatGeminiEmbedding.String():         {},
 	llm.APIFormatJinaRerank.String():              {},
 	llm.APIFormatJinaEmbedding.String():           {},
@@ -288,6 +289,7 @@ var defaultEndpointsForChannelType = map[channel.Type][]objects.ChannelEndpoint{
 	channel.TypeGemini: {
 		{APIFormat: llm.APIFormatGeminiContents.String()},
 		{APIFormat: llm.APIFormatGeminiEmbedding.String()},
+		{APIFormat: llm.APIFormatGeminiDecisions.String()},
 	},
 	channel.TypeZenmuxGemini: {
 		{APIFormat: llm.APIFormatGeminiContents.String()},
@@ -398,6 +400,9 @@ func validateEndpointsForChannelType(channelType channel.Type, endpoints []objec
 	}
 
 	for _, endpoint := range endpoints {
+		if endpoint.APIFormat == llm.APIFormatGeminiDecisions.String() && channelType != channel.TypeGemini {
+			return fmt.Errorf("api_format %q requires a Gemini Developer API channel", endpoint.APIFormat)
+		}
 		if endpoint.APIFormat == llm.APIFormatTypeSafeSystemOne.String() && !supportsSystemOneEndpoint(channelType) {
 			return fmt.Errorf("api_format %q is only supported by TypeSafe and channel types with built-in OpenAI endpoints, except Codex and GitHub Copilot", endpoint.APIFormat)
 		}

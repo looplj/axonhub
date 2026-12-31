@@ -19,7 +19,7 @@ func TestDefaultEndpointsForChannelType_ZenMuxProtocolDefaults(t *testing.T) {
 		{name: "openai-compatible", typ: channel.TypeZenmux, expected: DefaultEndpointsForChannelType(channel.TypeOpenai)},
 		{name: "responses", typ: channel.TypeZenmuxResponses, expected: DefaultEndpointsForChannelType(channel.TypeNanogptResponses)},
 		{name: "anthropic", typ: channel.TypeZenmuxAnthropic, expected: DefaultEndpointsForChannelType(channel.TypeMinimaxAnthropic)},
-		{name: "gemini", typ: channel.TypeZenmuxGemini, expected: DefaultEndpointsForChannelType(channel.TypeGemini)},
+		{name: "gemini", typ: channel.TypeZenmuxGemini, expected: []objects.ChannelEndpoint{{APIFormat: llm.APIFormatGeminiContents.String()}, {APIFormat: llm.APIFormatGeminiEmbedding.String()}}},
 		{name: "video", typ: channel.TypeZenmuxVideo, expected: []objects.ChannelEndpoint{{APIFormat: llm.APIFormatZenmuxVideo.String()}}},
 	}
 

@@ -12,6 +12,18 @@ import (
 	"github.com/looplj/axonhub/llm"
 )
 
+func TestGeminiDecisionsMaskInputAndInstructions(t *testing.T) {
+	req := &llm.Request{APIFormat: llm.APIFormatGeminiDecisions, Decisions: &llm.DecisionsRequest{
+		Body: []byte(`{"input":[{"type":"text","text":"secret"},{"type":"image","data":"abc"}],"questions":{"q0":{"type":"noul","instructions":"a secret?"}}}`),
+	}}
+	result := ApplyPromptProtectionRules(req, []*ent.PromptProtectionRule{{
+		Pattern:  "secret",
+		Settings: &objects.PromptProtectionSettings{Action: objects.PromptProtectionActionMask, Replacement: "[MASKED]"},
+	}})
+	require.Len(t, result.MatchedRules, 1)
+	require.JSONEq(t, `{"input":[{"type":"text","text":"[MASKED]"},{"type":"image","data":"abc"}],"questions":{"q0":{"type":"noul","instructions":"a [MASKED]?"}}}`, string(req.Decisions.Body))
+}
+
 func TestApplyPromptProtectionRulesMaskContent(t *testing.T) {
 	content := "token is secret-123"
 	request := &llm.Request{

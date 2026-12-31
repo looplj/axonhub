@@ -74,7 +74,7 @@ func injectPrompts(inbound *PersistentInboundTransformer) pipeline.Middleware {
 			log.Int("matching_count", len(matchingPrompts)),
 		)
 
-		if llmRequest.APIFormat == llm.APIFormatOpenAIDecisions {
+		if llmRequest.Decisions != nil {
 			if err := injectDecisionsPrompts(llmRequest, matchingPrompts); err != nil {
 				return nil, fmt.Errorf("inject decisions prompts: %w", err)
 			}

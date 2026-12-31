@@ -222,6 +222,15 @@ test('accepts openai/decisions in the API-format schema and configurable endpoin
   );
 });
 
+test('offers native Gemini Decisions only on the Developer API channel', () => {
+  const formats = ['gemini/decisions'];
+  assert.deepEqual(getConfigurableApiFormatsForChannelType('gemini', formats), formats);
+  for (const channel of ['gemini_vertex', 'gemini_openai', 'zenmux_gemini', 'openai']) {
+    assert.deepEqual(getConfigurableApiFormatsForChannelType(channel, formats), []);
+  }
+  assert.equal(getApiPath('gemini/decisions'), '/v1beta/decisions');
+});
+
 test('routes the Decisions request to /v1/decisions for generated cURL', () => {
   assert.equal(getApiPath('openai/decisions'), '/v1/decisions');
 });

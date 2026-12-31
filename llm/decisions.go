@@ -16,11 +16,11 @@ type DecisionsUsage struct {
 	InputTokens int64 `json:"input_tokens"`
 }
 
-// DecisionsResponse preserves the original Decisions response body while
-// exposing answers and the documented input-token usage value.
+// DecisionsResponse keeps the original body and the protocol-specific answer shape.
 type DecisionsResponse struct {
-	Body    []byte            `json:"-"`
-	Model   string            `json:"model"`
-	Answers []json.RawMessage `json:"answers"`
-	Usage   *DecisionsUsage   `json:"usage,omitempty"`
+	Body          []byte                     `json:"-"`
+	Model         string                     `json:"model"`
+	Answers       []json.RawMessage          `json:"answers"`
+	GeminiAnswers map[string]json.RawMessage `json:"-"`
+	Usage         *DecisionsUsage            `json:"usage,omitempty"`
 }

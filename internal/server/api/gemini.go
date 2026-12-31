@@ -16,6 +16,7 @@ import (
 	"github.com/looplj/axonhub/internal/server/plugin"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/streams"
+	"github.com/looplj/axonhub/llm/transformer"
 	"github.com/looplj/axonhub/llm/transformer/gemini"
 	"github.com/looplj/axonhub/llm/transformer/interactions"
 )
@@ -45,18 +46,19 @@ type GeminiHandlers struct {
 	ModelService           *biz.ModelService
 	ChatCompletionHandlers *ChatCompletionHandlers
 	InteractionsHandlers   *ChatCompletionHandlers
+	DecisionsHandlers      *ChatCompletionHandlers
 	VideoService           interactionVideoService
 }
 
 func NewGeminiHandlers(params GeminiHandlersParams) *GeminiHandlers {
-	return &GeminiHandlers{
-		InteractionsHandlers: NewChatCompletionHandlers(
+	newHandler := func(inbound transformer.Inbound) *ChatCompletionHandlers {
+		return NewChatCompletionHandlers(
 			orchestrator.NewChatCompletionOrchestrator(
 				params.ChannelService,
 				params.DefaultSelector,
 				params.RequestService,
 				params.HttpClient,
-				interactions.NewInboundTransformer(),
+				inbound,
 				params.SystemService,
 				params.UsageLogService,
 				params.PromptService,
@@ -66,28 +68,20 @@ func NewGeminiHandlers(params GeminiHandlersParams) *GeminiHandlers {
 				params.ChannelLimiterManager,
 				params.ProviderQuotaStatusProvider,
 				orchestratorPlugins(params.PluginManager)),
-		),
-		VideoService: params.VideoService,
-		ChatCompletionHandlers: NewChatCompletionHandlers(
-			orchestrator.NewChatCompletionOrchestrator(
-				params.ChannelService,
-				params.DefaultSelector,
-				params.RequestService,
-				params.HttpClient,
-				gemini.NewInboundTransformer(),
-				params.SystemService,
-				params.UsageLogService,
-				params.PromptService,
-				params.QuotaService,
-				params.PromptProtectionRuleService,
-				params.LiveStreamRegistry,
-				params.ChannelLimiterManager,
-				params.ProviderQuotaStatusProvider,
-				orchestratorPlugins(params.PluginManager)),
-		),
-		ChannelService: params.ChannelService,
-		ModelService:   params.ModelService,
+		)
 	}
+	return &GeminiHandlers{
+		InteractionsHandlers:   newHandler(interactions.NewInboundTransformer()),
+		DecisionsHandlers:      newHandler(gemini.DecisionsInbound{}),
+		VideoService:           params.VideoService,
+		ChatCompletionHandlers: newHandler(gemini.NewInboundTransformer()),
+		ChannelService:         params.ChannelService,
+		ModelService:           params.ModelService,
+	}
+}
+
+func (handlers *GeminiHandlers) CreateDecisions(c *gin.Context) {
+	handlers.DecisionsHandlers.ChatCompletion(c)
 }
 
 func (handlers *GeminiHandlers) GenerateContent(c *gin.Context) {

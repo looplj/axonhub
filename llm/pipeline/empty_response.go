@@ -139,7 +139,7 @@ func hasResponseContent(resp *llm.Response) bool {
 		return true
 	}
 
-	if resp.Decisions != nil && len(resp.Decisions.Answers) > 0 {
+	if resp.Decisions != nil && (len(resp.Decisions.Answers) > 0 || len(resp.Decisions.GeminiAnswers) > 0) {
 		return true
 	}
 

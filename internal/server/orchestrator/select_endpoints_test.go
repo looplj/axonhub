@@ -16,6 +16,16 @@ import (
 	"github.com/looplj/axonhub/llm"
 )
 
+func TestGeminiDecisionsRequiresNativeEndpoint(t *testing.T) {
+	gemini := &llm.Request{RequestType: llm.RequestTypeGeminiDecisions, APIFormat: llm.APIFormatGeminiDecisions}
+	openAI := &llm.Request{RequestType: llm.RequestTypeDecisions, APIFormat: llm.APIFormatOpenAIDecisions}
+	native := biz.DefaultEndpointsForChannelType(channel.TypeGemini)
+	require.Equal(t, gemini.APIFormat.String(), SelectAPIFormat(native, gemini))
+	require.Empty(t, SelectAPIFormat(native, openAI))
+	require.Empty(t, SelectAPIFormat(biz.DefaultEndpointsForChannelType(channel.TypeGeminiVertex), gemini))
+	require.Empty(t, SelectAPIFormat([]objects.ChannelEndpoint{{APIFormat: openAI.APIFormat.String()}}, gemini))
+}
+
 func TestSelectAPIFormat(t *testing.T) {
 	endpoints := []objects.ChannelEndpoint{
 		{APIFormat: "openai/responses"},

@@ -58,6 +58,18 @@ func TestBuildTestRequestUsesDecisionsFormat(t *testing.T) {
 	require.Len(t, body.Questions, 1)
 }
 
+func TestGeminiDecisionsChannelTest(t *testing.T) {
+	ch := &biz.Channel{Channel: &ent.Channel{
+		Type: channel.TypeGemini, SupportedModels: []string{"gemini-decision-2", "gemini-flash"},
+		Settings: &objects.ChannelSettings{ModelMappings: []objects.ModelMapping{{From: "judge", To: "gemini-decision-2"}}},
+	}}
+	require.Equal(t, llm.APIFormatGeminiDecisions, channelTestAPIFormat(ch, "judge"))
+	require.NotEqual(t, llm.APIFormatGeminiDecisions, channelTestAPIFormat(ch, "gemini-flash"))
+	answer, err := channelTestResponseMessage([]byte(`{"answers":{"connection":{"noul":0}}}`), llm.APIFormatGeminiDecisions)
+	require.NoError(t, err)
+	require.Equal(t, "0", *answer)
+}
+
 func TestChannelTestAPIFormatPrefersDecisionsEndpoint(t *testing.T) {
 	ch := &biz.Channel{Channel: &ent.Channel{
 		Endpoints: []objects.ChannelEndpoint{
