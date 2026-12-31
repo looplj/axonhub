@@ -796,6 +796,7 @@ func TestManifestTaskContract(t *testing.T) {
 		{"missing schedule", `"tasks":{"report":{}}`, "tasks.report.schedule must be an object"},
 		{"invalid cron", `"tasks":{"report":{"schedule":{"cron":"0 2"}}}`, "cron must contain five fields"},
 		{"unknown schedule field", `"tasks":{"report":{"schedule":{"cron":"0 2 * * *","interval":60}}}`, "unknown field tasks.report.schedule.interval"},
+		{"page submission flag", `"tasks":{"report":{"schedule":{"cron":"0 2 * * *"},"allowPageSubmit":"true"}}`, "tasks.report.allowPageSubmit must be a boolean"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := parse(tt.fields)
@@ -806,4 +807,8 @@ func TestManifestTaskContract(t *testing.T) {
 	next, err := parse(`"tasks":{"report":{"schedule":{"cron":"0 3 * * *","timezone":"Asia/Shanghai"}}}`)
 	require.NoError(t, err)
 	require.Equal(t, []string{"tasks: report (0 3 * * * Asia/Shanghai)"}, DiffManifest(manifest, next).Hooks)
+	next, err = parse(`"tasks":{"report":{"schedule":{"cron":"0 2 * * *","timezone":"Asia/Shanghai"},"allowPageSubmit":true}}`)
+	require.NoError(t, err)
+	require.True(t, next.Tasks["report"].AllowPageSubmit)
+	require.Equal(t, []string{"tasks: report (page submission)"}, DiffManifest(manifest, next).Hooks)
 }

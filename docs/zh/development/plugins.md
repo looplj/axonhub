@@ -338,11 +338,42 @@ export function onTask(ctx, run) {
 
 在插件详情中可查看下次触发和最近 20 次执行结果。Owner 可以暂停自动触发、修改时间或手动提交任务。多个实例共用数据库领取记录。同一计划时刻最多领取一次，错过的分钟和上次执行尚未结束的触发会跳过。任务最多运行 30 秒。升级后仍声明且插件仍可运行的任务，可以继续已经开始的执行。停用插件或移除任务会取消其运行。实例退出后的未完成执行会显示为「结果未知」。
 
-插件详情的「后台执行」使用仅 Owner 可调用的管理 GraphQL mutation `enqueuePluginTask(id, key)`。参数是安装 ID 和 manifest 声明的任务键。接口将执行记录入队并返回 `id`，宿主以 `runId` 将该值传给 `onTask`。关闭页面后任务仍会执行，服务器重启后也能领取仍在排队的记录。每个任务最多保留一条排队记录，等当前执行结束后领取。暂停调度只影响 Cron 触发。停用插件会取消排队记录。
+插件详情的「后台执行」使用仅 Owner 可调用的管理 GraphQL mutation `enqueuePluginTask(id, key, input)`。参数是安装 ID、manifest 声明的任务键，以及可选的 JSON 对象，大小上限为 16 KiB。宿主保存提交的对象，并在执行时以 `run.input` 传给 `onTask`。目标 ID 等任务参数放入 `input`，凭据保存在插件的 secret 配置中。接口将执行记录入队并返回 `id`，宿主以 `runId` 将该值传给 `onTask`。关闭页面后任务仍会执行，服务器重启后也能领取仍在排队的记录。每个任务最多保留一条排队记录，等当前执行结束后领取。暂停调度只影响 Cron 触发。停用插件会取消排队记录。
 
 用 `pluginTasks(id) { key runs { id status queuedAt startedAt finishedAt } }` 在执行历史中查找对应 ID。提交后的状态为 `queued`，领取后变为 `running`。`startedAt` 在领取前显示提交时间，`queuedAt` 保留原始提交时间。同步的 `runPluginTask` 仍等待执行完成才返回。
 
 多副本部署请在所有实例升级后安装声明 `tasks` 的插件或提交后台执行。
+
+#### 从插件页面提交任务
+
+在任务的 `schedule` 同级增加 `"allowPageSubmit": true`。登录的 Owner 可以通过插件页面的 `axonhub.graphql` 为当前安装提交该任务。重开页面后，可用 `ownPluginTaskRuns(key, runId)` 查询同一安装、提交者和项目下的执行状态。省略 `runId` 可以查看该范围内此任务的最近运行记录。
+
+下面的示例使用 manifest 中开启了 `allowPageSubmit` 的 `report` 任务。页面提交一个标签，也可以在每次加载时查询最近的执行结果。
+
+```js
+await axonhub.ready();
+const submitted = await axonhub.graphql(`
+  mutation Submit($input: JSONRawMessageInput) {
+    enqueueOwnPluginTask(key: "report", input: $input) { id status }
+  }
+`, { input: { label: "每日报表" } });
+
+const history = await axonhub.graphql(`
+  query ReportRuns {
+    ownPluginTaskRuns(key: "report") { id status finishedAt }
+  }
+`);
+```
+
+后台任务可以通过现有的插件运行环境处理提交的标签。
+
+```js
+export function onTask(ctx, run) {
+  if (run.key !== "report") return;
+  const label = run.input?.label ?? "定时报表";
+  ctx.log.info("报表任务", { runId: run.runId, label });
+}
+```
 
 ### 定时任务中的 GraphQL 和导航角标
 

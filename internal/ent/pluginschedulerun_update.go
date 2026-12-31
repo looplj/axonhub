@@ -143,6 +143,15 @@ func (_u *PluginScheduleRunUpdate) sqlSave(ctx context.Context) (_node int, err 
 	if _u.mutation.QueuedAtCleared() {
 		_spec.ClearField(pluginschedulerun.FieldQueuedAt, field.TypeTime)
 	}
+	if _u.mutation.SubmitterIDCleared() {
+		_spec.ClearField(pluginschedulerun.FieldSubmitterID, field.TypeInt)
+	}
+	if _u.mutation.ProjectIDCleared() {
+		_spec.ClearField(pluginschedulerun.FieldProjectID, field.TypeInt)
+	}
+	if _u.mutation.InputCleared() {
+		_spec.ClearField(pluginschedulerun.FieldInput, field.TypeJSON)
+	}
 	if value, ok := _u.mutation.StartedAt(); ok {
 		_spec.SetField(pluginschedulerun.FieldStartedAt, field.TypeTime, value)
 	}
@@ -320,6 +329,15 @@ func (_u *PluginScheduleRunUpdateOne) sqlSave(ctx context.Context) (_node *Plugi
 	}
 	if _u.mutation.QueuedAtCleared() {
 		_spec.ClearField(pluginschedulerun.FieldQueuedAt, field.TypeTime)
+	}
+	if _u.mutation.SubmitterIDCleared() {
+		_spec.ClearField(pluginschedulerun.FieldSubmitterID, field.TypeInt)
+	}
+	if _u.mutation.ProjectIDCleared() {
+		_spec.ClearField(pluginschedulerun.FieldProjectID, field.TypeInt)
+	}
+	if _u.mutation.InputCleared() {
+		_spec.ClearField(pluginschedulerun.FieldInput, field.TypeJSON)
 	}
 	if value, ok := _u.mutation.StartedAt(); ok {
 		_spec.SetField(pluginschedulerun.FieldStartedAt, field.TypeTime, value)

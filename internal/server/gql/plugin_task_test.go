@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/looplj/axonhub/internal/ent/pluginstorage"
+	"github.com/looplj/axonhub/internal/ent/project"
 	"github.com/looplj/axonhub/internal/objects"
 )
 
@@ -102,6 +103,59 @@ fragment Submit on Mutation { enqueuePluginTask(id:%q, key:"report") { id status
 	require.NotContains(t, history, "errors", raw)
 	task := history["data"].(map[string]any)["pluginTasks"].([]any)[0].(map[string]any)
 	require.Equal(t, []any{data}, task["runs"])
+}
+
+func TestEnqueueOwnPluginTaskGraphQL(t *testing.T) {
+	fx := newPluginEndpointFixture(t, "enqueue_own_plugin_task")
+	pack := zipPluginTaskFixture(t, map[string]string{
+		"manifest.json": `{
+  "schemaVersion":1, "id":"acme.page-task", "name":"Page task", "version":"1.0.0",
+  "axonhubVersion":"^1.0.0", "pluginApiVersion":1,
+  "tasks":{
+    "report":{"schedule":{"cron":"0 2 * * *"}, "allowPageSubmit":true},
+    "private":{"schedule":{"cron":"0 2 * * *"}}
+  },
+  "ui":{"pages":[{"key":"status","entry":"ui/page.html","title":"Status"}]}
+}`,
+		"plugin.js":    "export function onTask() {}",
+		"ui/page.html": "<html><body>Status</body></html>",
+	})
+	installed, err := fx.manager.Install(fx.setupCtx, pack, nil, nil)
+	require.NoError(t, err)
+	require.NoError(t, fx.manager.Enable(fx.setupCtx, installed.Plugin.ID, nil, nil))
+	require.NoError(t, fx.manager.Enable(fx.setupCtx, fx.pages.ID, nil, nil))
+	proj := fx.db.Project.Create().SetName("Task project").SetStatus(project.StatusActive).SaveX(fx.setupCtx)
+
+	const enqueue = `mutation Submit($key: String!, $input: JSONRawMessageInput) {
+  enqueueOwnPluginTask(key:$key, input:$input) { id status }
+}`
+	path := "/admin/plugins/acme.page-task/graphql"
+	variables := map[string]any{"key": "report", "input": map[string]any{"targetId": "sample"}}
+	_, denied, raw := fx.post(path, fx.writerToken, enqueue, variables, proj.ID)
+	require.Equal(t, "FORBIDDEN", graphqlErrorCode(t, denied), raw)
+	_, denied, raw = fx.post("/admin/graphql", fx.ownerToken, enqueue, variables, proj.ID)
+	require.Equal(t, "FORBIDDEN", graphqlErrorCode(t, denied), raw)
+	_, denied, raw = fx.post(path, fx.ownerToken, enqueue, map[string]any{"key": "private"}, proj.ID)
+	require.Equal(t, "FORBIDDEN", graphqlErrorCode(t, denied), raw)
+	_, denied, raw = fx.post(path, fx.ownerToken, enqueue, map[string]any{"key": "report", "input": []int{1}}, proj.ID)
+	require.Contains(t, raw, "must be a JSON object")
+	require.Contains(t, denied, "errors")
+
+	_, submitted, raw := fx.post(path, fx.ownerToken, enqueue, variables, proj.ID)
+	require.NotContains(t, submitted, "errors", raw)
+	data := submitted["data"].(map[string]any)["enqueueOwnPluginTask"].(map[string]any)
+	require.Equal(t, "queued", data["status"])
+	history := fmt.Sprintf(`query { ownPluginTaskRuns(key:"report", runId:%d) { id status } }`, int(data["id"].(float64)))
+	_, allowed, raw := fx.post(path, fx.ownerToken, history, nil, proj.ID)
+	require.NotContains(t, allowed, "errors", raw)
+	require.Equal(t, []any{data}, allowed["data"].(map[string]any)["ownPluginTaskRuns"])
+
+	_, outsideProject, raw := fx.post(path, fx.ownerToken, history, nil)
+	require.NotContains(t, outsideProject, "errors", raw)
+	require.Empty(t, outsideProject["data"].(map[string]any)["ownPluginTaskRuns"])
+	_, outsideInstallation, raw := fx.post("/admin/plugins/"+pluginPagesID+"/graphql", fx.ownerToken, history, nil, proj.ID)
+	require.NotContains(t, outsideInstallation, "errors", raw)
+	require.Empty(t, outsideInstallation["data"].(map[string]any)["ownPluginTaskRuns"])
 }
 
 func TestPluginTaskGraphQLAndBadges(t *testing.T) {

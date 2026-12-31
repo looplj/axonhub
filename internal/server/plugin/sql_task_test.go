@@ -270,7 +270,7 @@ func TestQueuedPluginTaskOutlivesSubmitter(t *testing.T) {
 		manifest["id"] = "acme.task-queue"
 		manifest["network"] = []string{fetchExact}
 		manifest["tasks"] = map[string]objects.PluginTaskSpec{
-			"report":    {Schedule: objects.PluginScheduleSpec{Cron: "* * * * *"}},
+			"report":    {Schedule: objects.PluginScheduleSpec{Cron: "* * * * *"}, AllowPageSubmit: true},
 			"scheduled": {Schedule: objects.PluginScheduleSpec{Cron: "* * * * *"}},
 		}
 	}, map[string]string{
@@ -280,6 +280,7 @@ func TestQueuedPluginTaskOutlivesSubmitter(t *testing.T) {
     return;
   }
   if (run.trigger !== "manual" || run.scheduledAt !== null) throw new Error("unexpected trigger");
+  if (run.input?.targetId !== "sample") throw new Error("unexpected input");
   await ctx.fetch("` + fetchExact + `");
   ctx.kv.set("run-id", String(run.runId));
 }`,
@@ -293,13 +294,18 @@ func TestQueuedPluginTaskOutlivesSubmitter(t *testing.T) {
 
 	active, err := manager.claimTask(ctx, installed.ID, "report", taskTrigger{}, time.Now())
 	require.NoError(t, err)
+	submission := TaskSubmission{
+		Submitter: TaskSubmitter{UserID: 42},
+		Input:     objects.JSONRawMessage(`{"targetId":"sample"}`),
+		FromPage:  true,
+	}
 	submitCtx, disconnect := context.WithCancel(ctx)
-	queued, err := manager.EnqueueTask(submitCtx, installed.ID, "report")
+	queued, err := manager.EnqueueTask(submitCtx, installed.ID, "report", submission)
 	disconnect()
 	require.NoError(t, err)
 	require.Equal(t, runStatusQueued, queued.Status)
 	require.NotNil(t, queued.QueuedAt)
-	_, err = manager.EnqueueTask(ctx, installed.ID, "report")
+	_, err = manager.EnqueueTask(ctx, installed.ID, "report", submission)
 	require.ErrorIs(t, err, errTaskQueued)
 
 	peer := newTestManager(t, client)
@@ -341,12 +347,19 @@ func TestQueuedPluginTaskOutlivesSubmitter(t *testing.T) {
 	got := states[0].Runs[0]
 	require.Equal(t, queued.ID, got.ID)
 	require.Equal(t, "succeeded", got.Status)
+	ownRuns, err := peer.ListSubmittedTaskRuns(ctx, installed.ID, "report", submission.Submitter, &queued.ID)
+	require.NoError(t, err)
+	require.Len(t, ownRuns, 1)
+	require.Equal(t, "succeeded", ownRuns[0].Status)
+	otherRuns, err := peer.ListSubmittedTaskRuns(ctx, installed.ID, "report", TaskSubmitter{UserID: 43}, &queued.ID)
+	require.NoError(t, err)
+	require.Empty(t, otherRuns)
 	entry, err := peer.KVGet(ctx, installed.PluginID, installed.ID, "", "run-id")
 	require.NoError(t, err)
 	require.NotNil(t, entry)
 	require.Equal(t, strconv.Itoa(queued.ID), entry.Value)
 
-	next, err := peer.EnqueueTask(ctx, installed.ID, "report")
+	next, err := peer.EnqueueTask(ctx, installed.ID, "report", submission)
 	require.NoError(t, err)
 	require.NoError(t, peer.Disable(ctx, installed.ID))
 	states, err = peer.ListTasks(ctx, installed.ID)
@@ -354,6 +367,6 @@ func TestQueuedPluginTaskOutlivesSubmitter(t *testing.T) {
 	require.Equal(t, next.ID, states[0].Runs[0].ID)
 	require.Equal(t, "canceled", states[0].Runs[0].Status)
 	require.NoError(t, peer.Enable(ctx, installed.ID, nil, []string{fetchExact}))
-	_, err = peer.EnqueueTask(ctx, installed.ID, "report")
+	_, err = peer.EnqueueTask(ctx, installed.ID, "report", submission)
 	require.NoError(t, err)
 }

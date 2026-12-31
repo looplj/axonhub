@@ -18,6 +18,12 @@ const (
 	FieldScheduledAt = "scheduled_at"
 	// FieldQueuedAt holds the string denoting the queued_at field in the database.
 	FieldQueuedAt = "queued_at"
+	// FieldSubmitterID holds the string denoting the submitter_id field in the database.
+	FieldSubmitterID = "submitter_id"
+	// FieldProjectID holds the string denoting the project_id field in the database.
+	FieldProjectID = "project_id"
+	// FieldInput holds the string denoting the input field in the database.
+	FieldInput = "input"
 	// FieldStartedAt holds the string denoting the started_at field in the database.
 	FieldStartedAt = "started_at"
 	// FieldFinishedAt holds the string denoting the finished_at field in the database.
@@ -34,6 +40,9 @@ var Columns = []string{
 	FieldScheduleID,
 	FieldScheduledAt,
 	FieldQueuedAt,
+	FieldSubmitterID,
+	FieldProjectID,
+	FieldInput,
 	FieldStartedAt,
 	FieldFinishedAt,
 	FieldStatus,
@@ -59,6 +68,10 @@ var (
 	Policy ent.Policy
 	// ScheduleIDValidator is a validator for the "schedule_id" field. It is called by the builders before save.
 	ScheduleIDValidator func(int) error
+	// SubmitterIDValidator is a validator for the "submitter_id" field. It is called by the builders before save.
+	SubmitterIDValidator func(int) error
+	// ProjectIDValidator is a validator for the "project_id" field. It is called by the builders before save.
+	ProjectIDValidator func(int) error
 	// StatusValidator is a validator for the "status" field. It is called by the builders before save.
 	StatusValidator func(string) error
 )
@@ -84,6 +97,16 @@ func ByScheduledAt(opts ...sql.OrderTermOption) OrderOption {
 // ByQueuedAt orders the results by the queued_at field.
 func ByQueuedAt(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldQueuedAt, opts...).ToFunc()
+}
+
+// BySubmitterID orders the results by the submitter_id field.
+func BySubmitterID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldSubmitterID, opts...).ToFunc()
+}
+
+// ByProjectID orders the results by the project_id field.
+func ByProjectID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldProjectID, opts...).ToFunc()
 }
 
 // ByStartedAt orders the results by the started_at field.

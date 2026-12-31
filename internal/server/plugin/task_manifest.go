@@ -62,10 +62,14 @@ func parsePluginSchedule(cron, timezone string) (*cronexpr.Expression, *time.Loc
 func changedTasks(old, next map[string]objects.PluginTaskSpec) []string {
 	var changed []string
 	for _, key := range slices.Sorted(maps.Keys(next)) {
-		spec := next[key].Schedule
+		task := next[key]
+		spec := task.Schedule
 		prior, exists := old[key]
 		if !exists || prior.Schedule.Cron != spec.Cron || scheduleTimezone(prior.Schedule.Timezone) != scheduleTimezone(spec.Timezone) {
 			changed = append(changed, "tasks: "+key+" ("+spec.Cron+" "+scheduleTimezone(spec.Timezone)+")")
+		}
+		if task.AllowPageSubmit && !prior.AllowPageSubmit {
+			changed = append(changed, "tasks: "+key+" (page submission)")
 		}
 	}
 	return changed

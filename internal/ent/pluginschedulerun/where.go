@@ -69,6 +69,16 @@ func QueuedAt(v time.Time) predicate.PluginScheduleRun {
 	return predicate.PluginScheduleRun(sql.FieldEQ(FieldQueuedAt, v))
 }
 
+// SubmitterID applies equality check predicate on the "submitter_id" field. It's identical to SubmitterIDEQ.
+func SubmitterID(v int) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldEQ(FieldSubmitterID, v))
+}
+
+// ProjectID applies equality check predicate on the "project_id" field. It's identical to ProjectIDEQ.
+func ProjectID(v int) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldEQ(FieldProjectID, v))
+}
+
 // StartedAt applies equality check predicate on the "started_at" field. It's identical to StartedAtEQ.
 func StartedAt(v time.Time) predicate.PluginScheduleRun {
 	return predicate.PluginScheduleRun(sql.FieldEQ(FieldStartedAt, v))
@@ -222,6 +232,116 @@ func QueuedAtIsNil() predicate.PluginScheduleRun {
 // QueuedAtNotNil applies the NotNil predicate on the "queued_at" field.
 func QueuedAtNotNil() predicate.PluginScheduleRun {
 	return predicate.PluginScheduleRun(sql.FieldNotNull(FieldQueuedAt))
+}
+
+// SubmitterIDEQ applies the EQ predicate on the "submitter_id" field.
+func SubmitterIDEQ(v int) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldEQ(FieldSubmitterID, v))
+}
+
+// SubmitterIDNEQ applies the NEQ predicate on the "submitter_id" field.
+func SubmitterIDNEQ(v int) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldNEQ(FieldSubmitterID, v))
+}
+
+// SubmitterIDIn applies the In predicate on the "submitter_id" field.
+func SubmitterIDIn(vs ...int) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldIn(FieldSubmitterID, vs...))
+}
+
+// SubmitterIDNotIn applies the NotIn predicate on the "submitter_id" field.
+func SubmitterIDNotIn(vs ...int) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldNotIn(FieldSubmitterID, vs...))
+}
+
+// SubmitterIDGT applies the GT predicate on the "submitter_id" field.
+func SubmitterIDGT(v int) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldGT(FieldSubmitterID, v))
+}
+
+// SubmitterIDGTE applies the GTE predicate on the "submitter_id" field.
+func SubmitterIDGTE(v int) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldGTE(FieldSubmitterID, v))
+}
+
+// SubmitterIDLT applies the LT predicate on the "submitter_id" field.
+func SubmitterIDLT(v int) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldLT(FieldSubmitterID, v))
+}
+
+// SubmitterIDLTE applies the LTE predicate on the "submitter_id" field.
+func SubmitterIDLTE(v int) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldLTE(FieldSubmitterID, v))
+}
+
+// SubmitterIDIsNil applies the IsNil predicate on the "submitter_id" field.
+func SubmitterIDIsNil() predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldIsNull(FieldSubmitterID))
+}
+
+// SubmitterIDNotNil applies the NotNil predicate on the "submitter_id" field.
+func SubmitterIDNotNil() predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldNotNull(FieldSubmitterID))
+}
+
+// ProjectIDEQ applies the EQ predicate on the "project_id" field.
+func ProjectIDEQ(v int) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldEQ(FieldProjectID, v))
+}
+
+// ProjectIDNEQ applies the NEQ predicate on the "project_id" field.
+func ProjectIDNEQ(v int) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldNEQ(FieldProjectID, v))
+}
+
+// ProjectIDIn applies the In predicate on the "project_id" field.
+func ProjectIDIn(vs ...int) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldIn(FieldProjectID, vs...))
+}
+
+// ProjectIDNotIn applies the NotIn predicate on the "project_id" field.
+func ProjectIDNotIn(vs ...int) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldNotIn(FieldProjectID, vs...))
+}
+
+// ProjectIDGT applies the GT predicate on the "project_id" field.
+func ProjectIDGT(v int) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldGT(FieldProjectID, v))
+}
+
+// ProjectIDGTE applies the GTE predicate on the "project_id" field.
+func ProjectIDGTE(v int) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldGTE(FieldProjectID, v))
+}
+
+// ProjectIDLT applies the LT predicate on the "project_id" field.
+func ProjectIDLT(v int) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldLT(FieldProjectID, v))
+}
+
+// ProjectIDLTE applies the LTE predicate on the "project_id" field.
+func ProjectIDLTE(v int) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldLTE(FieldProjectID, v))
+}
+
+// ProjectIDIsNil applies the IsNil predicate on the "project_id" field.
+func ProjectIDIsNil() predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldIsNull(FieldProjectID))
+}
+
+// ProjectIDNotNil applies the NotNil predicate on the "project_id" field.
+func ProjectIDNotNil() predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldNotNull(FieldProjectID))
+}
+
+// InputIsNil applies the IsNil predicate on the "input" field.
+func InputIsNil() predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldIsNull(FieldInput))
+}
+
+// InputNotNil applies the NotNil predicate on the "input" field.
+func InputNotNil() predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldNotNull(FieldInput))
 }
 
 // StartedAtEQ applies the EQ predicate on the "started_at" field.

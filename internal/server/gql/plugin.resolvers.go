@@ -9,6 +9,7 @@ import (
 	"context"
 
 	"github.com/99designs/gqlgen/graphql"
+	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/server/plugin"
 	"github.com/samber/lo"
@@ -187,7 +188,7 @@ func (r *mutationResolver) RunPluginTask(ctx context.Context, id objects.GUID, k
 }
 
 // EnqueuePluginTask is the resolver for the enqueuePluginTask field.
-func (r *mutationResolver) EnqueuePluginTask(ctx context.Context, id objects.GUID, key string) (*PluginTaskExecution, error) {
+func (r *mutationResolver) EnqueuePluginTask(ctx context.Context, id objects.GUID, key string, input objects.JSONRawMessage) (*PluginTaskExecution, error) {
 	if err := requirePluginOwner(ctx); err != nil {
 		return nil, err
 	}
@@ -199,7 +200,26 @@ func (r *mutationResolver) EnqueuePluginTask(ctx context.Context, id objects.GUI
 	if err != nil {
 		return nil, err
 	}
-	run, err := manager.EnqueueTask(ctx, rowID, key)
+	run, err := manager.EnqueueTask(ctx, rowID, key, plugin.TaskSubmission{Submitter: pluginTaskSubmitter(ctx), Input: input})
+	if err != nil {
+		return nil, err
+	}
+	return presentPluginTaskRun(run), nil
+}
+
+// EnqueueOwnPluginTask is the resolver for the enqueueOwnPluginTask field.
+func (r *mutationResolver) EnqueueOwnPluginTask(ctx context.Context, key string, input objects.JSONRawMessage) (*PluginTaskExecution, error) {
+	call, err := pluginTaskPageCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	manager, err := r.pluginManagerOrErr()
+	if err != nil {
+		return nil, err
+	}
+	run, err := manager.EnqueueTask(ctx, call.InstallationID, key, plugin.TaskSubmission{
+		Submitter: pluginTaskSubmitter(ctx), Input: input, FromPage: true,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -319,6 +339,25 @@ func (r *queryResolver) PluginTasks(ctx context.Context, id objects.GUID) ([]*Pl
 	}
 	return lo.Map(states, func(state plugin.TaskState, _ int) *PluginTaskState {
 		return presentPluginTask(state)
+	}), nil
+}
+
+// OwnPluginTaskRuns is the resolver for the ownPluginTaskRuns field.
+func (r *queryResolver) OwnPluginTaskRuns(ctx context.Context, key string, runID *int) ([]*PluginTaskExecution, error) {
+	call, err := pluginTaskPageCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	manager, err := r.pluginManagerOrErr()
+	if err != nil {
+		return nil, err
+	}
+	runs, err := manager.ListSubmittedTaskRuns(ctx, call.InstallationID, key, pluginTaskSubmitter(ctx), runID)
+	if err != nil {
+		return nil, err
+	}
+	return lo.Map(runs, func(run *ent.PluginScheduleRun, _ int) *PluginTaskExecution {
+		return presentPluginTaskRun(run)
 	}), nil
 }
 

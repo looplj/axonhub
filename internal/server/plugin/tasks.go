@@ -23,7 +23,6 @@ import (
 
 	"github.com/samber/lo"
 
-	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
 
 	"github.com/looplj/axonhub/internal/ent"
@@ -149,11 +148,7 @@ func (m *Manager) ListTasks(ctx context.Context, installationID int) ([]TaskStat
 				if err != nil {
 					return err
 				}
-				for _, run := range state.Runs {
-					if run.Status == runStatusRunning && (row.ActiveRunID != run.ID || row.LeaseUntil <= now.Unix()) {
-						run.Status = runStatusUnknown
-					}
-				}
+				updateTaskRunStatuses(row, state.Runs, now)
 			}
 			if current.Enabled && !state.Paused {
 				expr, loc, err := parsePluginSchedule(state.Cron, state.Timezone)
@@ -169,6 +164,14 @@ func (m *Manager) ListTasks(ctx context.Context, installationID int) ([]TaskStat
 		return nil
 	})
 	return states, err
+}
+
+func updateTaskRunStatuses(row *ent.PluginSchedule, runs []*ent.PluginScheduleRun, now time.Time) {
+	for _, run := range runs {
+		if run.Status == runStatusRunning && (row.ActiveRunID != run.ID || row.LeaseUntil <= now.Unix()) {
+			run.Status = runStatusUnknown
+		}
+	}
 }
 
 func (m *Manager) UpdateTask(ctx context.Context, installationID int, key string, paused bool, cron, timezone *string) (TaskState, error) {
@@ -341,57 +344,6 @@ func (m *Manager) RunTask(ctx context.Context, installationID int, key string) (
 	return m.executeTask(ctx, installationID, key, taskTrigger{})
 }
 
-func (m *Manager) EnqueueTask(ctx context.Context, installationID int, key string) (*ent.PluginScheduleRun, error) {
-	if activeTaskPlugin(m.Current(), installationID) == nil {
-		return nil, errors.New("plugin is not active")
-	}
-	var run *ent.PluginScheduleRun
-	err := m.runInTx(ctx, func(ctx context.Context) error {
-		// Serialize with disable, removal, and other submissions before checking the manifest.
-		if err := m.lockInstallation(ctx, installationID); err != nil {
-			return err
-		}
-		current, err := m.oneRecord(ctx, installationID)
-		if err != nil {
-			return err
-		}
-		if !current.Enabled {
-			return errors.New("plugin is not active")
-		}
-		if _, ok := current.Manifest.Tasks[key]; !ok {
-			return errors.New("plugin task not found")
-		}
-		client := m.client(ctx)
-		query := client.PluginSchedule.Query().Where(
-			pluginschedule.InstallationIDEQ(installationID), pluginschedule.KeyEQ(key),
-		)
-		if m.db.Driver().Dialect() != dialect.SQLite {
-			query.Modify(func(s *entsql.Selector) { s.ForUpdate() })
-		}
-		row, err := query.Only(ctx)
-		if err != nil {
-			return err
-		}
-		if row.QueuedRunID != 0 {
-			return errTaskQueued
-		}
-		now := time.Now().UTC()
-		run, err = client.PluginScheduleRun.Create().SetScheduleID(row.ID).
-			SetQueuedAt(now).SetStartedAt(now).SetStatus(runStatusQueued).Save(ctx)
-		if err != nil {
-			return err
-		}
-		if err := client.PluginSchedule.UpdateOneID(row.ID).SetQueuedRunID(run.ID).Exec(ctx); err != nil {
-			return err
-		}
-		return pruneTaskHistory(ctx, client, row.ID, row.ActiveRunID)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return run, nil
-}
-
 func (m *Manager) cancelQueuedTasks(ctx context.Context, installationID int) error {
 	client := m.client(ctx)
 	pending := client.PluginSchedule.Query().Where(
@@ -455,11 +407,12 @@ func (m *Manager) executeTask(ctx context.Context, installationID int, key strin
 		triggerName = "manual"
 	}
 	args, _ := json.Marshal([]any{struct {
-		Key         string     `json:"key"`
-		RunID       int        `json:"runId"`
-		Trigger     string     `json:"trigger"`
-		ScheduledAt *time.Time `json:"scheduledAt"`
-	}{key, run.ID, triggerName, run.ScheduledAt}})
+		Key         string                 `json:"key"`
+		RunID       int                    `json:"runId"`
+		Trigger     string                 `json:"trigger"`
+		ScheduledAt *time.Time             `json:"scheduledAt"`
+		Input       objects.JSONRawMessage `json:"input,omitempty"`
+	}{key, run.ID, triggerName, run.ScheduledAt, run.Input}})
 
 	_, invokeErr := m.Invoke(runCtx, InvokeRequest{
 		InstallationID: loaded.ID, Export: pluginTaskExport, Args: args, Config: loaded.Config,

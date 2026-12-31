@@ -661,8 +661,16 @@ func init() {
 	pluginschedulerunDescScheduleID := pluginschedulerunFields[0].Descriptor()
 	// pluginschedulerun.ScheduleIDValidator is a validator for the "schedule_id" field. It is called by the builders before save.
 	pluginschedulerun.ScheduleIDValidator = pluginschedulerunDescScheduleID.Validators[0].(func(int) error)
+	// pluginschedulerunDescSubmitterID is the schema descriptor for submitter_id field.
+	pluginschedulerunDescSubmitterID := pluginschedulerunFields[3].Descriptor()
+	// pluginschedulerun.SubmitterIDValidator is a validator for the "submitter_id" field. It is called by the builders before save.
+	pluginschedulerun.SubmitterIDValidator = pluginschedulerunDescSubmitterID.Validators[0].(func(int) error)
+	// pluginschedulerunDescProjectID is the schema descriptor for project_id field.
+	pluginschedulerunDescProjectID := pluginschedulerunFields[4].Descriptor()
+	// pluginschedulerun.ProjectIDValidator is a validator for the "project_id" field. It is called by the builders before save.
+	pluginschedulerun.ProjectIDValidator = pluginschedulerunDescProjectID.Validators[0].(func(int) error)
 	// pluginschedulerunDescStatus is the schema descriptor for status field.
-	pluginschedulerunDescStatus := pluginschedulerunFields[5].Descriptor()
+	pluginschedulerunDescStatus := pluginschedulerunFields[8].Descriptor()
 	// pluginschedulerun.StatusValidator is a validator for the "status" field. It is called by the builders before save.
 	pluginschedulerun.StatusValidator = func() func(string) error {
 		validators := pluginschedulerunDescStatus.Validators

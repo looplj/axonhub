@@ -58,6 +58,7 @@ func (h *pluginGraphqlHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Requ
 		ManifestID:     row.PluginID,
 		InstallationID: row.ID,
 		KVWritable:     scopes.HasSystemScope(user, scopes.ScopeWritePlugins),
+		TaskOwner:      scopes.IsDirectOwner(r.Context()),
 	}
 	ctx, err := authz.DelegatePlugin(r.Context(), row.ID, pluginCallCeiling(granted))
 	if err != nil {

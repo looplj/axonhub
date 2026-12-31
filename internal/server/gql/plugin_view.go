@@ -7,7 +7,9 @@ import (
 	"io"
 
 	"github.com/99designs/gqlgen/graphql"
+	"github.com/samber/lo"
 
+	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/objects"
@@ -49,6 +51,26 @@ func requirePluginOwner(ctx context.Context) error {
 		return ErrNotOwner
 	}
 	return nil
+}
+
+func pluginTaskPageCaller(ctx context.Context) (plugin.Call, error) {
+	call, err := pluginCallFromContext(ctx)
+	if err != nil {
+		return plugin.Call{}, err
+	}
+	if !call.TaskOwner {
+		return plugin.Call{}, xerrors.ForbiddenError("only the Owner can submit or view plugin page tasks")
+	}
+	return call, nil
+}
+
+func pluginTaskSubmitter(ctx context.Context) plugin.TaskSubmitter {
+	principal, _ := authz.GetPrincipal(ctx)
+	submitter := plugin.TaskSubmitter{UserID: lo.FromPtr(principal.UserID)}
+	if projectID, ok := contexts.GetProjectID(ctx); ok {
+		submitter.ProjectID = lo.ToPtr(projectID)
+	}
+	return submitter
 }
 
 func presentPluginTask(state plugin.TaskState) *PluginTaskState {

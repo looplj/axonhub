@@ -4,6 +4,7 @@ extend type Query {
   pluginCountersArePerInstance: Boolean!
   pluginMarket: [PluginMarketEntry!]!
   pluginTasks(id: ID!): [PluginTaskState!]!
+  ownPluginTaskRuns(key: String!, runId: Int): [PluginTaskExecution!]!
 }
 
 extend type Mutation {
@@ -15,7 +16,8 @@ extend type Mutation {
   deletePlugin(id: ID!, purgeTables: Boolean): Boolean!
   updatePluginTask(id: ID!, key: String!, paused: Boolean!, cron: String, timezone: String): PluginTaskState!
   runPluginTask(id: ID!, key: String!): PluginTaskExecution!
-  enqueuePluginTask(id: ID!, key: String!): PluginTaskExecution!
+  enqueuePluginTask(id: ID!, key: String!, input: JSONRawMessageInput): PluginTaskExecution!
+  enqueueOwnPluginTask(key: String!, input: JSONRawMessageInput): PluginTaskExecution!
 }
 
 type PluginTaskState {

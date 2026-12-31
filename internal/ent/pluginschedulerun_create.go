@@ -12,6 +12,7 @@ import (
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	"entgo.io/ent/schema/field"
 	"github.com/looplj/axonhub/internal/ent/pluginschedulerun"
+	"github.com/looplj/axonhub/internal/objects"
 )
 
 // PluginScheduleRunCreate is the builder for creating a PluginScheduleRun entity.
@@ -53,6 +54,40 @@ func (_c *PluginScheduleRunCreate) SetNillableQueuedAt(v *time.Time) *PluginSche
 	if v != nil {
 		_c.SetQueuedAt(*v)
 	}
+	return _c
+}
+
+// SetSubmitterID sets the "submitter_id" field.
+func (_c *PluginScheduleRunCreate) SetSubmitterID(v int) *PluginScheduleRunCreate {
+	_c.mutation.SetSubmitterID(v)
+	return _c
+}
+
+// SetNillableSubmitterID sets the "submitter_id" field if the given value is not nil.
+func (_c *PluginScheduleRunCreate) SetNillableSubmitterID(v *int) *PluginScheduleRunCreate {
+	if v != nil {
+		_c.SetSubmitterID(*v)
+	}
+	return _c
+}
+
+// SetProjectID sets the "project_id" field.
+func (_c *PluginScheduleRunCreate) SetProjectID(v int) *PluginScheduleRunCreate {
+	_c.mutation.SetProjectID(v)
+	return _c
+}
+
+// SetNillableProjectID sets the "project_id" field if the given value is not nil.
+func (_c *PluginScheduleRunCreate) SetNillableProjectID(v *int) *PluginScheduleRunCreate {
+	if v != nil {
+		_c.SetProjectID(*v)
+	}
+	return _c
+}
+
+// SetInput sets the "input" field.
+func (_c *PluginScheduleRunCreate) SetInput(v objects.JSONRawMessage) *PluginScheduleRunCreate {
+	_c.mutation.SetInput(v)
 	return _c
 }
 
@@ -124,6 +159,16 @@ func (_c *PluginScheduleRunCreate) check() error {
 			return &ValidationError{Name: "schedule_id", err: fmt.Errorf(`ent: validator failed for field "PluginScheduleRun.schedule_id": %w`, err)}
 		}
 	}
+	if v, ok := _c.mutation.SubmitterID(); ok {
+		if err := pluginschedulerun.SubmitterIDValidator(v); err != nil {
+			return &ValidationError{Name: "submitter_id", err: fmt.Errorf(`ent: validator failed for field "PluginScheduleRun.submitter_id": %w`, err)}
+		}
+	}
+	if v, ok := _c.mutation.ProjectID(); ok {
+		if err := pluginschedulerun.ProjectIDValidator(v); err != nil {
+			return &ValidationError{Name: "project_id", err: fmt.Errorf(`ent: validator failed for field "PluginScheduleRun.project_id": %w`, err)}
+		}
+	}
 	if _, ok := _c.mutation.StartedAt(); !ok {
 		return &ValidationError{Name: "started_at", err: errors.New(`ent: missing required field "PluginScheduleRun.started_at"`)}
 	}
@@ -173,6 +218,18 @@ func (_c *PluginScheduleRunCreate) createSpec() (*PluginScheduleRun, *sqlgraph.C
 	if value, ok := _c.mutation.QueuedAt(); ok {
 		_spec.SetField(pluginschedulerun.FieldQueuedAt, field.TypeTime, value)
 		_node.QueuedAt = &value
+	}
+	if value, ok := _c.mutation.SubmitterID(); ok {
+		_spec.SetField(pluginschedulerun.FieldSubmitterID, field.TypeInt, value)
+		_node.SubmitterID = &value
+	}
+	if value, ok := _c.mutation.ProjectID(); ok {
+		_spec.SetField(pluginschedulerun.FieldProjectID, field.TypeInt, value)
+		_node.ProjectID = &value
+	}
+	if value, ok := _c.mutation.Input(); ok {
+		_spec.SetField(pluginschedulerun.FieldInput, field.TypeJSON, value)
+		_node.Input = value
 	}
 	if value, ok := _c.mutation.StartedAt(); ok {
 		_spec.SetField(pluginschedulerun.FieldStartedAt, field.TypeTime, value)
@@ -299,6 +356,15 @@ func (u *PluginScheduleRunUpsertOne) UpdateNewValues() *PluginScheduleRunUpsertO
 		}
 		if _, exists := u.create.mutation.QueuedAt(); exists {
 			s.SetIgnore(pluginschedulerun.FieldQueuedAt)
+		}
+		if _, exists := u.create.mutation.SubmitterID(); exists {
+			s.SetIgnore(pluginschedulerun.FieldSubmitterID)
+		}
+		if _, exists := u.create.mutation.ProjectID(); exists {
+			s.SetIgnore(pluginschedulerun.FieldProjectID)
+		}
+		if _, exists := u.create.mutation.Input(); exists {
+			s.SetIgnore(pluginschedulerun.FieldInput)
 		}
 	}))
 	return u
@@ -563,6 +629,15 @@ func (u *PluginScheduleRunUpsertBulk) UpdateNewValues() *PluginScheduleRunUpsert
 			}
 			if _, exists := b.mutation.QueuedAt(); exists {
 				s.SetIgnore(pluginschedulerun.FieldQueuedAt)
+			}
+			if _, exists := b.mutation.SubmitterID(); exists {
+				s.SetIgnore(pluginschedulerun.FieldSubmitterID)
+			}
+			if _, exists := b.mutation.ProjectID(); exists {
+				s.SetIgnore(pluginschedulerun.FieldProjectID)
+			}
+			if _, exists := b.mutation.Input(); exists {
+				s.SetIgnore(pluginschedulerun.FieldInput)
 			}
 		}
 	}))

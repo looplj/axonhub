@@ -2,6 +2,7 @@
 // 关联文件:
 //
 //	internal/ent/schema/plugin.go
+//	internal/objects/json.go
 //	internal/server/plugin/tasks.go
 //
 // 遵循的 Rules:
@@ -17,6 +18,8 @@ import (
 	"entgo.io/ent/schema"
 	"entgo.io/ent/schema/field"
 	"entgo.io/ent/schema/index"
+
+	"github.com/looplj/axonhub/internal/objects"
 )
 
 type PluginSchedule struct{ ent.Schema }
@@ -59,6 +62,9 @@ func (PluginScheduleRun) Fields() []ent.Field {
 		field.Int("schedule_id").Immutable().Positive(),
 		field.Time("scheduled_at").Immutable().Optional().Nillable(),
 		field.Time("queued_at").Immutable().Optional().Nillable(),
+		field.Int("submitter_id").Positive().Immutable().Optional().Nillable(),
+		field.Int("project_id").Positive().Immutable().Optional().Nillable(),
+		field.JSON("input", objects.JSONRawMessage{}).Immutable().Optional(),
 		field.Time("started_at"),
 		field.Time("finished_at").Optional().Nillable(),
 		field.String("status").MaxLen(16).NotEmpty(),

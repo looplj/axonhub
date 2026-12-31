@@ -369,6 +369,9 @@ var schemaGraph = func() *sqlgraph.Schema {
 			pluginschedulerun.FieldScheduleID:  {Type: field.TypeInt, Column: pluginschedulerun.FieldScheduleID},
 			pluginschedulerun.FieldScheduledAt: {Type: field.TypeTime, Column: pluginschedulerun.FieldScheduledAt},
 			pluginschedulerun.FieldQueuedAt:    {Type: field.TypeTime, Column: pluginschedulerun.FieldQueuedAt},
+			pluginschedulerun.FieldSubmitterID: {Type: field.TypeInt, Column: pluginschedulerun.FieldSubmitterID},
+			pluginschedulerun.FieldProjectID:   {Type: field.TypeInt, Column: pluginschedulerun.FieldProjectID},
+			pluginschedulerun.FieldInput:       {Type: field.TypeJSON, Column: pluginschedulerun.FieldInput},
 			pluginschedulerun.FieldStartedAt:   {Type: field.TypeTime, Column: pluginschedulerun.FieldStartedAt},
 			pluginschedulerun.FieldFinishedAt:  {Type: field.TypeTime, Column: pluginschedulerun.FieldFinishedAt},
 			pluginschedulerun.FieldStatus:      {Type: field.TypeString, Column: pluginschedulerun.FieldStatus},
@@ -3197,6 +3200,21 @@ func (f *PluginScheduleRunFilter) WhereScheduledAt(p entql.TimeP) {
 // WhereQueuedAt applies the entql time.Time predicate on the queued_at field.
 func (f *PluginScheduleRunFilter) WhereQueuedAt(p entql.TimeP) {
 	f.Where(p.Field(pluginschedulerun.FieldQueuedAt))
+}
+
+// WhereSubmitterID applies the entql int predicate on the submitter_id field.
+func (f *PluginScheduleRunFilter) WhereSubmitterID(p entql.IntP) {
+	f.Where(p.Field(pluginschedulerun.FieldSubmitterID))
+}
+
+// WhereProjectID applies the entql int predicate on the project_id field.
+func (f *PluginScheduleRunFilter) WhereProjectID(p entql.IntP) {
+	f.Where(p.Field(pluginschedulerun.FieldProjectID))
+}
+
+// WhereInput applies the entql json.RawMessage predicate on the input field.
+func (f *PluginScheduleRunFilter) WhereInput(p entql.BytesP) {
+	f.Where(p.Field(pluginschedulerun.FieldInput))
 }
 
 // WhereStartedAt applies the entql time.Time predicate on the started_at field.

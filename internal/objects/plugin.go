@@ -136,7 +136,8 @@ type PluginManifest struct {
 }
 
 type PluginTaskSpec struct {
-	Schedule PluginScheduleSpec `json:"schedule"`
+	Schedule        PluginScheduleSpec `json:"schedule"`
+	AllowPageSubmit bool               `json:"allowPageSubmit,omitempty"`
 }
 
 type PluginScheduleSpec struct {
@@ -933,7 +934,7 @@ func decodePluginTasks(raw json.RawMessage) (map[string]PluginTaskSpec, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := rejectUnknownFields(task, map[string]struct{}{"schedule": {}}, taskPath); err != nil {
+		if err := rejectUnknownFields(task, map[string]struct{}{"schedule": {}, "allowPageSubmit": {}}, taskPath); err != nil {
 			return nil, err
 		}
 		schedulePath := taskPath + ".schedule"
@@ -955,7 +956,14 @@ func decodePluginTasks(raw json.RawMessage) (map[string]PluginTaskSpec, error) {
 				return nil, err
 			}
 		}
-		tasks[key] = PluginTaskSpec{Schedule: PluginScheduleSpec{Cron: cron, Timezone: timezone}}
+		spec := PluginTaskSpec{Schedule: PluginScheduleSpec{Cron: cron, Timezone: timezone}}
+		if raw, ok := task["allowPageSubmit"]; ok {
+			spec.AllowPageSubmit, err = decodeJSONBool(raw, taskPath+".allowPageSubmit")
+			if err != nil {
+				return nil, err
+			}
+		}
+		tasks[key] = spec
 	}
 	if end, err := decoder.Token(); err != nil || end != json.Delim('}') {
 		return nil, objectRequired("tasks")
