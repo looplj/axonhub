@@ -1245,6 +1245,7 @@ const RESTORE_MUTATION = `
 `;
 
 export interface BackupOptionsInput {
+  includeProjects?: boolean;
   includeSystemConfigs: boolean;
   includeChannels: boolean;
   includeModelPrices: boolean;
@@ -1261,6 +1262,9 @@ export interface BackupPayload {
 }
 
 export interface RestoreOptionsInput {
+  includeProjects?: boolean;
+  projectConflictStrategy?: 'skip' | 'overwrite' | 'error';
+  organizationUserMappings?: { sourceEmail: string; destinationEmail: string }[];
   includeSystemConfigs: boolean;
   includeChannels: boolean;
   includeModelPrices: boolean;
