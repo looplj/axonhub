@@ -249,7 +249,6 @@ type ChannelSettings {
   apiKeyRoundRobinSwitchAfter: Int
   providerQuota: ChannelProviderQuotaSettings @goField(forceResolver: true)
   quotaRoutingMode: ChannelQuotaRoutingMode
-  manuallyRemoved: Boolean
 }
 
 enum ChannelQuotaRoutingMode {
@@ -377,7 +376,6 @@ input ChannelSettingsInput {
   apiKeyRoundRobinSwitchAfter: Int
   providerQuota: ChannelProviderQuotaSettingsInput
   quotaRoutingMode: ChannelQuotaRoutingMode
-  manuallyRemoved: Boolean
 }
 
 # A partial patch of channel settings. Absent fields keep their stored
@@ -407,7 +405,6 @@ input UpdateChannelSettingsInput {
   apiKeyRoundRobinSwitchAfter: Int
   providerQuota: ChannelProviderQuotaSettingsInput
   quotaRoutingMode: ChannelQuotaRoutingMode
-  manuallyRemoved: Boolean
 }
 
 input ChannelRateLimitInput {

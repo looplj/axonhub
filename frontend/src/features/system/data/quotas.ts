@@ -24,9 +24,9 @@ const PROVIDER_QUOTA_STATUSES_QUERY = `
           name
           type
           orderingWeight
+          routingPaused
           settings {
             quotaRoutingMode
-            manuallyRemoved
           }
           # The persisted per-key view is only recomputed during collection, so
           # the current disable records carry the ownership the popover shows:
@@ -857,7 +857,7 @@ export type ProviderQuotaChannel = {
   // Quota routing mode declared on the channel settings; INHERIT defers to the global default.
   quotaRoutingMode: ChannelQuotaRoutingMode;
   // Operator-driven, on-demand exclusion from routing (pause toggle in the quota popover).
-  manuallyRemoved: boolean;
+  routingPaused: boolean;
   quotaStatus: {
     status: 'available' | 'warning' | 'exhausted' | 'unknown';
     nextResetAt: string | null;
@@ -1028,7 +1028,8 @@ type QueryChannelNode = {
   name: string;
   type: string;
   orderingWeight: number;
-  settings: { quotaRoutingMode: ChannelQuotaRoutingMode; manuallyRemoved?: boolean } | null;
+  routingPaused: boolean;
+  settings: { quotaRoutingMode: ChannelQuotaRoutingMode } | null;
   disabledAPIKeys: Array<{ key: string; expiresAt: string | null; quotaDisabled: boolean }> | null;
   providerQuotaStatus: ProviderQuotaStatusNode | null;
 };
@@ -1151,7 +1152,7 @@ function parseChannelNode(node: QueryChannelNodeWithQuota): ProviderQuotaChannel
     name: node.name,
     orderingWeight: node.orderingWeight,
     quotaRoutingMode: node.settings?.quotaRoutingMode ?? 'INHERIT',
-    manuallyRemoved: node.settings?.manuallyRemoved ?? false,
+    routingPaused: node.routingPaused,
     accountKey: optionalString(quotaStatus.accountKey),
     quotaStatus: {
       status: quotaStatus.status,

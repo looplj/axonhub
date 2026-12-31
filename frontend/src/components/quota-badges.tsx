@@ -1277,10 +1277,10 @@ function QuotaRow({
     }
   };
 
-  const handleToggleManuallyRemoved = async () => {
+  const handleToggleRoutingPaused = async () => {
     setIsToggling(true);
     try {
-      await setChannelManuallyRemoved(channel.id, !channel.manuallyRemoved);
+      await setChannelManuallyRemoved(channel.id, !channel.routingPaused);
       queryClient.invalidateQueries({ queryKey: ['channels'] });
       queryClient.invalidateQueries({ queryKey: ['channel', channel.id] });
       await queryClient.invalidateQueries({ queryKey: ['provider-quotas'] });
@@ -1423,14 +1423,14 @@ function QuotaRow({
             variant='ghost'
             className='text-muted-foreground hover:text-foreground pointer-coarse:size-10'
             disabled={isToggling}
-            aria-label={t(channel.manuallyRemoved ? 'quota.label.resumeRoutingFor' : 'quota.label.pauseRoutingFor', { channel: channel.name })}
-            title={t(channel.manuallyRemoved ? 'quota.label.resumeRouting' : 'quota.label.pauseRouting')}
+            aria-label={t(channel.routingPaused ? 'quota.label.resumeRoutingFor' : 'quota.label.pauseRoutingFor', { channel: channel.name })}
+            title={t(channel.routingPaused ? 'quota.label.resumeRouting' : 'quota.label.pauseRouting')}
             data-testid='quota-row-pause-toggle'
-            onClick={handleToggleManuallyRemoved}
+            onClick={handleToggleRoutingPaused}
           >
             {isToggling ? (
               <Loader2 className='h-4 w-4 animate-spin' />
-            ) : channel.manuallyRemoved ? (
+            ) : channel.routingPaused ? (
               <Play className='h-4 w-4' />
             ) : (
               <Pause className='h-4 w-4' />
@@ -1450,7 +1450,7 @@ function QuotaRow({
             {t(modeBadge.key)}
           </Badge>
         )}
-        {channel.manuallyRemoved && <Badge variant='outline'>{t('quota.status.paused')}</Badge>}
+        {channel.routingPaused && <Badge variant='outline'>{t('quota.status.paused')}</Badge>}
       </div>
 
       {channel.type === 'claudecode' && (

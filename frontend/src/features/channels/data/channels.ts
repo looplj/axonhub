@@ -126,7 +126,6 @@ const CREATE_CHANNEL_MUTATION = `
         lowercaseModelId
         syncModelPrices
         quotaRoutingMode
-        manuallyRemoved
         proxy {
           type
           url
@@ -242,7 +241,6 @@ const DUPLICATE_CHANNEL_MUTATION = `
         lowercaseModelId
         syncModelPrices
         quotaRoutingMode
-        manuallyRemoved
         proxy {
           type
           url
@@ -358,7 +356,6 @@ const BULK_CREATE_CHANNELS_MUTATION = `
         lowercaseModelId
         syncModelPrices
         quotaRoutingMode
-        manuallyRemoved
         proxy {
           type
           url
@@ -473,7 +470,6 @@ const CHANNEL_FIELDS_FRAGMENT = `
         lowercaseModelId
         syncModelPrices
         quotaRoutingMode
-        manuallyRemoved
         proxy {
           type
           url
@@ -735,7 +731,6 @@ const BULK_IMPORT_CHANNELS_MUTATION = `
           lowercaseModelId
           syncModelPrices
           quotaRoutingMode
-          manuallyRemoved
           transformOptions {
             forceArrayInstructions
             forceArrayInputs
@@ -992,7 +987,6 @@ const BULK_UPDATE_CHANNEL_ORDERING_MUTATION = `
           lowercaseModelId
           syncModelPrices
           quotaRoutingMode
-          manuallyRemoved
           transformOptions {
             forceArrayInstructions
             forceArrayInputs
@@ -1049,7 +1043,6 @@ const ALL_CHANNEL_SUMMARYS_QUERY = `
       tags
       settings {
         quotaRoutingMode
-        manuallyRemoved
         realtime {
           enabled
           protocol
@@ -1293,7 +1286,6 @@ const CHANNEL_QUERY_FULL_NODE_SELECTION = `
             lowercaseModelId
             syncModelPrices
             quotaRoutingMode
-            manuallyRemoved
             bodyOverrideOperations {
               op
               path
@@ -1440,7 +1432,6 @@ const CHANNEL_QUERY_ROUTING_STATUS_SELECTION = `
            settings {
         realtime { enabled protocol baseURL path handshakeTimeoutMs clientEventsPerSecond }
              quotaRoutingMode
-             manuallyRemoved
              syncModelPrices
            }
            providerQuotaStatus {
@@ -1463,7 +1454,6 @@ const CHANNEL_QUERY_PROXY_SELECTION = `
           settings {
         realtime { enabled protocol baseURL path handshakeTimeoutMs clientEventsPerSecond }
             quotaRoutingMode
-            manuallyRemoved
             syncModelPrices
             proxy {
               type

@@ -1449,32 +1449,14 @@ func (svc *ChannelService) UpdateChannelStatus(ctx context.Context, id int, stat
 	return channel, nil
 }
 
-// SetChannelManuallyRemoved toggles the on-demand routing exclusion stored in the
-// channel's settings JSON. It does not change the channel's enabled/disabled status.
+// SetChannelManuallyRemoved pauses or resumes routing without changing channel settings or status.
 func (svc *ChannelService) SetChannelManuallyRemoved(ctx context.Context, id int, removed bool) (*ent.Channel, error) {
-	ch, err := svc.entFromContext(ctx).Channel.Get(ctx, id)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get channel: %w", err)
-	}
-
-	settings := ch.Settings
-	if settings == nil {
-		settings = &objects.ChannelSettings{}
-	}
-	if settings.ManuallyRemoved == removed {
-		return ch, nil
-	}
-	settings.ManuallyRemoved = removed
-
 	updated, err := svc.entFromContext(ctx).Channel.UpdateOneID(id).
-		Where(channel.UpdatedAtEQ(ch.UpdatedAt)).
-		SetSettings(settings).
+		Where(channel.DeletedAtEQ(0)).
+		SetRoutingPaused(removed).
 		Save(ctx)
 	if err != nil {
-		if ent.IsNotFound(err) {
-			return nil, errors.New("channel was updated concurrently; retry the operation")
-		}
-		return nil, fmt.Errorf("failed to update channel settings: %w", err)
+		return nil, fmt.Errorf("failed to update channel routing pause: %w", err)
 	}
 
 	svc.reloadChannelsAfterCommit(ctx)

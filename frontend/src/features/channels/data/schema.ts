@@ -433,7 +433,6 @@ export const channelSettingsSchema = z.object({
     .optional(),
   apiKeyRoundRobinSwitchAfter: z.number().int().min(0).max(2147483647).optional().nullable(),
   quotaRoutingMode: z.enum(['INHERIT', 'IGNORE_QUOTA', 'REMOVE_ON_EXHAUSTED', 'BACKPRESSURE']).optional(),
-  manuallyRemoved: z.boolean().optional(),
 });
 
 export type ChannelSettings = z.infer<typeof channelSettingsSchema>;
@@ -1206,7 +1205,6 @@ export const channelSummarySchema = z.object({
   baseURL: z.string(),
   settings: z.object({
     quotaRoutingMode: channelSettingsSchema.shape.quotaRoutingMode,
-    manuallyRemoved: channelSettingsSchema.shape.manuallyRemoved,
     realtime: z.object({
       enabled: z.boolean(),
       protocol: z.string(),

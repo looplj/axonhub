@@ -130,6 +130,11 @@ func (Channel) Fields() []ent.Field {
 				entgql.Skip(entgql.SkipMutationCreateInput),
 				entgql.OrderField("STATUS"),
 			),
+		field.Bool("routing_paused").Default(false).
+			Comment("Operator pause for routing. Does not disable the channel or stop quota collection.").
+			Annotations(
+				entgql.Skip(entgql.SkipMutationCreateInput, entgql.SkipMutationUpdateInput),
+			),
 		field.JSON("credentials", objects.ChannelCredentials{}).Sensitive(),
 		field.JSON("disabled_api_keys", []objects.DisabledAPIKey{}).
 			Default([]objects.DisabledAPIKey{}).

@@ -122,14 +122,6 @@ func (g *QuotaRoutingGate) evaluate(
 		mode = objects.QuotaRoutingModeRemoveOnExhausted
 	}
 
-	if candidate.Channel.Settings != nil && candidate.Channel.Settings.ManuallyRemoved {
-		return quotaRoutingDecision{
-			candidate: candidate,
-			mode:      mode,
-			reason:    "manually_removed",
-		}
-	}
-
 	decision := quotaRoutingDecision{
 		candidate: candidate,
 		mode:      mode,

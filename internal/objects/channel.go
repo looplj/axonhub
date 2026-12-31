@@ -304,11 +304,6 @@ type ChannelSettings struct {
 	ProviderQuota *ChannelProviderQuotaSettings `json:"providerQuota,omitempty"`
 
 	QuotaRoutingMode QuotaRoutingMode `json:"quotaRoutingMode,omitempty"`
-
-	// ManuallyRemoved is an operator-driven, on-demand exclusion of the channel from
-	// routing (the pause button in the quota popover). Independent of quota exhaustion
-	// and of the enabled/disabled channel status; the channel stays visible in the UI.
-	ManuallyRemoved bool `json:"manuallyRemoved,omitempty"`
 }
 
 // API key selection strategies for channels with multiple enabled keys.

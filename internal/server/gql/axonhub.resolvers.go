@@ -242,8 +242,8 @@ func (r *mutationResolver) UpdateChannelStatus(ctx context.Context, id objects.G
 
 // SetChannelManuallyRemoved is the resolver for the setChannelManuallyRemoved field.
 func (r *mutationResolver) SetChannelManuallyRemoved(ctx context.Context, id objects.GUID, removed bool) (*ent.Channel, error) {
-	if !scopes.UserHasScope(ctx, scopes.ScopeWriteChannels) {
-		return nil, fmt.Errorf("permission denied: requires write:channels scope")
+	if err := authz.RequireSystemUserScope(ctx, scopes.ScopeWriteChannels); err != nil {
+		return nil, err
 	}
 	return r.channelService.SetChannelManuallyRemoved(ctx, id.ID, removed)
 }

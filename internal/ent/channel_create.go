@@ -111,6 +111,20 @@ func (_c *ChannelCreate) SetNillableStatus(v *channel.Status) *ChannelCreate {
 	return _c
 }
 
+// SetRoutingPaused sets the "routing_paused" field.
+func (_c *ChannelCreate) SetRoutingPaused(v bool) *ChannelCreate {
+	_c.mutation.SetRoutingPaused(v)
+	return _c
+}
+
+// SetNillableRoutingPaused sets the "routing_paused" field if the given value is not nil.
+func (_c *ChannelCreate) SetNillableRoutingPaused(v *bool) *ChannelCreate {
+	if v != nil {
+		_c.SetRoutingPaused(*v)
+	}
+	return _c
+}
+
 // SetCredentials sets the "credentials" field.
 func (_c *ChannelCreate) SetCredentials(v objects.ChannelCredentials) *ChannelCreate {
 	_c.mutation.SetCredentials(v)
@@ -424,6 +438,10 @@ func (_c *ChannelCreate) defaults() error {
 		v := channel.DefaultStatus
 		_c.mutation.SetStatus(v)
 	}
+	if _, ok := _c.mutation.RoutingPaused(); !ok {
+		v := channel.DefaultRoutingPaused
+		_c.mutation.SetRoutingPaused(v)
+	}
 	if _, ok := _c.mutation.DisabledAPIKeys(); !ok {
 		v := channel.DefaultDisabledAPIKeys
 		_c.mutation.SetDisabledAPIKeys(v)
@@ -486,6 +504,9 @@ func (_c *ChannelCreate) check() error {
 		if err := channel.StatusValidator(v); err != nil {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "Channel.status": %w`, err)}
 		}
+	}
+	if _, ok := _c.mutation.RoutingPaused(); !ok {
+		return &ValidationError{Name: "routing_paused", err: errors.New(`ent: missing required field "Channel.routing_paused"`)}
 	}
 	if _, ok := _c.mutation.Credentials(); !ok {
 		return &ValidationError{Name: "credentials", err: errors.New(`ent: missing required field "Channel.credentials"`)}
@@ -556,6 +577,10 @@ func (_c *ChannelCreate) createSpec() (*Channel, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Status(); ok {
 		_spec.SetField(channel.FieldStatus, field.TypeEnum, value)
 		_node.Status = value
+	}
+	if value, ok := _c.mutation.RoutingPaused(); ok {
+		_spec.SetField(channel.FieldRoutingPaused, field.TypeBool, value)
+		_node.RoutingPaused = value
 	}
 	if value, ok := _c.mutation.Credentials(); ok {
 		_spec.SetField(channel.FieldCredentials, field.TypeJSON, value)
@@ -850,6 +875,18 @@ func (u *ChannelUpsert) SetStatus(v channel.Status) *ChannelUpsert {
 // UpdateStatus sets the "status" field to the value that was provided on create.
 func (u *ChannelUpsert) UpdateStatus() *ChannelUpsert {
 	u.SetExcluded(channel.FieldStatus)
+	return u
+}
+
+// SetRoutingPaused sets the "routing_paused" field.
+func (u *ChannelUpsert) SetRoutingPaused(v bool) *ChannelUpsert {
+	u.Set(channel.FieldRoutingPaused, v)
+	return u
+}
+
+// UpdateRoutingPaused sets the "routing_paused" field to the value that was provided on create.
+func (u *ChannelUpsert) UpdateRoutingPaused() *ChannelUpsert {
+	u.SetExcluded(channel.FieldRoutingPaused)
 	return u
 }
 
@@ -1257,6 +1294,20 @@ func (u *ChannelUpsertOne) SetStatus(v channel.Status) *ChannelUpsertOne {
 func (u *ChannelUpsertOne) UpdateStatus() *ChannelUpsertOne {
 	return u.Update(func(s *ChannelUpsert) {
 		s.UpdateStatus()
+	})
+}
+
+// SetRoutingPaused sets the "routing_paused" field.
+func (u *ChannelUpsertOne) SetRoutingPaused(v bool) *ChannelUpsertOne {
+	return u.Update(func(s *ChannelUpsert) {
+		s.SetRoutingPaused(v)
+	})
+}
+
+// UpdateRoutingPaused sets the "routing_paused" field to the value that was provided on create.
+func (u *ChannelUpsertOne) UpdateRoutingPaused() *ChannelUpsertOne {
+	return u.Update(func(s *ChannelUpsert) {
+		s.UpdateRoutingPaused()
 	})
 }
 
@@ -1874,6 +1925,20 @@ func (u *ChannelUpsertBulk) SetStatus(v channel.Status) *ChannelUpsertBulk {
 func (u *ChannelUpsertBulk) UpdateStatus() *ChannelUpsertBulk {
 	return u.Update(func(s *ChannelUpsert) {
 		s.UpdateStatus()
+	})
+}
+
+// SetRoutingPaused sets the "routing_paused" field.
+func (u *ChannelUpsertBulk) SetRoutingPaused(v bool) *ChannelUpsertBulk {
+	return u.Update(func(s *ChannelUpsert) {
+		s.SetRoutingPaused(v)
+	})
+}
+
+// UpdateRoutingPaused sets the "routing_paused" field to the value that was provided on create.
+func (u *ChannelUpsertBulk) UpdateRoutingPaused() *ChannelUpsertBulk {
+	return u.Update(func(s *ChannelUpsert) {
+		s.UpdateRoutingPaused()
 	})
 }
 

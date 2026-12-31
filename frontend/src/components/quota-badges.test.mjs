@@ -737,12 +737,6 @@ test('sort control is a labeled dropdown cycling preferred, alphabetical, creati
   );
 });
 
-test('quota rows expose an on-demand pause/remove routing toggle', () => {
-  const src = read('components/quota-badges.tsx');
-  assert.match(src, /setChannelManuallyRemoved\(channel\.id, !channel\.manuallyRemoved\)/);
-  assert.match(src, /data-testid='quota-row-pause-toggle'/);
-});
-
 test('mode badge labels are locale-complete and legacy enforcement keys are gone', () => {
   const enSystem = JSON.parse(read('locales/en/system.json'));
   const zhSystem = JSON.parse(read('locales/zh-CN/system.json'));

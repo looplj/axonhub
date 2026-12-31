@@ -137,7 +137,6 @@ export function mergeChannelSettingsForUpdate(
     apiKeyRoundRobinSwitchAfter: pick('apiKeyRoundRobinSwitchAfter', existing?.apiKeyRoundRobinSwitchAfter ?? null),
     providerQuota: pick('providerQuota', existing?.providerQuota ?? null),
     quotaRoutingMode: pick('quotaRoutingMode', existing?.quotaRoutingMode ?? undefined),
-    manuallyRemoved: pick('manuallyRemoved', existing?.manuallyRemoved ?? false),
   };
 }
 
