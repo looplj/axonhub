@@ -197,9 +197,10 @@ func TestOrganizationBackupFreshMappingAndSettlement(t *testing.T) {
 	require.ErrorContains(t, restore.Restore(do, bytes.NewReader(raw), opts), "ambiguous organization user mapping")
 	require.Zero(t, dest.Organization.Query().CountX(ds))
 	opts.OrganizationUserIDs = map[OrganizationIdentity]int{{Email: actor.Email, CreatedAt: actor.CreatedAt}: target.ID}
-	for range 2 {
-		require.NoError(t, restore.Restore(do, bytes.NewReader(raw), opts))
-	}
+	require.NoError(t, restore.Restore(do, bytes.NewReader(raw), opts))
+	opts.OrganizationUserIDs = nil
+	opts.OrganizationUserMappings = []*OrganizationUserMapping{{SourceEmail: actor.Email, DestinationEmail: target.Email}}
+	require.NoError(t, restore.Restore(do, bytes.NewReader(raw), opts))
 	wallet := dest.Organization.Query().OnlyX(ds)
 	require.EqualValues(t, 88, wallet.Balance)
 	limits, err := policyLimits(wallet.BillingPolicy)
