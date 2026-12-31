@@ -56,6 +56,12 @@ type taskTrigger struct {
 	queuedRunID int
 }
 
+type taskDispatch struct {
+	installationID int
+	key            string
+	trigger        taskTrigger
+}
+
 type TaskState struct {
 	Key        string
 	Cron       string
@@ -223,7 +229,12 @@ func (m *Manager) scanTasks(ctx context.Context) {
 	if !m.scanningTasks.CompareAndSwap(false, true) {
 		return
 	}
-	defer m.scanningTasks.Store(false)
+	dispatching := false
+	defer func() {
+		if !dispatching {
+			m.scanningTasks.Store(false)
+		}
+	}()
 	gen := m.Current()
 	if gen == nil {
 		return
@@ -255,6 +266,7 @@ func (m *Manager) scanTasks(ctx context.Context) {
 		log.Warn(ctx, "scan plugin tasks", log.Cause(err))
 		return
 	}
+	var batch []taskDispatch
 	for _, row := range rows {
 		loaded := gen.ByID(row.InstallationID)
 		spec, ok := loaded.Manifest.Tasks[row.Key]
@@ -270,22 +282,44 @@ func (m *Manager) scanTasks(ctx context.Context) {
 		default:
 			continue
 		}
-		select {
-		case m.taskSlots <- struct{}{}:
-		default:
-			return
+		batch = append(batch, taskDispatch{installationID: row.InstallationID, key: row.Key, trigger: trigger})
+	}
+	if len(batch) == 0 {
+		return
+	}
+	dispatching = true
+	// The executor cancels the tick context as soon as this scan returns.
+	go m.dispatchTaskBatch(context.WithoutCancel(ctx), slot.Add(time.Minute), batch)
+}
+
+func (m *Manager) dispatchTaskBatch(ctx context.Context, deadline time.Time, batch []taskDispatch) {
+	defer m.scanningTasks.Store(false)
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			log.Error(ctx, "plugin task dispatcher panicked", log.Any("panic", recovered), log.Stack("stack"))
 		}
-		// The executor cancels the tick context as soon as this scan returns.
-		runCtx := context.WithoutCancel(ctx)
+	}()
+
+	// Keep the current batch while all workers are busy, within the Cron minute.
+	wait, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	for _, task := range batch {
+		select {
+		case <-m.taskStop:
+			return
+		case <-wait.Done():
+			return
+		case m.taskSlots <- struct{}{}:
+		}
 		go func() {
 			defer func() { <-m.taskSlots }()
 			defer func() {
 				if recovered := recover(); recovered != nil {
-					log.Error(runCtx, "plugin task worker panicked", log.Any("panic", recovered), log.Stack("stack"))
+					log.Error(ctx, "plugin task worker panicked", log.Any("panic", recovered), log.Stack("stack"))
 				}
 			}()
-			if _, err := m.executeTask(runCtx, row.InstallationID, row.Key, trigger); err != nil && !errors.Is(err, errTaskBusy) {
-				log.Warn(runCtx, "run plugin task", log.String("key", row.Key), log.Int("installation_id", row.InstallationID), log.Cause(err))
+			if _, err := m.executeTask(ctx, task.installationID, task.key, task.trigger); err != nil && !errors.Is(err, errTaskBusy) {
+				log.Warn(ctx, "run plugin task", log.String("key", task.key), log.Int("installation_id", task.installationID), log.Cause(err))
 			}
 		}()
 	}
@@ -587,6 +621,9 @@ func (run pluginTaskRun) matches(gen *Generation) bool {
 func (m *Manager) cancelTasks(gen *Generation, stopping bool) {
 	m.taskMu.Lock()
 	defer m.taskMu.Unlock()
+	if stopping && !m.tasksStopped {
+		close(m.taskStop)
+	}
 	m.tasksStopped = m.tasksStopped || stopping
 	for _, run := range m.taskRuns {
 		if stopping || !run.matches(gen) {

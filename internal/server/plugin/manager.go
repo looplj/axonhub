@@ -204,6 +204,7 @@ type Manager struct {
 	sqlSlots      chan struct{}
 	tableDDLSlot  chan struct{}
 	taskSlots     chan struct{}
+	taskStop      chan struct{}
 	taskMu        sync.Mutex
 	taskRuns      map[int]pluginTaskRun
 	tasksStopped  bool
@@ -281,6 +282,7 @@ func newManager(params ManagerParams, cfg managerConfig) (*Manager, error) {
 		sqlSlots:        make(chan struct{}, pluginSQLConcurrency),
 		tableDDLSlot:    make(chan struct{}, 1),
 		taskSlots:       make(chan struct{}, scheduleWorkers),
+		taskStop:        make(chan struct{}),
 		taskRuns:        make(map[int]pluginTaskRun),
 	}
 	manager.callsCond = sync.NewCond(&manager.callsMu)

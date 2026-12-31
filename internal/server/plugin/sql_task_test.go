@@ -139,11 +139,15 @@ export function onTask(ctx, run) {
 
 	minute := time.Now().Truncate(time.Minute)
 	manager.scanTasks(ctx)
-	require.Eventually(t, func() bool { return len(manager.taskSlots) == 0 }, time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool {
+		return !manager.scanningTasks.Load() && len(manager.taskSlots) == 0
+	}, time.Second, 10*time.Millisecond)
 	// A tick can cross the minute boundary before its worker picks up the task.
 	if !time.Now().Truncate(time.Minute).Equal(minute) {
 		manager.scanTasks(ctx)
-		require.Eventually(t, func() bool { return len(manager.taskSlots) == 0 }, time.Second, 10*time.Millisecond)
+		require.Eventually(t, func() bool {
+			return !manager.scanningTasks.Load() && len(manager.taskSlots) == 0
+		}, time.Second, 10*time.Millisecond)
 	}
 	state, err = peer.ListTasks(ctx, installed.ID)
 	require.NoError(t, err)
@@ -166,6 +170,45 @@ export function onTask(ctx, run) {
 	count, err := client.PluginSchedule.Query().Where(pluginschedule.InstallationIDEQ(installed.ID)).Count(ctx)
 	require.NoError(t, err)
 	require.Zero(t, count)
+}
+
+func TestPluginTaskDispatchResumesWhenWorkerFreesSlot(t *testing.T) {
+	client := newPluginDB(t)
+	manager := newTestManager(t, client)
+	ctx := pluginCtx()
+	installed := installUI(t, manager, uiZip(t, func(_ *testing.T, manifest map[string]any) {
+		manifest["id"] = "acme.task-dispatch"
+		manifest["tasks"] = map[string]objects.PluginTaskSpec{
+			"first":  {Schedule: objects.PluginScheduleSpec{Cron: "* * * * *"}},
+			"second": {Schedule: objects.PluginScheduleSpec{Cron: "* * * * *"}},
+		}
+	}, map[string]string{
+		"plugin.js":    "export function onTask() {}",
+		"ui/page.html": "<html></html>",
+	}))
+	require.NoError(t, manager.Enable(ctx, installed.ID, nil, nil))
+
+	// Keep both due tasks waiting for capacity, then let a single slot drain the batch.
+	for range scheduleWorkers {
+		manager.taskSlots <- struct{}{}
+	}
+	manager.scanTasks(ctx)
+	require.True(t, manager.scanningTasks.Load())
+	<-manager.taskSlots
+	require.Eventually(t, func() bool {
+		return !manager.scanningTasks.Load() && len(manager.taskSlots) == scheduleWorkers-1
+	}, 2*time.Second, 10*time.Millisecond)
+	for range scheduleWorkers - 1 {
+		<-manager.taskSlots
+	}
+	states, err := manager.ListTasks(ctx, installed.ID)
+	require.NoError(t, err)
+	require.Len(t, states, 2)
+	for _, state := range states {
+		require.Len(t, state.Runs, 1)
+		require.Equal(t, "succeeded", state.Runs[0].Status)
+	}
+	require.Equal(t, states[0].Runs[0].ScheduledAt, states[1].Runs[0].ScheduledAt)
 }
 
 func TestPluginTaskRunSurvivesUpgrade(t *testing.T) {
@@ -282,6 +325,7 @@ func TestQueuedPluginTaskOutlivesSubmitter(t *testing.T) {
 	require.NoError(t, err)
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
 		peer.scanTasks(ctx)
+		require.False(collect, peer.scanningTasks.Load())
 		require.Equal(collect, 1, len(peer.taskSlots))
 		states, err := peer.ListTasks(ctx, installed.ID)
 		require.NoError(collect, err)
