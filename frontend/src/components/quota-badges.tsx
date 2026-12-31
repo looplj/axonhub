@@ -1420,8 +1420,8 @@ function QuotaRow({
           <Button
             type='button'
             size='icon-sm'
-            variant={channel.manuallyRemoved ? 'secondary' : 'outline'}
-            className='pointer-coarse:size-10'
+            variant='ghost'
+            className='text-muted-foreground hover:text-foreground pointer-coarse:size-10'
             disabled={isToggling}
             aria-label={t(channel.manuallyRemoved ? 'quota.label.resumeRoutingFor' : 'quota.label.pauseRoutingFor', { channel: channel.name })}
             title={t(channel.manuallyRemoved ? 'quota.label.resumeRouting' : 'quota.label.pauseRouting')}
