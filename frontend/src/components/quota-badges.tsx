@@ -368,11 +368,12 @@ function getChannelPercentage(channel: ProviderQuotaChannel): number | undefined
     }
   } else if (isDLNewChannel(channel)) {
     const qd = channel.quotaStatus.quotaData as ProviderDLNewQuotaData | undefined;
-    const percents = (qd?.models ?? [])
-      .filter((model) => model.model)
-      .map((model) => model.percent)
-      .filter((percent): percent is number => percent != null);
-    percentage = percents.length > 0 ? Math.max(...percents) : 0;
+    let highest: number | undefined;
+    for (const model of qd?.models ?? []) {
+      if (!model.model || model.percent == null) continue;
+      if (highest === undefined || model.percent > highest) highest = model.percent;
+    }
+    return highest;
   } else if (isOpenaiType(channel.type) && channel.providerType === 'apertis') {
     percentage = getApertisPercentage(channel.quotaStatus.quotaData as ProviderApertisQuotaData | undefined);
   } else if (isOpenaiType(channel.type) && channel.providerType === 'charm_hyper') {
@@ -3694,6 +3695,33 @@ function buildQuotaDisplayItems(
   return items;
 }
 
+function groupQuotaChannels(channels: readonly ProviderQuotaChannel[]): ProviderQuotaChannel[] {
+  const rows: ProviderQuotaChannel[] = [];
+  for (const channel of channels) {
+    // dl.new reports usage per channel, not a shared provider balance.
+    if (isDLNewChannel(channel)) {
+      rows.push(channel);
+    } else if (channel.type === 'nanogpt_responses') {
+      if (!rows.some((row) => row.type === 'nanogpt')) rows.push(channel);
+    } else if (isOpenaiType(channel.type) && 'providerType' in channel && channel.providerType) {
+      if (!rows.some((row) => isOpenaiType(row.type) && 'providerType' in row && row.providerType === channel.providerType)) {
+        rows.push(channel);
+      }
+    } else if (channel.accountKey) {
+      // Only ZenMux shares a balance by account. Keep the query result immutable.
+      const shared = rows.find((row) => row.accountKey === channel.accountKey);
+      if (shared) {
+        shared.sharedAccountNames = [...(shared.sharedAccountNames ?? [shared.name]), channel.name];
+      } else {
+        rows.push({ ...channel, sharedAccountNames: [channel.name] });
+      }
+    } else {
+      rows.push(channel);
+    }
+  }
+  return rows;
+}
+
 export function QuotaBadges({ isRefreshing, onRefresh }: { isRefreshing: boolean; onRefresh: () => void }) {
   const { t } = useTranslation();
   const { channels, isLoading, isError, error } = useProviderQuotaStatuses();
@@ -3710,37 +3738,7 @@ export function QuotaBadges({ isRefreshing, onRefresh }: { isRefreshing: boolean
     writeStoredPreference(QUOTA_SORT_MODE_STORAGE_KEY, sortMode);
   }, [sortMode]);
 
-  const dedupedChannels = useMemo(
-    () =>
-      channels.reduce((acc: ProviderQuotaChannel[], channel: ProviderQuotaChannel) => {
-        if (channel.type === 'nanogpt_responses') {
-          const existing = acc.find((c) => c.type === 'nanogpt');
-          if (!existing) {
-            acc.push(channel);
-          }
-        } else if (isOpenaiType(channel.type) && channel.providerType) {
-          const existing = acc.find((c) => isOpenaiType(c.type) && c.providerType === channel.providerType);
-          if (!existing) {
-            acc.push(channel);
-          }
-        } else if (channel.accountKey) {
-          // Channels sharing one ZenMux account (same non-empty accountKey) collapse
-          // into a single row: the first channel carries the shared quota, later
-          // members only contribute their names to the shared-account note. The
-          // representative is a shallow copy so the parsed query data stays untouched.
-          const existing = acc.find((c) => c.accountKey === channel.accountKey);
-          if (existing) {
-            existing.sharedAccountNames = [...(existing.sharedAccountNames ?? [existing.name]), channel.name];
-          } else {
-            acc.push({ ...channel, sharedAccountNames: [channel.name] });
-          }
-        } else {
-          acc.push(channel);
-        }
-        return acc;
-      }, [] as ProviderQuotaChannel[]),
-    [channels]
-  );
+  const dedupedChannels = useMemo(() => groupQuotaChannels(channels), [channels]);
 
   const sortedChannels = useMemo(() => sortQuotaChannels(dedupedChannels, sortMode, t), [dedupedChannels, sortMode, t]);
 

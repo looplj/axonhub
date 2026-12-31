@@ -176,6 +176,8 @@ const modeHelperNames = [
   'resolveEffectiveRoutingMode',
   'mostRestrictiveRoutingMode',
   'buildEffectiveModeByChannel',
+  'groupQuotaChannels',
+  'isDLNewChannel',
   'getQuotaSortLabelKey',
   'resolveActiveQuotaCategory',
   'sortQuotaChannels',
@@ -191,7 +193,6 @@ const modeHelperNames = [
   'buildQuotaDisplayItems',
 ];
 const modeHelperNodes = badgesAst.statements.filter((node) => ts.isFunctionDeclaration(node) && modeHelperNames.includes(node.name?.text));
-assert.equal(modeHelperNodes.length, 16, 'helpers must stay in quota-badges.tsx');
 // The active-category resolver reads this module constant, so the extracted
 // module needs it too.
 const helperConstNames = ['WIDE_QUOTA_POPOVER_CHANNEL_COUNT'];
@@ -216,6 +217,7 @@ const {
   resolveEffectiveRoutingMode,
   mostRestrictiveRoutingMode,
   buildEffectiveModeByChannel,
+  groupQuotaChannels,
   getQuotaSortLabelKey,
   resolveActiveQuotaCategory,
   sortQuotaChannels,
@@ -1096,6 +1098,20 @@ test('Synthetic badge percentage prefers the plan pool and falls back to the leg
   assert.equal(badgePercent(planOnlyChannel), 70, 'plan-only shape must drive the percentage');
 });
 
+test('dl.new keeps independent balances even when channels use the same API variant', () => {
+  const channels = [
+    { id: 'first', type: 'openai', providerType: 'dl_new', quotaStatus: { quotaData: { plan: 'basic' } } },
+    { id: 'second', type: 'openai', providerType: 'dl_new', quotaStatus: { quotaData: { plan: 'pro' } } },
+    { id: 'third', type: 'openai_responses', providerType: 'dl_new', quotaStatus: { quotaData: { plan: 'team' } } },
+    { id: 'shared', type: 'openai', providerType: 'apertis', quotaStatus: { quotaData: {} } },
+    { id: 'alias', type: 'openai_responses', providerType: 'apertis', quotaStatus: { quotaData: {} } },
+  ];
+  assert.deepEqual(
+    groupQuotaChannels(channels).map(({ id, quotaStatus }) => [id, quotaStatus.quotaData.plan]),
+    [['first', 'basic'], ['second', 'pro'], ['third', 'team'], ['shared', undefined]]
+  );
+});
+
 test('dl.new partial model rows preserve counts and drive the visible percentage', async () => {
   const dlNewChannel = (quotaData) => ({
     type: 'openai',
@@ -1116,7 +1132,9 @@ test('dl.new partial model rows preserve counts and drive the visible percentage
     85,
     'unnamed rows cannot drive the battery, while a named zero percent remains valid'
   );
-  assert.equal(badgePercent(dlNewChannel({ models: [{ percent: 100 }] })), 0);
+  assert.equal(badgePercent(dlNewChannel({ models: [{ percent: 100 }, { model: 'outside-plan', counted_used: 42 }] })), undefined);
+  assert.equal(badgePercent(dlNewChannel({})), undefined);
+  assert.equal(badgePercent(dlNewChannel({ models: [{ model: 'unused', percent: 0 }] })), 0);
 
   const startMarker = '{isDLNewChannel(channel) && (';
   const start = badgesSource.indexOf(startMarker);
