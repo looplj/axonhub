@@ -15,6 +15,7 @@ import (
 	"math"
 	"os"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/looplj/axonhub/internal/ent"
@@ -187,7 +188,7 @@ func identity(email string, created time.Time) OrganizationIdentity {
 }
 
 // Resolve once per source identity so every policy and debit uses the same account.
-func (backup *BackupData) resolveOrganizationUsers(ctx context.Context, db *ent.Client, ledger io.ReadSeeker, overrides map[OrganizationIdentity]int) error {
+func (backup *BackupData) resolveOrganizationUsers(ctx context.Context, db *ent.Client, ledger io.ReadSeeker, opts RestoreOptions) error {
 	backup.resolvedActors = make(map[OrganizationIdentity]int)
 	destinations := make(map[int]OrganizationIdentity)
 	bind := func(source OrganizationIdentity, id int) error {
@@ -197,7 +198,7 @@ func (backup *BackupData) resolveOrganizationUsers(ctx context.Context, db *ent.
 		backup.resolvedActors[source], destinations[id] = id, source
 		return nil
 	}
-	for source, id := range overrides {
+	for source, id := range opts.OrganizationUserIDs {
 		if _, err := db.User.Get(ctx, id); err != nil {
 			return fmt.Errorf("invalid destination organization user %d: %w", id, err)
 		}
@@ -205,8 +206,35 @@ func (backup *BackupData) resolveOrganizationUsers(ctx context.Context, db *ent.
 			return err
 		}
 	}
+	// Resolve explicit email pairs against active destination accounts. Keep them
+	// separate from the backup so an uploaded file cannot request reassignment.
+	byEmail := make(map[string]int, len(opts.OrganizationUserMappings))
+	for _, m := range opts.OrganizationUserMappings {
+		if m == nil || strings.TrimSpace(m.SourceEmail) == "" || strings.TrimSpace(m.DestinationEmail) == "" || byEmail[m.SourceEmail] != 0 {
+			return fmt.Errorf("invalid or duplicate organization user mapping")
+		}
+		target, err := db.User.Query().Where(user.EmailEQ(m.DestinationEmail), user.StatusEQ(user.StatusActivated), user.DeletedAtEQ(0)).Select(user.FieldID, user.FieldEmail).Only(ctx)
+		if err != nil {
+			return fmt.Errorf("resolve destination account %q: %w", m.DestinationEmail, err)
+		}
+		if target.Email != m.DestinationEmail {
+			return fmt.Errorf("destination email must match exactly")
+		}
+		byEmail[m.SourceEmail] = target.ID
+	}
+	used := make(map[string]OrganizationIdentity)
 	resolve := func(entry organizationLedgerEntry) (int, error) {
 		key := identity(entry.ActorEmail, entry.ActorCreatedAt)
+		if target := byEmail[key.Email]; target != 0 {
+			if previous, ok := used[key.Email]; ok {
+				if previous != key {
+					return 0, fmt.Errorf("ambiguous source account %q", key.Email)
+				}
+				return target, nil
+			}
+			used[key.Email] = key
+			return target, bind(key, target)
+		}
 		if id := backup.resolvedActors[key]; id != 0 {
 			return id, nil
 		}
@@ -223,6 +251,9 @@ func (backup *BackupData) resolveOrganizationUsers(ctx context.Context, db *ent.
 		}
 	}
 	if ledger == nil {
+		if len(used) != len(byEmail) {
+			return fmt.Errorf("unused organization user mapping")
+		}
 		return nil
 	}
 	dec := json.NewDecoder(ledger)
@@ -236,6 +267,9 @@ func (backup *BackupData) resolveOrganizationUsers(ctx context.Context, db *ent.
 		if _, err := resolve(entry); err != nil {
 			return err
 		}
+	}
+	if len(used) != len(byEmail) {
+		return fmt.Errorf("unused organization user mapping")
 	}
 	_, err := ledger.Seek(0, io.SeekStart)
 	return err
@@ -389,7 +423,7 @@ func findOrganizationLedgerActor(ctx context.Context, db *ent.Client, entry orga
 		page = query.Clone().Where(user.IDGT(candidates[len(candidates)-1].ID))
 	}
 	if actor == nil {
-		return nil, fmt.Errorf("no verifiable actor for ledger entry %d: map source user %q created at %s via RestoreOptions.OrganizationUserIDs", entry.ID, entry.ActorEmail, entry.ActorCreatedAt.UTC().Format(time.RFC3339Nano))
+		return nil, fmt.Errorf("no verifiable actor for ledger entry %d: map source user %q created at %s in the project restore settings", entry.ID, entry.ActorEmail, entry.ActorCreatedAt.UTC().Format(time.RFC3339Nano))
 	}
 	return actor, nil
 }

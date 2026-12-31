@@ -170,3 +170,20 @@ func TestOrganizationBackupDoesNotReleaseHolds(t *testing.T) {
 	require.EqualValues(t, 13, db.Organization.GetX(setup, org.ID).Balance)
 	require.Equal(t, 2, db.OrganizationEntry.Query().CountX(setup))
 }
+
+func TestOrganizationRestoreEmailMappingRejectsAmbiguity(t *testing.T) {
+	db, _, setup, _ := organizationBackupDB(t)
+	target := db.User.Query().OnlyX(setup)
+	mapping := &OrganizationUserMapping{SourceEmail: "history@example.com", DestinationEmail: target.Email}
+	opts := RestoreOptions{IncludeProjects: true, OrganizationUserMappings: []*OrganizationUserMapping{mapping}}
+	var data BackupData
+	var ledger bytes.Buffer
+	for i := range 2 {
+		entry := organizationLedgerEntry{ID: i + 1, ActorEmail: mapping.SourceEmail, ActorCreatedAt: target.CreatedAt.Add(time.Duration(i) * time.Hour)}
+		require.NoError(t, json.NewEncoder(&ledger).Encode(entry))
+	}
+	require.ErrorContains(t, data.resolveOrganizationUsers(setup, db, bytes.NewReader(ledger.Bytes()), opts), "ambiguous source account")
+	require.ErrorContains(t, data.resolveOrganizationUsers(setup, db, nil, opts), "unused organization user mapping")
+	mapping.DestinationEmail = "absent@example.com"
+	require.ErrorContains(t, data.resolveOrganizationUsers(setup, db, nil, opts), "resolve destination account")
+}

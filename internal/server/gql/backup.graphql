@@ -7,6 +7,7 @@ enum BackupConflictStrategy {
 }
 
 input BackupOptionsInput {
+  includeProjects: Boolean! = false
   includeSystemConfigs: Boolean! = false
   includeChannels: Boolean!
   includeModelPrices: Boolean! = true
@@ -16,7 +17,15 @@ input BackupOptionsInput {
   includeRequestLogs: Boolean! = false
 }
 
+input OrganizationUserMappingInput {
+  sourceEmail: String!
+  destinationEmail: String!
+}
+
 input RestoreOptionsInput {
+  includeProjects: Boolean! = false
+  projectConflictStrategy: BackupConflictStrategy! = error
+  organizationUserMappings: [OrganizationUserMappingInput!]
   includeSystemConfigs: Boolean! = false
   includeChannels: Boolean!
   includeModelPrices: Boolean! = true

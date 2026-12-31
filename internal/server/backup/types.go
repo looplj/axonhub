@@ -242,7 +242,15 @@ type OrganizationIdentity struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// OrganizationUserMapping is supplied separately by the restoring owner.
+// Ambiguous source emails cannot be mapped by email alone.
+type OrganizationUserMapping struct {
+	SourceEmail      string
+	DestinationEmail string
+}
+
 type RestoreOptions struct {
+	OrganizationUserMappings []*OrganizationUserMapping
 	// OrganizationUserIDs explicitly maps source identities to destination user IDs.
 	// Only the restoring owner supplies this map, independently of the uploaded file.
 	OrganizationUserIDs        map[OrganizationIdentity]int `json:"-"`
