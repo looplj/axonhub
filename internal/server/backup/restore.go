@@ -81,7 +81,8 @@ func (svc *BackupService) Restore(ctx context.Context, data io.Reader, opts Rest
 		}
 	}
 
-	if err := svc.restore(txCtx, txClient, backupData, opts, ledger); err != nil {
+	changedProjects := make(map[int]struct{})
+	if err := svc.restore(txCtx, txClient, backupData, opts, ledger, changedProjects); err != nil {
 		return err
 	}
 
@@ -91,6 +92,12 @@ func (svc *BackupService) Restore(ctx context.Context, data io.Reader, opts Rest
 
 	committed = true
 
+	// Evict only committed destination IDs. The upload may use different IDs.
+	cacheCtx := context.WithoutCancel(ctx)
+	for id := range changedProjects {
+		svc.projectService.InvalidateProjectCache(cacheCtx, id)
+	}
+
 	if opts.IncludeSystemConfigs {
 		svc.systemService.InvalidateSystemValueCaches(ctx, systemConfigBackupKeys...)
 	}
@@ -98,7 +105,7 @@ func (svc *BackupService) Restore(ctx context.Context, data io.Reader, opts Rest
 	return nil
 }
 
-func (svc *BackupService) restore(ctx context.Context, db *ent.Client, backupData BackupData, opts RestoreOptions, ledger io.ReadSeeker) error {
+func (svc *BackupService) restore(ctx context.Context, db *ent.Client, backupData BackupData, opts RestoreOptions, ledger io.ReadSeeker, changedProjects map[int]struct{}) error {
 	if opts.IncludeSystemConfigs {
 		if err := svc.restoreSystemConfigs(ctx, db, backupData.SystemConfigs); err != nil {
 			return err
@@ -148,7 +155,7 @@ func (svc *BackupService) restore(ctx context.Context, db *ent.Client, backupDat
 		if err != nil {
 			return err
 		}
-		if err := svc.restoreProjects(ctx, db, backupData.Projects, opts); err != nil {
+		if err := svc.restoreProjects(ctx, db, backupData.Projects, opts, changedProjects); err != nil {
 			return err
 		}
 		if _, err := authz.RunAsHost(ctx, db, "restore-project-organizations", func(host context.Context) (struct{}, error) {
@@ -507,7 +514,7 @@ func remapProjectProfilesChannelIDs(profiles *objects.ProjectProfiles, channelID
 	}
 }
 
-func (svc *BackupService) restoreProjects(ctx context.Context, db *ent.Client, projectsData []*BackupProject, opts RestoreOptions) error {
+func (svc *BackupService) restoreProjects(ctx context.Context, db *ent.Client, projectsData []*BackupProject, opts RestoreOptions, changedProjects map[int]struct{}) error {
 	if len(projectsData) == 0 {
 		return nil
 	}
@@ -542,12 +549,13 @@ func (svc *BackupService) restoreProjects(ctx context.Context, db *ent.Client, p
 				if err != nil {
 					return fmt.Errorf("failed to restore project %s: %w", projData.Name, err)
 				}
+				changedProjects[existing.ID] = struct{}{}
 			}
 
 			continue
 		}
 
-		_, err = db.Project.Create().
+		created, err := db.Project.Create().
 			SetName(projData.Name).
 			SetDescription(projData.Description).
 			SetStatus(projData.Status).
@@ -556,6 +564,7 @@ func (svc *BackupService) restoreProjects(ctx context.Context, db *ent.Client, p
 		if err != nil {
 			return fmt.Errorf("failed to create project %s: %w", projData.Name, err)
 		}
+		changedProjects[created.ID] = struct{}{}
 	}
 
 	return nil
