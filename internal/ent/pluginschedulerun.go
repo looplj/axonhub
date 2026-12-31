@@ -21,6 +21,8 @@ type PluginScheduleRun struct {
 	ScheduleID int `json:"schedule_id,omitempty"`
 	// ScheduledAt holds the value of the "scheduled_at" field.
 	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
+	// QueuedAt holds the value of the "queued_at" field.
+	QueuedAt *time.Time `json:"queued_at,omitempty"`
 	// StartedAt holds the value of the "started_at" field.
 	StartedAt time.Time `json:"started_at,omitempty"`
 	// FinishedAt holds the value of the "finished_at" field.
@@ -39,7 +41,7 @@ func (*PluginScheduleRun) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullInt64)
 		case pluginschedulerun.FieldStatus:
 			values[i] = new(sql.NullString)
-		case pluginschedulerun.FieldScheduledAt, pluginschedulerun.FieldStartedAt, pluginschedulerun.FieldFinishedAt:
+		case pluginschedulerun.FieldScheduledAt, pluginschedulerun.FieldQueuedAt, pluginschedulerun.FieldStartedAt, pluginschedulerun.FieldFinishedAt:
 			values[i] = new(sql.NullTime)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -74,6 +76,13 @@ func (_m *PluginScheduleRun) assignValues(columns []string, values []any) error 
 			} else if value.Valid {
 				_m.ScheduledAt = new(time.Time)
 				*_m.ScheduledAt = value.Time
+			}
+		case pluginschedulerun.FieldQueuedAt:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field queued_at", values[i])
+			} else if value.Valid {
+				_m.QueuedAt = new(time.Time)
+				*_m.QueuedAt = value.Time
 			}
 		case pluginschedulerun.FieldStartedAt:
 			if value, ok := values[i].(*sql.NullTime); !ok {
@@ -135,6 +144,11 @@ func (_m *PluginScheduleRun) String() string {
 	builder.WriteString(", ")
 	if v := _m.ScheduledAt; v != nil {
 		builder.WriteString("scheduled_at=")
+		builder.WriteString(v.Format(time.ANSIC))
+	}
+	builder.WriteString(", ")
+	if v := _m.QueuedAt; v != nil {
+		builder.WriteString("queued_at=")
 		builder.WriteString(v.Format(time.ANSIC))
 	}
 	builder.WriteString(", ")

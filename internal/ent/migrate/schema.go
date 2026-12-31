@@ -440,6 +440,7 @@ var (
 		{Name: "paused", Type: field.TypeBool, Default: false},
 		{Name: "last_slot", Type: field.TypeInt64, Default: 0},
 		{Name: "active_run_id", Type: field.TypeInt, Default: 0},
+		{Name: "queued_run_id", Type: field.TypeInt, Default: 0},
 		{Name: "lease_until", Type: field.TypeInt64, Default: 0},
 	}
 	// PluginSchedulesTable holds the schema information for the "plugin_schedules" table.
@@ -460,6 +461,7 @@ var (
 		{Name: "id", Type: field.TypeInt, Increment: true},
 		{Name: "schedule_id", Type: field.TypeInt},
 		{Name: "scheduled_at", Type: field.TypeTime, Nullable: true},
+		{Name: "queued_at", Type: field.TypeTime, Nullable: true},
 		{Name: "started_at", Type: field.TypeTime},
 		{Name: "finished_at", Type: field.TypeTime, Nullable: true},
 		{Name: "status", Type: field.TypeString, Size: 16},

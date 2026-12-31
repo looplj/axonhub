@@ -103,6 +103,20 @@ func (_c *PluginScheduleCreate) SetNillableActiveRunID(v *int) *PluginScheduleCr
 	return _c
 }
 
+// SetQueuedRunID sets the "queued_run_id" field.
+func (_c *PluginScheduleCreate) SetQueuedRunID(v int) *PluginScheduleCreate {
+	_c.mutation.SetQueuedRunID(v)
+	return _c
+}
+
+// SetNillableQueuedRunID sets the "queued_run_id" field if the given value is not nil.
+func (_c *PluginScheduleCreate) SetNillableQueuedRunID(v *int) *PluginScheduleCreate {
+	if v != nil {
+		_c.SetQueuedRunID(*v)
+	}
+	return _c
+}
+
 // SetLeaseUntil sets the "lease_until" field.
 func (_c *PluginScheduleCreate) SetLeaseUntil(v int64) *PluginScheduleCreate {
 	_c.mutation.SetLeaseUntil(v)
@@ -174,6 +188,10 @@ func (_c *PluginScheduleCreate) defaults() error {
 		v := pluginschedule.DefaultActiveRunID
 		_c.mutation.SetActiveRunID(v)
 	}
+	if _, ok := _c.mutation.QueuedRunID(); !ok {
+		v := pluginschedule.DefaultQueuedRunID
+		_c.mutation.SetQueuedRunID(v)
+	}
 	if _, ok := _c.mutation.LeaseUntil(); !ok {
 		v := pluginschedule.DefaultLeaseUntil
 		_c.mutation.SetLeaseUntil(v)
@@ -223,6 +241,9 @@ func (_c *PluginScheduleCreate) check() error {
 	}
 	if _, ok := _c.mutation.ActiveRunID(); !ok {
 		return &ValidationError{Name: "active_run_id", err: errors.New(`ent: missing required field "PluginSchedule.active_run_id"`)}
+	}
+	if _, ok := _c.mutation.QueuedRunID(); !ok {
+		return &ValidationError{Name: "queued_run_id", err: errors.New(`ent: missing required field "PluginSchedule.queued_run_id"`)}
 	}
 	if _, ok := _c.mutation.LeaseUntil(); !ok {
 		return &ValidationError{Name: "lease_until", err: errors.New(`ent: missing required field "PluginSchedule.lease_until"`)}
@@ -281,6 +302,10 @@ func (_c *PluginScheduleCreate) createSpec() (*PluginSchedule, *sqlgraph.CreateS
 	if value, ok := _c.mutation.ActiveRunID(); ok {
 		_spec.SetField(pluginschedule.FieldActiveRunID, field.TypeInt, value)
 		_node.ActiveRunID = value
+	}
+	if value, ok := _c.mutation.QueuedRunID(); ok {
+		_spec.SetField(pluginschedule.FieldQueuedRunID, field.TypeInt, value)
+		_node.QueuedRunID = value
 	}
 	if value, ok := _c.mutation.LeaseUntil(); ok {
 		_spec.SetField(pluginschedule.FieldLeaseUntil, field.TypeInt64, value)
@@ -407,6 +432,24 @@ func (u *PluginScheduleUpsert) UpdateActiveRunID() *PluginScheduleUpsert {
 // AddActiveRunID adds v to the "active_run_id" field.
 func (u *PluginScheduleUpsert) AddActiveRunID(v int) *PluginScheduleUpsert {
 	u.Add(pluginschedule.FieldActiveRunID, v)
+	return u
+}
+
+// SetQueuedRunID sets the "queued_run_id" field.
+func (u *PluginScheduleUpsert) SetQueuedRunID(v int) *PluginScheduleUpsert {
+	u.Set(pluginschedule.FieldQueuedRunID, v)
+	return u
+}
+
+// UpdateQueuedRunID sets the "queued_run_id" field to the value that was provided on create.
+func (u *PluginScheduleUpsert) UpdateQueuedRunID() *PluginScheduleUpsert {
+	u.SetExcluded(pluginschedule.FieldQueuedRunID)
+	return u
+}
+
+// AddQueuedRunID adds v to the "queued_run_id" field.
+func (u *PluginScheduleUpsert) AddQueuedRunID(v int) *PluginScheduleUpsert {
+	u.Add(pluginschedule.FieldQueuedRunID, v)
 	return u
 }
 
@@ -557,6 +600,27 @@ func (u *PluginScheduleUpsertOne) AddActiveRunID(v int) *PluginScheduleUpsertOne
 func (u *PluginScheduleUpsertOne) UpdateActiveRunID() *PluginScheduleUpsertOne {
 	return u.Update(func(s *PluginScheduleUpsert) {
 		s.UpdateActiveRunID()
+	})
+}
+
+// SetQueuedRunID sets the "queued_run_id" field.
+func (u *PluginScheduleUpsertOne) SetQueuedRunID(v int) *PluginScheduleUpsertOne {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.SetQueuedRunID(v)
+	})
+}
+
+// AddQueuedRunID adds v to the "queued_run_id" field.
+func (u *PluginScheduleUpsertOne) AddQueuedRunID(v int) *PluginScheduleUpsertOne {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.AddQueuedRunID(v)
+	})
+}
+
+// UpdateQueuedRunID sets the "queued_run_id" field to the value that was provided on create.
+func (u *PluginScheduleUpsertOne) UpdateQueuedRunID() *PluginScheduleUpsertOne {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.UpdateQueuedRunID()
 	})
 }
 
@@ -876,6 +940,27 @@ func (u *PluginScheduleUpsertBulk) AddActiveRunID(v int) *PluginScheduleUpsertBu
 func (u *PluginScheduleUpsertBulk) UpdateActiveRunID() *PluginScheduleUpsertBulk {
 	return u.Update(func(s *PluginScheduleUpsert) {
 		s.UpdateActiveRunID()
+	})
+}
+
+// SetQueuedRunID sets the "queued_run_id" field.
+func (u *PluginScheduleUpsertBulk) SetQueuedRunID(v int) *PluginScheduleUpsertBulk {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.SetQueuedRunID(v)
+	})
+}
+
+// AddQueuedRunID adds v to the "queued_run_id" field.
+func (u *PluginScheduleUpsertBulk) AddQueuedRunID(v int) *PluginScheduleUpsertBulk {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.AddQueuedRunID(v)
+	})
+}
+
+// UpdateQueuedRunID sets the "queued_run_id" field to the value that was provided on create.
+func (u *PluginScheduleUpsertBulk) UpdateQueuedRunID() *PluginScheduleUpsertBulk {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.UpdateQueuedRunID()
 	})
 }
 

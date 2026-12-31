@@ -64,7 +64,8 @@ func presentPluginTask(state plugin.TaskState) *PluginTaskState {
 
 func presentPluginTaskRun(run *ent.PluginScheduleRun) *PluginTaskExecution {
 	return &PluginTaskExecution{
-		ID: run.ID, ScheduledAt: run.ScheduledAt, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt, Status: run.Status,
+		ID: run.ID, ScheduledAt: run.ScheduledAt, QueuedAt: run.QueuedAt,
+		StartedAt: run.StartedAt, FinishedAt: run.FinishedAt, Status: run.Status,
 	}
 }
 

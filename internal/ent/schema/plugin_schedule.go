@@ -30,6 +30,7 @@ func (PluginSchedule) Fields() []ent.Field {
 		field.Bool("paused").Default(false),
 		field.Int64("last_slot").Default(0),
 		field.Int("active_run_id").Default(0),
+		field.Int("queued_run_id").Default(0),
 		field.Int64("lease_until").Default(0),
 	}
 }
@@ -57,7 +58,8 @@ func (PluginScheduleRun) Fields() []ent.Field {
 	return []ent.Field{
 		field.Int("schedule_id").Immutable().Positive(),
 		field.Time("scheduled_at").Immutable().Optional().Nillable(),
-		field.Time("started_at").Immutable(),
+		field.Time("queued_at").Immutable().Optional().Nillable(),
+		field.Time("started_at"),
 		field.Time("finished_at").Optional().Nillable(),
 		field.String("status").MaxLen(16).NotEmpty(),
 	}

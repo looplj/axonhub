@@ -29,6 +29,20 @@ func (_u *PluginScheduleRunUpdate) Where(ps ...predicate.PluginScheduleRun) *Plu
 	return _u
 }
 
+// SetStartedAt sets the "started_at" field.
+func (_u *PluginScheduleRunUpdate) SetStartedAt(v time.Time) *PluginScheduleRunUpdate {
+	_u.mutation.SetStartedAt(v)
+	return _u
+}
+
+// SetNillableStartedAt sets the "started_at" field if the given value is not nil.
+func (_u *PluginScheduleRunUpdate) SetNillableStartedAt(v *time.Time) *PluginScheduleRunUpdate {
+	if v != nil {
+		_u.SetStartedAt(*v)
+	}
+	return _u
+}
+
 // SetFinishedAt sets the "finished_at" field.
 func (_u *PluginScheduleRunUpdate) SetFinishedAt(v time.Time) *PluginScheduleRunUpdate {
 	_u.mutation.SetFinishedAt(v)
@@ -126,6 +140,12 @@ func (_u *PluginScheduleRunUpdate) sqlSave(ctx context.Context) (_node int, err 
 	if _u.mutation.ScheduledAtCleared() {
 		_spec.ClearField(pluginschedulerun.FieldScheduledAt, field.TypeTime)
 	}
+	if _u.mutation.QueuedAtCleared() {
+		_spec.ClearField(pluginschedulerun.FieldQueuedAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.StartedAt(); ok {
+		_spec.SetField(pluginschedulerun.FieldStartedAt, field.TypeTime, value)
+	}
 	if value, ok := _u.mutation.FinishedAt(); ok {
 		_spec.SetField(pluginschedulerun.FieldFinishedAt, field.TypeTime, value)
 	}
@@ -155,6 +175,20 @@ type PluginScheduleRunUpdateOne struct {
 	hooks     []Hook
 	mutation  *PluginScheduleRunMutation
 	modifiers []func(*sql.UpdateBuilder)
+}
+
+// SetStartedAt sets the "started_at" field.
+func (_u *PluginScheduleRunUpdateOne) SetStartedAt(v time.Time) *PluginScheduleRunUpdateOne {
+	_u.mutation.SetStartedAt(v)
+	return _u
+}
+
+// SetNillableStartedAt sets the "started_at" field if the given value is not nil.
+func (_u *PluginScheduleRunUpdateOne) SetNillableStartedAt(v *time.Time) *PluginScheduleRunUpdateOne {
+	if v != nil {
+		_u.SetStartedAt(*v)
+	}
+	return _u
 }
 
 // SetFinishedAt sets the "finished_at" field.
@@ -283,6 +317,12 @@ func (_u *PluginScheduleRunUpdateOne) sqlSave(ctx context.Context) (_node *Plugi
 	}
 	if _u.mutation.ScheduledAtCleared() {
 		_spec.ClearField(pluginschedulerun.FieldScheduledAt, field.TypeTime)
+	}
+	if _u.mutation.QueuedAtCleared() {
+		_spec.ClearField(pluginschedulerun.FieldQueuedAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.StartedAt(); ok {
+		_spec.SetField(pluginschedulerun.FieldStartedAt, field.TypeTime, value)
 	}
 	if value, ok := _u.mutation.FinishedAt(); ok {
 		_spec.SetField(pluginschedulerun.FieldFinishedAt, field.TypeTime, value)

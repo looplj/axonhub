@@ -30,6 +30,8 @@ type PluginSchedule struct {
 	LastSlot int64 `json:"last_slot,omitempty"`
 	// ActiveRunID holds the value of the "active_run_id" field.
 	ActiveRunID int `json:"active_run_id,omitempty"`
+	// QueuedRunID holds the value of the "queued_run_id" field.
+	QueuedRunID int `json:"queued_run_id,omitempty"`
 	// LeaseUntil holds the value of the "lease_until" field.
 	LeaseUntil   int64 `json:"lease_until,omitempty"`
 	selectValues sql.SelectValues
@@ -42,7 +44,7 @@ func (*PluginSchedule) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case pluginschedule.FieldPaused:
 			values[i] = new(sql.NullBool)
-		case pluginschedule.FieldID, pluginschedule.FieldInstallationID, pluginschedule.FieldLastSlot, pluginschedule.FieldActiveRunID, pluginschedule.FieldLeaseUntil:
+		case pluginschedule.FieldID, pluginschedule.FieldInstallationID, pluginschedule.FieldLastSlot, pluginschedule.FieldActiveRunID, pluginschedule.FieldQueuedRunID, pluginschedule.FieldLeaseUntil:
 			values[i] = new(sql.NullInt64)
 		case pluginschedule.FieldKey, pluginschedule.FieldOverrideCron, pluginschedule.FieldOverrideTimezone:
 			values[i] = new(sql.NullString)
@@ -109,6 +111,12 @@ func (_m *PluginSchedule) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.ActiveRunID = int(value.Int64)
 			}
+		case pluginschedule.FieldQueuedRunID:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field queued_run_id", values[i])
+			} else if value.Valid {
+				_m.QueuedRunID = int(value.Int64)
+			}
 		case pluginschedule.FieldLeaseUntil:
 			if value, ok := values[i].(*sql.NullInt64); !ok {
 				return fmt.Errorf("unexpected type %T for field lease_until", values[i])
@@ -171,6 +179,9 @@ func (_m *PluginSchedule) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("active_run_id=")
 	builder.WriteString(fmt.Sprintf("%v", _m.ActiveRunID))
+	builder.WriteString(", ")
+	builder.WriteString("queued_run_id=")
+	builder.WriteString(fmt.Sprintf("%v", _m.QueuedRunID))
 	builder.WriteString(", ")
 	builder.WriteString("lease_until=")
 	builder.WriteString(fmt.Sprintf("%v", _m.LeaseUntil))

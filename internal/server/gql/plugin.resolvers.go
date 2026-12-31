@@ -186,6 +186,26 @@ func (r *mutationResolver) RunPluginTask(ctx context.Context, id objects.GUID, k
 	return presentPluginTaskRun(run), nil
 }
 
+// EnqueuePluginTask is the resolver for the enqueuePluginTask field.
+func (r *mutationResolver) EnqueuePluginTask(ctx context.Context, id objects.GUID, key string) (*PluginTaskExecution, error) {
+	if err := requirePluginOwner(ctx); err != nil {
+		return nil, err
+	}
+	manager, err := r.pluginManagerOrErr()
+	if err != nil {
+		return nil, err
+	}
+	rowID, err := pluginRowID(id)
+	if err != nil {
+		return nil, err
+	}
+	run, err := manager.EnqueueTask(ctx, rowID, key)
+	if err != nil {
+		return nil, err
+	}
+	return presentPluginTaskRun(run), nil
+}
+
 // SetPluginKv is the resolver for the setPluginKV field.
 func (r *mutationResolver) SetPluginKv(ctx context.Context, namespace *string, key string, value string, ttlSeconds *int) (*plugin.KVEntry, error) {
 	call, err := pluginCallFromContext(ctx)

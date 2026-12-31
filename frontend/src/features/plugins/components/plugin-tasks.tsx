@@ -11,7 +11,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { usePluginTasks, useRunPluginTask, useUpdatePluginTask, type Plugin, type PluginTask } from '../data/plugins';
+import { useEnqueuePluginTask, usePluginTasks, useUpdatePluginTask, type Plugin, type PluginTask } from '../data/plugins';
 
 export function PluginTasks({ plugin, canManage }: { plugin: Plugin; canManage: boolean }) {
   const { t } = useTranslation();
@@ -45,11 +45,11 @@ function PluginTaskRow({ plugin, task, canManage }: { plugin: Plugin; task: Plug
   const cronID = useId();
   const timezoneID = useId();
   const update = useUpdatePluginTask(plugin.id);
-  const run = useRunPluginTask(plugin.id);
+  const enqueue = useEnqueuePluginTask(plugin.id);
   const formatTime = (value: string) => new Date(value).toLocaleString(i18n.resolvedLanguage);
-  const locked = update.isPending || run.isPending;
+  const locked = update.isPending || enqueue.isPending;
   const latest = task.runs[0];
-  const running = latest?.status === 'running';
+  const queued = latest?.status === 'queued';
 
   return (
     <div className='space-y-3 p-3'>
@@ -68,8 +68,8 @@ function PluginTaskRow({ plugin, task, canManage }: { plugin: Plugin; task: Plug
       {canManage && (
         <>
           <div className='flex flex-wrap gap-2'>
-            <Button variant='outline' size='sm' disabled={locked || !plugin.enabled || running} onClick={() => run.mutate(task.key)}>
-              {t(run.isPending ? 'plugins.tasks.running' : 'plugins.tasks.runNow')}
+            <Button variant='outline' size='sm' disabled={locked || !plugin.enabled || queued} onClick={() => enqueue.mutate(task.key)}>
+              {t(enqueue.isPending ? 'plugins.tasks.submitting' : 'plugins.tasks.runNow')}
             </Button>
             <Button variant='outline' size='sm' disabled={locked} onClick={() => update.mutate({ key: task.key, paused: !task.paused })}>
               {t(task.paused ? 'plugins.tasks.resume' : 'plugins.tasks.pause')}

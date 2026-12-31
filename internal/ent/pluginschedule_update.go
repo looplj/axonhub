@@ -112,6 +112,27 @@ func (_u *PluginScheduleUpdate) AddActiveRunID(v int) *PluginScheduleUpdate {
 	return _u
 }
 
+// SetQueuedRunID sets the "queued_run_id" field.
+func (_u *PluginScheduleUpdate) SetQueuedRunID(v int) *PluginScheduleUpdate {
+	_u.mutation.ResetQueuedRunID()
+	_u.mutation.SetQueuedRunID(v)
+	return _u
+}
+
+// SetNillableQueuedRunID sets the "queued_run_id" field if the given value is not nil.
+func (_u *PluginScheduleUpdate) SetNillableQueuedRunID(v *int) *PluginScheduleUpdate {
+	if v != nil {
+		_u.SetQueuedRunID(*v)
+	}
+	return _u
+}
+
+// AddQueuedRunID adds value to the "queued_run_id" field.
+func (_u *PluginScheduleUpdate) AddQueuedRunID(v int) *PluginScheduleUpdate {
+	_u.mutation.AddQueuedRunID(v)
+	return _u
+}
+
 // SetLeaseUntil sets the "lease_until" field.
 func (_u *PluginScheduleUpdate) SetLeaseUntil(v int64) *PluginScheduleUpdate {
 	_u.mutation.ResetLeaseUntil()
@@ -218,6 +239,12 @@ func (_u *PluginScheduleUpdate) sqlSave(ctx context.Context) (_node int, err err
 	}
 	if value, ok := _u.mutation.AddedActiveRunID(); ok {
 		_spec.AddField(pluginschedule.FieldActiveRunID, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.QueuedRunID(); ok {
+		_spec.SetField(pluginschedule.FieldQueuedRunID, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedQueuedRunID(); ok {
+		_spec.AddField(pluginschedule.FieldQueuedRunID, field.TypeInt, value)
 	}
 	if value, ok := _u.mutation.LeaseUntil(); ok {
 		_spec.SetField(pluginschedule.FieldLeaseUntil, field.TypeInt64, value)
@@ -328,6 +355,27 @@ func (_u *PluginScheduleUpdateOne) SetNillableActiveRunID(v *int) *PluginSchedul
 // AddActiveRunID adds value to the "active_run_id" field.
 func (_u *PluginScheduleUpdateOne) AddActiveRunID(v int) *PluginScheduleUpdateOne {
 	_u.mutation.AddActiveRunID(v)
+	return _u
+}
+
+// SetQueuedRunID sets the "queued_run_id" field.
+func (_u *PluginScheduleUpdateOne) SetQueuedRunID(v int) *PluginScheduleUpdateOne {
+	_u.mutation.ResetQueuedRunID()
+	_u.mutation.SetQueuedRunID(v)
+	return _u
+}
+
+// SetNillableQueuedRunID sets the "queued_run_id" field if the given value is not nil.
+func (_u *PluginScheduleUpdateOne) SetNillableQueuedRunID(v *int) *PluginScheduleUpdateOne {
+	if v != nil {
+		_u.SetQueuedRunID(*v)
+	}
+	return _u
+}
+
+// AddQueuedRunID adds value to the "queued_run_id" field.
+func (_u *PluginScheduleUpdateOne) AddQueuedRunID(v int) *PluginScheduleUpdateOne {
+	_u.mutation.AddQueuedRunID(v)
 	return _u
 }
 
@@ -467,6 +515,12 @@ func (_u *PluginScheduleUpdateOne) sqlSave(ctx context.Context) (_node *PluginSc
 	}
 	if value, ok := _u.mutation.AddedActiveRunID(); ok {
 		_spec.AddField(pluginschedule.FieldActiveRunID, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.QueuedRunID(); ok {
+		_spec.SetField(pluginschedule.FieldQueuedRunID, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedQueuedRunID(); ok {
+		_spec.AddField(pluginschedule.FieldQueuedRunID, field.TypeInt, value)
 	}
 	if value, ok := _u.mutation.LeaseUntil(); ok {
 		_spec.SetField(pluginschedule.FieldLeaseUntil, field.TypeInt64, value)

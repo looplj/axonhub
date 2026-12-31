@@ -1,4 +1,4 @@
-// 职责: 管理插件定时任务的设置、跨实例领取和执行记录。
+// 职责: 管理插件任务的定时配置、手动入队、跨实例领取和执行记录。
 // 关联文件:
 //
 //	internal/server/plugin/manager.go
@@ -22,8 +22,8 @@ import (
 	"time"
 
 	"github.com/samber/lo"
-	"golang.org/x/sync/errgroup"
 
+	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
 
 	"github.com/looplj/axonhub/internal/ent"
@@ -41,11 +41,20 @@ const (
 	scheduleHistory   = 20
 	scheduleWorkers   = 4
 	taskSchedulerName = "plugin-tasks"
+	runStatusQueued   = "queued"
 	runStatusRunning  = "running"
 	runStatusUnknown  = "unknown"
 )
 
-var errTaskBusy = errors.New("plugin task is already running")
+var (
+	errTaskBusy   = errors.New("plugin task is already running or queued")
+	errTaskQueued = errors.New("plugin task already has a queued run")
+)
+
+type taskTrigger struct {
+	slot        *time.Time
+	queuedRunID int
+}
 
 type TaskState struct {
 	Key        string
@@ -234,8 +243,11 @@ func (m *Manager) scanTasks(ctx context.Context) {
 	err := m.runInTx(ctx, func(ctx context.Context) error {
 		var err error
 		rows, err = m.client(ctx).PluginSchedule.Query().Where(
-			pluginschedule.InstallationIDIn(ids...), pluginschedule.PausedEQ(false),
-			pluginschedule.LastSlotLT(slot.Unix()),
+			pluginschedule.InstallationIDIn(ids...),
+			pluginschedule.Or(
+				pluginschedule.And(pluginschedule.QueuedRunIDGT(0), pluginschedule.LeaseUntilLTE(now.Unix())),
+				pluginschedule.And(pluginschedule.PausedEQ(false), pluginschedule.LastSlotLT(slot.Unix())),
+			),
 		).Order(pluginschedule.ByID()).All(ctx)
 		return err
 	})
@@ -243,27 +255,40 @@ func (m *Manager) scanTasks(ctx context.Context) {
 		log.Warn(ctx, "scan plugin tasks", log.Cause(err))
 		return
 	}
-	var workers errgroup.Group
-	workers.SetLimit(scheduleWorkers)
 	for _, row := range rows {
 		loaded := gen.ByID(row.InstallationID)
 		spec, ok := loaded.Manifest.Tasks[row.Key]
-		if !ok || !scheduleMatches(spec.Schedule, row, slot) {
+		if !ok {
 			continue
 		}
-		workers.Go(func() error {
+		var trigger taskTrigger
+		switch {
+		case row.QueuedRunID != 0 && row.LeaseUntil <= now.Unix():
+			trigger.queuedRunID = row.QueuedRunID
+		case !row.Paused && row.LastSlot < slot.Unix() && scheduleMatches(spec.Schedule, row, slot):
+			trigger.slot = &slot
+		default:
+			continue
+		}
+		select {
+		case m.taskSlots <- struct{}{}:
+		default:
+			return
+		}
+		// The executor cancels the tick context as soon as this scan returns.
+		runCtx := context.WithoutCancel(ctx)
+		go func() {
+			defer func() { <-m.taskSlots }()
 			defer func() {
 				if recovered := recover(); recovered != nil {
-					log.Error(ctx, "plugin task worker panicked", log.Any("panic", recovered), log.Stack("stack"))
+					log.Error(runCtx, "plugin task worker panicked", log.Any("panic", recovered), log.Stack("stack"))
 				}
 			}()
-			if _, err := m.executeTask(ctx, row.InstallationID, row.Key, &slot); err != nil && !errors.Is(err, errTaskBusy) {
-				log.Warn(ctx, "run plugin task", log.String("key", row.Key), log.Int("installation_id", row.InstallationID), log.Cause(err))
+			if _, err := m.executeTask(runCtx, row.InstallationID, row.Key, trigger); err != nil && !errors.Is(err, errTaskBusy) {
+				log.Warn(runCtx, "run plugin task", log.String("key", row.Key), log.Int("installation_id", row.InstallationID), log.Cause(err))
 			}
-			return nil
-		})
+		}()
 	}
-	_ = workers.Wait()
 }
 
 func scheduleMatches(spec objects.PluginScheduleSpec, row *ent.PluginSchedule, slot time.Time) bool {
@@ -273,16 +298,87 @@ func scheduleMatches(spec objects.PluginScheduleSpec, row *ent.PluginSchedule, s
 }
 
 func (m *Manager) RunTask(ctx context.Context, installationID int, key string) (*ent.PluginScheduleRun, error) {
-	return m.executeTask(ctx, installationID, key, nil)
-}
-
-func (m *Manager) executeTask(ctx context.Context, installationID int, key string, slot *time.Time) (*ent.PluginScheduleRun, error) {
 	select {
 	case m.taskSlots <- struct{}{}:
 		defer func() { <-m.taskSlots }()
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+	return m.executeTask(ctx, installationID, key, taskTrigger{})
+}
+
+func (m *Manager) EnqueueTask(ctx context.Context, installationID int, key string) (*ent.PluginScheduleRun, error) {
+	if activeTaskPlugin(m.Current(), installationID) == nil {
+		return nil, errors.New("plugin is not active")
+	}
+	var run *ent.PluginScheduleRun
+	err := m.runInTx(ctx, func(ctx context.Context) error {
+		// Serialize with disable, removal, and other submissions before checking the manifest.
+		if err := m.lockInstallation(ctx, installationID); err != nil {
+			return err
+		}
+		current, err := m.oneRecord(ctx, installationID)
+		if err != nil {
+			return err
+		}
+		if !current.Enabled {
+			return errors.New("plugin is not active")
+		}
+		if _, ok := current.Manifest.Tasks[key]; !ok {
+			return errors.New("plugin task not found")
+		}
+		client := m.client(ctx)
+		query := client.PluginSchedule.Query().Where(
+			pluginschedule.InstallationIDEQ(installationID), pluginschedule.KeyEQ(key),
+		)
+		if m.db.Driver().Dialect() != dialect.SQLite {
+			query.Modify(func(s *entsql.Selector) { s.ForUpdate() })
+		}
+		row, err := query.Only(ctx)
+		if err != nil {
+			return err
+		}
+		if row.QueuedRunID != 0 {
+			return errTaskQueued
+		}
+		now := time.Now().UTC()
+		run, err = client.PluginScheduleRun.Create().SetScheduleID(row.ID).
+			SetQueuedAt(now).SetStartedAt(now).SetStatus(runStatusQueued).Save(ctx)
+		if err != nil {
+			return err
+		}
+		if err := client.PluginSchedule.UpdateOneID(row.ID).SetQueuedRunID(run.ID).Exec(ctx); err != nil {
+			return err
+		}
+		return pruneTaskHistory(ctx, client, row.ID, row.ActiveRunID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return run, nil
+}
+
+func (m *Manager) cancelQueuedTasks(ctx context.Context, installationID int) error {
+	client := m.client(ctx)
+	pending := client.PluginSchedule.Query().Where(
+		pluginschedule.InstallationIDEQ(installationID), pluginschedule.QueuedRunIDGT(0),
+	)
+	var runs []int
+	if err := pending.Select(pluginschedule.FieldQueuedRunID).Scan(ctx, &runs); err != nil || len(runs) == 0 {
+		return err
+	}
+	if _, err := client.PluginSchedule.Update().Where(
+		pluginschedule.InstallationIDEQ(installationID), pluginschedule.QueuedRunIDIn(runs...),
+	).SetQueuedRunID(0).Save(ctx); err != nil {
+		return err
+	}
+	_, err := client.PluginScheduleRun.Update().Where(
+		pluginschedulerun.IDIn(runs...), pluginschedulerun.StatusEQ(runStatusQueued),
+	).SetStatus("canceled").SetFinishedAt(time.Now().UTC()).Save(ctx)
+	return err
+}
+
+func (m *Manager) executeTask(ctx context.Context, installationID int, key string, trigger taskTrigger) (*ent.PluginScheduleRun, error) {
 	gen, err := acquireGeneration(ctx, m.current, nil)
 	if err != nil {
 		return nil, err
@@ -300,10 +396,12 @@ func (m *Manager) executeTask(ctx context.Context, installationID int, key strin
 		return nil, errors.New("plugin task not found")
 	}
 	now := time.Now().UTC()
-	if slot != nil && !now.Truncate(time.Minute).Equal(*slot) {
+	if trigger.slot != nil && !now.Truncate(time.Minute).Equal(*trigger.slot) {
 		return nil, nil
 	}
-	run, err := m.claimTask(ctx, installationID, key, slot, now)
+	claimCtx, cancelClaim := context.WithTimeout(ctx, scheduleTick)
+	run, err := m.claimTask(claimCtx, installationID, key, trigger, now)
+	cancelClaim()
 	if err != nil || run == nil {
 		return run, err
 	}
@@ -318,16 +416,16 @@ func (m *Manager) executeTask(ctx context.Context, installationID int, key strin
 		m.taskMu.Unlock()
 	}()
 
-	trigger := "scheduled"
+	triggerName := "scheduled"
 	if run.ScheduledAt == nil {
-		trigger = "manual"
+		triggerName = "manual"
 	}
 	args, _ := json.Marshal([]any{struct {
 		Key         string     `json:"key"`
 		RunID       int        `json:"runId"`
 		Trigger     string     `json:"trigger"`
 		ScheduledAt *time.Time `json:"scheduledAt"`
-	}{key, run.ID, trigger, run.ScheduledAt}})
+	}{key, run.ID, triggerName, run.ScheduledAt}})
 
 	_, invokeErr := m.Invoke(runCtx, InvokeRequest{
 		InstallationID: loaded.ID, Export: pluginTaskExport, Args: args, Config: loaded.Config,
@@ -355,9 +453,15 @@ func (m *Manager) executeTask(ctx context.Context, installationID int, key strin
 	return run, err
 }
 
-func (m *Manager) claimTask(ctx context.Context, installationID int, key string, slot *time.Time, now time.Time) (*ent.PluginScheduleRun, error) {
+func (m *Manager) claimTask(ctx context.Context, installationID int, key string, trigger taskTrigger, now time.Time) (*ent.PluginScheduleRun, error) {
 	var run *ent.PluginScheduleRun
+	slot := trigger.slot
 	err := m.runInTx(ctx, func(ctx context.Context) error {
+		if trigger.queuedRunID != 0 {
+			if err := m.lockInstallation(ctx, installationID); err != nil {
+				return err
+			}
+		}
 		current, err := m.oneRecord(ctx, installationID)
 		if err != nil {
 			return err
@@ -379,16 +483,20 @@ func (m *Manager) claimTask(ctx context.Context, installationID int, key string,
 		if slot != nil && (row.Paused || row.LastSlot >= slot.Unix() || !scheduleMatches(spec.Schedule, row, *slot)) {
 			return nil
 		}
+		if trigger.queuedRunID != 0 && row.QueuedRunID != trigger.queuedRunID {
+			return nil
+		}
 		claim := client.PluginSchedule.Update().Where(
 			pluginschedule.IDEQ(row.ID), pluginschedule.LeaseUntilEQ(row.LeaseUntil),
-			pluginschedule.ActiveRunIDEQ(row.ActiveRunID), pluginschedule.LastSlotEQ(row.LastSlot),
+			pluginschedule.ActiveRunIDEQ(row.ActiveRunID), pluginschedule.QueuedRunIDEQ(row.QueuedRunID),
+			pluginschedule.LastSlotEQ(row.LastSlot),
 			pluginschedule.OverrideCronEQ(row.OverrideCron), pluginschedule.OverrideTimezoneEQ(row.OverrideTimezone),
 			pluginschedule.PausedEQ(row.Paused),
 		)
 		if slot != nil {
 			claim.SetLastSlot(slot.Unix())
 		}
-		if row.LeaseUntil > now.Unix() {
+		if row.LeaseUntil > now.Unix() || (row.QueuedRunID != 0 && trigger.queuedRunID == 0) {
 			if slot == nil {
 				return errTaskBusy
 			}
@@ -410,12 +518,18 @@ func (m *Manager) claimTask(ctx context.Context, installationID int, key string,
 				return err
 			}
 		}
-		run, err = client.PluginScheduleRun.Create().SetScheduleID(row.ID).
-			SetNillableScheduledAt(slot).SetStartedAt(now).SetStatus(runStatusRunning).Save(ctx)
+		if trigger.queuedRunID != 0 {
+			run, err = client.PluginScheduleRun.UpdateOneID(trigger.queuedRunID).
+				Where(pluginschedulerun.StatusEQ(runStatusQueued)).
+				SetStartedAt(now).SetStatus(runStatusRunning).Save(ctx)
+		} else {
+			run, err = client.PluginScheduleRun.Create().SetScheduleID(row.ID).
+				SetNillableScheduledAt(slot).SetStartedAt(now).SetStatus(runStatusRunning).Save(ctx)
+		}
 		if err != nil {
 			return err
 		}
-		return client.PluginSchedule.UpdateOneID(row.ID).SetActiveRunID(run.ID).Exec(ctx)
+		return client.PluginSchedule.UpdateOneID(row.ID).SetActiveRunID(run.ID).SetQueuedRunID(0).Exec(ctx)
 	})
 	if err != nil {
 		return nil, err
@@ -435,16 +549,20 @@ func (m *Manager) finishTask(ctx context.Context, run *ent.PluginScheduleRun, st
 		if err := client.PluginScheduleRun.UpdateOneID(run.ID).SetStatus(status).SetFinishedAt(finished).Exec(ctx); err != nil {
 			return err
 		}
-		keep, err := client.PluginScheduleRun.Query().Where(pluginschedulerun.ScheduleIDEQ(run.ScheduleID)).
-			Order(pluginschedulerun.ByID(entsql.OrderDesc())).Limit(scheduleHistory).IDs(ctx)
-		if err != nil {
-			return err
-		}
-		_, err = client.PluginScheduleRun.Delete().Where(
-			pluginschedulerun.ScheduleIDEQ(run.ScheduleID), pluginschedulerun.IDNotIn(keep...),
-		).Exec(ctx)
-		return err
+		return pruneTaskHistory(ctx, client, run.ScheduleID, 0)
 	})
+}
+
+func pruneTaskHistory(ctx context.Context, client *ent.Client, scheduleID, activeRunID int) error {
+	keep, err := client.PluginScheduleRun.Query().Where(pluginschedulerun.ScheduleIDEQ(scheduleID)).
+		Order(pluginschedulerun.ByID(entsql.OrderDesc())).Limit(scheduleHistory).IDs(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = client.PluginScheduleRun.Delete().Where(
+		pluginschedulerun.ScheduleIDEQ(scheduleID), pluginschedulerun.IDNotIn(keep...), pluginschedulerun.IDNEQ(activeRunID),
+	).Exec(ctx)
+	return err
 }
 
 func (m *Manager) trackTask(id int, run pluginTaskRun) bool {

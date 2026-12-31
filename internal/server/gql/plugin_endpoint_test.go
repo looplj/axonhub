@@ -735,6 +735,7 @@ var pluginMutationFieldSnapshot = []string{
 	"enableChannelAPIKey",
 	"enablePlugin",
 	"enableSelectedChannelAPIKeys",
+	"enqueuePluginTask",
 	"installPlugin",
 	"installPluginFromMarket",
 	"loadApiKeyProfileTemplate",

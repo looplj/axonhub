@@ -68,6 +68,42 @@ fragment Run on Mutation { ... on Mutation { runPluginTask(id:%q, key:"report") 
 	require.Contains(t, raw, `"key":"report","runs":[{"status":"succeeded"}]`)
 }
 
+func TestEnqueuePluginTaskGraphQL(t *testing.T) {
+	fx := newPluginEndpointFixture(t, "enqueue_plugin_task")
+	pack := zipPluginTaskFixture(t, map[string]string{
+		"manifest.json": `{
+  "schemaVersion":1, "id":"acme.enqueue", "name":"Queue", "version":"1.0.0",
+  "axonhubVersion":"^1.0.0", "pluginApiVersion":1,
+  "tasks":{"report":{"schedule":{"cron":"0 2 * * *"}}}
+}`,
+		"plugin.js": "export function onTask() {}",
+	})
+	installed, err := fx.manager.Install(fx.setupCtx, pack, nil, nil)
+	require.NoError(t, err)
+	require.NoError(t, fx.manager.Enable(fx.setupCtx, installed.Plugin.ID, nil, nil))
+	require.NoError(t, fx.manager.Enable(fx.setupCtx, fx.pages.ID, nil, nil))
+	id := fmt.Sprintf("gid://axonhub/Plugin/%d", installed.Plugin.ID)
+	enqueue := fmt.Sprintf(`mutation Enqueue { ...Submit }
+fragment Submit on Mutation { enqueuePluginTask(id:%q, key:"report") { id status queuedAt } }`, id)
+
+	_, denied, raw := fx.postAdmin(fx.writerToken, enqueue)
+	require.Contains(t, denied, "errors", raw)
+	_, denied, raw = fx.postPlugin(fx.ownerToken, pluginPagesID, enqueue)
+	require.Contains(t, denied, "errors", raw)
+
+	_, submitted, raw := fx.postAdmin(fx.ownerToken, enqueue)
+	require.NotContains(t, submitted, "errors", raw)
+	data := submitted["data"].(map[string]any)["enqueuePluginTask"].(map[string]any)
+	require.Equal(t, "queued", data["status"])
+	require.NotEmpty(t, data["queuedAt"])
+
+	_, history, raw := fx.postAdmin(fx.ownerToken, fmt.Sprintf(
+		`query { pluginTasks(id:%q) { key runs { id status queuedAt } } }`, id))
+	require.NotContains(t, history, "errors", raw)
+	task := history["data"].(map[string]any)["pluginTasks"].([]any)[0].(map[string]any)
+	require.Equal(t, []any{data}, task["runs"])
+}
+
 func TestPluginTaskGraphQLAndBadges(t *testing.T) {
 	const fetchModels = `{ fetchModels(input:{channelType:"openai",baseURL:"https://model-fetch.example.invalid/v1",apiKey:"test-key"}) { models { id } } }`
 	var modelFetchCalls atomic.Int32

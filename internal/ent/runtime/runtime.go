@@ -638,8 +638,12 @@ func init() {
 	pluginscheduleDescActiveRunID := pluginscheduleFields[6].Descriptor()
 	// pluginschedule.DefaultActiveRunID holds the default value on creation for the active_run_id field.
 	pluginschedule.DefaultActiveRunID = pluginscheduleDescActiveRunID.Default.(int)
+	// pluginscheduleDescQueuedRunID is the schema descriptor for queued_run_id field.
+	pluginscheduleDescQueuedRunID := pluginscheduleFields[7].Descriptor()
+	// pluginschedule.DefaultQueuedRunID holds the default value on creation for the queued_run_id field.
+	pluginschedule.DefaultQueuedRunID = pluginscheduleDescQueuedRunID.Default.(int)
 	// pluginscheduleDescLeaseUntil is the schema descriptor for lease_until field.
-	pluginscheduleDescLeaseUntil := pluginscheduleFields[7].Descriptor()
+	pluginscheduleDescLeaseUntil := pluginscheduleFields[8].Descriptor()
 	// pluginschedule.DefaultLeaseUntil holds the default value on creation for the lease_until field.
 	pluginschedule.DefaultLeaseUntil = pluginscheduleDescLeaseUntil.Default.(int64)
 	pluginschedulerun.Policy = privacy.NewPolicies(schema.PluginScheduleRun{})
@@ -658,7 +662,7 @@ func init() {
 	// pluginschedulerun.ScheduleIDValidator is a validator for the "schedule_id" field. It is called by the builders before save.
 	pluginschedulerun.ScheduleIDValidator = pluginschedulerunDescScheduleID.Validators[0].(func(int) error)
 	// pluginschedulerunDescStatus is the schema descriptor for status field.
-	pluginschedulerunDescStatus := pluginschedulerunFields[4].Descriptor()
+	pluginschedulerunDescStatus := pluginschedulerunFields[5].Descriptor()
 	// pluginschedulerun.StatusValidator is a validator for the "status" field. It is called by the builders before save.
 	pluginschedulerun.StatusValidator = func() func(string) error {
 		validators := pluginschedulerunDescStatus.Validators

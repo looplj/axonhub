@@ -9,9 +9,11 @@ package plugin
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/looplj/axonhub/internal/ent"
@@ -99,22 +101,22 @@ export function onTask(ctx, run) {
 	require.Equal(t, cachedSHA, manager.Current().ByID(installed.ID).PackageSHA256)
 
 	slot := time.Now().UTC().Add(-time.Hour).Truncate(time.Minute)
-	run, err := manager.claimTask(ctx, installed.ID, "report", &slot, slot.Add(time.Second))
+	run, err := manager.claimTask(ctx, installed.ID, "report", taskTrigger{slot: &slot}, slot.Add(time.Second))
 	require.NoError(t, err)
 	require.NotNil(t, run)
 
-	duplicate, err := peer.claimTask(ctx, installed.ID, "report", &slot, slot.Add(time.Second))
+	duplicate, err := peer.claimTask(ctx, installed.ID, "report", taskTrigger{slot: &slot}, slot.Add(time.Second))
 	require.NoError(t, err)
 	require.Nil(t, duplicate)
 
 	next := slot.Add(time.Minute)
-	duplicate, err = peer.claimTask(ctx, installed.ID, "report", &next, next)
+	duplicate, err = peer.claimTask(ctx, installed.ID, "report", taskTrigger{slot: &next}, next)
 	require.NoError(t, err)
 	require.Nil(t, duplicate)
 	require.NoError(t, manager.finishTask(ctx, run, "succeeded", slot.Add(30*time.Second)))
 
 	// Another tick in the skipped minute cannot reclaim that slot.
-	duplicate, err = peer.claimTask(ctx, installed.ID, "report", &next, next)
+	duplicate, err = peer.claimTask(ctx, installed.ID, "report", taskTrigger{slot: &next}, next)
 	require.NoError(t, err)
 	require.Nil(t, duplicate)
 
@@ -137,9 +139,11 @@ export function onTask(ctx, run) {
 
 	minute := time.Now().Truncate(time.Minute)
 	manager.scanTasks(ctx)
+	require.Eventually(t, func() bool { return len(manager.taskSlots) == 0 }, time.Second, 10*time.Millisecond)
 	// A tick can cross the minute boundary before its worker picks up the task.
 	if !time.Now().Truncate(time.Minute).Equal(minute) {
 		manager.scanTasks(ctx)
+		require.Eventually(t, func() bool { return len(manager.taskSlots) == 0 }, time.Second, 10*time.Millisecond)
 	}
 	state, err = peer.ListTasks(ctx, installed.ID)
 	require.NoError(t, err)
@@ -183,7 +187,7 @@ func TestPluginTaskRunSurvivesUpgrade(t *testing.T) {
 	}
 	installed := installUI(t, manager, versionPackage("1.0.0"))
 	require.NoError(t, manager.Enable(ctx, installed.ID, nil, nil))
-	run, err := manager.claimTask(ctx, installed.ID, "report", nil, time.Now().UTC())
+	run, err := manager.claimTask(ctx, installed.ID, "report", taskTrigger{}, time.Now().UTC())
 	require.NoError(t, err)
 
 	runCtx, cancel := context.WithCancel(ctx)
@@ -213,4 +217,99 @@ func TestPluginTaskRunSurvivesUpgrade(t *testing.T) {
 
 	require.NoError(t, manager.Disable(ctx, installed.ID))
 	require.ErrorIs(t, runCtx.Err(), context.Canceled)
+}
+
+func TestQueuedPluginTaskOutlivesSubmitter(t *testing.T) {
+	client := newPluginDB(t)
+	manager := newTestManager(t, client)
+	ctx := pluginCtx()
+	installed := installUI(t, manager, uiZip(t, func(_ *testing.T, manifest map[string]any) {
+		manifest["id"] = "acme.task-queue"
+		manifest["network"] = []string{fetchExact}
+		manifest["tasks"] = map[string]objects.PluginTaskSpec{
+			"report":    {Schedule: objects.PluginScheduleSpec{Cron: "* * * * *"}},
+			"scheduled": {Schedule: objects.PluginScheduleSpec{Cron: "* * * * *"}},
+		}
+	}, map[string]string{
+		"plugin.js": `export async function onTask(ctx, run) {
+  if (run.key === "scheduled") {
+    if (run.trigger !== "scheduled") throw new Error("unexpected trigger");
+    return;
+  }
+  if (run.trigger !== "manual" || run.scheduledAt !== null) throw new Error("unexpected trigger");
+  await ctx.fetch("` + fetchExact + `");
+  ctx.kv.set("run-id", String(run.runId));
+}`,
+		"ui/page.html": "<html></html>",
+	}))
+	require.NoError(t, manager.Enable(ctx, installed.ID, nil, []string{fetchExact}))
+	_, err := manager.UpdateTask(ctx, installed.ID, "report", true, nil, nil)
+	require.NoError(t, err)
+	_, err = manager.UpdateTask(ctx, installed.ID, "scheduled", true, nil, nil)
+	require.NoError(t, err)
+
+	active, err := manager.claimTask(ctx, installed.ID, "report", taskTrigger{}, time.Now())
+	require.NoError(t, err)
+	submitCtx, disconnect := context.WithCancel(ctx)
+	queued, err := manager.EnqueueTask(submitCtx, installed.ID, "report")
+	disconnect()
+	require.NoError(t, err)
+	require.Equal(t, runStatusQueued, queued.Status)
+	require.NotNil(t, queued.QueuedAt)
+	_, err = manager.EnqueueTask(ctx, installed.ID, "report")
+	require.ErrorIs(t, err, errTaskQueued)
+
+	peer := newTestManager(t, client)
+	entered, release := make(chan struct{}), make(chan struct{})
+	peer.SetOutboundTransport(&gateTripper{
+		entered: map[string]chan struct{}{"/v1/check": entered},
+		hold:    map[string]chan struct{}{"/v1/check": release},
+	})
+	_, err = peer.claimTask(ctx, installed.ID, "report", taskTrigger{queuedRunID: queued.ID}, time.Now())
+	require.ErrorIs(t, err, errTaskBusy)
+	require.NoError(t, manager.finishTask(ctx, active, "succeeded", time.Now()))
+	require.NoError(t, manager.Stop(ctx))
+
+	tickCtx, endTick := context.WithTimeout(context.Background(), time.Second)
+	peer.scanTasks(tickCtx)
+	endTick()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("queued run did not start")
+	}
+	_, err = peer.UpdateTask(ctx, installed.ID, "scheduled", false, nil, nil)
+	require.NoError(t, err)
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		peer.scanTasks(ctx)
+		require.Equal(collect, 1, len(peer.taskSlots))
+		states, err := peer.ListTasks(ctx, installed.ID)
+		require.NoError(collect, err)
+		require.Equal(collect, runStatusRunning, states[0].Runs[0].Status)
+		require.NotEmpty(collect, states[1].Runs)
+		require.Equal(collect, "succeeded", states[1].Runs[0].Status)
+	}, 2*time.Second, 10*time.Millisecond)
+	close(release)
+	require.Eventually(t, func() bool { return len(peer.taskSlots) == 0 }, time.Second, 10*time.Millisecond)
+	states, err := peer.ListTasks(ctx, installed.ID)
+	require.NoError(t, err)
+	require.Len(t, states[0].Runs, 2)
+	got := states[0].Runs[0]
+	require.Equal(t, queued.ID, got.ID)
+	require.Equal(t, "succeeded", got.Status)
+	entry, err := peer.KVGet(ctx, installed.PluginID, installed.ID, "", "run-id")
+	require.NoError(t, err)
+	require.NotNil(t, entry)
+	require.Equal(t, strconv.Itoa(queued.ID), entry.Value)
+
+	next, err := peer.EnqueueTask(ctx, installed.ID, "report")
+	require.NoError(t, err)
+	require.NoError(t, peer.Disable(ctx, installed.ID))
+	states, err = peer.ListTasks(ctx, installed.ID)
+	require.NoError(t, err)
+	require.Equal(t, next.ID, states[0].Runs[0].ID)
+	require.Equal(t, "canceled", states[0].Runs[0].Status)
+	require.NoError(t, peer.Enable(ctx, installed.ID, nil, []string{fetchExact}))
+	_, err = peer.EnqueueTask(ctx, installed.ID, "report")
+	require.NoError(t, err)
 }

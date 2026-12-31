@@ -347,7 +347,11 @@ A plugin can declare up to 16 tasks, keyed by task ID. Each `schedule` requires 
 
 The plugin details show the next trigger and the last 20 runs. Owners can pause automatic triggers, change the schedule, and run a task on demand. Instances share the database claim record. The scheduler claims a slot at most once and skips missed minutes or ticks while an earlier run is active. A task has a 30-second deadline. A running task can finish across upgrades while it remains declared and the plugin stays active. Disabling the plugin or removing the task cancels its run. Unfinished runs show an unknown outcome after the instance exits and its lease expires.
 
-Upgrade every replica before installing a plugin that declares `tasks`.
+**Run in background** in the plugin details uses the Owner-only admin GraphQL mutation `enqueuePluginTask(id, key)`. It accepts the installation ID and a task key declared in the manifest. The mutation commits a queued run and returns its `id`, which is also passed to `onTask` as `runId`. The host can pick up the run after the page closes or after a server restart while it is queued. Each task can have one queued run waiting for any active run to finish. Pausing the schedule only pauses Cron triggers. Disabling the plugin cancels queued runs.
+
+Query `pluginTasks(id) { key runs { id status queuedAt startedAt finishedAt } }` to find the run in its task's history. The first status is `queued`, followed by `running` once claimed. `startedAt` reports the submission time until the run starts, and `queuedAt` keeps that original time. The synchronous `runPluginTask` mutation still waits for completion.
+
+Upgrade every replica before installing a plugin that declares `tasks` or submitting background runs.
 
 ### GraphQL and navigation badges in scheduled tasks
 

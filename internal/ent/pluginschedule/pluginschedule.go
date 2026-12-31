@@ -26,6 +26,8 @@ const (
 	FieldLastSlot = "last_slot"
 	// FieldActiveRunID holds the string denoting the active_run_id field in the database.
 	FieldActiveRunID = "active_run_id"
+	// FieldQueuedRunID holds the string denoting the queued_run_id field in the database.
+	FieldQueuedRunID = "queued_run_id"
 	// FieldLeaseUntil holds the string denoting the lease_until field in the database.
 	FieldLeaseUntil = "lease_until"
 	// Table holds the table name of the pluginschedule in the database.
@@ -42,6 +44,7 @@ var Columns = []string{
 	FieldPaused,
 	FieldLastSlot,
 	FieldActiveRunID,
+	FieldQueuedRunID,
 	FieldLeaseUntil,
 }
 
@@ -81,6 +84,8 @@ var (
 	DefaultLastSlot int64
 	// DefaultActiveRunID holds the default value on creation for the "active_run_id" field.
 	DefaultActiveRunID int
+	// DefaultQueuedRunID holds the default value on creation for the "queued_run_id" field.
+	DefaultQueuedRunID int
 	// DefaultLeaseUntil holds the default value on creation for the "lease_until" field.
 	DefaultLeaseUntil int64
 )
@@ -126,6 +131,11 @@ func ByLastSlot(opts ...sql.OrderTermOption) OrderOption {
 // ByActiveRunID orders the results by the active_run_id field.
 func ByActiveRunID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldActiveRunID, opts...).ToFunc()
+}
+
+// ByQueuedRunID orders the results by the queued_run_id field.
+func ByQueuedRunID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldQueuedRunID, opts...).ToFunc()
 }
 
 // ByLeaseUntil orders the results by the lease_until field.

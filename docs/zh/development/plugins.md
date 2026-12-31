@@ -336,9 +336,13 @@ export function onTask(ctx, run) {
 
 一个插件最多声明 16 个任务。`tasks` 的对象键是任务标识。`schedule` 需要五段 `cron`，并可指定 IANA `timezone`（默认 UTC）。宿主调用 `onTask(ctx, { key, runId, trigger, scheduledAt })`。`trigger` 为 `scheduled` 或 `manual`，手动执行时 `scheduledAt` 为 `null`。
 
-在插件详情中可查看下次触发和最近 20 次执行结果。Owner 可以暂停自动触发、修改时间或立即执行。多个实例共用数据库领取记录。同一计划时刻最多领取一次，错过的分钟和上次执行尚未结束的触发会跳过。任务最多运行 30 秒。升级后仍声明且插件仍可运行的任务，可以继续已经开始的执行。停用插件或移除任务会取消其运行。实例退出后的未完成执行会显示为「结果未知」。
+在插件详情中可查看下次触发和最近 20 次执行结果。Owner 可以暂停自动触发、修改时间或手动提交任务。多个实例共用数据库领取记录。同一计划时刻最多领取一次，错过的分钟和上次执行尚未结束的触发会跳过。任务最多运行 30 秒。升级后仍声明且插件仍可运行的任务，可以继续已经开始的执行。停用插件或移除任务会取消其运行。实例退出后的未完成执行会显示为「结果未知」。
 
-多副本部署请在所有实例升级后安装声明 `tasks` 的插件。
+插件详情的「后台执行」使用仅 Owner 可调用的管理 GraphQL mutation `enqueuePluginTask(id, key)`。参数是安装 ID 和 manifest 声明的任务键。接口将执行记录入队并返回 `id`，宿主以 `runId` 将该值传给 `onTask`。关闭页面后任务仍会执行，服务器重启后也能领取仍在排队的记录。每个任务最多保留一条排队记录，等当前执行结束后领取。暂停调度只影响 Cron 触发。停用插件会取消排队记录。
+
+用 `pluginTasks(id) { key runs { id status queuedAt startedAt finishedAt } }` 在执行历史中查找对应 ID。提交后的状态为 `queued`，领取后变为 `running`。`startedAt` 在领取前显示提交时间，`queuedAt` 保留原始提交时间。同步的 `runPluginTask` 仍等待执行完成才返回。
+
+多副本部署请在所有实例升级后安装声明 `tasks` 的插件或提交后台执行。
 
 ### 定时任务中的 GraphQL 和导航角标
 

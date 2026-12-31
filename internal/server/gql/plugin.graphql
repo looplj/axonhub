@@ -15,6 +15,7 @@ extend type Mutation {
   deletePlugin(id: ID!, purgeTables: Boolean): Boolean!
   updatePluginTask(id: ID!, key: String!, paused: Boolean!, cron: String, timezone: String): PluginTaskState!
   runPluginTask(id: ID!, key: String!): PluginTaskExecution!
+  enqueuePluginTask(id: ID!, key: String!): PluginTaskExecution!
 }
 
 type PluginTaskState {
@@ -30,6 +31,7 @@ type PluginTaskState {
 type PluginTaskExecution {
   id: Int!
   scheduledAt: Time
+  queuedAt: Time
   startedAt: Time!
   finishedAt: Time
   status: String!

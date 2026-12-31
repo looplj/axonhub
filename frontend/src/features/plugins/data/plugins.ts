@@ -454,9 +454,9 @@ const UPDATE_PLUGIN_TASK_MUTATION = `
   }
 `;
 
-const RUN_PLUGIN_TASK_MUTATION = `
-  mutation RunPluginTask($id: ID!, $key: String!) {
-    runPluginTask(id: $id, key: $key) { ${PLUGIN_TASK_EXECUTION_FIELDS} }
+const ENQUEUE_PLUGIN_TASK_MUTATION = `
+  mutation EnqueuePluginTask($id: ID!, $key: String!) {
+    enqueuePluginTask(id: $id, key: $key) { ${PLUGIN_TASK_EXECUTION_FIELDS} }
   }
 `;
 
@@ -498,10 +498,10 @@ export function useUpdatePluginTask(id: string) {
   });
 }
 
-export function useRunPluginTask(id: string) {
+export function useEnqueuePluginTask(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (key: string) => graphqlRequest<{ runPluginTask: PluginTaskExecution }>(RUN_PLUGIN_TASK_MUTATION, { id, key }),
+    mutationFn: (key: string) => graphqlRequest<{ enqueuePluginTask: PluginTaskExecution }>(ENQUEUE_PLUGIN_TASK_MUTATION, { id, key }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['pluginTasks', id] }),
     onError: (error: Error) => toast.error(error.message || i18n.t('plugins.actions.failed')),
   });

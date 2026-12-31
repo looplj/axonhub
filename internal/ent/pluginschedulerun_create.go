@@ -42,6 +42,20 @@ func (_c *PluginScheduleRunCreate) SetNillableScheduledAt(v *time.Time) *PluginS
 	return _c
 }
 
+// SetQueuedAt sets the "queued_at" field.
+func (_c *PluginScheduleRunCreate) SetQueuedAt(v time.Time) *PluginScheduleRunCreate {
+	_c.mutation.SetQueuedAt(v)
+	return _c
+}
+
+// SetNillableQueuedAt sets the "queued_at" field if the given value is not nil.
+func (_c *PluginScheduleRunCreate) SetNillableQueuedAt(v *time.Time) *PluginScheduleRunCreate {
+	if v != nil {
+		_c.SetQueuedAt(*v)
+	}
+	return _c
+}
+
 // SetStartedAt sets the "started_at" field.
 func (_c *PluginScheduleRunCreate) SetStartedAt(v time.Time) *PluginScheduleRunCreate {
 	_c.mutation.SetStartedAt(v)
@@ -156,6 +170,10 @@ func (_c *PluginScheduleRunCreate) createSpec() (*PluginScheduleRun, *sqlgraph.C
 		_spec.SetField(pluginschedulerun.FieldScheduledAt, field.TypeTime, value)
 		_node.ScheduledAt = &value
 	}
+	if value, ok := _c.mutation.QueuedAt(); ok {
+		_spec.SetField(pluginschedulerun.FieldQueuedAt, field.TypeTime, value)
+		_node.QueuedAt = &value
+	}
 	if value, ok := _c.mutation.StartedAt(); ok {
 		_spec.SetField(pluginschedulerun.FieldStartedAt, field.TypeTime, value)
 		_node.StartedAt = value
@@ -220,6 +238,18 @@ type (
 	}
 )
 
+// SetStartedAt sets the "started_at" field.
+func (u *PluginScheduleRunUpsert) SetStartedAt(v time.Time) *PluginScheduleRunUpsert {
+	u.Set(pluginschedulerun.FieldStartedAt, v)
+	return u
+}
+
+// UpdateStartedAt sets the "started_at" field to the value that was provided on create.
+func (u *PluginScheduleRunUpsert) UpdateStartedAt() *PluginScheduleRunUpsert {
+	u.SetExcluded(pluginschedulerun.FieldStartedAt)
+	return u
+}
+
 // SetFinishedAt sets the "finished_at" field.
 func (u *PluginScheduleRunUpsert) SetFinishedAt(v time.Time) *PluginScheduleRunUpsert {
 	u.Set(pluginschedulerun.FieldFinishedAt, v)
@@ -267,8 +297,8 @@ func (u *PluginScheduleRunUpsertOne) UpdateNewValues() *PluginScheduleRunUpsertO
 		if _, exists := u.create.mutation.ScheduledAt(); exists {
 			s.SetIgnore(pluginschedulerun.FieldScheduledAt)
 		}
-		if _, exists := u.create.mutation.StartedAt(); exists {
-			s.SetIgnore(pluginschedulerun.FieldStartedAt)
+		if _, exists := u.create.mutation.QueuedAt(); exists {
+			s.SetIgnore(pluginschedulerun.FieldQueuedAt)
 		}
 	}))
 	return u
@@ -299,6 +329,20 @@ func (u *PluginScheduleRunUpsertOne) Update(set func(*PluginScheduleRunUpsert)) 
 		set(&PluginScheduleRunUpsert{UpdateSet: update})
 	}))
 	return u
+}
+
+// SetStartedAt sets the "started_at" field.
+func (u *PluginScheduleRunUpsertOne) SetStartedAt(v time.Time) *PluginScheduleRunUpsertOne {
+	return u.Update(func(s *PluginScheduleRunUpsert) {
+		s.SetStartedAt(v)
+	})
+}
+
+// UpdateStartedAt sets the "started_at" field to the value that was provided on create.
+func (u *PluginScheduleRunUpsertOne) UpdateStartedAt() *PluginScheduleRunUpsertOne {
+	return u.Update(func(s *PluginScheduleRunUpsert) {
+		s.UpdateStartedAt()
+	})
 }
 
 // SetFinishedAt sets the "finished_at" field.
@@ -517,8 +561,8 @@ func (u *PluginScheduleRunUpsertBulk) UpdateNewValues() *PluginScheduleRunUpsert
 			if _, exists := b.mutation.ScheduledAt(); exists {
 				s.SetIgnore(pluginschedulerun.FieldScheduledAt)
 			}
-			if _, exists := b.mutation.StartedAt(); exists {
-				s.SetIgnore(pluginschedulerun.FieldStartedAt)
+			if _, exists := b.mutation.QueuedAt(); exists {
+				s.SetIgnore(pluginschedulerun.FieldQueuedAt)
 			}
 		}
 	}))
@@ -550,6 +594,20 @@ func (u *PluginScheduleRunUpsertBulk) Update(set func(*PluginScheduleRunUpsert))
 		set(&PluginScheduleRunUpsert{UpdateSet: update})
 	}))
 	return u
+}
+
+// SetStartedAt sets the "started_at" field.
+func (u *PluginScheduleRunUpsertBulk) SetStartedAt(v time.Time) *PluginScheduleRunUpsertBulk {
+	return u.Update(func(s *PluginScheduleRunUpsert) {
+		s.SetStartedAt(v)
+	})
+}
+
+// UpdateStartedAt sets the "started_at" field to the value that was provided on create.
+func (u *PluginScheduleRunUpsertBulk) UpdateStartedAt() *PluginScheduleRunUpsertBulk {
+	return u.Update(func(s *PluginScheduleRunUpsert) {
+		s.UpdateStartedAt()
+	})
 }
 
 // SetFinishedAt sets the "finished_at" field.

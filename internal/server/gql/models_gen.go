@@ -416,6 +416,7 @@ type PassThroughSettings struct {
 type PluginTaskExecution struct {
 	ID          int        `json:"id"`
 	ScheduledAt *time.Time `json:"scheduledAt,omitempty"`
+	QueuedAt    *time.Time `json:"queuedAt,omitempty"`
 	StartedAt   time.Time  `json:"startedAt"`
 	FinishedAt  *time.Time `json:"finishedAt,omitempty"`
 	Status      string     `json:"status"`

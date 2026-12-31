@@ -351,6 +351,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			pluginschedule.FieldPaused:           {Type: field.TypeBool, Column: pluginschedule.FieldPaused},
 			pluginschedule.FieldLastSlot:         {Type: field.TypeInt64, Column: pluginschedule.FieldLastSlot},
 			pluginschedule.FieldActiveRunID:      {Type: field.TypeInt, Column: pluginschedule.FieldActiveRunID},
+			pluginschedule.FieldQueuedRunID:      {Type: field.TypeInt, Column: pluginschedule.FieldQueuedRunID},
 			pluginschedule.FieldLeaseUntil:       {Type: field.TypeInt64, Column: pluginschedule.FieldLeaseUntil},
 		},
 	}
@@ -367,6 +368,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 		Fields: map[string]*sqlgraph.FieldSpec{
 			pluginschedulerun.FieldScheduleID:  {Type: field.TypeInt, Column: pluginschedulerun.FieldScheduleID},
 			pluginschedulerun.FieldScheduledAt: {Type: field.TypeTime, Column: pluginschedulerun.FieldScheduledAt},
+			pluginschedulerun.FieldQueuedAt:    {Type: field.TypeTime, Column: pluginschedulerun.FieldQueuedAt},
 			pluginschedulerun.FieldStartedAt:   {Type: field.TypeTime, Column: pluginschedulerun.FieldStartedAt},
 			pluginschedulerun.FieldFinishedAt:  {Type: field.TypeTime, Column: pluginschedulerun.FieldFinishedAt},
 			pluginschedulerun.FieldStatus:      {Type: field.TypeString, Column: pluginschedulerun.FieldStatus},
@@ -3132,6 +3134,11 @@ func (f *PluginScheduleFilter) WhereActiveRunID(p entql.IntP) {
 	f.Where(p.Field(pluginschedule.FieldActiveRunID))
 }
 
+// WhereQueuedRunID applies the entql int predicate on the queued_run_id field.
+func (f *PluginScheduleFilter) WhereQueuedRunID(p entql.IntP) {
+	f.Where(p.Field(pluginschedule.FieldQueuedRunID))
+}
+
 // WhereLeaseUntil applies the entql int64 predicate on the lease_until field.
 func (f *PluginScheduleFilter) WhereLeaseUntil(p entql.Int64P) {
 	f.Where(p.Field(pluginschedule.FieldLeaseUntil))
@@ -3185,6 +3192,11 @@ func (f *PluginScheduleRunFilter) WhereScheduleID(p entql.IntP) {
 // WhereScheduledAt applies the entql time.Time predicate on the scheduled_at field.
 func (f *PluginScheduleRunFilter) WhereScheduledAt(p entql.TimeP) {
 	f.Where(p.Field(pluginschedulerun.FieldScheduledAt))
+}
+
+// WhereQueuedAt applies the entql time.Time predicate on the queued_at field.
+func (f *PluginScheduleRunFilter) WhereQueuedAt(p entql.TimeP) {
+	f.Where(p.Field(pluginschedulerun.FieldQueuedAt))
 }
 
 // WhereStartedAt applies the entql time.Time predicate on the started_at field.

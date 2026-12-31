@@ -64,6 +64,11 @@ func ScheduledAt(v time.Time) predicate.PluginScheduleRun {
 	return predicate.PluginScheduleRun(sql.FieldEQ(FieldScheduledAt, v))
 }
 
+// QueuedAt applies equality check predicate on the "queued_at" field. It's identical to QueuedAtEQ.
+func QueuedAt(v time.Time) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldEQ(FieldQueuedAt, v))
+}
+
 // StartedAt applies equality check predicate on the "started_at" field. It's identical to StartedAtEQ.
 func StartedAt(v time.Time) predicate.PluginScheduleRun {
 	return predicate.PluginScheduleRun(sql.FieldEQ(FieldStartedAt, v))
@@ -167,6 +172,56 @@ func ScheduledAtIsNil() predicate.PluginScheduleRun {
 // ScheduledAtNotNil applies the NotNil predicate on the "scheduled_at" field.
 func ScheduledAtNotNil() predicate.PluginScheduleRun {
 	return predicate.PluginScheduleRun(sql.FieldNotNull(FieldScheduledAt))
+}
+
+// QueuedAtEQ applies the EQ predicate on the "queued_at" field.
+func QueuedAtEQ(v time.Time) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldEQ(FieldQueuedAt, v))
+}
+
+// QueuedAtNEQ applies the NEQ predicate on the "queued_at" field.
+func QueuedAtNEQ(v time.Time) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldNEQ(FieldQueuedAt, v))
+}
+
+// QueuedAtIn applies the In predicate on the "queued_at" field.
+func QueuedAtIn(vs ...time.Time) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldIn(FieldQueuedAt, vs...))
+}
+
+// QueuedAtNotIn applies the NotIn predicate on the "queued_at" field.
+func QueuedAtNotIn(vs ...time.Time) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldNotIn(FieldQueuedAt, vs...))
+}
+
+// QueuedAtGT applies the GT predicate on the "queued_at" field.
+func QueuedAtGT(v time.Time) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldGT(FieldQueuedAt, v))
+}
+
+// QueuedAtGTE applies the GTE predicate on the "queued_at" field.
+func QueuedAtGTE(v time.Time) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldGTE(FieldQueuedAt, v))
+}
+
+// QueuedAtLT applies the LT predicate on the "queued_at" field.
+func QueuedAtLT(v time.Time) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldLT(FieldQueuedAt, v))
+}
+
+// QueuedAtLTE applies the LTE predicate on the "queued_at" field.
+func QueuedAtLTE(v time.Time) predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldLTE(FieldQueuedAt, v))
+}
+
+// QueuedAtIsNil applies the IsNil predicate on the "queued_at" field.
+func QueuedAtIsNil() predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldIsNull(FieldQueuedAt))
+}
+
+// QueuedAtNotNil applies the NotNil predicate on the "queued_at" field.
+func QueuedAtNotNil() predicate.PluginScheduleRun {
+	return predicate.PluginScheduleRun(sql.FieldNotNull(FieldQueuedAt))
 }
 
 // StartedAtEQ applies the EQ predicate on the "started_at" field.
