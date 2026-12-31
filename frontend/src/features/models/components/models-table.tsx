@@ -21,10 +21,8 @@ import { IconBan, IconCheck, IconX, IconTrash, IconChevronDown, IconChevronRight
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
-import { DataTableFacetedFilter } from '@/components/data-table-faceted-filter';
-import { hasArchivedStatus, withArchivedStatus } from '@/lib/archive-visibility';
+import { ArchiveStatusFilter } from '@/components/archive-status-filter';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { TableSkeleton } from '@/components/ui/table-skeleton';
 import { PermissionGuard } from '@/components/permission-guard';
@@ -183,27 +181,7 @@ export function ModelsTable({
 
   const selectedCount = filteredSelectedRows.length;
 
-  const stopPropagation = (event: React.SyntheticEvent) => event.stopPropagation();
   const statusColumn = table.getColumn('status');
-  const rawStatusFilter = statusColumn?.getFilterValue();
-  const currentStatuses = Array.isArray(rawStatusFilter)
-    ? rawStatusFilter.filter((value): value is string => typeof value === 'string')
-    : [];
-  const archivedFooter = (
-    <div className='flex items-center space-x-2 px-2 py-1.5' onPointerDown={stopPropagation} onClick={stopPropagation}>
-      <Checkbox
-        id='show-archived-models'
-        data-testid='show-archived-models'
-        checked={hasArchivedStatus(currentStatuses)}
-        onCheckedChange={(checked) => statusColumn?.setFilterValue(withArchivedStatus(currentStatuses, checked === true))}
-        onPointerDown={stopPropagation}
-        onClick={stopPropagation}
-      />
-      <label htmlFor='show-archived-models' className='cursor-pointer text-sm' onClick={stopPropagation}>
-        {t('common.showArchived')}
-      </label>
-    </div>
-  );
 
   useEffect(() => {
     const resetFn = () => {
@@ -237,44 +215,31 @@ export function ModelsTable({
 
   return (
     <div className='flex flex-1 flex-col overflow-hidden'>
-      <div className='mb-4 flex items-center justify-between'>
-        <div className='flex flex-1 items-center space-x-2'>
+      <div className='flex flex-wrap items-center justify-between gap-x-4 gap-y-2'>
+        <div className='flex min-w-0 flex-auto items-center gap-2 sm:flex-initial'>
           <Input
             placeholder={t('models.filters.filterByName')}
             value={(table.getColumn('name')?.getFilterValue() as string) ?? ''}
             onChange={(event) => table.getColumn('name')?.setFilterValue(event.target.value)}
-            className='h-8 w-[150px] lg:w-[250px]'
+            className='h-8 min-w-0 flex-1 sm:w-[180px] sm:flex-none lg:w-[250px]'
           />
-          {statusColumn && (
-            <DataTableFacetedFilter
-              column={statusColumn}
-              title={t('common.columns.status')}
-              options={[
-                { value: 'enabled', label: t('channels.status.enabled') },
-                { value: 'disabled', label: t('channels.status.disabled') },
-                { value: 'archived', label: t('common.status.archived') },
-              ]}
-              footer={archivedFooter}
-            />
-          )}
+          {statusColumn && <ArchiveStatusFilter column={statusColumn} resource='models' />}
         </div>
-        <div className='flex items-center gap-2'>
-          {!loading && data.length > 0 && (
-            <>
-              <span className='text-muted-foreground text-sm'>
-                {t('models.groupedView.summary', { groups: groupedRows.size, models: totalCount ?? data.length })}
-              </span>
-              <Button variant='outline' size='sm' className='h-8' onClick={toggleAllGroups}>
-                {allGroupsCollapsed ? (
-                  <IconChevronsDown className='mr-1 h-4 w-4' />
-                ) : (
-                  <IconChevronsUp className='mr-1 h-4 w-4' />
-                )}
-                {allGroupsCollapsed ? t('models.groupedView.expandAll') : t('models.groupedView.collapseAll')}
-              </Button>
-            </>
-          )}
-        </div>
+        {!loading && data.length > 0 && (
+          <div className='flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto'>
+            <span className='text-muted-foreground text-sm tabular-nums'>
+              {t('models.groupedView.summary', { groups: groupedRows.size, models: totalCount ?? data.length })}
+            </span>
+            <Button variant='outline' size='sm' className='h-8' onClick={toggleAllGroups}>
+              {allGroupsCollapsed ? (
+                <IconChevronsDown className='mr-1 h-4 w-4' />
+              ) : (
+                <IconChevronsUp className='mr-1 h-4 w-4' />
+              )}
+              {allGroupsCollapsed ? t('models.groupedView.expandAll') : t('models.groupedView.collapseAll')}
+            </Button>
+          </div>
+        )}
       </div>
 
       <div className='shadow-soft relative mt-4 flex-1 overflow-auto rounded-2xl border border-[var(--table-border)]'>

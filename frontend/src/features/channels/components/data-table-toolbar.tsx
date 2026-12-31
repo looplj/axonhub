@@ -5,9 +5,8 @@ import { Table } from '@tanstack/react-table';
 import { useQueryModels } from '@/gql/models';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
-import { hasArchivedStatus, withArchivedStatus } from '@/lib/archive-visibility';
+import { ArchiveStatusFilter } from '@/components/archive-status-filter';
 import { DataTableFacetedFilter } from '@/components/data-table-faceted-filter';
 import { useHorizontalScroll } from '@/hooks/use-horizontal-scroll';
 import { useAllChannelTags } from '../data/channels';
@@ -80,45 +79,7 @@ export function DataTableToolbar<TData>({
     [t]
   );
 
-  const stopPropagation = (event: React.SyntheticEvent) => event.stopPropagation();
   const statusColumn = table.getColumn('status');
-  const rawStatusFilter = statusColumn?.getFilterValue();
-  const currentStatuses = Array.isArray(rawStatusFilter)
-    ? rawStatusFilter.filter((value): value is string => typeof value === 'string')
-    : [];
-  const archivedFooter = (
-    <div className='flex items-center space-x-2 px-2 py-1.5' onPointerDown={stopPropagation} onClick={stopPropagation}>
-      <Checkbox
-        id='show-archived-channels'
-        data-testid='show-archived-channels'
-        checked={hasArchivedStatus(currentStatuses)}
-        onCheckedChange={(checked) => statusColumn?.setFilterValue(withArchivedStatus(currentStatuses, checked === true))}
-        onPointerDown={stopPropagation}
-        onClick={stopPropagation}
-      />
-      <label htmlFor='show-archived-channels' className='cursor-pointer text-sm' onClick={stopPropagation}>
-        {t('common.showArchived')}
-      </label>
-    </div>
-  );
-
-  const channelStatuses = useMemo(
-    () => [
-      {
-        value: 'enabled',
-        label: t('channels.status.enabled'),
-      },
-      {
-        value: 'disabled',
-        label: t('channels.status.disabled'),
-      },
-      {
-        value: 'archived',
-        label: t('channels.status.archived'),
-      },
-    ],
-    [t]
-  );
 
   return (
     <div ref={scrollRef} className='flex flex-wrap items-center gap-2 md:gap-4'>
@@ -139,9 +100,7 @@ export function DataTableToolbar<TData>({
         )}
         {t('channels.filters.providerToggle')}
       </Button>
-      {table.getColumn('status') && (
-        <DataTableFacetedFilter column={statusColumn} title={t('channels.filters.status')} options={channelStatuses} footer={archivedFooter} />
-      )}
+      {statusColumn && <ArchiveStatusFilter column={statusColumn} resource='channels' />}
       {table.getColumn('tags') && tagOptions?.length > 0 && (
         <DataTableFacetedFilter column={table.getColumn('tags')} title={t('channels.filters.tags')} options={tagOptions} singleSelect />
       )}
