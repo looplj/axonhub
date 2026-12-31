@@ -111,11 +111,13 @@ func TestUpdateSettingsKeepsMaskedSecret(t *testing.T) {
 }
 
 func TestUpdateSettingsEditsSecretList(t *testing.T) {
-	manager := newTestManager(t, newPluginDB(t))
+	client := newPluginDB(t)
+	manager := newTestManager(t, client)
 	ctx := pluginCtx()
 	installed := installUI(t, manager, uiZip(t, func(_ *testing.T, manifest map[string]any) {
 		manifest["configSchema"] = map[string]any{
-			"type": "object",
+			"type":     "object",
+			"required": []string{"tokens"},
 			"properties": map[string]any{
 				"tokens": map[string]any{
 					"type": "array", "items": map[string]any{"type": "string", "format": "secret"},
@@ -144,10 +146,21 @@ func TestUpdateSettingsEditsSecretList(t *testing.T) {
 	require.Equal(t, []any{"second-token", "third-token"}, loaded.Config["tokens"])
 	require.Equal(t, []string{SecretMask, SecretMask}, maskConfig(loaded.Manifest.ConfigSchema, loaded.Config)["tokens"])
 
+	require.NoError(t, manager.UpdateSettings(ctx, installed.ID, 100, map[string]any{"tokens": []string{"third-token"}}))
+	require.NoError(t, manager.Enable(ctx, installed.ID, nil, nil))
+	err = manager.UpdateSettings(ctx, installed.ID, 100, map[string]any{"tokens": []any{}})
+	require.ErrorContains(t, err, "required config fields are missing: tokens")
+	loaded = manager.Current().ByID(installed.ID)
+	require.True(t, loaded.Enabled)
+	require.Equal(t, []any{"third-token"}, loaded.Config["tokens"])
+	require.Equal(t, []any{"third-token"}, client.Plugin.GetX(ctx, installed.ID).Config["tokens"])
+
+	require.NoError(t, manager.Disable(ctx, installed.ID))
 	require.NoError(t, manager.UpdateSettings(ctx, installed.ID, 100, map[string]any{"tokens": []string{}}))
 	loaded = manager.Current().ByID(installed.ID)
 	require.Empty(t, loaded.Config["tokens"])
 	require.Contains(t, loaded.Config, "tokens")
+	require.ErrorContains(t, manager.Enable(ctx, installed.ID, nil, nil), "required config fields are missing: tokens")
 }
 
 func configField(t *testing.T, plugin *InstalledPlugin, name string) ConfigField {

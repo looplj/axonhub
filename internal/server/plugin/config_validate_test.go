@@ -104,5 +104,21 @@ func TestCheckConfigForEnableEmptyArrayIsMissing(t *testing.T) {
 	schema := arraySchema(t)
 
 	require.EqualError(t, checkConfigForEnable(schema, map[string]any{"models": []any{}}), "required config fields are missing: models")
+	require.EqualError(t, checkConfigForEnable(schema, map[string]any{"models": []string{}}), "required config fields are missing: models")
 	require.NoError(t, checkConfigForEnable(schema, map[string]any{"models": []any{"gpt-4o"}}))
+	require.NoError(t, checkConfigForEnable(schema, map[string]any{"models": []string{"gpt-4o"}, "tags": []string{}}))
+}
+
+func TestCheckConfigForEnableOnlyUsesDefaultsForUnsavedFields(t *testing.T) {
+	schema := arraySchema(t)
+	models := schema.Properties["models"]
+	models.Default = []any{"default-model"}
+	schema.Properties["models"] = models
+
+	require.NoError(t, checkConfigForEnable(schema, map[string]any{}))
+	require.ErrorContains(t, checkConfigForEnable(schema, map[string]any{"models": []string{}}), "required config fields are missing: models")
+
+	models.Default = []any{}
+	schema.Properties["models"] = models
+	require.ErrorContains(t, checkConfigForEnable(schema, map[string]any{}), "required config fields are missing: models")
 }
