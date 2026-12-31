@@ -73,6 +73,7 @@ import {
 } from '@/features/system/data/quotas';
 import { useGeneralSettings, useQuotaRoutingSettings, type QuotaRoutingMode } from '@/features/system/data/system';
 import { capitalizeZenmuxTier, getZenmuxMonthlyQuotaUSD, getZenmuxUsagePercentage } from '@/features/system/data/zenmux-quota-display';
+import { usePermissions } from '@/hooks/usePermissions';
 
 const syntheticWeeklyRegenTickPct = 0.02;
 
@@ -1221,10 +1222,12 @@ function isResetCreditUnexpired(reset: { expiresAt?: string }, now = Date.now())
 function QuotaRow({
   channel,
   effectiveMode,
+  canWrite,
   fullWidth,
 }: {
   channel: ProviderQuotaChannel;
   effectiveMode: QuotaRoutingMode | null;
+  canWrite: boolean;
   // The wide popover lays channels out two-up; a channel that publishes one
   // meter per API key needs the whole width to keep its windows in one row.
   fullWidth?: boolean;
@@ -1406,52 +1409,48 @@ function QuotaRow({
   };
   return (
     <div className={`min-w-0 space-y-3 border-b py-3 first:pt-1 last:border-0 last:pb-1 ${fullWidth ? 'col-span-full' : ''}`}>
-      <div className='flex items-center justify-between'>
-        <div className='flex min-w-0 flex-1 items-center gap-2'>
-          <BatteryIcon
-            className={`h-4 w-4 shrink-0 ${status === 'exhausted' || batteryUnknown ? 'text-red-500' : status === 'warning' ? 'text-yellow-500' : 'text-muted-foreground'}`}
-          />
-          <span className='text-foreground truncate font-medium' title={channel.name}>
-            {channel.name}
-          </span>
-        </div>
-        <div className='ml-2 flex shrink-0 items-center gap-1.5'>
-          <Badge
-            variant={status === 'exhausted' ? 'destructive' : 'outline'}
-            className={status === 'available' ? BADGE_COLOR_CLASSES.green : status === 'warning' ? BADGE_COLOR_CLASSES.amber : ''}
-          >
-            {statusLabel}
-          </Badge>
-          {modeBadge && (
-            <Badge variant='outline' className={BADGE_COLOR_CLASSES[modeBadge.color]}>
-              {t(modeBadge.key)}
-            </Badge>
-          )}
-          {channel.manuallyRemoved && (
-            <Badge variant='outline'>
-              {t('quota.status.paused')}
-            </Badge>
-          )}
+      <div className='flex items-center gap-2'>
+        <BatteryIcon
+          className={`h-4 w-4 shrink-0 ${status === 'exhausted' || batteryUnknown ? 'text-red-500' : status === 'warning' ? 'text-yellow-500' : 'text-muted-foreground'}`}
+        />
+        <span className='text-foreground min-w-0 flex-1 truncate font-medium' title={channel.name}>
+          {channel.name}
+        </span>
+        {canWrite && (
           <Button
             type='button'
-            size='sm'
+            size='icon-sm'
             variant={channel.manuallyRemoved ? 'secondary' : 'outline'}
-            className='h-7 w-7 p-0'
+            className='pointer-coarse:size-10'
             disabled={isToggling}
-            title={channel.manuallyRemoved ? t('quota.label.resumeRouting') : t('quota.label.pauseRouting')}
-            aria-label={channel.manuallyRemoved ? t('quota.label.resumeRouting') : t('quota.label.pauseRouting')}
+            aria-label={t(channel.manuallyRemoved ? 'quota.label.resumeRoutingFor' : 'quota.label.pauseRoutingFor', { channel: channel.name })}
+            title={t(channel.manuallyRemoved ? 'quota.label.resumeRouting' : 'quota.label.pauseRouting')}
             data-testid='quota-row-pause-toggle'
             onClick={handleToggleManuallyRemoved}
           >
             {isToggling ? (
-              <Loader2 className='h-3.5 w-3.5 animate-spin' />
+              <Loader2 className='h-4 w-4 animate-spin' />
             ) : channel.manuallyRemoved ? (
-              <Play className='h-3.5 w-3.5' />
+              <Play className='h-4 w-4' />
             ) : (
-              <Pause className='h-3.5 w-3.5' />
+              <Pause className='h-4 w-4' />
             )}
           </Button>
-        </div>
+        )}
+      </div>
+      <div className='-mt-2 flex flex-wrap items-center gap-1.5'>
+        <Badge
+          variant={status === 'exhausted' ? 'destructive' : 'outline'}
+          className={status === 'available' ? BADGE_COLOR_CLASSES.green : status === 'warning' ? BADGE_COLOR_CLASSES.amber : ''}
+        >
+          {statusLabel}
+        </Badge>
+        {modeBadge && (
+          <Badge variant='outline' className={BADGE_COLOR_CLASSES[modeBadge.color]}>
+            {t(modeBadge.key)}
+          </Badge>
+        )}
+        {channel.manuallyRemoved && <Badge variant='outline'>{t('quota.status.paused')}</Badge>}
       </div>
 
       {channel.type === 'claudecode' && (
@@ -3623,6 +3622,7 @@ function buildQuotaDisplayItems(
 
 export function QuotaBadges({ isRefreshing, onRefresh }: { isRefreshing: boolean; onRefresh: () => void }) {
   const { t } = useTranslation();
+  const { channelPermissions } = usePermissions();
   const { channels, isLoading, isError, error } = useProviderQuotaStatuses();
   const { data: routingSettings } = useQuotaRoutingSettings();
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -3750,6 +3750,7 @@ export function QuotaBadges({ isRefreshing, onRefresh }: { isRefreshing: boolean
             <QuotaRow
               key={item.channel.id}
               channel={item.channel}
+              canWrite={channelPermissions.canWrite}
               effectiveMode={effectiveModeByChannel.get(item.channel.id) ?? null}
               fullWidth={item.channel.quotaStatus.apiKeyQuotas.length > 1}
             />

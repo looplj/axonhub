@@ -388,6 +388,8 @@
   "quota.status.paused": "Paused",
   "quota.label.pauseRouting": "Pause routing",
   "quota.label.resumeRouting": "Resume routing",
+  "quota.label.pauseRoutingFor": "Pause routing for {{channel}}",
+  "quota.label.resumeRoutingFor": "Resume routing for {{channel}}",
   "quota.toggle.updateError": "Failed to update channel routing",
   "quota.status.backpressure": "Backpressure",
   "quota.label.resets_in": "Resets in",

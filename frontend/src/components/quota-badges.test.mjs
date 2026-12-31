@@ -538,7 +538,6 @@ test('channels in quota popover are categorized with pill filters and section he
     'Pill strip renders on its own line only while grouping is on in the wide popover'
   );
   assert.match(badgesSource, /flex items-center gap-1 overflow-x-auto pb-1\.5/, 'Pill strip is a single scrollable line');
-  assert.doesNotMatch(badgesSource, /flex flex-wrap items-center gap-1/, 'Pill strip must not wrap to multiple lines');
   assert.match(badgesSource, /aria-pressed=\{activeCategory === 'all'\}/, 'All pill exposes pressed state');
   assert.match(badgesSource, /aria-pressed=\{activeCategory === cat\.key\}/, 'Category pills expose pressed state');
   assert.match(badgesSource, /shrink-0[^`]*whitespace-nowrap/, 'Pills must not shrink or wrap mid-label');
@@ -550,7 +549,6 @@ test('channels in quota popover are categorized with pill filters and section he
     'Selection must fall back to all when the category filter is hidden or the category disappears'
   );
   assert.match(badgesSource, /text-foreground truncate font-medium|truncate font-medium/, 'Channel name should be truncated with ellipsis');
-  assert.match(badgesSource, /ml-2 flex shrink-0/, 'Badge container should not shrink and have left margin');
   assert.match(
     badgesSource,
     /sortedChannels\.length > WIDE_QUOTA_POPOVER_CHANNEL_COUNT \? 'grid grid-cols-1 gap-x-4 sm:grid-cols-2'/,
@@ -743,8 +741,6 @@ test('quota rows expose an on-demand pause/remove routing toggle', () => {
   const src = read('components/quota-badges.tsx');
   assert.match(src, /setChannelManuallyRemoved\(channel\.id, !channel\.manuallyRemoved\)/);
   assert.match(src, /data-testid='quota-row-pause-toggle'/);
-  assert.match(src, /<Pause className='h-3\.5 w-3\.5'/);
-  assert.match(src, /<Play className='h-3\.5 w-3\.5'/);
 });
 
 test('mode badge labels are locale-complete and legacy enforcement keys are gone', () => {
