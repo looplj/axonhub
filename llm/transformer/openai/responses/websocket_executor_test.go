@@ -291,6 +291,104 @@ func TestWebSocketExecutorDoReturnsErrorForTopLevelErrorEvent(t *testing.T) {
 	}`, string(httpErr.Body))
 }
 
+func TestWebSocketExecutorDoReturnsErrorForTypelessErrorEventAndEvictsConnection(t *testing.T) {
+	var upgrades atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upgrade := upgrades.Add(1)
+
+		conn, err := websocket.Accept(w, r, nil)
+		require.NoError(t, err)
+		defer conn.CloseNow()
+
+		var payload map[string]any
+		require.NoError(t, wsjson.Read(r.Context(), conn, &payload))
+
+		if upgrade == 1 {
+			// An error frame without a type must terminate the stream even while
+			// the upstream keeps the connection open.
+			require.NoError(t, conn.Write(r.Context(), websocket.MessageText,
+				[]byte(`{"error":{"type":"server_error","message":"provider failed"}}`)))
+			<-r.Context().Done()
+			return
+		}
+
+		require.NoError(t, wsjson.Write(r.Context(), conn, map[string]any{
+			"type": "response.completed",
+			"response": map[string]any{
+				"id":         "resp_ok",
+				"object":     "response",
+				"created_at": 1700000000,
+				"model":      "gpt-5",
+				"status":     "completed",
+				"output":     []any{},
+			},
+		}))
+	}))
+	defer server.Close()
+
+	executor := NewWebSocketExecutor(nil)
+	defer func() { require.NoError(t, executor.Close()) }()
+
+	ctx, cancel := context.WithTimeout(webSocketTestContext(), 5*time.Second)
+	defer cancel()
+
+	newRequest := func() *httpclient.Request {
+		return &httpclient.Request{
+			Method: http.MethodPost,
+			URL:    "http" + strings.TrimPrefix(server.URL, "http") + "/v1/responses",
+			Headers: http.Header{
+				webSocketSessionHeader: []string{"typeless-error-evict"},
+			},
+			Auth: &httpclient.AuthConfig{Type: httpclient.AuthTypeBearer, APIKey: "test-key"},
+			Body: []byte(`{"model":"gpt-5"}`),
+		}
+	}
+
+	resp, err := executor.Do(ctx, newRequest())
+	require.Nil(t, resp)
+	require.Error(t, err)
+	require.NoError(t, ctx.Err(), "Do must return on the error frame before the timeout")
+
+	var httpErr *httpclient.Error
+	require.ErrorAs(t, err, &httpErr)
+	require.Equal(t, http.StatusBadGateway, httpErr.StatusCode)
+	require.True(t, httpclient.IsHTTPStatusCodeRetryable(httpErr.StatusCode))
+	require.JSONEq(t, `{
+		"error":{
+			"type":"server_error",
+			"message":"provider failed"
+		}
+	}`, string(httpErr.Body))
+
+	// The failed connection must be evicted, so the next turn upgrades a new one.
+	resp, err = executor.Do(ctx, newRequest())
+	require.NoError(t, err)
+	require.NotNil(t, resp)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Equal(t, int32(2), upgrades.Load())
+}
+
+func TestWebSocketStreamEventTypeClassifiesTypelessError(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "typed event wins", raw: `{"type":"response.completed"}`, want: "response.completed"},
+		{name: "top-level error object without type", raw: `{"error":{"message":"failed"}}`, want: "error"},
+		{name: "top-level error string without type", raw: `{"error":"failed"}`, want: "error"},
+		{name: "null error is not an error", raw: `{"error":null}`, want: ""},
+		{name: "empty error object is not an error", raw: `{"error":{}}`, want: ""},
+		{name: "empty error string is not an error", raw: `{"error":""}`, want: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, streamEventType([]byte(tt.raw)))
+		})
+	}
+}
+
 func TestTopLevelWebSocketErrorPreservesOfficialErrorStatusAndBody(t *testing.T) {
 	tests := []struct {
 		name string
@@ -932,7 +1030,9 @@ func TestPrepareWebSocketPayloadKeepsJSONObjectReminderStable(t *testing.T) {
 		output = append(output, raw)
 	}
 
-	require.True(t, firstLease.rememberTurn("resp_1", output))
+	rawOutput, err := json.Marshal(output)
+	require.NoError(t, err)
+	require.True(t, firstLease.rememberTurn("resp_1", rawOutput))
 
 	secondPayload := payloadFor([]llm.Message{
 		systemMessage, userMessage("Ada Lovelace, 36"), assistantMessage, userMessage("Lovelace, 36"),
@@ -940,11 +1040,10 @@ func TestPrepareWebSocketPayloadKeepsJSONObjectReminderStable(t *testing.T) {
 	secondLease := &webSocketLease{pooled: pooled, reused: true}
 	require.NoError(t, prepareWebSocketPayloadForLease(secondPayload, secondLease))
 
-	input, ok, err := payloadInputItems(secondPayload)
-	require.NoError(t, err)
+	input, ok := secondPayload["input"].([]any)
 	require.True(t, ok)
 	require.Len(t, input, 1)
-	require.Contains(t, string(input[0]), "Lovelace, 36")
+	require.Contains(t, fmt.Sprint(input[0]), "Lovelace, 36")
 	require.Equal(t, "resp_1", secondPayload["previous_response_id"])
 }
 
@@ -999,7 +1098,9 @@ func TestPrepareWebSocketPayloadKeepsJSONObjectReminderStableAfterAssistantMenti
 		output = append(output, raw)
 	}
 
-	require.True(t, firstLease.rememberTurn("resp_1", output))
+	rawOutput, err := json.Marshal(output)
+	require.NoError(t, err)
+	require.True(t, firstLease.rememberTurn("resp_1", rawOutput))
 
 	secondPayload := payloadFor([]llm.Message{
 		systemMessage, userMessage("Ada Lovelace, 36"), assistantMessage, userMessage("Lovelace, 36"),
@@ -1007,11 +1108,10 @@ func TestPrepareWebSocketPayloadKeepsJSONObjectReminderStableAfterAssistantMenti
 	secondLease := &webSocketLease{pooled: pooled, reused: true}
 	require.NoError(t, prepareWebSocketPayloadForLease(secondPayload, secondLease))
 
-	input, ok, err := payloadInputItems(secondPayload)
-	require.NoError(t, err)
+	input, ok := secondPayload["input"].([]any)
 	require.True(t, ok)
 	require.Len(t, input, 1)
-	require.Contains(t, string(input[0]), "Lovelace, 36")
+	require.Contains(t, fmt.Sprint(input[0]), "Lovelace, 36")
 	require.Equal(t, "resp_1", secondPayload["previous_response_id"])
 }
 
@@ -1276,7 +1376,7 @@ func TestWebSocketExecutorSendsOnlyNewInputOnReusedSession(t *testing.T) {
 		require.True(t, ok)
 		require.Len(t, firstInput, 1)
 		require.NotContains(t, first, "previous_response_id")
-		require.NoError(t, conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"response.completed","response":{"id":"resp_1","object":"response","created_at":1700000000,"model":"gpt-5","status":"completed","output":[{"id":"fc_1","type":"function_call","call_id":"call_1","name":"run","arguments":"{}"}]}}`)))
+		require.NoError(t, conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"response.completed","response":{"id":"resp_1","object":"response","created_at":1700000000,"model":"gpt-5","status":"completed","output":[{"id":"fc_1","type":"function_call","call_id":"call_1","name":"run","arguments":"{\"path\": \"a b\"}"}]}}`)))
 
 		var second map[string]any
 		require.NoError(t, wsjson.Read(r.Context(), conn, &second))
@@ -1303,7 +1403,7 @@ func TestWebSocketExecutorSendsOnlyNewInputOnReusedSession(t *testing.T) {
 
 	executor := NewWebSocketExecutor(nil)
 	firstBody := []byte(`{"model":"gpt-5","input":[{"id":"first","type":"message","role":"user","content":[{"type":"input_text","text":"first"}]}]}`)
-	secondBody := []byte(`{"model":"gpt-5","input":[{"id":"first","type":"message","role":"user","content":[{"type":"input_text","text":"first"}]},{"id":"fc_1","type":"function_call","call_id":"call_1","name":"run","arguments":"{}"},{"id":"second","type":"message","role":"user","content":[{"type":"input_text","text":"second"}]}]}`)
+	secondBody := []byte(`{"model":"gpt-5","input":[{"id":"first","type":"message","role":"user","content":[{"type":"input_text","text":"first"}]},{"id":"fc_1","type":"function_call","call_id":"call_1","name":"run","arguments":"{\"path\":\"a b\"}"},{"id":"second","type":"message","role":"user","content":[{"type":"input_text","text":"second"}]}]}`)
 
 	for _, body := range [][]byte{firstBody, secondBody} {
 		stream, err := executor.DoStream(webSocketTestContext(), &httpclient.Request{
@@ -1361,7 +1461,7 @@ func TestWebSocketExecutorKeepsConnectionWhenInputExceedsRetainedLimit(t *testin
 	defer server.Close()
 
 	executor := NewWebSocketExecutor(nil)
-	executor.maxRetainedInput = 1
+	executor.maxRetainedTurn = 1
 	body := []byte(`{"model":"gpt-5","input":[{"id":"large","type":"message","role":"user","content":[{"type":"input_text","text":"larger than retained limit"}]}]}`)
 
 	for i := 0; i < 2; i++ {
@@ -2403,6 +2503,64 @@ func TestWebSocketExecutorCloseClosesIdleConnections(t *testing.T) {
 	}
 	require.Empty(t, executor.pool)
 	require.False(t, executor.cleanupScheduled)
+}
+
+func TestWebSocketExecutorCloseAtLeaseRelease(t *testing.T) {
+	for _, order := range []string{"release-first", "close-first"} {
+		t.Run(order, func(t *testing.T) {
+			peerDone := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, err := websocket.Accept(w, r, nil)
+				if !assertCoderPeer(t, err) {
+					return
+				}
+				defer conn.CloseNow()
+				_, _, _ = conn.Read(r.Context())
+				close(peerDone)
+			}))
+			defer server.Close()
+
+			executor := NewWebSocketExecutor(nil)
+			defer executor.Close()
+			ctx, cancel := context.WithTimeout(webSocketTestContext(), 5*time.Second)
+			defer cancel()
+			lease, err := executor.acquire(ctx, &httpclient.Request{}, "ws"+strings.TrimPrefix(server.URL, "http"), http.Header{
+				webSocketSessionHeader: []string{"close-at-release"},
+			})
+			require.NoError(t, err)
+			require.NotNil(t, lease.pooled)
+			defer lease.pooled.close()
+
+			switch order {
+			case "release-first":
+				// Close can run as soon as the pool returns control to the lease.
+				// The caller must not have to clear inFlight after that point.
+				executor.releasePooled(lease.pooled, false)
+				require.NoError(t, executor.Close())
+			case "close-first":
+				require.NoError(t, executor.Close())
+				require.NoError(t, lease.conn.Ping(ctx), "an active lease must remain usable")
+				lease.release(false)
+			}
+
+			executor.mu.Lock()
+			remaining := len(executor.pool)
+			executor.mu.Unlock()
+			require.Zero(t, remaining, "a closed pool must drop its last returned connection")
+			require.True(t, lease.pooled.isClosed())
+			require.Empty(t, lease.pooled.inFlight)
+			select {
+			case <-lease.receiver.done:
+			case <-ctx.Done():
+				t.Fatal("upstream reader did not stop after shutdown and release")
+			}
+			select {
+			case <-peerDone:
+			case <-ctx.Done():
+				t.Fatal("upstream connection remained open after shutdown and release")
+			}
+		})
+	}
 }
 
 func TestNormalizeWebSocketEventFlattensNestedError(t *testing.T) {

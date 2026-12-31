@@ -6,7 +6,7 @@ AxonHub 插件是一个 `.axplugin` 压缩包。Owner 在「插件」页（`/plu
 
 ## 插件能做什么
 
-- **事件。** 导出 `onEvent`，并在 `events` 里声明下面 8 种开放事件中的若干种。
+- **事件。** 导出 `onEvent`，并在 `events` 里声明要订阅的事件。
 - **请求钩子。** `onRequest` 每个请求调用一次，位于配额检查、模型权限检查、模型映射和选路之前。`onAttempt` 在每次匹配的上游尝试时接收目标协议的 JSON body，位于协议转换、pass-through 和 body 适配之后，渠道 override 之前。`onAttempt` 的改写只作用于这一次尝试。
 - **服务端中间件。** `server.middleware` 在网关 API Key 鉴权后、解析 thread 和 trace 前执行。
 - **页面。** `ui.pages` 的每一项是侧栏入口，也是一整页 iframe。
@@ -15,13 +15,14 @@ AxonHub 插件是一个 `.axplugin` 压缩包。Owner 在「插件」页（`/plu
 
 `onRequest` 可以修改 `model`。随后的模型权限检查和模型映射按新模型执行。两个请求钩子都保持 `stream` 与输入一致。`onAttempt` 还要保持当次输入的 `model` 不变。
 
-8 种事件：
+支持的事件：
 
 | 事件 | 发布时机 |
 | --- | --- |
 | `channel.auto_enabled` | 渠道被自动重新启用 |
 | `channel.credential_disabled` | 一把上游凭证被停用 |
 | `channel.credential_enabled` | 一把上游凭证被启用 |
+| `channel.oauth_refresh_rejected` | OAuth 服务端明确拒绝刷新凭证，后台自动刷新因此停止 |
 | `request.attempt_failed` | 一次上游尝试失败 |
 | `request.failover` | 路由离开当前渠道 |
 | `request.failed` | 请求在多次尝试后失败 |
@@ -65,11 +66,14 @@ AxonHub 插件是一个 `.axplugin` 压缩包。Owner 在「插件」页（`/plu
 | `channel.auto_enabled` | `info` | `channel` | `{}` |
 | `channel.credential_disabled` | `warning` | `channel`, `credential` | `errorCode: number`, `reason: string`, `expiresAt: string 或 null`（UTC RFC 3339；null 表示没有到期时间） |
 | `channel.credential_enabled` | `info` | `channel`, `credential` | `trigger: "manual" 或 "expired"` |
+| `channel.oauth_refresh_rejected` | `warning` | `channel` | `oauthError: "invalid_grant" \| "invalid_client" \| "unauthorized_client"` |
 | `request.attempt_failed` | `warning` | `channel`, `credential`, `model`, `apiKey`, `project`, `request` | `attempt: number`, `statusCode: number`, `errorType: string`, `errorMessage: string` |
 | `request.failover` | `warning` | `channel`（离开的渠道）, `model`, `apiKey`, `project`, `request` | `toChannelId: number`, `toChannelName: string`, `attempt: number`（离开的尝试） |
 | `request.failed` | `error` | `channel`（最后一次渠道）, `model`, `apiKey`, `project`, `request` | `statusCode: number`, `errorType: string`, `errorMessage: string`, `attempts: number` |
 | `request.completed` | `info` | `channel`, `model`, `apiKey`, `project`, `request` | `latencyMs: number`, `promptTokens: number`, `completionTokens: number`, `attempts: number`, `stream: boolean` |
 | `api_key.quota_exceeded` | `warning` | `apiKey`, `project`, `model`, `request` | `profile: string`（配额配置名）, `window: { start: string 或 null, end: string 或 null, endInclusive: boolean }` |
+
+每个后台刷新循环最多发布一次 `channel.oauth_refresh_rejected`。重启刷新循环后可以再次触发。仅返回 HTTP 401 而未给出上述错误码、发生临时故障或在处理请求时刷新失败，都不会触发此事件。事件本身不会改变渠道状态。
 
 `attempt` 是尝试编号，`attempts` 是尝试次数，未获得计数时为 `0`。没有 HTTP 状态时 `statusCode` 为 `0`；没有错误类型时 `errorType` 为 `""`。请求错误的 `errorMessage` 最多保留 512 个 UTF-8 字节。没有 usage 时 token 数为 `0`，不能据此断言实际未消耗 token。配额窗口的 start/end 为 UTC RFC 3339，`null` 表示该侧没有边界，endInclusive 表示结束边界是否包含在窗口内。
 
@@ -153,7 +157,7 @@ go run -C cmd/pack-plugin . ../../plugins/examples/<name>
 | `permissions` | 否 | 取下面的权限名。省略为 `[]` |
 | `network` | 否 | 最多 32 条。省略为 `[]` |
 | `tasks` | 否 | 见下文的定时任务 |
-| `events` | 否 | 取上面 8 种事件名。非空时必须 `export function onEvent` |
+| `events` | 否 | 使用上表中的事件名。非空时必须 `export function onEvent` |
 | `hooks.request` | 否 | 对象：enabled 必填；true 时 requestTypes 必须非空且导出 onRequest；false 保留配置但不执行 |
 | `hooks.attempt` | 否 | 对象：enabled 必填；true 时 apiFormats 必须非空且导出 onAttempt；false 保留配置但不执行 |
 | `server.middleware` | 否 | `{ "handler": "namedExport" }` 对象数组，按声明顺序执行。每个 handler 必须是 `plugin.js` 中不同的命名函数导出 |

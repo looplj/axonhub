@@ -150,9 +150,11 @@ func TestTokenProvider_AutoRefresh_PermanentFailureStopsRetrying(t *testing.T) {
 		},
 	})
 
+	rejected := make(chan string, 1)
 	provider.StartAutoRefresh(context.Background(), AutoRefreshOptions{
-		Interval:      10 * time.Millisecond,
-		RefreshBefore: 1 * time.Minute,
+		OnRefreshRejected: func(code string) { rejected <- code },
+		Interval:          10 * time.Millisecond,
+		RefreshBefore:     1 * time.Minute,
 	})
 
 	require.Eventually(t, func() bool {
@@ -163,6 +165,12 @@ func TestTokenProvider_AutoRefresh_PermanentFailureStopsRetrying(t *testing.T) {
 
 	provider.StopAutoRefresh()
 
+	select {
+	case code := <-rejected:
+		require.Equal(t, "invalid_grant", code)
+	case <-time.After(time.Second):
+		t.Fatal("missing rejection callback")
+	}
 	require.Equal(t, int32(1), refreshCalls.Load(), "permanent failures must not be retried in the background")
 }
 
@@ -192,7 +200,7 @@ func TestAutoRefreshBackoff_BoundedExponentialAndReset(t *testing.T) {
 	require.LessOrEqual(t, afterReset, 125*time.Millisecond)
 }
 
-func TestIsPermanentOAuthRefreshError(t *testing.T) {
+func TestClassifyOAuthRefreshError(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -266,7 +274,8 @@ func TestIsPermanentOAuthRefreshError(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			require.Equal(t, tt.want, isPermanentOAuthRefreshError(tt.err))
+			_, permanent := classifyOAuthRefreshError(tt.err)
+			require.Equal(t, tt.want, permanent)
 		})
 	}
 }
@@ -296,17 +305,20 @@ func TestTokenProvider_AutoRefresh_TransientFailuresBackOffThenRecover(t *testin
 		},
 	})
 
+	var rejections atomic.Int32
 	startAutoRefreshForTest(t, provider, autoRefreshConfig{
-		refreshBefore:    time.Minute,
-		fallbackInterval: 100 * time.Millisecond,
-		failureBase:      5 * time.Millisecond,
-		failureMax:       20 * time.Millisecond,
+		onRefreshRejected: func(string) { rejections.Add(1) },
+		refreshBefore:     time.Minute,
+		fallbackInterval:  100 * time.Millisecond,
+		failureBase:       5 * time.Millisecond,
+		failureMax:        20 * time.Millisecond,
 	})
 
 	require.Eventually(t, func() bool {
 		return accessTokenForTest(provider) == "recovered-access"
 	}, 2*time.Second, 5*time.Millisecond, "transient failures should eventually recover")
 	require.GreaterOrEqual(t, calls.Load(), int32(3))
+	require.Zero(t, rejections.Load())
 }
 
 func TestTokenProvider_AutoRefresh_StopCancelsPendingBackoff(t *testing.T) {
@@ -567,7 +579,9 @@ func TestTokenProvider_AutoRefresh_LogsSafeOAuthErrorCode(t *testing.T) {
 				},
 			})
 
-			require.Equal(t, autoRefreshTransientFailure, provider.runAutoRefreshOnce(context.Background(), time.Minute))
+			outcome, code := provider.runAutoRefreshOnce(context.Background(), time.Minute)
+			require.Equal(t, autoRefreshTransientFailure, outcome)
+			require.Empty(t, code)
 
 			output := logs.String()
 			require.Contains(t, output, unknownOAuthErrorCode)

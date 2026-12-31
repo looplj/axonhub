@@ -271,6 +271,9 @@ models:
   QueryRequestInput:
     model:
       - github.com/looplj/axonhub/internal/server/biz.QueryRequestsInput
+  RequestBodySize:
+    model:
+      - github.com/looplj/axonhub/internal/server/biz.RequestBodySize
   StoragePolicy:
     model:
       - github.com/looplj/axonhub/internal/server/biz.StoragePolicy

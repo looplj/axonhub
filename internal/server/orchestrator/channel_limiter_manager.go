@@ -15,9 +15,10 @@ import (
 // Request/token windows and provider cooldown are shared across the protocol
 // handlers that use this manager.
 type ChannelLimiterManager struct {
-	mu             sync.RWMutex
-	entries        map[int]*limiterEntry // key = channel.ID
-	requestTracker *ChannelRequestTracker
+	mu               sync.RWMutex
+	entries          map[int]*limiterEntry // key = channel.ID
+	requestTracker   *ChannelRequestTracker
+	roundRobinCursor *roundRobinCursorStore
 }
 
 type limiterEntry struct {
@@ -29,9 +30,17 @@ type limiterEntry struct {
 // NewChannelLimiterManager returns an empty manager.
 func NewChannelLimiterManager() *ChannelLimiterManager {
 	return &ChannelLimiterManager{
-		entries:        make(map[int]*limiterEntry),
-		requestTracker: NewChannelRequestTracker(),
+		entries:          make(map[int]*limiterEntry),
+		requestTracker:   NewChannelRequestTracker(),
+		roundRobinCursor: newRoundRobinCursorStore(),
 	}
+}
+
+func (m *ChannelLimiterManager) RoundRobinCursorStore() *roundRobinCursorStore {
+	if m == nil {
+		return nil
+	}
+	return m.roundRobinCursor
 }
 
 // limiterConfig is the runtime view of ChannelRateLimit, normalized for the

@@ -114,6 +114,34 @@ func TestExtractModelPricingProviderShapes(t *testing.T) {
 	}
 }
 
+func TestExtractModelPricingOpenCodeConsoleImportsBaseRatesOnly(t *testing.T) {
+	// Representative OpenCode Console shape (models.dev cost.text). The shared
+	// extractor imports base rates; conditional context-tier overrides and
+	// multipliers are a shared extractor limitation and are intentionally
+	// ignored here.
+	body := []byte(`{"data":[{
+		"id":"claude-haiku-5-5",
+		"cost":{"text":{
+			"input":{
+				"price":0.1,
+				"cache":{"read":0.01,"write":0.125},
+				"overrides":[{"when":{"context":{"gt":100000}},"price":0.5,"cache":{"read":0.05,"write":0.625}}]
+			},
+			"output":{"price":0.5,"overrides":[{"when":{"context":{"gt":100000}},"price":2.5}]}
+		},"multipliers":[{"when":{"batch":{"equals":true}},"factor":{"text":0.5}}]}
+	}]}`)
+
+	prices, err := ExtractModelPricing(channel.TypeOpencode, body)
+	require.NoError(t, err)
+	price := prices["claude-haiku-5-5"]
+	require.NotNil(t, price)
+	require.Len(t, price.Items, 4)
+	require.Equal(t, "0.1", findModelPriceItem(t, price, objects.PriceItemCodeUsage).Pricing.UsagePerUnit.String())
+	require.Equal(t, "0.5", findModelPriceItem(t, price, objects.PriceItemCodeCompletion).Pricing.UsagePerUnit.String())
+	require.Equal(t, "0.01", findModelPriceItem(t, price, objects.PriceItemCodePromptCachedToken).Pricing.UsagePerUnit.String())
+	require.Equal(t, "0.125", findModelPriceItem(t, price, objects.PriceItemCodeWriteCachedTokens).Pricing.UsagePerUnit.String())
+}
+
 func TestExtractModelPricingIgnoresNonPositiveAndGarbage(t *testing.T) {
 	body := []byte(`{"data":[
 		{"id":"zero","pricing":{"prompt":"0","completion":"$0.00"}},
@@ -183,7 +211,15 @@ func TestExtractModelPricingGeminiWrapperAndUnsupportedType(t *testing.T) {
 }
 
 func TestExtractModelPricingSupportsEndpointTypes(t *testing.T) {
-	for _, typ := range []channel.Type{channel.TypeOpenrouter, channel.TypeNanogpt, channel.TypeNanogptResponses, channel.TypeOpencodeGo} {
+	for _, typ := range []channel.Type{
+		channel.TypeOpenrouter,
+		channel.TypeNanogpt,
+		channel.TypeNanogptResponses,
+		channel.TypeOpencodeGo,
+		channel.TypeOpencode,
+		channel.TypeOpencodeResponses,
+		channel.TypeOpencodeAnthropic,
+	} {
 		require.True(t, supportsEndpointPricing(typ), "%s should use endpoint pricing", typ)
 	}
 	for _, typ := range []channel.Type{

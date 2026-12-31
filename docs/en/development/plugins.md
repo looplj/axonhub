@@ -6,7 +6,7 @@ An AxonHub plugin is a `.axplugin` zip. An owner uploads it under **Plugins** (`
 
 ## What a plugin can do
 
-- **Events.** Export `onEvent` and list any of the eight open events in `events`.
+- **Events.** Export `onEvent` and list any of the supported events in `events`.
 - **Request hooks.** `onRequest` runs once per request, before quota enforcement, model permission checks, model mapping, and routing. `onAttempt` receives the target protocol JSON body on each matching attempt, after protocol conversion, pass-through, and body adaptation, before channel overrides. A change from `onAttempt` applies only to that attempt.
 - **Server middleware.** `server.middleware` handles gateway HTTP requests after API key authentication and before thread and trace resolution.
 - **Pages.** Each `ui.pages` entry is a sidebar item and a full-page iframe.
@@ -15,13 +15,14 @@ An AxonHub plugin is a `.axplugin` zip. An owner uploads it under **Plugins** (`
 
 `onRequest` may change `model`. The model permission check and model mapping that follow use the new model. Both request hooks leave `stream` equal to the input. `onAttempt` also leaves `model` equal to the input for that attempt.
 
-The eight events:
+Supported events:
 
 | Event | When it is published |
 | --- | --- |
 | `channel.auto_enabled` | A channel is enabled again automatically |
 | `channel.credential_disabled` | An upstream credential is disabled |
 | `channel.credential_enabled` | An upstream credential is enabled |
+| `channel.oauth_refresh_rejected` | The background OAuth refresh loop stops after a permanent rejection |
 | `request.attempt_failed` | One upstream attempt fails |
 | `request.failover` | Routing switches away from the current channel |
 | `request.failed` | The request fails after its attempts |
@@ -65,11 +66,14 @@ The subject column lists members that may be provided. A member can be absent wh
 | `channel.auto_enabled` | `info` | `channel` | `{}` |
 | `channel.credential_disabled` | `warning` | `channel`, `credential` | `errorCode: number`, `reason: string`, `expiresAt: string or null` (UTC RFC 3339; null means no expiry) |
 | `channel.credential_enabled` | `info` | `channel`, `credential` | `trigger: "manual" or "expired"` |
+| `channel.oauth_refresh_rejected` | `warning` | `channel` | `oauthError: "invalid_grant" \| "invalid_client" \| "unauthorized_client"` |
 | `request.attempt_failed` | `warning` | `channel`, `credential`, `model`, `apiKey`, `project`, `request` | `attempt: number`, `statusCode: number`, `errorType: string`, `errorMessage: string` |
 | `request.failover` | `warning` | `channel` (being left), `model`, `apiKey`, `project`, `request` | `toChannelId: number`, `toChannelName: string`, `attempt: number` (the attempt being left) |
 | `request.failed` | `error` | `channel` (last channel), `model`, `apiKey`, `project`, `request` | `statusCode: number`, `errorType: string`, `errorMessage: string`, `attempts: number` |
 | `request.completed` | `info` | `channel`, `model`, `apiKey`, `project`, `request` | `latencyMs: number`, `promptTokens: number`, `completionTokens: number`, `attempts: number`, `stream: boolean` |
 | `api_key.quota_exceeded` | `warning` | `apiKey`, `project`, `model`, `request` | `profile: string` (quota profile name), `window: { start: string or null, end: string or null, endInclusive: boolean }` |
+
+Each active refresh loop emits `channel.oauth_refresh_rejected` at most once. A restarted loop can emit it again. A bare HTTP 401, a transient failure or a refresh during a client request does not trigger this event. Publishing the event leaves the channel status unchanged.
 
 `attempt` is the attempt number; `attempts` is the attempt count. An unavailable count is `0`. `statusCode` is `0` when no HTTP status is available; `errorType` is `""` when unavailable. Request error messages are truncated to 512 UTF-8 bytes. Token counts are `0` when usage is unavailable, which does not prove that no tokens were consumed. Quota window start/end values are UTC RFC 3339 timestamps; `null` means that side is unbounded, and endInclusive indicates whether the end boundary is included.
 
@@ -153,7 +157,7 @@ Fields use camelCase. A field that is not open is rejected at install and is not
 | `permissions` | no | Names from the list below. Omitted means `[]` |
 | `network` | no | At most 32 rules. Omitted means `[]` |
 | `tasks` | No | See scheduled tasks below |
-| `events` | no | Names from the eight events above. A non-empty list requires `export function onEvent` |
+| `events` | no | Names from the table above. A non-empty list requires `export function onEvent` |
 | `hooks.request` | no | Object: enabled is required; true requires non-empty requestTypes and an onRequest export; false keeps configuration without running it |
 | `hooks.attempt` | no | Object: enabled is required; true requires non-empty apiFormats and an onAttempt export; false keeps configuration without running it |
 | `server.middleware` | no | Array of `{ "handler": "namedExport" }` objects, in execution order. Each handler must be a distinct function exported from `plugin.js` |

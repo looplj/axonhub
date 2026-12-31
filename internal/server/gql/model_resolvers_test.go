@@ -2,22 +2,96 @@ package gql
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/99designs/gqlgen/client"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 
 	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
+	"github.com/looplj/axonhub/internal/ent/apikey"
 	"github.com/looplj/axonhub/internal/ent/channel"
 	"github.com/looplj/axonhub/internal/ent/enttest"
 	"github.com/looplj/axonhub/internal/ent/role"
 	"github.com/looplj/axonhub/internal/ent/user"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/pkg/xcache"
+	"github.com/looplj/axonhub/internal/pkg/xerrors"
+	"github.com/looplj/axonhub/internal/scopes"
 	"github.com/looplj/axonhub/internal/server/biz"
+	"github.com/looplj/axonhub/llm/httpclient"
 )
+
+func TestFetchModelsProxyCredentials(t *testing.T) {
+	db := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+	defer db.Close()
+	ch := db.Channel.Create().SetName("proxy-preview").SetType(channel.TypeOpenai).
+		SetBaseURL("http://models.invalid").SetCredentials(objects.ChannelCredentials{APIKey: "saved"}).
+		SetSupportedModels([]string{"test"}).SetDefaultTestModel("test").SaveX(authz.WithTestBypass(t.Context()))
+	channels := biz.NewChannelServiceForTest(db)
+	defer channels.Stop()
+	r := &queryResolver{&Resolver{modelFetcher: biz.NewModelFetcher(httpclient.NewHttpClient(), channels)}}
+
+	var proxyCalls atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		proxyCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"proxied"}]}`))
+	}))
+	defer proxy.Close()
+
+	grants := []string{string(scopes.ScopeReadChannels), string(scopes.ScopeWriteChannels)}
+	keyCtx := contexts.WithAPIKey(authz.NewAPIKeyContext(t.Context(), 1, 1), &ent.APIKey{
+		ID: 1, ProjectID: 1, Type: apikey.TypeServiceAccount, Scopes: grants,
+	})
+	userCtx := contexts.WithUser(authz.NewUserContext(t.Context(), 1), &ent.User{ID: 1, Scopes: grants})
+	input := biz.FetchModelsInput{
+		ChannelID: &ch.ID, ChannelType: ch.Type.String(), BaseURL: ch.BaseURL,
+		Proxy: &httpclient.ProxyConfig{Type: httpclient.ProxyTypeURL, URL: proxy.URL},
+	}
+
+	for _, typ := range []channel.Type{channel.TypeOpenai, channel.TypeCline, channel.TypeAntigravity, channel.TypeClaudecode} {
+		t.Run(typ.String(), func(t *testing.T) {
+			preview := input
+			preview.ChannelType = typ.String()
+			for _, key := range []*string{nil, lo.ToPtr(""), lo.ToPtr("  ")} {
+				preview.APIKey = key
+				result, err := r.FetchModels(keyCtx, preview)
+				require.Nil(t, result)
+				var forbidden *xerrors.CodedError
+				require.ErrorAs(t, err, &forbidden)
+				require.Equal(t, xerrors.ErrCodeForbidden, forbidden.Code)
+			}
+		})
+	}
+	require.Zero(t, proxyCalls.Load())
+
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		id   *int
+		key  *string
+	}{
+		{"user with saved credentials", userCtx, &ch.ID, nil},
+		{"service account with replacement key", keyCtx, &ch.ID, lo.ToPtr("replacement")},
+		{"service account with draft", keyCtx, nil, lo.ToPtr("draft")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			preview := input
+			preview.ChannelID, preview.APIKey = tc.id, tc.key
+			result, err := r.FetchModels(tc.ctx, preview)
+			require.NoError(t, err)
+			require.Nil(t, result.Error)
+			require.Len(t, result.Models, 1)
+			require.Equal(t, "proxied", result.Models[0].ID)
+		})
+	}
+}
 
 func TestQueryModels_ProjectAPIKeyManagerCanReadModels(t *testing.T) {
 	client := enttest.NewEntClient(t, "sqlite3", "file:query-models-project-access?mode=memory&_fk=1")
