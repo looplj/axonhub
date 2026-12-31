@@ -9,6 +9,7 @@ import (
 
 func registerCodexRoutes(server *Server, handlers Handlers, services Services) {
 	common := []gin.HandlerFunc{
+		middleware.WithMaxRequestBodySize(int64(server.Config.MaxRequestBodySize)),
 		middleware.WithStreamIdleTimeout(server.Config.LLMStreamIdleTimeout),
 		middleware.WithIPBlocklist(services.SystemService),
 		handlers.CodexCompatibility.Enabled,

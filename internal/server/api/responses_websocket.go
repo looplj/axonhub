@@ -42,8 +42,13 @@ type responsesWebSocketProcessFunc func(context.Context, *httpclient.Request) (o
 
 type responsesWebSocketErrorFunc func(context.Context, error) *httpclient.Error
 
-func responsesWebSocketMaxFrameBytes() int {
-	return max(responsesWebSocketMaxMessageSize, httpclient.MaxRequestBodySize())
+func responsesWebSocketMaxFrameBytes(ctx context.Context) int {
+	limit := httpclient.MaxRequestBodySizeFromContext(ctx)
+	if limit > int64(responsesWebSocketMaxMessageSize) {
+		return int(limit)
+	}
+
+	return responsesWebSocketMaxMessageSize
 }
 
 // serveResponsesWebSocket implements the downstream Responses WebSocket mode.
@@ -89,7 +94,7 @@ func serveResponsesWebSocket(
 	defer func() { _ = conn.CloseNow() }()
 	writer := &responsesWebSocketWriter{conn: conn}
 
-	conn.SetReadLimit(int64(responsesWebSocketMaxFrameBytes()))
+	conn.SetReadLimit(int64(responsesWebSocketMaxFrameBytes(ctx)))
 
 	pingDone := make(chan struct{})
 	defer close(pingDone)
@@ -170,6 +175,7 @@ type responsesWebSocketDispatcher struct {
 	namedStreams   int
 	wg             sync.WaitGroup
 	closeOnce      sync.Once
+	queueByteLimit int
 	queueBudget    *shared.ResponsesBudget
 	retainedBudget *shared.ResponsesBudget
 }
@@ -184,6 +190,7 @@ func newResponsesWebSocketDispatcher(
 	process responsesWebSocketProcessFunc,
 	transformError responsesWebSocketErrorFunc,
 ) *responsesWebSocketDispatcher {
+	queueByteLimit := responsesWebSocketMaxFrameBytes(ctx)
 	return &responsesWebSocketDispatcher{
 		ctx:            ctx,
 		cancel:         cancel,
@@ -196,7 +203,8 @@ func newResponsesWebSocketDispatcher(
 		active:         make(chan struct{}, responsesWebSocketMaxActive),
 		pending:        make(chan struct{}, responsesWebSocketMaxPending),
 		lanes:          make(map[string]*responsesWebSocketLane),
-		queueBudget:    shared.NewResponsesBudget(responsesWebSocketMaxFrameBytes()),
+		queueByteLimit: queueByteLimit,
+		queueBudget:    shared.NewResponsesBudget(queueByteLimit),
 		retainedBudget: shared.NewResponsesBudget(64 << 20),
 	}
 }
@@ -225,7 +233,7 @@ func (d *responsesWebSocketDispatcher) admit(streamID string, size int) (*respon
 	}
 
 	if !d.reserve(size) {
-		return nil, responsesWebSocketQueueLimitError()
+		return nil, responsesWebSocketQueueLimitError(d.queueByteLimit)
 	}
 	if lane != nil {
 		return lane, nil
@@ -1149,9 +1157,13 @@ func responsesWebSocketRequestError(message, param, code string) *httpclient.Err
 	}
 }
 
-func responsesWebSocketQueueLimitError() *httpclient.Error {
+func responsesWebSocketQueueLimitError(byteLimit int) *httpclient.Error {
 	httpErr := responsesWebSocketRequestError(
-		"This WebSocket connection has reached its pending response limit (64) or queued raw-frame byte limit (128 MiB). Wait for an active response to finish before sending more response.create events.",
+		fmt.Sprintf(
+			"This WebSocket connection has reached its pending response limit (%d) or queued raw-frame byte limit (%s). Wait for an active response to finish before sending more response.create events.",
+			responsesWebSocketMaxPending,
+			httpclient.FormatByteSize(int64(byteLimit)),
+		),
 		"",
 		"websocket_queue_limit_reached",
 	)

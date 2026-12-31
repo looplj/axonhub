@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"github.com/looplj/axonhub/internal/server/middleware"
 	"github.com/looplj/axonhub/internal/server/orchestrator"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/transformer"
@@ -53,23 +54,18 @@ func gzipCompress(t *testing.T, data []byte) []byte {
 }
 
 func TestModelEndpoints_Return413OnOversizedRequestBody(t *testing.T) {
-	originalLimit := httpclient.MaxRequestBodySize()
-	const testLimit = 128
-	httpclient.SetMaxRequestBodySize(testLimit)
-	t.Cleanup(func() {
-		httpclient.SetMaxRequestBodySize(originalLimit)
-	})
+	const testLimit int64 = 128
 
-	oversizedBody := bytes.Repeat([]byte("a"), testLimit+1)
-	oversizedGzip := gzipCompress(t, bytes.Repeat([]byte("a"), testLimit*4))
-	require.Less(t, len(oversizedGzip), testLimit)
+	oversizedBody := bytes.Repeat([]byte("a"), int(testLimit)+1)
+	oversizedGzip := gzipCompress(t, bytes.Repeat([]byte("a"), int(testLimit)*4))
+	require.Less(t, len(oversizedGzip), int(testLimit))
 
 	tests := []struct {
 		name            string
 		path            string
 		contentEncoding string
 		body            []byte
-		invoke          func(c *gin.Context)
+		invoke          gin.HandlerFunc
 		assertBody      func(t *testing.T, body []byte)
 	}{
 		{
@@ -255,19 +251,26 @@ func TestModelEndpoints_Return413OnOversizedRequestBody(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			var capturedErrors []*gin.Error
+			router := gin.New()
+			router.Use(func(c *gin.Context) {
+				c.Next()
+				capturedErrors = append([]*gin.Error(nil), c.Errors...)
+			})
+			router.Use(middleware.WithMaxRequestBodySize(testLimit))
+			router.POST(tt.path, tt.invoke)
+
 			recorder := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(recorder)
 			req := httptest.NewRequest(http.MethodPost, tt.path, bytes.NewReader(tt.body))
 			req.Header.Set("Content-Type", "application/json")
 			if tt.contentEncoding != "" {
 				req.Header.Set("Content-Encoding", tt.contentEncoding)
 			}
-			c.Request = req
 
-			tt.invoke(c)
+			router.ServeHTTP(recorder, req)
 
 			require.Equal(t, http.StatusRequestEntityTooLarge, recorder.Code)
-			require.NotEmpty(t, c.Errors)
+			require.NotEmpty(t, capturedErrors)
 			tt.assertBody(t, recorder.Body.Bytes())
 		})
 	}
@@ -307,16 +310,15 @@ func TestModelEndpoints_NonSizeReadErrorPreservesExistingStatus(t *testing.T) {
 }
 
 func TestResponsesWebSocket_OversizedResponseCreateReturns413(t *testing.T) {
-	originalLimit := httpclient.MaxRequestBodySize()
-	httpclient.SetMaxRequestBodySize(64)
-	t.Cleanup(func() {
-		httpclient.SetMaxRequestBodySize(originalLimit)
+	router := gin.New()
+	router.GET("/v1/responses", middleware.WithMaxRequestBodySize(64), func(c *gin.Context) {
+		serveResponsesWebSocket(c, 0, func(context.Context, *httpclient.Request) (orchestrator.ChatCompletionResult, error) {
+			t.Fatal("oversized request must not reach orchestrator")
+			return orchestrator.ChatCompletionResult{}, nil
+		}, nil)
 	})
-
-	server := newResponsesWebSocketTestServer(t, func(context.Context, *httpclient.Request) (orchestrator.ChatCompletionResult, error) {
-		t.Fatal("oversized request must not reach orchestrator")
-		return orchestrator.ChatCompletionResult{}, nil
-	}, nil)
+	server := httptest.NewServer(router)
+	t.Cleanup(server.Close)
 
 	conn := dialResponsesWebSocket(t, server.URL, nil)
 	defer conn.CloseNow()
@@ -334,4 +336,25 @@ func TestResponsesWebSocket_OversizedResponseCreateReturns413(t *testing.T) {
 	require.Equal(t, errTypeRequestTooLarge, gjson.GetBytes(event, "error.type").String())
 	require.Equal(t, errCodeRequestTooLarge, gjson.GetBytes(event, "error.code").String())
 	require.Contains(t, gjson.GetBytes(event, "error.message").String(), "limit: 64 bytes")
+}
+
+func TestResponsesWebSocket_QueueLimitErrorReportsConfiguredBudget(t *testing.T) {
+	t.Run("default 128 MiB floor", func(t *testing.T) {
+		d := newResponsesWebSocketDispatcher(context.Background(), func() {}, nil, nil, nil, 0, nil, nil)
+		require.True(t, d.reserve(128<<20))
+		_, rejected := d.admit("new", 1)
+		require.NotNil(t, rejected)
+		require.Equal(t, http.StatusTooManyRequests, rejected.StatusCode)
+		require.Contains(t, string(rejected.Body), "queued raw-frame byte limit (128 MiB)")
+	})
+
+	t.Run("scaled 256 MiB budget", func(t *testing.T) {
+		ctx := httpclient.WithMaxRequestBodySize(context.Background(), 256<<20)
+		d := newResponsesWebSocketDispatcher(ctx, func() {}, nil, nil, nil, 0, nil, nil)
+		require.True(t, d.reserve(256<<20))
+		_, rejected := d.admit("new", 1)
+		require.NotNil(t, rejected)
+		require.Equal(t, http.StatusTooManyRequests, rejected.StatusCode)
+		require.Contains(t, string(rejected.Body), "queued raw-frame byte limit (256 MiB)")
+	})
 }
