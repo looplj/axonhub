@@ -93,7 +93,7 @@ func shouldDecodeAnthropicSignature(config *Config) bool {
 	}
 
 	switch config.Type {
-	case "", PlatformDirect, PlatformClaudeCode, PlatformVertex, PlatformBedrock, PlatformCommandCode:
+	case "", PlatformDirect, PlatformClaudeCode, PlatformVertex, PlatformBedrock, PlatformCommandCode, PlatformOpenCode:
 		return true
 	default:
 		return false

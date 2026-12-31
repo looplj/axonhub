@@ -54,9 +54,10 @@ const (
 )
 
 type WebSocketExecutor struct {
-	inner       pipeline.Executor
-	transport   *http.Transport
-	compression websocket.CompressionMode
+	inner         pipeline.Executor
+	transport     *http.Transport
+	compression   websocket.CompressionMode
+	officialCodex bool
 
 	mu               sync.Mutex
 	pool             map[webSocketPoolKey]*pooledWebSocketConn
@@ -69,6 +70,14 @@ type WebSocketExecutor struct {
 	maxRetainedTurn  int
 	retainedBudget   *shared.ResponsesBudget
 	generation       uint64
+}
+
+// NewCodexWebSocketExecutor enables the official Codex transport's compression
+// and replay rules. Compatible relays use the generic Responses executor.
+func NewCodexWebSocketExecutor(inner pipeline.Executor) *WebSocketExecutor {
+	executor := NewWebSocketExecutorWithCompression(inner)
+	executor.officialCodex = true
+	return executor
 }
 
 // NewWebSocketExecutorWithCompression offers permessage-deflate without
@@ -228,13 +237,47 @@ func newErrorEventResponseError(raw []byte, eventType string) *llm.ResponseError
 // frames keep their existing behavior.
 func isErrorFrameCandidate(raw []byte) bool {
 	var frame struct {
-		Type string `json:"type"`
+		Type  string          `json:"type"`
+		Error json.RawMessage `json:"error"`
 	}
 	if err := json.Unmarshal(raw, &frame); err == nil {
-		return frame.Type == string(StreamEventTypeError)
+		if frame.Type == string(StreamEventTypeError) {
+			return true
+		}
+
+		return isNonEmptyJSONErrorValue(frame.Error)
 	}
 
 	return strings.HasPrefix(strings.TrimSpace(string(raw)), `{"type":"error"`)
+}
+
+// isNonEmptyJSONErrorValue reports whether an error field carries a real error.
+// Providers that omit the event type still report failures as a top-level error
+// object or scalar, while null, empty strings, empty objects and empty arrays
+// carry no failure detail.
+func isNonEmptyJSONErrorValue(raw json.RawMessage) bool {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return false
+	}
+
+	var value any
+	if err := json.Unmarshal([]byte(trimmed), &value); err != nil {
+		return true
+	}
+
+	switch typed := value.(type) {
+	case nil:
+		return false
+	case string:
+		return typed != ""
+	case map[string]any:
+		return len(typed) > 0
+	case []any:
+		return len(typed) > 0
+	default:
+		return true
+	}
 }
 
 // webSocketErrorEventDetail extracts what the provider reported. Providers
@@ -526,6 +569,7 @@ type webSocketPoolKey struct {
 }
 
 type pooledWebSocketConn struct {
+	codexTurnID  string
 	receiver     *webSocketReceiver
 	key          webSocketPoolKey
 	conn         *websocket.Conn
@@ -558,6 +602,7 @@ type webSocketLease struct {
 	once         sync.Once
 	generation   uint64
 	native       bool
+	skipDelta    bool
 }
 
 func (e *WebSocketExecutor) acquirePreparedLease(ctx context.Context, request *httpclient.Request, wsURL string, headers http.Header, payload map[string]any) (*webSocketLease, error) {
@@ -567,6 +612,8 @@ func (e *WebSocketExecutor) acquirePreparedLease(ctx context.Context, request *h
 	}
 
 	lease.native = shared.IsResponsesWebSocket(ctx)
+	lease.skipDelta = request.TransformerMetadata[droppedToolIdentityKey] == true ||
+		(lease.pooled != nil && lease.pooled.codexTurnID != "" && request.TransformerMetadata[explicitReplayMetadataKey] == true)
 	if err := prepareWebSocketPayloadForLease(payload, lease); err != nil {
 		lease.release(true)
 		return nil, err
@@ -650,6 +697,11 @@ func (e *WebSocketExecutor) getOrDialPooled(ctx context.Context, request *httpcl
 		inFlight:     make(chan struct{}, 1),
 		createdAt:    now,
 		lastUsedAt:   now,
+	}
+	// Only the upgrade's headers reached the server. Subsequent HTTP
+	// requests can supply a different turn ID while reusing this socket.
+	if e.officialCodex {
+		pc.codexTurnID = codexHandshakeTurnID(headers)
 	}
 
 	e.mu.Lock()
@@ -868,15 +920,6 @@ func (e *WebSocketExecutor) cleanupExpiredLocked(now time.Time) {
 	}
 }
 
-func (e *WebSocketExecutor) scheduleCleanup() {
-	if e == nil {
-		return
-	}
-	e.mu.Lock()
-	e.scheduleCleanupLocked(time.Now())
-	e.mu.Unlock()
-}
-
 func (e *WebSocketExecutor) scheduleCleanupLocked(now time.Time) {
 	if e.closed || e.cleanupScheduled || len(e.pool) == 0 || (e.idleTTL <= 0 && e.maxLifetime <= 0) {
 		return
@@ -1027,33 +1070,43 @@ func (l *webSocketLease) release(evict bool) {
 		}
 		if l.owner != nil {
 			l.owner.releasePooled(l.pooled, evict)
-		} else if evict {
+			return
+		}
+		if evict {
 			l.pooled.close()
 		} else {
 			l.pooled.markUsed()
 		}
-		select {
-		case <-l.pooled.inFlight:
-		default:
-		}
+		l.pooled.releaseSlot()
 	})
+}
+
+func (pc *pooledWebSocketConn) releaseSlot() {
+	select {
+	case <-pc.inFlight:
+	default:
+	}
 }
 
 func (e *WebSocketExecutor) releasePooled(pc *pooledWebSocketConn, evict bool) {
 	e.mu.Lock()
-	closed := e.closed
-	if (evict || closed) && e.pool[pc.key] == pc {
+	if !evict && !e.closed {
+		// Close skips in-flight connections, so publish the idle slot before unlocking.
+		pc.markUsed()
+		pc.releaseSlot()
+		e.scheduleCleanupLocked(time.Now())
+		e.mu.Unlock()
+		return
+	}
+
+	if e.pool[pc.key] == pc {
 		delete(e.pool, pc.key)
 	}
 	e.mu.Unlock()
 
-	if evict || closed {
-		pc.close()
-		return
-	}
-
-	pc.markUsed()
-	e.scheduleCleanup()
+	// A waiting lease must see the connection as closed when it acquires the slot.
+	pc.close()
+	pc.releaseSlot()
 }
 
 func toWebSocketURL(rawURL string) (string, error) {
@@ -1112,7 +1165,12 @@ func prepareWebSocketPayloadForLease(payload map[string]any, lease *webSocketLea
 		return nil
 	}
 
-	suffix, ok := previous.suffix(input)
+	// Typed conversion can strip an explicit edit anywhere in the prefix.
+	// Keep the full input's fingerprint for the next turn.
+	if lease.skipDelta {
+		return nil
+	}
+	suffix, ok := previous.suffix(input, lease.pooled.codexTurnID)
 	if !ok || suffixStartsWithResponseOutput(suffix) {
 		return nil
 	}
@@ -1424,8 +1482,18 @@ func streamEventType(raw []byte) string {
 	var payload struct {
 		Type string `json:"type"`
 	}
-	_ = json.Unmarshal(raw, &payload)
-	return payload.Type
+	if err := json.Unmarshal(raw, &payload); err == nil && payload.Type != "" {
+		return payload.Type
+	}
+
+	// A top-level error frame may omit its type. Classify it through the same
+	// check used to parse error frames so Next() terminates and evicts the
+	// connection instead of waiting for a timeout.
+	if isErrorFrameCandidate(raw) {
+		return string(StreamEventTypeError)
+	}
+
+	return ""
 }
 
 func isTerminalWebSocketEvent(eventType string) bool {

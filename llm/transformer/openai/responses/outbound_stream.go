@@ -208,6 +208,9 @@ func (s *responsesOutboundStream) transformStreamChunk(event *httpclient.StreamE
 	if streamEvent.Type == "" && event.Type == string(StreamEventTypeResponseMetadata) {
 		streamEvent.Type = StreamEventTypeResponseMetadata
 	}
+	if streamEvent.Type == "" && (event.Type == string(StreamEventTypeError) || streamEvent.Error != nil) {
+		streamEvent.Type = StreamEventTypeError
+	}
 
 	if slog.Default().Enabled(context.Background(), slog.LevelDebug) {
 		slog.DebugContext(context.Background(), "received response stream event", slog.Any("event", streamEvent))
@@ -864,6 +867,14 @@ func (s *responsesOutboundStream) transformStreamChunk(event *httpclient.StreamE
 		return nil // Intentionally skip this event
 	}
 
+	if s.responseCompleted && streamEvent.Response != nil && streamEvent.Response.Error != nil && resp.Error == nil {
+		// A terminal event with an explicit error detail (including providers that
+		// omit the error code) is a failure outcome, not an empty response. Attach
+		// the unified error so hasResponseContent recognizes it as non-empty while
+		// keeping the terminal chunk and its TransformerMetadata details.
+		resp.Error = responseFailedResponseError(streamEvent.Response.Error, failedResponseStatus(streamEvent.Status))
+	}
+
 	if s.responseCompleted && streamEvent.Response != nil &&
 		(streamEvent.Response.Error != nil || streamEvent.Response.IncompleteDetails != nil) {
 		if resp.TransformerMetadata == nil {
@@ -895,22 +906,78 @@ func (s *responsesOutboundStream) transformStreamChunk(event *httpclient.StreamE
 }
 
 func responseFailedError(streamEvent StreamEvent) *llm.ResponseError {
-	detail := llm.ErrorDetail{}
-	if streamEvent.Response != nil && streamEvent.Response.Error != nil {
-		detail = llm.ErrorDetail{
-			Code:    streamEvent.Response.Error.Code,
-			Message: streamEvent.Response.Error.Message,
-			Type:    streamEvent.Response.Error.Type,
-			Param:   streamEvent.Response.Error.Param,
+	var detail *Error
+	if streamEvent.Response != nil {
+		detail = streamEvent.Response.Error
+	}
+
+	return responseFailedResponseError(detail, failedResponseStatus(streamEvent.Status))
+}
+
+// responseFailedResponseError builds the unified error for a structured
+// Responses failure. Both the streaming and non-streaming paths share it so the
+// status classification and empty-response cause stay identical.
+func responseFailedResponseError(detail *Error, statusCode int) *llm.ResponseError {
+	errorDetail := llm.ErrorDetail{}
+	if detail != nil {
+		errorDetail = llm.ErrorDetail{
+			Code:    detail.Code,
+			Message: detail.Message,
+			Type:    detail.Type,
+			Param:   detail.Param,
 		}
 	}
 
-	return &llm.ResponseError{
-		StatusCode:         failedResponseStatus(streamEvent.Status),
-		Detail:             detail,
+	responseErr := &llm.ResponseError{
+		StatusCode:         statusCode,
+		Detail:             errorDetail,
 		SuppressStatusText: true,
-		Cause:              llm.ErrEmptyResponse,
 	}
+	if shouldSetEmptyResponseCause(errorDetail, statusCode) {
+		responseErr.Cause = llm.ErrEmptyResponse
+	}
+
+	return responseErr
+}
+
+// shouldSetEmptyResponseCause preserves the legacy empty-response retry path for
+// transient response.failed errors while letting explicit client errors surface
+// as themselves instead of "empty response detected".
+func shouldSetEmptyResponseCause(detail llm.ErrorDetail, statusCode int) bool {
+	if detail.Code == "server_is_overloaded" {
+		return true
+	}
+	if detail.Code == "" {
+		return false
+	}
+
+	switch detail.Code {
+	case "context_length_exceeded",
+		"invalid_request",
+		"invalid_request_error",
+		"invalid_value",
+		"missing_required_parameter",
+		"unsupported_parameter",
+		"unsupported_value",
+		"content_policy_violation",
+		"moderation_blocked",
+		"model_not_found",
+		"invalid_api_key",
+		"insufficient_quota":
+		return false
+	}
+
+	switch detail.Type {
+	case "invalid_request_error", "authentication_error", "permission_error", "not_found_error":
+		return false
+	}
+
+	if statusCode >= http.StatusBadRequest && statusCode < http.StatusInternalServerError &&
+		statusCode != http.StatusRequestTimeout && statusCode != http.StatusTooManyRequests {
+		return false
+	}
+
+	return true
 }
 
 func failedResponseStatus(status int) int {

@@ -14,8 +14,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"reflect"
 	"strings"
+
+	"github.com/google/uuid"
 )
 
 // A completed turn keeps no copy of the client's input, including inline media.
@@ -57,7 +60,7 @@ func fingerprintWebSocketInput(model any, input []any, previous webSocketInput) 
 
 // Only the last server output may be replayed in a different representation.
 // All earlier items have already matched the exact input fingerprint.
-func (turn webSocketTurn) suffix(input []any) ([]any, bool) {
+func (turn webSocketTurn) suffix(input []any, codexTurnID string) ([]any, bool) {
 	decoded, err := decodeJSONValue(bytes.NewReader(turn.output))
 	output, ok := decoded.([]any)
 	if err != nil || !ok || len(input) <= turn.input.count+len(output) {
@@ -65,7 +68,7 @@ func (turn webSocketTurn) suffix(input []any) ([]any, bool) {
 	}
 	tail := input[turn.input.count:]
 	for i, item := range output {
-		if !matchesReplayedOutput(item, tail[i]) {
+		if !matchesReplayedOutput(item, tail[i], codexTurnID) {
 			return nil, false
 		}
 	}
@@ -74,7 +77,7 @@ func (turn webSocketTurn) suffix(input []any) ([]any, bool) {
 
 // Normalize only the freshly decoded server item. The original client input
 // must remain intact if a later item requires a full replay.
-func matchesReplayedOutput(item, replay any) bool {
+func matchesReplayedOutput(item, replay any, codexTurnID string) bool {
 	server, ok := item.(map[string]any)
 	client, clientOK := replay.(map[string]any)
 	if !ok || !clientOK {
@@ -103,6 +106,9 @@ func matchesReplayedOutput(item, replay any) bool {
 		return reflect.DeepEqual(server, client)
 	}
 
+	if codexTurnID != "" && server["type"] != "custom_tool_call" {
+		omitCodexReplayMetadata(server, client, codexTurnID)
+	}
 	id, _ := server["id"].(string)
 	if _, sent := client["id"]; !sent && id != "" {
 		delete(server, "id")
@@ -111,6 +117,51 @@ func matchesReplayedOutput(item, replay any) bool {
 		delete(server, "status")
 	}
 	return reflect.DeepEqual(server, client)
+}
+
+func codexHandshakeTurnID(headers http.Header) string {
+	var meta struct {
+		TurnID string `json:"turn_id"`
+	}
+	if json.Unmarshal([]byte(headers.Get("X-Codex-Turn-Metadata")), &meta) != nil ||
+		len(meta.TurnID) != 36 || uuid.Validate(meta.TurnID) != nil {
+		return ""
+	}
+	return meta.TurnID
+}
+
+// Codex stamps its output with the upgrade's turn ID. Clients that reconstruct
+// items may omit these annotations. Preserve explicit values and unknown fields
+// so differences still force a full replay.
+func omitCodexReplayMetadata(server, client map[string]any, turnID string) {
+	if _, sent := client["metadata"]; !sent {
+		meta, _ := server["metadata"].(map[string]any)
+		if len(meta) == 1 && meta["turn_id"] == turnID {
+			delete(server, "metadata")
+		}
+	}
+
+	const internal = "internal_chat_message_metadata_passthrough"
+	if _, sent := client[internal]; sent {
+		return
+	}
+	meta, _ := server[internal].(map[string]any)
+	if meta["turn_id"] != turnID {
+		return
+	}
+	created, _ := meta["create_time"].(json.Number)
+	if timestamp, err := created.Float64(); err != nil || timestamp <= 0 {
+		return
+	}
+	if len(meta) == 3 && server["type"] == "message" {
+		count, _ := meta["content_token_count"].(json.Number)
+		if tokens, err := count.Int64(); err != nil || tokens < 0 {
+			return
+		}
+	} else if len(meta) != 2 {
+		return
+	}
+	delete(server, internal)
 }
 
 // Compact preserves key order, duplicate keys, escapes and number spelling.

@@ -159,24 +159,18 @@ func convertGeminiToLLMRequest(geminiReq *GenerateContentRequest) (*llm.Request,
 						return transformed
 					}
 
-					// Determine which format was used and preserve it
-					var parameters, parametersJsonSchema json.RawMessage
-
-					if fd.Parameters != nil {
-						// Old format
-						parameters = transform(fd.Parameters)
-					} else if fd.ParametersJsonSchema != nil {
-						// New format
-						parametersJsonSchema = transform(fd.ParametersJsonSchema)
+					// Both formats go into Parameters, the only schema field that every outbound reads.
+					parameters := transform(fd.Parameters)
+					if parameters == nil {
+						parameters = transform(fd.ParametersJsonSchema)
 					}
 
 					llmTool := llm.Tool{
 						Type: "function",
 						Function: llm.Function{
-							Name:                 fd.Name,
-							Description:          fd.Description,
-							Parameters:           parameters,
-							ParametersJsonSchema: parametersJsonSchema,
+							Name:        fd.Name,
+							Description: fd.Description,
+							Parameters:  parameters,
 						},
 					}
 					tools = append(tools, llmTool)

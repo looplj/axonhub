@@ -102,9 +102,58 @@ func TestWebSocketReplayOutputDifferences(t *testing.T) {
 			require.NoError(t, err)
 			items, valid := payload["input"].([]any)
 			require.True(t, valid)
-			_, ok := turn.suffix(items)
+			_, ok := turn.suffix(items, "")
 			require.Equal(t, tc.match, ok)
 			after, err := json.Marshal(payload)
+			require.NoError(t, err)
+			require.Equal(t, before, after)
+		})
+	}
+}
+
+func TestWebSocketReplayCodexAnnotations(t *testing.T) {
+	const tool = `"type":"function_call","call_id":"c","name":"run","arguments":"{}"`
+	const text = `"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"ok"}]`
+	const reasoning = `"type":"reasoning","summary":[],"encrypted_content":"opaque"`
+	const turn = `"metadata":{"turn_id":"turn"}`
+	const internal = `"internal_chat_message_metadata_passthrough":`
+	const stamp = internal + `{"turn_id":"turn","create_time":1.1}`
+	const count = internal + `{"turn_id":"turn","create_time":1.1,"content_token_count":3}`
+	const both = turn + "," + stamp
+	for _, tc := range []struct {
+		name, server, client string
+		match                bool
+	}{
+		{"tool", tool + "," + both, tool, true},
+		{"reasoning", reasoning + "," + both, reasoning, true},
+		{"assistant", text + "," + turn + "," + count, text, true},
+		{"explicit same", tool + "," + both, tool + "," + both, true},
+		{"changed turn", tool + "," + both, tool + `,"metadata":{"turn_id":"other"}`, false},
+		{"null", tool + "," + both, tool + `,"metadata":null`, false},
+		{"wrong turn", tool + `,"metadata":{"turn_id":"other"}`, tool, false},
+		{"wrong timestamp turn", tool + "," + internal + `{"turn_id":"other","create_time":1}`, tool, false},
+		{"unknown key", tool + `,"metadata":{"turn_id":"turn","other":1}`, tool, false},
+		{"extra metadata", tool + "," + internal + `{"turn_id":"turn","create_time":1,"other":true}`, tool, false},
+		{"invalid time", tool + "," + internal + `{"turn_id":"turn","create_time":"1"}`, tool, false},
+		{"explicit stamp changed", tool + "," + both, tool + "," + internal + `{"turn_id":"turn","create_time":2}`, false},
+		{"invalid count", text + "," + internal + `{"turn_id":"turn","create_time":1,"content_token_count":-1}`, text, false},
+		{"missing phase", text + "," + turn + "," + count, strings.Replace(text, `"phase":"commentary",`, "", 1), false},
+		{"changed call", tool + "," + both, strings.Replace(tool, `"c"`, `"x"`, 1), false},
+		{"changed arguments", tool + "," + both, strings.Replace(tool, "{}", "[]", 1), false},
+		{"changed reasoning", reasoning + "," + both, strings.Replace(reasoning, "opaque", "changed", 1), false},
+		{"partial summary", reasoning + "," + both, strings.Replace(reasoning, "[]", "[{}]", 1), false},
+		{"no opaque identity", `"type":"reasoning",` + both, `"type":"reasoning"`, false},
+		{"unknown type", `"type":"other",` + both, `"type":"other"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			turn := webSocketTurn{output: json.RawMessage("[{" + tc.server + "}]")}
+			input, err := decodeJSONValue(strings.NewReader("[{" + tc.client + "},{}]"))
+			require.NoError(t, err)
+			before, err := json.Marshal(input)
+			require.NoError(t, err)
+			_, ok := turn.suffix(input.([]any), "turn")
+			require.Equal(t, tc.match, ok)
+			after, err := json.Marshal(input)
 			require.NoError(t, err)
 			require.Equal(t, before, after)
 		})

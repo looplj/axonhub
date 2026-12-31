@@ -164,6 +164,31 @@ func TestParseRetryAfter_IntegerSeconds(t *testing.T) {
 			value:    "-30",
 			expected: 0,
 		},
+		{
+			name:     "negative seconds exceeding int64 - retry immediately",
+			value:    "-9223372036854775809",
+			expected: 0,
+		},
+		{
+			name:     "seconds exceeding duration multiplication",
+			value:    "9223372037",
+			expected: MaxRetryAfterDuration,
+		},
+		{
+			name:     "max int64 seconds",
+			value:    "9223372036854775807",
+			expected: MaxRetryAfterDuration,
+		},
+		{
+			name:     "seconds exceeding int64",
+			value:    "9999999999999999999",
+			expected: MaxRetryAfterDuration,
+		},
+		{
+			name:     "seconds exceeding uint64",
+			value:    "18446744073709551616",
+			expected: MaxRetryAfterDuration,
+		},
 	}
 
 	for _, tt := range tests {
@@ -235,6 +260,14 @@ func TestParseRetryAfter_InvalidFormat(t *testing.T) {
 		{
 			name:  "malformed date",
 			value: "not-a-date",
+		},
+		{
+			name:  "leading plus sign",
+			value: "+30",
+		},
+		{
+			name:  "overflowing integer with leading plus sign",
+			value: "+9999999999999999999",
 		},
 	}
 

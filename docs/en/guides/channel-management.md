@@ -241,6 +241,7 @@ Force the available outbound protocols for a single model in the **Model Protoco
 ```
 
 - `apiFormats` expresses priority in configuration order; when the client's inbound protocol is in the list it connects directly, otherwise the first listed protocol is used through the unified conversion pipeline.
+  If the upstream only supports Responses over HTTP and the model override allows it, inbound Responses WebSocket requests also prefer that HTTP endpoint.
 - Enabled overrides may only reference `api_format`s the channel already provides (default or custom endpoints), validated on save; overrides are cleaned up automatically when a model is removed from the channel's supported list.
 - Endpoints and protocol overrides are committed atomically in a single save.
 

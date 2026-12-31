@@ -20,6 +20,12 @@ func TestFilterCatalogProviders(t *testing.T) {
 				{"id": "gpt-5.6-luna", "release_date": "2026-03-01"},
 			},
 		},
+		"amazon": {
+			ID: "amazon",
+			Models: []map[string]any{
+				{"id": "amazon/ergo-1.0"},
+			},
+		},
 		"unknown-lab": {
 			ID: "unknown-lab",
 			Models: []map[string]any{
@@ -56,6 +62,7 @@ func TestFilterCatalogProviders(t *testing.T) {
 
 	filtered := filterCatalogProviders(input, DefaultDeveloperIDs)
 	require.Contains(t, filtered.Providers, "openai")
+	require.Contains(t, filtered.Providers, "amazon")
 	require.NotContains(t, filtered.Providers, "unknown-lab")
 	require.Equal(t, "meta", filtered.Providers["meta"].ID)
 	require.Equal(t, "llama-4", filtered.Providers["meta"].Models[0]["id"])
@@ -67,6 +74,39 @@ func TestFilterCatalogProviders(t *testing.T) {
 	extra := []byte(`{"thinkingmachines":[{"id":"tm-canonical","release_date":"2026-01-01"}]}`)
 	require.NoError(t, mergeExtraModels(&filtered, extra))
 	require.Equal(t, "tm-canonical", filtered.Providers["thinkingmachines"].Models[0]["id"])
+}
+
+func TestMergeExtraModelsAmazon(t *testing.T) {
+	t.Parallel()
+
+	extra := []byte(`{"amazon":[{"id":"amazon/ergo-1.0"}]}`)
+
+	t.Run("creates absent provider", func(t *testing.T) {
+		t.Parallel()
+
+		data := catalogFile{Providers: map[string]catalogProvider{}}
+		require.NoError(t, mergeExtraModels(&data, extra))
+		require.Equal(t, []string{"amazon/ergo-1.0"}, modelIDs(data.Providers["amazon"].Models))
+	})
+
+	t.Run("appends missing model without duplicating", func(t *testing.T) {
+		t.Parallel()
+
+		data := catalogFile{Providers: map[string]catalogProvider{
+			"amazon": {
+				ID:   "amazon",
+				Name: "Upstream Amazon",
+				Models: []map[string]any{
+					{"id": "amazon/existing"},
+				},
+			},
+		}}
+
+		require.NoError(t, mergeExtraModels(&data, extra))
+		require.NoError(t, mergeExtraModels(&data, extra))
+		require.Equal(t, "Upstream Amazon", data.Providers["amazon"].Name)
+		require.Equal(t, []string{"amazon/existing", "amazon/ergo-1.0"}, modelIDs(data.Providers["amazon"].Models))
+	})
 }
 
 func TestFilterCatalogProviders_MergesUpstreamMetaAndLlama(t *testing.T) {
@@ -112,6 +152,9 @@ func TestCatalogFallbackJSONParses(t *testing.T) {
 	var data catalogFile
 	require.NoError(t, json.Unmarshal(catalogFallbackJSON, &data))
 	require.NotEmpty(t, data.Providers)
+	require.Contains(t, data.Providers, "amazon")
+	require.Len(t, data.Providers["amazon"].Models, 1)
+	require.Equal(t, "amazon/ergo-1.0", modelString(data.Providers["amazon"].Models[0], "id"))
 }
 
 func TestFilterCatalogProviders_DeterministicOrder(t *testing.T) {

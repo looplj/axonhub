@@ -135,6 +135,7 @@ type QuotaChannelStatus struct {
 	Status       providerquotastatus.Status
 	Ready        bool
 	Limits       []provider_quota.QuotaLimitStatus
+	NextResetAt  *time.Time
 
 	// LastKnownStatus is the newest non-unknown status persisted by this
 	// service for the channel: the status itself when it is not `unknown`,
@@ -605,6 +606,7 @@ func (svc *ProviderQuotaService) loadQuotaCache(ctx context.Context) {
 			Status:          r.Status,
 			Ready:           r.Ready,
 			Limits:          cloneLimits(extractLimitsFromQuotaData(r.QuotaData)),
+			NextResetAt:     r.NextResetAt,
 			LastKnownStatus: lastKnownQuotaStatusFromEntry(r.Status, r.QuotaData),
 		})
 	}
@@ -629,11 +631,17 @@ func (svc *ProviderQuotaService) GetQuotaStatus(ctx context.Context, channelID i
 		}
 	}
 
+	var nextResetAt *time.Time
+	if status.NextResetAt != nil {
+		nextResetAt = lo.ToPtr(*status.NextResetAt)
+	}
+
 	return &QuotaChannelStatus{
 		ProviderType:    status.ProviderType,
 		Status:          status.Status,
 		Ready:           status.Ready,
 		Limits:          cloneLimits(status.Limits),
+		NextResetAt:     nextResetAt,
 		LastKnownStatus: status.LastKnownStatus,
 	}
 }
@@ -642,11 +650,21 @@ func (svc *ProviderQuotaService) GetQuotaStatus(ctx context.Context, channelID i
 // newest non-unknown status, see QuotaChannelStatus.LastKnownStatus)
 // alongside the raw status.
 func (svc *ProviderQuotaService) updateQuotaCache(channelID int, providerType string, status providerquotastatus.Status, ready bool, lastKnown string, limits []provider_quota.QuotaLimitStatus) {
+	svc.updateQuotaCacheWithReset(channelID, providerType, status, ready, lastKnown, limits, nil)
+}
+
+func (svc *ProviderQuotaService) updateQuotaCacheWithReset(channelID int, providerType string, status providerquotastatus.Status, ready bool, lastKnown string, limits []provider_quota.QuotaLimitStatus, nextResetAt *time.Time) {
+	var resetAt *time.Time
+	if nextResetAt != nil {
+		resetAt = lo.ToPtr(*nextResetAt)
+	}
+
 	svc.quotaCache.Store(channelID, &QuotaChannelStatus{
 		ProviderType:    providerType,
 		Status:          status,
 		Ready:           ready,
 		Limits:          cloneLimits(limits),
+		NextResetAt:     resetAt,
 		LastKnownStatus: lastKnown,
 	})
 }
@@ -1235,7 +1253,7 @@ func (svc *ProviderQuotaService) saveQuotaStatus(
 		return
 	}
 
-	svc.updateQuotaCache(ch.ID, providerType, newStatus, quotaData.Ready, lastKnownQuotaStatusFromEntry(newStatus, quotaData.RawData), quotaData.Limits)
+	svc.updateQuotaCacheWithReset(ch.ID, providerType, newStatus, quotaData.Ready, lastKnownQuotaStatusFromEntry(newStatus, quotaData.RawData), quotaData.Limits, quotaData.NextResetAt)
 
 	// The transition is selected against the last known status of the source
 	// `previous` came from: the cache's monotonically fresh LastKnownStatus
@@ -1483,7 +1501,7 @@ func (svc *ProviderQuotaService) saveQuotaError(
 				return
 			}
 
-			svc.updateQuotaCache(ch.ID, providerType, providerquotastatus.StatusUnknown, false, lastKnown, nil)
+			svc.updateQuotaCacheWithReset(ch.ID, providerType, providerquotastatus.StatusUnknown, false, lastKnown, nil, nil)
 			return
 		}
 
@@ -1522,7 +1540,7 @@ func (svc *ProviderQuotaService) saveQuotaError(
 		}
 
 		existingLimits := extractLimitsFromQuotaData(existing.QuotaData)
-		svc.updateQuotaCache(ch.ID, providerType, existing.Status, existing.Ready, lastKnownQuotaStatusFromEntry(existing.Status, merged), existingLimits)
+		svc.updateQuotaCacheWithReset(ch.ID, providerType, existing.Status, existing.Ready, lastKnownQuotaStatusFromEntry(existing.Status, merged), existingLimits, existing.NextResetAt)
 
 		return
 	}
@@ -1553,7 +1571,7 @@ func (svc *ProviderQuotaService) saveQuotaError(
 		return
 	}
 
-	svc.updateQuotaCache(ch.ID, providerType, providerquotastatus.StatusUnknown, false, "", nil)
+	svc.updateQuotaCacheWithReset(ch.ID, providerType, providerquotastatus.StatusUnknown, false, "", nil, nil)
 }
 
 // getProviderType maps a channel to the provider quota key used by the checker

@@ -66,7 +66,7 @@ export function getApiFormatsForProvider(provider: string, configs: ProtocolConf
 /**
  * Custom endpoint formats the endpoints dialog may offer for a channel.
  * Native video is available as a custom endpoint on every ZenMux channel type.
- * OpenAI Decisions is an optional endpoint for OpenAI and OpenCode Go channels.
+ * OpenAI Decisions is an optional endpoint for OpenAI and OpenCode channels.
  * Codex Responses endpoints are managed by the WebSocket checkbox instead.
  * System One is offered on TypeSafe and channels with built-in OpenAI endpoints.
  * Other custom endpoint formats remain available everywhere.
@@ -85,10 +85,15 @@ export function getConfigurableApiFormatsForChannelType(
     'xiaomi', 'xai', 'xai_responses', 'xai_subscription', 'ppio', 'siliconflow',
     'volcengine', 'longcat', 'minimax', 'aihubmix', 'burncloud', 'modelscope',
     'bailian', 'bailian_responses', 'github', 'cerebras', 'nanogpt',
-    'nanogpt_responses', 'opencode_go', 'evolink', 'groq', 'commandcode', 'cloudflare', 'mistral_studio', 'mistral_vibe',
+    'nanogpt_responses', 'opencode', 'opencode_responses', 'opencode_go', 'evolink', 'groq', 'commandcode', 'cloudflare', 'mistral_studio', 'mistral_vibe',
   ];
   const supportsSystemOne = systemOneCompatibleChannelTypes.includes(channelType);
-  const supportsDecisions = channelType === 'openai' || channelType === 'opencode_go' || channelType === 'opencode_go_anthropic';
+  const supportsDecisions =
+    channelType === 'openai' ||
+    channelType === 'opencode' ||
+    channelType === 'opencode_responses' ||
+    channelType === 'opencode_go' ||
+    channelType === 'opencode_go_anthropic';
   const filtered = configurableFormats
     .filter((format) => supportsSystemOne || format !== 'typesafe/systemone')
     .filter((format) => supportsDecisions || format !== 'openai/decisions')

@@ -187,3 +187,62 @@ func TestCodexQuotaChecker_ExhaustedWindowWithoutUsageReportsZeroRemaining(t *te
 	require.True(t, quota.NextResetAt.Equal(resetAt))
 	require.True(t, quota.Limits[0].PeriodStart.Equal(resetAt.Add(-7*24*time.Hour)))
 }
+
+func TestCodexQuotaChecker_DeniedBelowLimitsStaysExhaustedAfterOverallReset(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now().Truncate(time.Second)
+	primaryReset := now.Add(time.Hour)
+	secondaryReset := now.Add(2 * time.Hour)
+
+	for _, tc := range []struct {
+		name         string
+		allowed      bool
+		limitReached bool
+		primaryPct   float64
+		secondaryPct float64
+	}{
+		{"denied below limits", false, false, 0, 36},
+		{"limit reached flag", true, true, 25, 36},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			body, err := json.Marshal(map[string]any{
+				"rate_limit": map[string]any{
+					"allowed":       tc.allowed,
+					"limit_reached": tc.limitReached,
+					"primary_window": map[string]any{
+						"used_percent":         tc.primaryPct,
+						"limit_window_seconds": 18000,
+						"reset_at":             primaryReset.Unix(),
+					},
+					"secondary_window": map[string]any{
+						"used_percent":         tc.secondaryPct,
+						"limit_window_seconds": 604800,
+						"reset_at":             secondaryReset.Unix(),
+					},
+				},
+			})
+			require.NoError(t, err)
+
+			quota, err := (&CodexQuotaChecker{}).parseResponse(body)
+			require.NoError(t, err)
+			require.Equal(t, "exhausted", quota.Status)
+			require.NotNil(t, quota.NextResetAt)
+
+			// No window is exhausted; the expired overall reset is not evidence
+			// that the account-level denial cleared.
+			state, reason := EvaluateQuotaRoutingWithReset(
+				quota.Limits,
+				quota.Status,
+				quota.NextResetAt,
+				quota.ProviderType,
+				QuotaLimitTypeToken,
+				now.Add(3*time.Hour),
+			)
+			require.Equal(t, RoutingExhausted, state)
+			require.Empty(t, reason)
+		})
+	}
+}
