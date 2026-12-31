@@ -469,14 +469,12 @@ func TestChannelRequestTracker_TryAcquireTokensIsAtomicUnderBurst(t *testing.T) 
 		start   = make(chan struct{})
 	)
 	for range requests {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start
 			if tracker.TryAcquireTokens(1, estimate, limit) {
 				allowed.Add(1)
 			}
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()
