@@ -129,11 +129,49 @@ function mostRestrictiveRoutingMode(modes: Array<QuotaRoutingMode | null>): Quot
   return best;
 }
 
+type QuotaChannelMember = Pick<ProviderQuotaChannel, 'id' | 'name' | 'routingPaused'>;
+type QuotaDisplayChannel = ProviderQuotaChannel & {
+  members?: QuotaChannelMember[];
+  sharesAccount?: boolean;
+};
+
+function groupQuotaChannels(channels: readonly ProviderQuotaChannel[]): QuotaDisplayChannel[] {
+  const rows: QuotaDisplayChannel[] = [];
+  const byProvider = new Map<string, number>();
+  const byAccount = new Map<string, number>();
+  let nanoGPTIndex: number | undefined;
+
+  for (const channel of channels) {
+    const provider = isOpenaiType(channel.type) && 'providerType' in channel ? channel.providerType : undefined;
+    const account = channel.accountKey;
+    const sharesAccount = channel.type !== 'nanogpt_responses' && !provider && Boolean(account);
+    const index = channel.type === 'nanogpt_responses'
+      ? nanoGPTIndex
+      : provider ? byProvider.get(provider) : account ? byAccount.get(account) : undefined;
+
+    if (index === undefined) {
+      if (channel.type === 'nanogpt') nanoGPTIndex ??= rows.length;
+      if (provider) byProvider.set(provider, rows.length);
+      if (account && !byAccount.has(account)) byAccount.set(account, rows.length);
+      rows.push(sharesAccount ? { ...channel, sharesAccount } : channel);
+      continue;
+    }
+
+    const row = rows[index];
+    const members = row.members ?? [];
+    members.push(channel);
+    if (!row.members || (sharesAccount && !row.sharesAccount)) {
+      rows[index] = { ...row, members, sharesAccount: sharesAccount || row.sharesAccount };
+    }
+  }
+  return rows;
+}
+
 // Resolve each displayed row once. Filtering the complete channel list for
 // every grouped row made quota rendering quadratic as the channel count grew.
 function buildEffectiveModeByChannel(
   channels: readonly ProviderQuotaChannel[],
-  displayChannels: readonly ProviderQuotaChannel[],
+  displayChannels: readonly QuotaDisplayChannel[],
   defaultMode?: QuotaRoutingMode | null
 ): Map<string, QuotaRoutingMode | null> {
   const modesByAccount = new Map<string, Array<QuotaRoutingMode | null>>();
@@ -147,7 +185,7 @@ function buildEffectiveModeByChannel(
 
   const modesByChannel = new Map<string, QuotaRoutingMode | null>();
   for (const channel of displayChannels) {
-    const mode = channel.sharedAccountNames
+    const mode = channel.sharesAccount
       ? mostRestrictiveRoutingMode(channel.accountKey ? (modesByAccount.get(channel.accountKey) ?? []) : [])
       : resolveEffectiveRoutingMode(channel.quotaRoutingMode, defaultMode);
     modesByChannel.set(channel.id, mode);
@@ -1218,14 +1256,88 @@ function isResetCreditUnexpired(reset: { expiresAt?: string }, now = Date.now())
   return !Number.isNaN(expiresAtMs) && expiresAtMs > now;
 }
 
-// QuotaRow renders one channel's quota details in the provider quota popover.
+function QuotaPauseButton({ channel }: { channel: QuotaChannelMember }) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const [isToggling, setIsToggling] = useState(false);
+
+  const handleToggleRoutingPaused = async () => {
+    setIsToggling(true);
+    try {
+      await setChannelManuallyRemoved(channel.id, !channel.routingPaused);
+      queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['channel', channel.id] });
+      await queryClient.invalidateQueries({ queryKey: ['provider-quotas'] });
+    } catch (err) {
+      toast.error(t('quota.toggle.updateError'), {
+        description: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setIsToggling(false);
+    }
+  };
+
+  return (
+    <Button
+      type='button'
+      size='icon-sm'
+      variant='ghost'
+      className='text-muted-foreground hover:text-foreground pointer-coarse:size-10'
+      disabled={isToggling}
+      aria-label={t(channel.routingPaused ? 'quota.label.resumeRoutingFor' : 'quota.label.pauseRoutingFor', { channel: channel.name })}
+      title={t(channel.routingPaused ? 'quota.label.resumeRouting' : 'quota.label.pauseRouting')}
+      data-testid='quota-row-pause-toggle'
+      onClick={handleToggleRoutingPaused}
+    >
+      {isToggling ? (
+        <Loader2 className='h-4 w-4 animate-spin' />
+      ) : channel.routingPaused ? (
+        <Play className='h-4 w-4' />
+      ) : (
+        <Pause className='h-4 w-4' />
+      )}
+    </Button>
+  );
+}
+
+function QuotaChannelMembers({
+  members,
+  canWrite,
+  sharesAccount,
+}: {
+  members: readonly QuotaChannelMember[];
+  canWrite: boolean;
+  sharesAccount: boolean;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className='space-y-0.5'>
+      {sharesAccount && (
+        <p className='text-muted-foreground text-xs'>{t('quota.label.shared_account_channels', { count: members.length + 1 })}</p>
+      )}
+      <ul className='space-y-0.5'>
+        {members.map((member) => (
+          <li key={member.id} className='flex min-w-0 items-center gap-2'>
+            <span className='min-w-0 flex-1 truncate text-xs' title={member.name}>
+              {member.name}
+            </span>
+            {member.routingPaused && <Badge variant='outline'>{t('quota.status.paused')}</Badge>}
+            {canWrite && <QuotaPauseButton channel={member} />}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+// QuotaRow renders one shared or standalone quota balance.
 function QuotaRow({
   channel,
   effectiveMode,
   canWrite,
   fullWidth,
 }: {
-  channel: ProviderQuotaChannel;
+  channel: QuotaDisplayChannel;
   effectiveMode: QuotaRoutingMode | null;
   canWrite: boolean;
   // The wide popover lays channels out two-up; a channel that publishes one
@@ -1235,7 +1347,6 @@ function QuotaRow({
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const [isResetting, setIsResetting] = useState(false);
-  const [isToggling, setIsToggling] = useState(false);
   const quota = channel.quotaStatus;
 
   const status = quota.status;
@@ -1274,22 +1385,6 @@ function QuotaRow({
       });
     } finally {
       setIsResetting(false);
-    }
-  };
-
-  const handleToggleRoutingPaused = async () => {
-    setIsToggling(true);
-    try {
-      await setChannelManuallyRemoved(channel.id, !channel.routingPaused);
-      queryClient.invalidateQueries({ queryKey: ['channels'] });
-      queryClient.invalidateQueries({ queryKey: ['channel', channel.id] });
-      await queryClient.invalidateQueries({ queryKey: ['provider-quotas'] });
-    } catch (err) {
-      toast.error(t('quota.toggle.updateError'), {
-        description: err instanceof Error ? err.message : String(err),
-      });
-    } finally {
-      setIsToggling(false);
     }
   };
 
@@ -1416,27 +1511,8 @@ function QuotaRow({
         <span className='text-foreground min-w-0 flex-1 truncate font-medium' title={channel.name}>
           {channel.name}
         </span>
-        {canWrite && (
-          <Button
-            type='button'
-            size='icon-sm'
-            variant='ghost'
-            className='text-muted-foreground hover:text-foreground pointer-coarse:size-10'
-            disabled={isToggling}
-            aria-label={t(channel.routingPaused ? 'quota.label.resumeRoutingFor' : 'quota.label.pauseRoutingFor', { channel: channel.name })}
-            title={t(channel.routingPaused ? 'quota.label.resumeRouting' : 'quota.label.pauseRouting')}
-            data-testid='quota-row-pause-toggle'
-            onClick={handleToggleRoutingPaused}
-          >
-            {isToggling ? (
-              <Loader2 className='h-4 w-4 animate-spin' />
-            ) : channel.routingPaused ? (
-              <Play className='h-4 w-4' />
-            ) : (
-              <Pause className='h-4 w-4' />
-            )}
-          </Button>
-        )}
+        {channel.members && channel.routingPaused && <Badge variant='outline'>{t('quota.status.paused')}</Badge>}
+        {canWrite && <QuotaPauseButton channel={channel} />}
       </div>
       <div className='-mt-2 flex flex-wrap items-center gap-1.5'>
         <Badge
@@ -1450,8 +1526,11 @@ function QuotaRow({
             {t(modeBadge.key)}
           </Badge>
         )}
-        {channel.routingPaused && <Badge variant='outline'>{t('quota.status.paused')}</Badge>}
+        {!channel.members && channel.routingPaused && <Badge variant='outline'>{t('quota.status.paused')}</Badge>}
       </div>
+      {channel.members && (
+        <QuotaChannelMembers members={channel.members} canWrite={canWrite} sharesAccount={Boolean(channel.sharesAccount) && isZenmuxType(channel.type)} />
+      )}
 
       {channel.type === 'claudecode' && (
         <div className='mt-4 space-y-4'>
@@ -3297,19 +3376,6 @@ function QuotaRow({
             if (!qd) return null;
             const items: React.ReactNode[] = [];
 
-            // Channels configured with the same ZenMux management key share one
-            // account, so the popover shows one row per account and lists the
-            // member channels behind it.
-            const sharedNames = channel.sharedAccountNames ?? [];
-            if (sharedNames.length > 1) {
-              items.push(
-                <div key='shared-account' className='bg-muted/40 text-muted-foreground rounded p-2 text-[11px]'>
-                  <div>{t('quota.label.shared_account_channels', { count: sharedNames.length })}</div>
-                  <div>{sharedNames.join(', ')}</div>
-                </div>
-              );
-            }
-
             const monthlyUSD = getZenmuxMonthlyQuotaUSD(qd);
             if (qd.plan?.tier || monthlyUSD != null) {
               const tier = qd.plan?.tier ? capitalizeZenmuxTier(qd.plan.tier) : '';
@@ -3559,7 +3625,7 @@ function resolveActiveQuotaCategory(
 // and made pill order diverge from what users expect when scanning for a
 // provider. Created mode: backend default order (Channel.ID ASC), i.e. the
 // pre-pills-pr creation order.
-function sortQuotaChannels(channels: readonly ProviderQuotaChannel[], sortMode: QuotaSortMode, t: TranslateFn): ProviderQuotaChannel[] {
+function sortQuotaChannels(channels: readonly QuotaDisplayChannel[], sortMode: QuotaSortMode, t: TranslateFn): QuotaDisplayChannel[] {
   const byCreated = (a: ProviderQuotaChannel, b: ProviderQuotaChannel) => a.id.localeCompare(b.id, 'en', { numeric: true });
   const compare =
     sortMode === 'alphabetical'
@@ -3584,10 +3650,10 @@ function sortQuotaChannels(channels: readonly ProviderQuotaChannel[], sortMode: 
 // the two-column grid keeps packing channel rows side-by-side across category
 // boundaries instead of stranding an empty cell beside every one-of-a-kind
 // channel — which also stopped the "NANOGPT" header / "NanoGPT" row repeat.
-type QuotaDisplayItem = { kind: 'header'; cat: QuotaCategory & { count: number } } | { kind: 'row'; channel: ProviderQuotaChannel };
+type QuotaDisplayItem = { kind: 'header'; cat: QuotaCategory & { count: number } } | { kind: 'row'; channel: QuotaDisplayChannel };
 
 function buildQuotaDisplayItems(
-  channels: ProviderQuotaChannel[],
+  channels: QuotaDisplayChannel[],
   categoryList: Array<QuotaCategory & { count: number }>,
   activeCategory: string,
   t: TranslateFn
@@ -3596,7 +3662,7 @@ function buildQuotaDisplayItems(
     return channels.map((channel) => ({ kind: 'row' as const, channel }));
   }
 
-  const byCategory = new Map<string, ProviderQuotaChannel[]>();
+  const byCategory = new Map<string, QuotaDisplayChannel[]>();
   for (const channel of channels) {
     const key = getChannelCategory(channel, t).key;
     const members = byCategory.get(key);
@@ -3622,7 +3688,8 @@ function buildQuotaDisplayItems(
 
 export function QuotaBadges({ isRefreshing, onRefresh }: { isRefreshing: boolean; onRefresh: () => void }) {
   const { t } = useTranslation();
-  const { channelPermissions } = usePermissions();
+  const { hasSystemScope } = usePermissions();
+  const canWrite = hasSystemScope('write_channels');
   const { channels, isLoading, isError, error } = useProviderQuotaStatuses();
   const { data: routingSettings } = useQuotaRoutingSettings();
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -3637,37 +3704,7 @@ export function QuotaBadges({ isRefreshing, onRefresh }: { isRefreshing: boolean
     writeStoredPreference(QUOTA_SORT_MODE_STORAGE_KEY, sortMode);
   }, [sortMode]);
 
-  const dedupedChannels = useMemo(
-    () =>
-      channels.reduce((acc: ProviderQuotaChannel[], channel: ProviderQuotaChannel) => {
-        if (channel.type === 'nanogpt_responses') {
-          const existing = acc.find((c) => c.type === 'nanogpt');
-          if (!existing) {
-            acc.push(channel);
-          }
-        } else if (isOpenaiType(channel.type) && channel.providerType) {
-          const existing = acc.find((c) => isOpenaiType(c.type) && c.providerType === channel.providerType);
-          if (!existing) {
-            acc.push(channel);
-          }
-        } else if (channel.accountKey) {
-          // Channels sharing one ZenMux account (same non-empty accountKey) collapse
-          // into a single row: the first channel carries the shared quota, later
-          // members only contribute their names to the shared-account note. The
-          // representative is a shallow copy so the parsed query data stays untouched.
-          const existing = acc.find((c) => c.accountKey === channel.accountKey);
-          if (existing) {
-            existing.sharedAccountNames = [...(existing.sharedAccountNames ?? [existing.name]), channel.name];
-          } else {
-            acc.push({ ...channel, sharedAccountNames: [channel.name] });
-          }
-        } else {
-          acc.push(channel);
-        }
-        return acc;
-      }, [] as ProviderQuotaChannel[]),
-    [channels]
-  );
+  const dedupedChannels = useMemo(() => groupQuotaChannels(channels), [channels]);
 
   const sortedChannels = useMemo(() => sortQuotaChannels(dedupedChannels, sortMode, t), [dedupedChannels, sortMode, t]);
 
@@ -3750,7 +3787,7 @@ export function QuotaBadges({ isRefreshing, onRefresh }: { isRefreshing: boolean
             <QuotaRow
               key={item.channel.id}
               channel={item.channel}
-              canWrite={channelPermissions.canWrite}
+              canWrite={canWrite}
               effectiveMode={effectiveModeByChannel.get(item.channel.id) ?? null}
               fullWidth={item.channel.quotaStatus.apiKeyQuotas.length > 1}
             />

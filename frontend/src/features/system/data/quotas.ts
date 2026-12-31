@@ -851,9 +851,6 @@ export type ProviderQuotaChannel = {
   // (e.g. the same ZenMux management key). Undefined means the channel has its
   // own quota account.
   accountKey?: string;
-  // Names of the channels sharing this account, only set on the representative
-  // entry built by the quota popover grouping.
-  sharedAccountNames?: string[];
   // Quota routing mode declared on the channel settings; INHERIT defers to the global default.
   quotaRoutingMode: ChannelQuotaRoutingMode;
   // Operator-driven, on-demand exclusion from routing (pause toggle in the quota popover).

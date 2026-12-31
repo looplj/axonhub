@@ -176,6 +176,7 @@ const modeHelperNames = [
   'resolveEffectiveRoutingMode',
   'mostRestrictiveRoutingMode',
   'buildEffectiveModeByChannel',
+  'groupQuotaChannels',
   'getQuotaSortLabelKey',
   'resolveActiveQuotaCategory',
   'sortQuotaChannels',
@@ -191,7 +192,7 @@ const modeHelperNames = [
   'buildQuotaDisplayItems',
 ];
 const modeHelperNodes = badgesAst.statements.filter((node) => ts.isFunctionDeclaration(node) && modeHelperNames.includes(node.name?.text));
-assert.equal(modeHelperNodes.length, 16, 'helpers must stay in quota-badges.tsx');
+assert.equal(modeHelperNodes.length, modeHelperNames.length, 'helpers must stay in quota-badges.tsx');
 // The active-category resolver reads this module constant, so the extracted
 // module needs it too.
 const helperConstNames = ['WIDE_QUOTA_POPOVER_CHANNEL_COUNT'];
@@ -216,6 +217,7 @@ const {
   resolveEffectiveRoutingMode,
   mostRestrictiveRoutingMode,
   buildEffectiveModeByChannel,
+  groupQuotaChannels,
   getQuotaSortLabelKey,
   resolveActiveQuotaCategory,
   sortQuotaChannels,
@@ -399,14 +401,64 @@ test('effective modes are precomputed correctly for grouped and standalone quota
     { id: 'account-2', accountKey: 'shared', quotaRoutingMode: 'REMOVE_ON_EXHAUSTED' },
     { id: 'standalone', quotaRoutingMode: 'INHERIT' },
   ];
-  const displayChannels = [
-    { id: 'account-1', accountKey: 'shared', sharedAccountNames: ['one', 'two'], quotaRoutingMode: 'INHERIT' },
-    { id: 'standalone', quotaRoutingMode: 'INHERIT' },
-  ];
-
-  const modes = buildEffectiveModeByChannel(channels, displayChannels, 'IGNORE_QUOTA');
+  const modes = buildEffectiveModeByChannel(channels, groupQuotaChannels(channels), 'IGNORE_QUOTA');
   assert.equal(modes.get('account-1'), 'REMOVE_ON_EXHAUSTED', 'shared row uses the most restrictive member mode');
   assert.equal(modes.get('standalone'), 'IGNORE_QUOTA', 'standalone row uses the global default');
+});
+
+test('deduplicated balances retain the channel and pause state of every hidden member', () => {
+  const variants = [
+    [{ type: 'zenmux', accountKey: 'account' }, { type: 'zenmux_responses', accountKey: 'account' }, 'BACKPRESSURE'],
+    [{ type: 'openai', providerType: 'apertis' }, { type: 'openai_responses', providerType: 'apertis' }, 'IGNORE_QUOTA'],
+    [{ type: 'nanogpt' }, { type: 'nanogpt_responses' }, 'IGNORE_QUOTA'],
+  ];
+  for (const [primary, alias, effectiveMode] of variants) {
+    const balance = { status: 'available' };
+    const channels = [
+      { ...primary, id: 'primary', name: 'Primary', routingPaused: false, quotaRoutingMode: 'IGNORE_QUOTA', quotaStatus: balance },
+      { ...alias, id: 'secondary', name: 'Secondary', routingPaused: true, quotaRoutingMode: 'BACKPRESSURE' },
+      { ...alias, id: 'tertiary', name: 'Tertiary', routingPaused: false, quotaRoutingMode: 'REMOVE_ON_EXHAUSTED' },
+    ];
+    const rows = groupQuotaChannels(channels);
+    assert.deepEqual(rows.map((row) => row.id), ['primary'], primary.type);
+    assert.equal(rows[0].quotaStatus, balance, primary.type);
+    assert.deepEqual(rows[0].members.map(({ id, name, routingPaused }) => ({ id, name, routingPaused })), [
+      { id: 'secondary', name: 'Secondary', routingPaused: true },
+      { id: 'tertiary', name: 'Tertiary', routingPaused: false },
+    ], primary.type);
+    assert.equal(buildEffectiveModeByChannel(channels, rows).get('primary'), effectiveMode, primary.type);
+  }
+});
+
+test('shared quota members render individual pause and resume controls only for writers', () => {
+  const components = badgesAst.statements.filter(
+    (node) => ts.isFunctionDeclaration(node) && ['QuotaPauseButton', 'QuotaChannelMembers'].includes(node.name?.text)
+  );
+  const { outputText } = ts.transpileModule([
+    'const { useState } = React;',
+    'function useTranslation() { return { t: (key, params) => ({ "quota.label.pauseRoutingFor": "Pause routing for " + params?.channel, "quota.label.resumeRoutingFor": "Resume routing for " + params?.channel, "quota.status.paused": "Paused" })[key] || key }; }',
+    'function useQueryClient() { return {}; }',
+    'function Button({ size, variant, ...props }) { return <button {...props} />; }',
+    'function Badge({ children }) { return <span>{children}</span>; }',
+    'function Pause() { return null; }',
+    'function Play() { return null; }',
+    ...components.map((node) => node.getText(badgesAst)),
+  ].join('\n'), { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2023 } });
+  const MemberList = new Function('React', outputText + '\nreturn QuotaChannelMembers;')(React);
+  const members = groupQuotaChannels([
+    { id: '1', type: 'zenmux', accountKey: 'account', name: 'Primary', routingPaused: false },
+    { id: '2', type: 'zenmux_responses', accountKey: 'account', name: 'Responses', routingPaused: true },
+    { id: '3', type: 'zenmux_video', accountKey: 'account', name: 'Video', routingPaused: false },
+  ])[0].members;
+  const render = (canWrite) => renderToStaticMarkup(React.createElement(MemberList, { members, canWrite, sharesAccount: true }));
+  const writer = render(true);
+  assert.match(writer, /aria-label="Resume routing for Responses"/);
+  assert.match(writer, /aria-label="Pause routing for Video"/);
+  assert.doesNotMatch(writer, /aria-label="(?:Pause routing for Responses|Resume routing for Video|Pause routing for Primary)"/);
+  const reader = render(false);
+  assert.doesNotMatch(reader, /<button/);
+  assert.match(reader, />Responses<\/span><span>Paused<\/span>/);
+  assert.match(reader, />Video<\/span><\/li>/);
 });
 
 test('sort modes resolve to keys that exist in both locale bundles', () => {
