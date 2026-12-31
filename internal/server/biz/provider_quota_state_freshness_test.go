@@ -1,8 +1,9 @@
-// 职责: 验证 Codex 401 与普通临时失败在持久化状态、进程缓存和通知上的不同收敛。
+// 职责: 验证 Codex 配额探测对持久化状态、进程缓存、路由和通知的影响。
 // 关联文件:
 //
 //	internal/server/biz/provider_quota.go
 //	internal/server/biz/provider_quota/codex_checker.go
+//	internal/server/biz/provider_quota/routing.go
 //
 // 注意事项:
 //
@@ -82,14 +83,14 @@ func seedExhaustedCodexQuotaRow(t *testing.T, ctx context.Context, client *ent.C
 
 	seedQuotaRow(t, ctx, client, channelID, providerquotastatus.ProviderTypeCodex, providerquotastatus.StatusExhausted, map[string]any{
 		"plan_type": "plus",
-		"_limits": []provider_quota.QuotaLimitStatus{{
+		"_limits": encodeQuotaLimits([]provider_quota.QuotaLimitStatus{{
 			Type:        provider_quota.QuotaLimitTypeToken,
 			Status:      string(providerquotastatus.StatusExhausted),
 			UsageRatio:  1,
 			Ready:       false,
 			NextResetAt: &nextResetAt,
 			Window:      provider_quota.QuotaWindow5h,
-		}},
+		}}),
 	})
 	affected, err := client.ProviderQuotaStatus.Update().
 		Where(providerquotastatus.ChannelIDEQ(channelID)).
@@ -97,6 +98,87 @@ func seedExhaustedCodexQuotaRow(t *testing.T, ctx context.Context, client *ent.C
 		Save(ctx)
 	require.NoError(t, err)
 	require.Equal(t, 1, affected)
+}
+
+func TestProviderQuotaService_LoadQuotaCachePreservesNextResetAt(t *testing.T) {
+	service, _, ctx, client := setupProviderQuotaCollectionService(t)
+	defer client.Close()
+
+	ch := newCodexCredentialTestChannel(t, ctx, client)
+	staleResetAt := time.Now().Add(-time.Hour).Truncate(time.Second)
+	seedExhaustedCodexQuotaRow(t, ctx, client, ch.ID, staleResetAt)
+
+	service.loadQuotaCache(ctx)
+
+	cached := service.GetQuotaStatus(ctx, ch.ID)
+	require.NotNil(t, cached)
+	require.NotNil(t, cached.NextResetAt)
+	require.True(t, cached.NextResetAt.Equal(staleResetAt))
+	require.Len(t, cached.Limits, 1)
+	require.NotNil(t, cached.Limits[0].NextResetAt)
+	require.True(t, cached.Limits[0].NextResetAt.Equal(staleResetAt))
+
+	state, _ := provider_quota.EvaluateQuotaRoutingWithReset(
+		cached.Limits,
+		string(cached.Status),
+		cached.NextResetAt,
+		cached.ProviderType,
+		provider_quota.QuotaLimitTypeToken,
+		time.Now(),
+	)
+	require.Equal(t, provider_quota.RoutingOpen, state)
+}
+
+func TestCheckChannelQuota_CodexCreditsKeepExhaustedRouting(t *testing.T) {
+	svc, _, ctx, client := setupProviderQuotaCollectionService(t)
+	defer client.Close()
+
+	ch := newCodexCredentialTestChannel(t, ctx, client)
+	loaded := client.Channel.GetX(ctx, ch.ID)
+	transport := codexQuotaTransportFunc(func(req *http.Request) (*http.Response, error) {
+		var body string
+		switch req.URL.Path {
+		case "/backend-api/wham/usage":
+			body = `{
+				"rate_limit":{"allowed":false,"limit_reached":true,"primary_window":{"used_percent":100}},
+				"credits":{"has_credits":true,"unlimited":false,"balance":"12.3456"}
+			}`
+		case "/backend-api/wham/rate-limit-reset-credits":
+			body = `{"credits":[],"available_count":0}`
+		default:
+			t.Fatalf("unexpected quota request: %s", req.URL.Path)
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}, nil
+	})
+	svc.checkers["codex"] = provider_quota.NewCodexQuotaChecker(
+		httpclient.NewHttpClientWithClient(&http.Client{Transport: transport}),
+	)
+	now := time.Now()
+	svc.checkChannelQuota(ctx, quotaCheckGroup{channels: []*ent.Channel{loaded}}, now)
+
+	persisted, err := client.ProviderQuotaStatus.Query().Only(ctx)
+	require.NoError(t, err)
+	require.Equal(t, providerquotastatus.StatusExhausted, persisted.Status)
+	require.False(t, persisted.Ready)
+	require.Equal(t, map[string]any{"has_credits": true, "unlimited": false, "balance": "12.3456"}, persisted.QuotaData["credits"])
+	require.Equal(t, map[string]any{"supported": true, "resets": []any{}}, persisted.QuotaData["_resets"])
+	require.NotContains(t, persisted.QuotaData, "_balances")
+
+	cached := svc.GetQuotaStatus(ctx, ch.ID)
+	require.NotNil(t, cached)
+	require.Equal(t, persisted.Status, cached.Status)
+	require.False(t, cached.Ready)
+	require.Len(t, cached.Limits, 1)
+	state, _ := provider_quota.EvaluateQuotaRouting(cached.Limits, string(cached.Status), provider_quota.QuotaLimitTypeToken, now)
+	require.Equal(t, provider_quota.RoutingExhausted, state)
+
+	svc.quotaCache.Delete(ch.ID)
+	svc.loadQuotaCache(ctx)
+	require.Equal(t, cached, svc.GetQuotaStatus(ctx, ch.ID))
 }
 
 // TestCheckChannelQuota_Codex401DemotesStaleExhaustedWithoutRecovery covers the
@@ -183,6 +265,35 @@ func TestCheckChannelQuota_CodexTransientFailureKeepsExhausted(t *testing.T) {
 	require.False(t, cached.Ready)
 	require.Len(t, cached.Limits, 1)
 	require.Equal(t, persisted.Status.String(), cached.Status.String(), "database and cache must agree")
+	require.NotNil(t, cached.NextResetAt)
+	require.True(t, cached.NextResetAt.Equal(oldResetAt))
+
+	// Time passes beyond the preserved reset time: routing admits the channel,
+	// and the same decision holds after the cache is reloaded from the DB.
+	afterReset := oldResetAt.Add(time.Minute)
+	state, _ := provider_quota.EvaluateQuotaRoutingWithReset(
+		cached.Limits,
+		string(cached.Status),
+		cached.NextResetAt,
+		cached.ProviderType,
+		provider_quota.QuotaLimitTypeToken,
+		afterReset,
+	)
+	require.Equal(t, provider_quota.RoutingOpen, state)
+
+	svc.quotaCache.Delete(ch.ID)
+	svc.loadQuotaCache(ctx)
+	reloaded := svc.GetQuotaStatus(ctx, ch.ID)
+	require.NotNil(t, reloaded)
+	state, _ = provider_quota.EvaluateQuotaRoutingWithReset(
+		reloaded.Limits,
+		string(reloaded.Status),
+		reloaded.NextResetAt,
+		reloaded.ProviderType,
+		provider_quota.QuotaLimitTypeToken,
+		afterReset,
+	)
+	require.Equal(t, provider_quota.RoutingOpen, state)
 
 	expectNoQuotaWebhook(t, notifications)
 }

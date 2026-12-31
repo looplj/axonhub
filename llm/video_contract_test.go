@@ -41,9 +41,10 @@ func TestVideoContentJSONRejectsMalformedURLContainer(t *testing.T) {
 func TestVideoAPIFormatCapability(t *testing.T) {
 	// Given
 	want := map[string]struct{}{
-		APIFormatOpenAIVideo.String():   {},
-		APIFormatSeedanceVideo.String(): {},
-		APIFormatZenmuxVideo.String():   {},
+		APIFormatOpenAIVideo.String():        {},
+		APIFormatSeedanceVideo.String():      {},
+		APIFormatZenmuxVideo.String():        {},
+		APIFormatGeminiInteractions.String(): {},
 	}
 
 	// When

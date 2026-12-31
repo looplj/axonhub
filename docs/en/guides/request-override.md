@@ -300,18 +300,20 @@ Use the `delete` operation to remove specified fields:
 ]
 ```
 
-For body `delete` operations, use `[*]` to visit every element of an array and delete a field without removing the messages themselves:
+For body `delete` operations, `array.*.field` and `array[*].field` are equivalent. Both visit every array element and delete the field without deleting the elements themselves:
 
 ```json
 [
   {
     "op": "delete",
-    "path": "input[*].internal_chat_message_metadata_passthrough"
+    "path": "messages.*.reasoning_content"
   }
 ]
 ```
 
-Wildcards can be nested, for example `messages[*].content[*].cache_control`. Missing fields, empty arrays, and non-array values are left unchanged. Other operations and header paths retain their existing syntax.
+This removes dynamically generated `reasoning_content` from every message without requiring its value in advance. The same path can be written as `messages[*].reasoning_content`. To clean Codex request metadata, use `input[*].internal_chat_message_metadata_passthrough` or `input.*.internal_chat_message_metadata_passthrough`.
+
+Wildcards can be nested and mixed, for example `messages[*].content[*].cache_control` or `messages.*.content.*.cache_control`. Missing fields, empty arrays, and non-array values are left unchanged. Array wildcards apply only to body `delete`; other operations and header paths retain their existing syntax.
 
 ## Override Headers
 

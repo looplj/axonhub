@@ -77,6 +77,7 @@ func NewHttpClientWithProxy(proxyConfig *ProxyConfig, opts ...ClientOption) *Htt
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 	}
+	applyHTTP2HealthCheck(transport)
 
 	if options.insecureSkipVerify {
 		transport.TLSClientConfig = &tls.Config{
@@ -215,6 +216,18 @@ func getProxyFunc(config *ProxyConfig) func(*http.Request) (*url.URL, error) {
 	}
 }
 
+// applyHTTP2HealthCheck enables HTTP/2 ping health checks. net/http disables
+// them by default, so a connection blackholed by a NAT or route change keeps
+// serving new streams instead of being replaced.
+func applyHTTP2HealthCheck(transport *http.Transport) {
+	if transport.HTTP2 == nil {
+		transport.HTTP2 = &http.HTTP2Config{}
+	}
+
+	transport.HTTP2.SendPingTimeout = 30 * time.Second
+	transport.HTTP2.PingTimeout = 15 * time.Second
+}
+
 // NewHttpClient creates a new HTTP client.
 func NewHttpClient(opts ...ClientOption) *HttpClient {
 	var options clientOptions
@@ -222,28 +235,10 @@ func NewHttpClient(opts ...ClientOption) *HttpClient {
 		opt(&options)
 	}
 
-	client := &http.Client{}
+	transport := defaultHTTPTransport()
+	applyHTTP2HealthCheck(transport)
 
 	if options.insecureSkipVerify {
-		var transport *http.Transport
-		if defaultTransport, ok := http.DefaultTransport.(*http.Transport); ok {
-			transport = defaultTransport.Clone()
-		} else {
-			// Fall back to a transport close to http.DefaultTransport when it has been replaced.
-			transport = (&http.Transport{
-				Proxy: getProxyFunc(nil),
-				DialContext: (&net.Dialer{
-					Timeout:   30 * time.Second,
-					KeepAlive: 30 * time.Second,
-				}).DialContext,
-				ForceAttemptHTTP2:     true,
-				MaxIdleConns:          100,
-				IdleConnTimeout:       90 * time.Second,
-				TLSHandshakeTimeout:   10 * time.Second,
-				ExpectContinueTimeout: 1 * time.Second,
-			})
-		}
-
 		if transport.TLSClientConfig == nil {
 			transport.TLSClientConfig = &tls.Config{}
 		} else {
@@ -251,12 +246,31 @@ func NewHttpClient(opts ...ClientOption) *HttpClient {
 		}
 
 		transport.TLSClientConfig.InsecureSkipVerify = true //nolint:gosec // User-configured option for self-signed certificates
-		client.Transport = transport
 	}
 
 	return &HttpClient{
-		client: client,
+		client: &http.Client{Transport: transport},
 		opts:   opts,
+	}
+}
+
+func defaultHTTPTransport() *http.Transport {
+	if defaultTransport, ok := http.DefaultTransport.(*http.Transport); ok {
+		return defaultTransport.Clone()
+	}
+
+	// Fall back to a transport close to http.DefaultTransport when it has been replaced.
+	return &http.Transport{
+		Proxy: getProxyFunc(nil),
+		DialContext: (&net.Dialer{
+			Timeout:   30 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
 	}
 }
 
@@ -353,6 +367,77 @@ func (hc *HttpClient) Do(ctx context.Context, request *Request) (*Response, erro
 	}
 
 	return response, nil
+}
+
+// DoRaw executes the HTTP request and returns the raw *http.Response on non-error
+// status codes (< 400) without buffering the response body into memory.
+// Callers are responsible for closing the returned response body.
+// On error responses (status >= 400), the body is read up to MaxErrorBodySize,
+// closed, and returned as *Error.
+func (hc *HttpClient) DoRaw(ctx context.Context, request *Request) (*http.Response, error) {
+	rawReq, err := hc.BuildHttpRequest(ctx, request)
+	if err != nil {
+		return nil, fmt.Errorf("failed to build HTTP request: %w", err)
+	}
+
+	slog.DebugContext(ctx, "execute raw http request",
+		slog.String("method", rawReq.Method),
+		slog.String("url", urlForLog(rawReq.URL)),
+		slog.Int("body_size", len(request.Body)))
+
+	if rawReq.Header.Get("Accept") == "" {
+		rawReq.Header.Set("Accept", "application/json")
+	}
+
+	rawResp, err := hc.client.Do(rawReq)
+	if rawResp != nil {
+		request.ObserveResponseHeaders(ctx, rawResp.Header)
+	}
+
+	if err != nil {
+		if rawResp != nil && rawResp.Body != nil {
+			_ = rawResp.Body.Close()
+		}
+
+		return nil, fmt.Errorf("HTTP request failed: %w", err)
+	}
+
+	if rawResp.StatusCode >= http.StatusBadRequest {
+		body, readErr := io.ReadAll(io.LimitReader(rawResp.Body, MaxErrorBodySize))
+		if closeErr := rawResp.Body.Close(); closeErr != nil {
+			slog.WarnContext(ctx, "failed to close HTTP response body", slog.Any("error", closeErr))
+		}
+
+		if readErr != nil {
+			return nil, fmt.Errorf("failed to read error response body: %w", readErr)
+		}
+
+		if slog.Default().Enabled(ctx, slog.LevelDebug) {
+			slog.DebugContext(ctx, "raw HTTP request failed",
+				slog.String("method", rawReq.Method),
+				slog.String("url", urlForLog(rawReq.URL)),
+				slog.Int("status_code", rawResp.StatusCode),
+				slog.Int("body_size", len(body)))
+		}
+
+		return nil, &Error{
+			Method:     rawReq.Method,
+			URL:        rawReq.URL.String(),
+			StatusCode: rawResp.StatusCode,
+			Status:     rawResp.Status,
+			Body:       body,
+			Headers:    rawResp.Header,
+		}
+	}
+
+	if slog.Default().Enabled(ctx, slog.LevelDebug) {
+		slog.DebugContext(ctx, "raw HTTP request success",
+			slog.String("method", rawReq.Method),
+			slog.String("url", urlForLog(rawReq.URL)),
+			slog.Int("status_code", rawResp.StatusCode))
+	}
+
+	return rawResp, nil
 }
 
 // DoStream executes a streaming HTTP request using Server-Sent Events.

@@ -104,7 +104,7 @@ func validateVertexCredentialEndpoints(channelType channel.Type, credentials obj
 		return nil
 	}
 	for _, endpoint := range endpoints {
-		if endpoint.APIFormat != string(llm.APIFormatGeminiContents) && endpoint.APIFormat != string(llm.APIFormatGeminiEmbedding) {
+		if endpoint.APIFormat != string(llm.APIFormatGeminiContents) && endpoint.APIFormat != string(llm.APIFormatGeminiEmbedding) && endpoint.APIFormat != string(llm.APIFormatGeminiInteractions) {
 			return errors.New("Vertex service-account credentials require Gemini endpoints")
 		}
 	}

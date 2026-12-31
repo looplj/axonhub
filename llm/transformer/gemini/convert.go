@@ -393,6 +393,10 @@ func convertLLMToolChoiceToGeminiToolConfig(tc *llm.ToolChoice) *ToolConfig {
 
 func thinkingBudgetToReasoningEffort(budget int64) string {
 	switch {
+	// thinkingBudget 0 switches thinking off on Gemini; keep that meaning for
+	// protocols that express it as reasoning effort "none".
+	case budget == 0:
+		return llm.ReasoningEffortNone
 	case budget <= 1024:
 		return "low"
 	case budget <= 8192:

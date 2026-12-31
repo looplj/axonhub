@@ -14,7 +14,10 @@ import {
 } from './schema';
 
 // Dynamic GraphQL query builder
-function buildRequestsQuery(permissions: { canViewApiKeys: boolean; canViewChannels: boolean; canViewCallerUser: boolean }) {
+function buildRequestsQuery(
+  permissions: { canViewApiKeys: boolean; canViewChannels: boolean; canViewCallerUser: boolean },
+  options?: { includeRequestBodySize?: boolean }
+) {
   const apiKeyFields = permissions.canViewApiKeys
     ? `
           apiKey {
@@ -44,9 +47,17 @@ function buildRequestsQuery(permissions: { canViewApiKeys: boolean; canViewChann
                   channelAPIKeyIndex`
     : '';
 
+  const requestBodySizesSelection = options?.includeRequestBodySize
+    ? `
+        requestBodySizes {
+          requestID
+          requestBodySize
+        }`
+    : '';
+
   return `
     query GetRequests($input: QueryRequestInput!) {
-      queryRequests(input: $input) {
+      queryRequests(input: $input) {${requestBodySizesSelection}
         edges {
           node {
             id
@@ -294,6 +305,7 @@ export function useRequests(variables?: {
   before?: string;
   orderBy?: { field: 'CREATED_AT'; direction: 'ASC' | 'DESC' };
   hasRetries?: boolean;
+  includeRequestBodySize?: boolean;
   where?: {
     status?: string;
     source?: string;
@@ -318,26 +330,38 @@ export function useRequests(variables?: {
   const scopeToSelectedProject = options?.scopeToSelectedProject ?? true;
   const projectId = options?.projectId !== undefined ? options.projectId : selectedProjectId;
   const enabled = options?.enabled ?? true;
+  const { includeRequestBodySize = false, ...queryVariables } = variables ?? {};
 
   return useQuery({
     queryKey: ['requests', variables, permissions, projectId, scopeToSelectedProject],
     queryFn: async () => {
       try {
-        const query = buildRequestsQuery(permissions);
+        const query = buildRequestsQuery(permissions, { includeRequestBodySize });
         const headers = projectId ? { 'X-Project-ID': projectId } : undefined;
 
         // Add project filter if project scoping is enabled
         const mergedWhere: Record<string, any> = {
-          ...variables?.where,
+          ...queryVariables.where,
           ...(scopeToSelectedProject && projectId && { projectID: projectId }),
         };
         const input = {
-          ...variables,
+          ...queryVariables,
           where: Object.keys(mergedWhere).length > 0 ? mergedWhere : undefined,
         };
 
         const data = await graphqlRequest<{ queryRequests: RequestConnection }>(query, { input }, headers);
-        return requestConnectionSchema.parse(data?.queryRequests);
+        const connection = requestConnectionSchema.parse(data?.queryRequests);
+        if (connection.requestBodySizes) {
+          const sizeByRequestId = new Map(connection.requestBodySizes.map((item) => [item.requestID, item.requestBodySize]));
+          connection.edges = connection.edges.map((edge) => ({
+            ...edge,
+            node: {
+              ...edge.node,
+              requestBodySize: sizeByRequestId.get(edge.node.id) ?? null,
+            },
+          }));
+        }
+        return connection;
       } catch (error) {
         handleError(error, t('common.errors.internalServerError'));
         throw error;

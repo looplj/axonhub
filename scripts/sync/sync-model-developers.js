@@ -179,15 +179,15 @@ function fetchJSON(url) {
 		if (!proxyUrl) {
 			https
 				.get(url, (res) => {
-					let data = "";
+					const chunks = [];
 
 					res.on("data", (chunk) => {
-						data += chunk;
+						chunks.push(chunk);
 					});
 
 					res.on("end", () => {
 						try {
-							resolve(JSON.parse(data));
+							resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
 						} catch (e) {
 							reject(new Error(`Failed to parse JSON: ${e.message}`));
 						}
@@ -232,13 +232,13 @@ function fetchJSON(url) {
 			};
 
 			const tlsReq = https.request(tlsOptions, (tlsRes) => {
-				let data = "";
+				const chunks = [];
 				tlsRes.on("data", (chunk) => {
-					data += chunk;
+					chunks.push(chunk);
 				});
 				tlsRes.on("end", () => {
 					try {
-						resolve(JSON.parse(data));
+						resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
 					} catch (e) {
 						reject(new Error(`Failed to parse JSON: ${e.message}`));
 					}
@@ -253,6 +253,8 @@ function fetchJSON(url) {
 		connectReq.end();
 	});
 }
+
+module.exports = { fetchJSON };
 
 function extractDeveloperIds(constantsPath) {
 	const content = fs.readFileSync(constantsPath, "utf8");
@@ -641,4 +643,6 @@ async function main() {
 	}
 }
 
-main();
+if (require.main === module) {
+	main();
+}

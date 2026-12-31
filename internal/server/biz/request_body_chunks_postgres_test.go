@@ -82,6 +82,7 @@ func TestChunkedRequestBodyPostgresConcurrentGC(t *testing.T) {
 
 	create := func(ctx context.Context, client *ent.Client, body []byte) (*ent.Request, error) {
 		plan := PrepareChunkedRequestBody(body)
+		plan.compress = true
 		owner, err := client.Request.Create().SetProjectID(projectID).SetModelID("model").SetRequestBody(plan.Manifest).
 			SetRequestBodyChunked(true).SetStatus(request.StatusProcessing).Save(ctx)
 		if err != nil {
@@ -114,6 +115,7 @@ func TestChunkedRequestBodyPostgresConcurrentGC(t *testing.T) {
 				return err
 			}
 			plan := PrepareChunkedRequestBody(body)
+			plan.compress = true
 			execution, err = tx.RequestExecution.Create().SetRequestID(owner.ID).SetProjectID(projectID).SetModelID("model").
 				SetRequestBody(plan.Manifest).SetRequestBodyChunked(true).SetStatus(requestexecution.StatusProcessing).Save(txCtx)
 			if err != nil {
@@ -126,7 +128,12 @@ func TestChunkedRequestBodyPostgresConcurrentGC(t *testing.T) {
 			if strings.HasPrefix(query, "SELECT ") {
 				require.NotContains(t, query, request.Table)
 				require.NotContains(t, query, requestexecution.Table)
-				require.NotContains(t, query, requestbodychunk.Table, "RETURNING must supply the chunk IDs without another query")
+				if strings.Contains(query, requestbodychunk.Table) {
+					projection, _, _ := strings.Cut(query, " FROM ")
+					require.Contains(t, projection, requestbodychunk.FieldHash)
+					require.NotContains(t, projection, requestbodychunk.FieldData)
+					require.NotContains(t, projection, "*")
+				}
 			}
 			if strings.HasPrefix(query, `INSERT INTO "`+requestbodychunk.Table+`"`) {
 				upserts++
@@ -134,7 +141,7 @@ func TestChunkedRequestBodyPostgresConcurrentGC(t *testing.T) {
 				require.Contains(t, query, `RETURNING "id"`)
 			}
 		}
-		require.GreaterOrEqual(t, upserts, 2, "capture both a new chunk insert and existing-content conflict")
+		require.Equal(t, 1, upserts, "the identical execution must not retransmit a batch of locked chunks")
 		require.NoError(t, load(owner, body))
 		loaded, err := LoadChunkedRequestBody(ctx, client, projectID, 0, execution.ID, execution.RequestBody)
 		require.NoError(t, err)
@@ -225,14 +232,23 @@ func TestChunkedRequestBodyPostgresConcurrentGC(t *testing.T) {
 			}
 		}
 	}()
-	for range 4 {
+	// The same >100 new hashes arrive in opposite body orders while GC runs.
+	var forward, reverse bytes.Buffer
+	for i := range requestBodyChunkBatchSize + 1 {
+		block := bytes.Repeat([]byte{byte('a' + i%26)}, requestBodyChunkMax)
+		copy(block, fmt.Sprintf("%08d", i))
+		forward.Write(block)
+	}
+	for end := forward.Len(); end > 0; end -= requestBodyChunkMax {
+		reverse.Write(forward.Bytes()[end-requestBodyChunkMax : end])
+	}
+	ordered := [][]byte{forward.Bytes(), reverse.Bytes()}
+	start := make(chan struct{})
+	for writer := range 4 {
 		writers.Go(func() {
 			defer reportPanic()
-			for iteration := range 3 {
-				want := body
-				if iteration%2 != 0 {
-					want = edited
-				}
+			<-start
+			for _, want := range [][]byte{ordered[writer%2], body, edited} {
 				var owner *ent.Request
 				err := service.RunInTransaction(ctx, func(txCtx context.Context) error {
 					var err error
@@ -249,6 +265,7 @@ func TestChunkedRequestBodyPostgresConcurrentGC(t *testing.T) {
 			}
 		})
 	}
+	close(start)
 	writers.Wait()
 	close(stopSweep)
 	<-sweeperDone
@@ -258,11 +275,12 @@ func TestChunkedRequestBodyPostgresConcurrentGC(t *testing.T) {
 	}
 
 	unique := make(map[string]struct{})
-	for _, raw := range [][]byte{body, edited} {
+	for _, raw := range [][]byte{body, edited, forward.Bytes(), reverse.Bytes()} {
 		for _, chunk := range PrepareChunkedRequestBody(raw).chunks {
 			unique[requestBodyHash(chunk)] = struct{}{}
 		}
 	}
+	require.Greater(t, len(unique), requestBodyChunkBatchSize)
 	count, err := client.RequestBodyChunk.Query().Where(requestbodychunk.ProjectIDEQ(projectID)).Count(ctx)
 	require.NoError(t, err)
 	require.Equal(t, len(unique), count, "concurrent writes must not duplicate a project's content hashes")

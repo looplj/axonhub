@@ -25,6 +25,7 @@ import (
 	"github.com/looplj/axonhub/llm/transformer"
 	"github.com/looplj/axonhub/llm/transformer/anthropic"
 	"github.com/looplj/axonhub/llm/transformer/gemini"
+	"github.com/looplj/axonhub/llm/transformer/interactions"
 	"github.com/looplj/axonhub/llm/transformer/openai"
 	decisions "github.com/looplj/axonhub/llm/transformer/openai/decisions"
 	"github.com/looplj/axonhub/llm/transformer/openai/responses"
@@ -1626,6 +1627,8 @@ func getInboundTransformer(format llm.APIFormat) (transformer.Inbound, error) {
 		return anthropic.NewInboundTransformer(), nil
 	case llm.APIFormatGeminiContents:
 		return gemini.NewInboundTransformer(), nil
+	case llm.APIFormatGeminiInteractions:
+		return interactions.NewInboundTransformer(), nil
 	case llm.APIFormatOpenAIDecisions:
 		return decisions.NewInboundTransformer(), nil
 	default:
@@ -1664,6 +1667,10 @@ func getOutboundTransformer(format llm.APIFormat) (transformer.Outbound, error) 
 		}
 
 		return gemini.NewOutboundTransformerWithConfig(config)
+	case llm.APIFormatGeminiInteractions:
+		return interactions.NewOutboundTransformerWithConfig(interactions.Config{
+			BaseURL: "https://generativelanguage.googleapis.com", APIKeyProvider: auth.NewStaticKeyProvider("dummy"),
+		})
 	case llm.APIFormatOpenAIDecisions:
 		return decisions.NewOutboundTransformer("https://api.openai.com/v1", "dummy")
 	default:

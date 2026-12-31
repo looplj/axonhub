@@ -2306,6 +2306,33 @@ func TestIssue632Override(t *testing.T) {
 	}
 }
 
+func TestNormalizeDeleteArrayWildcards(t *testing.T) {
+	for _, tt := range []struct {
+		path string
+		want string
+	}{
+		{path: "messages.*.reasoning_content", want: "messages[*].reasoning_content"},
+		{path: "input[*].internal_chat_message_metadata_passthrough", want: "input[*].internal_chat_message_metadata_passthrough"},
+		{path: "input.*", want: "input[*]"},
+		{path: "*", want: "[*]"},
+		{path: "input.*.*.metadata", want: "input[*][*].metadata"},
+		{path: "messages[*].content.*.cache_control", want: "messages[*].content[*].cache_control"},
+		{path: `messages.\*.reasoning_content`, want: `messages.\*.reasoning_content`},
+		{path: "input.mess*.metadata", want: "input.mess*.metadata"},
+		{path: "input.*foo.metadata", want: "input.*foo.metadata"},
+		{path: "input.?.metadata", want: "input.?.metadata"},
+		{path: `messages.#(role=="*.*").*.reasoning_content`, want: `messages.#(role=="*.*")[*].reasoning_content`},
+		{path: `inputs.#[meta.name=="a.*.b"].children[*].metadata`, want: `inputs.#[meta.name=="a.*.b"].children[*].metadata`},
+		{path: `inputs.#[meta.name=="a.*.b"].children.*.metadata`, want: `inputs.#[meta.name=="a.*.b"].children[*].metadata`},
+		{path: ".*.metadata", want: ".[*].metadata"},
+		{path: "input..*.metadata", want: "input.[*].metadata"},
+	} {
+		t.Run(tt.path, func(t *testing.T) {
+			require.Equal(t, tt.want, normalizeDeleteArrayWildcards(tt.path))
+		})
+	}
+}
+
 func TestOverrideOperationsArrayOps(t *testing.T) {
 	ctx := context.Background()
 
@@ -2347,28 +2374,80 @@ func TestOverrideOperationsArrayOps(t *testing.T) {
 	}
 
 	t.Run("delete removes a field from every array item", func(t *testing.T) {
-		ops := `[{"op":"delete","path":"input[*].internal_chat_message_metadata_passthrough"}]`
 		body := `{"input":[{"role":"user","content":"hello","internal_chat_message_metadata_passthrough":{"id":1}},{"role":"assistant","content":"hi","internal_chat_message_metadata_passthrough":null},{"role":"user","content":"next"}],"model":"test"}`
+		want := `{"input":[{"role":"user","content":"hello"},{"role":"assistant","content":"hi"},{"role":"user","content":"next"}],"model":"test"}`
+
+		for _, path := range []string{
+			"input[*].internal_chat_message_metadata_passthrough",
+			"input.*.internal_chat_message_metadata_passthrough",
+		} {
+			t.Run(path, func(t *testing.T) {
+				ops, err := json.Marshal([]objects.OverrideOperation{{Op: objects.OverrideOpDelete, Path: path}})
+				require.NoError(t, err)
+				require.JSONEq(t, want, runMiddleware(t, string(ops), body))
+			})
+		}
+	})
+
+	t.Run("delete dot wildcard removes reasoning content from every message", func(t *testing.T) {
+		ops := `[{"op":"delete","path":"messages.*.reasoning_content"}]`
+		body := `{"messages":[{"role":"user","content":"remember 123"},{"role":"assistant","content":"recorded","reasoning_content":"dynamic reasoning"},{"role":"assistant","content":"next","reasoning_content":{"summary":["private"]}},{"role":"assistant","content":"null","reasoning_content":null}],"id":9007199254740993}`
 
 		got := runMiddleware(t, ops, body)
 
-		require.JSONEq(t, `{"input":[{"role":"user","content":"hello"},{"role":"assistant","content":"hi"},{"role":"user","content":"next"}],"model":"test"}`, got)
+		require.JSONEq(t, `{"messages":[{"role":"user","content":"remember 123"},{"role":"assistant","content":"recorded"},{"role":"assistant","content":"next"},{"role":"assistant","content":"null"}],"id":9007199254740993}`, got)
+		require.Equal(t, "9007199254740993", gjson.Get(got, "id").Raw)
 	})
 
 	t.Run("delete traverses nested arrays and preserves other values", func(t *testing.T) {
-		ops := `[{"op":"delete","path":"messages[*].content[*].cache_control"}]`
 		body := `{"messages":[{"content":[{"text":"hello","cache_control":{"type":"ephemeral"}},{"text":"next","id":9007199254740993}]},{"content":"plain text"},{"content":[null,{"text":"last","cache_control":false}]}]}`
+		want := `{"messages":[{"content":[{"text":"hello"},{"text":"next","id":9007199254740993}]},{"content":"plain text"},{"content":[null,{"text":"last"}]}]}`
 
-		got := runMiddleware(t, ops, body)
+		for _, path := range []string{
+			"messages[*].content[*].cache_control",
+			"messages.*.content[*].cache_control",
+			"messages[*].content.*.cache_control",
+			"messages.*.content.*.cache_control",
+		} {
+			t.Run(path, func(t *testing.T) {
+				ops, err := json.Marshal([]objects.OverrideOperation{{Op: objects.OverrideOpDelete, Path: path}})
+				require.NoError(t, err)
+				got := runMiddleware(t, string(ops), body)
+				require.JSONEq(t, want, got)
+				require.Equal(t, "9007199254740993", gjson.Get(got, "messages.0.content.1.id").Raw)
+			})
+		}
+	})
 
-		require.JSONEq(t, `{"messages":[{"content":[{"text":"hello"},{"text":"next","id":9007199254740993}]},{"content":"plain text"},{"content":[null,{"text":"last"}]}]}`, got)
-		require.Equal(t, "9007199254740993", gjson.Get(got, "messages.0.content.1.id").Raw)
+	t.Run("delete wildcard preserves legacy query text", func(t *testing.T) {
+		body := `{"inputs":[{"meta":{"name":"a.*.b"},"children":[{"metadata":"remove","keep":1}]},{"meta":{"name":"other"},"children":[{"metadata":"keep","keep":2}]}]}`
+		want := `{"inputs":[{"meta":{"name":"a.*.b"},"children":[{"keep":1}]},{"meta":{"name":"other"},"children":[{"metadata":"keep","keep":2}]}]}`
+		path := `inputs.#[meta.name=="a.*.b"].children[*].metadata`
+
+		// The existing traversal handles this query when no normalization occurs.
+		got, err := applyBodyDeleteNormalized([]byte(body), objects.OverrideOperation{Op: objects.OverrideOpDelete, Path: path})
+		require.NoError(t, err)
+		require.JSONEq(t, want, string(got))
+
+		for _, path := range []string{
+			`inputs.#[meta.name=="a.*.b"].children[*].metadata`,
+			`inputs.#[meta.name=="a.*.b"].children.*.metadata`,
+		} {
+			t.Run(path, func(t *testing.T) {
+				ops, err := json.Marshal([]objects.OverrideOperation{{Op: objects.OverrideOpDelete, Path: path}})
+				require.NoError(t, err)
+				require.JSONEq(t, want, runMiddleware(t, string(ops), body))
+			})
+		}
 	})
 
 	t.Run("delete wildcard leaves missing and non-array paths unchanged", func(t *testing.T) {
-		ops := `[{"op":"delete","path":"input[*].metadata"}]`
-		for _, body := range []string{`{}`, `{"input":[]}`, `{"input":null}`, `{"input":{"metadata":"keep"}}`, `{"input":[null,7,"text",{}]}`} {
-			require.JSONEq(t, body, runMiddleware(t, ops, body))
+		for _, path := range []string{"input[*].metadata", "input.*.metadata"} {
+			ops, err := json.Marshal([]objects.OverrideOperation{{Op: objects.OverrideOpDelete, Path: path}})
+			require.NoError(t, err)
+			for _, body := range []string{`{}`, `{"input":[]}`, `{"input":null}`, `{"input":{"metadata":"keep"}}`, `{"input":[null,7,"text",{}]}`} {
+				require.JSONEq(t, body, runMiddleware(t, string(ops), body))
+			}
 		}
 	})
 
@@ -2382,19 +2461,21 @@ func TestOverrideOperationsArrayOps(t *testing.T) {
 	})
 
 	t.Run("delete preserves exact indexes and escaped literal wildcards", func(t *testing.T) {
-		ops := `[{"op":"delete","path":"input.1.metadata"},{"op":"delete","path":"literal\\[\\*\\].metadata"}]`
-		body := `{"input":[{"metadata":"keep"},{"metadata":"remove","keep":true}],"literal[*]":{"metadata":"remove","keep":false}}`
+		ops := `[{"op":"delete","path":"input.1.metadata"},{"op":"delete","path":"literal\\[\\*\\].metadata"},{"op":"delete","path":"messages.\\*.reasoning_content"}]`
+		body := `{"input":[{"metadata":"keep"},{"metadata":"remove","keep":true}],"literal[*]":{"metadata":"remove","keep":false},"messages":[{"reasoning_content":"keep"}]}`
 
 		got := runMiddleware(t, ops, body)
 
-		require.JSONEq(t, `{"input":[{"metadata":"keep"},{"keep":true}],"literal[*]":{"keep":false}}`, got)
+		require.JSONEq(t, `{"input":[{"metadata":"keep"},{"keep":true}],"literal[*]":{"keep":false},"messages":[{"reasoning_content":"keep"}]}`, got)
 	})
 
 	t.Run("delete wildcard removes all selected array elements", func(t *testing.T) {
-		ops := `[{"op":"delete","path":"input[*]"}]`
-		got := runMiddleware(t, ops, `{"input":[1,2,3],"keep":true}`)
-
-		require.JSONEq(t, `{"input":[],"keep":true}`, got)
+		for _, path := range []string{"input[*]", "input.*"} {
+			ops, err := json.Marshal([]objects.OverrideOperation{{Op: objects.OverrideOpDelete, Path: path}})
+			require.NoError(t, err)
+			got := runMiddleware(t, string(ops), `{"input":[1,2,3],"keep":true}`)
+			require.JSONEq(t, `{"input":[],"keep":true}`, got)
+		}
 	})
 
 	t.Run("delete wildcard preserves relative paths while rebuilding arrays", func(t *testing.T) {
@@ -2457,9 +2538,12 @@ func TestOverrideOperationsArrayOps(t *testing.T) {
 	})
 
 	t.Run("delete wildcard without matches preserves the original bytes", func(t *testing.T) {
-		ops := `[{"op":"delete","path":"input[*].metadata"}]`
 		body := `{ "input": [ { "keep": 1e+09 }, null, 7 ], "id": 9007199254740993 }`
-		require.Equal(t, body, runMiddleware(t, ops, body))
+		for _, path := range []string{"input[*].metadata", "input.*.metadata"} {
+			ops, err := json.Marshal([]objects.OverrideOperation{{Op: objects.OverrideOpDelete, Path: path}})
+			require.NoError(t, err)
+			require.Equal(t, body, runMiddleware(t, string(ops), body))
+		}
 	})
 
 	t.Run("array_append inserts a single object at the end", func(t *testing.T) {
@@ -2730,42 +2814,46 @@ func TestOverrideBodySkipsNonJSONBody(t *testing.T) {
 
 func TestOverrideDeleteWildcardAllocationBudget(t *testing.T) {
 	ctx := context.Background()
-	channel := &biz.Channel{
-		Channel: &ent.Channel{
-			Settings: &objects.ChannelSettings{
-				OverrideParameters: `[{"op":"delete","path":"input[*].metadata"}]`,
-			},
-		},
-	}
-	outbound := &PersistentOutboundTransformer{
-		state: &PersistenceState{
-			CurrentCandidate: &ChannelModelsCandidate{Channel: channel},
-			LlmRequest:       &llm.Request{Model: "test"},
-		},
-	}
-	middleware := applyOverrideRequestBody(outbound)
-	items := strings.TrimSuffix(strings.Repeat(`{"metadata":true,"keep":1},`, 128), ",")
-	body := []byte(`{"input":[` + items + `],"padding":"` + strings.Repeat("x", 256*1024) + `"}`)
-	var got []byte
-
-	result := testing.Benchmark(func(b *testing.B) {
-		b.ReportAllocs()
-		for range b.N {
-			request, err := middleware.OnOutboundRawRequest(ctx, &httpclient.Request{Body: body})
-			if err != nil {
-				b.Fatal(err)
+	for _, path := range []string{"input[*].metadata", "input.*.metadata"} {
+		t.Run(path, func(t *testing.T) {
+			operations, err := json.Marshal([]objects.OverrideOperation{{Op: objects.OverrideOpDelete, Path: path}})
+			require.NoError(t, err)
+			channel := &biz.Channel{
+				Channel: &ent.Channel{
+					Settings: &objects.ChannelSettings{OverrideParameters: string(operations)},
+				},
 			}
-			got = request.Body
-		}
-	})
+			outbound := &PersistentOutboundTransformer{
+				state: &PersistenceState{
+					CurrentCandidate: &ChannelModelsCandidate{Channel: channel},
+					LlmRequest:       &llm.Request{Model: "test"},
+				},
+			}
+			middleware := applyOverrideRequestBody(outbound)
+			items := strings.TrimSuffix(strings.Repeat(`{"metadata":true,"keep":1},`, 128), ",")
+			body := []byte(`{"input":[` + items + `],"padding":"` + strings.Repeat("x", 256*1024) + `"}`)
+			var got []byte
 
-	require.Equal(t, int64(128), gjson.GetBytes(got, "input.#").Int())
-	require.False(t, gjson.GetBytes(got, "input.0.metadata").Exists())
-	require.Equal(t, int64(1), gjson.GetBytes(got, "input.127.keep").Int())
-	require.Len(t, gjson.GetBytes(got, "padding").String(), 256*1024)
-	// Allow ample middleware overhead, but not a full-body copy for every item.
-	require.Less(t, result.AllocedBytesPerOp(), int64(8*len(body)))
-	t.Logf("request bytes: %d; allocated bytes/op: %d", len(body), result.AllocedBytesPerOp())
+			result := testing.Benchmark(func(b *testing.B) {
+				b.ReportAllocs()
+				for range b.N {
+					request, err := middleware.OnOutboundRawRequest(ctx, &httpclient.Request{Body: body})
+					if err != nil {
+						b.Fatal(err)
+					}
+					got = request.Body
+				}
+			})
+
+			require.Equal(t, int64(128), gjson.GetBytes(got, "input.#").Int())
+			require.False(t, gjson.GetBytes(got, "input.0.metadata").Exists())
+			require.Equal(t, int64(1), gjson.GetBytes(got, "input.127.keep").Int())
+			require.Len(t, gjson.GetBytes(got, "padding").String(), 256*1024)
+			// Allow ample middleware overhead, but not a full-body copy for every item.
+			require.Less(t, result.AllocedBytesPerOp(), int64(8*len(body)))
+			t.Logf("request bytes: %d; allocated bytes/op: %d", len(body), result.AllocedBytesPerOp())
+		})
+	}
 }
 
 func TestOverrideConditionTemplateFunctions(t *testing.T) {

@@ -33,6 +33,7 @@ import (
 	"github.com/looplj/axonhub/llm/transformer/fireworks"
 	"github.com/looplj/axonhub/llm/transformer/gemini"
 	geminioai "github.com/looplj/axonhub/llm/transformer/gemini/openai"
+	"github.com/looplj/axonhub/llm/transformer/interactions"
 	"github.com/looplj/axonhub/llm/transformer/jina"
 	"github.com/looplj/axonhub/llm/transformer/longcat"
 	"github.com/looplj/axonhub/llm/transformer/minimax"
@@ -71,7 +72,10 @@ type AutoRefresher interface {
 // collide after lowercasing — higher number wins.
 var sourcePriority = map[string]int{"direct": 4, "auto_trim": 3, "mapping": 2, "prefix": 1}
 
-func setupAutoRefresh(ch *Channel, refresher AutoRefresher, opts oauth.AutoRefreshOptions) {
+func (svc *ChannelService) setupAutoRefresh(ch *Channel, refresher AutoRefresher, opts oauth.AutoRefreshOptions) {
+	opts.OnRefreshRejected = func(code string) {
+		svc.publishOAuthRefreshRejected(context.Background(), ch.Channel, code)
+	}
 	ch.startTokenProvider = func() {
 		refresher.StartAutoRefresh(context.Background(), opts)
 	}
@@ -216,6 +220,14 @@ func BuildOutboundByAPIFormat(ch *Channel, apiFormat string) (transformer.Outbou
 	return out, nil
 }
 
+func isOpencodeChannelType(channelType channel.Type) bool {
+	return channelType == channel.TypeOpencode || channelType == channel.TypeOpencodeResponses || channelType == channel.TypeOpencodeAnthropic
+}
+
+func usesOpencodeSessionHeader(channelType channel.Type) bool {
+	return channelType == channel.TypeOpencodeGo || channelType == channel.TypeOpencodeGoAnthropic || isOpencodeChannelType(channelType)
+}
+
 // buildChannelWithOutbounds builds a Channel with its outbound transformers
 // populated from the channel's resolved default endpoints.
 //
@@ -249,7 +261,7 @@ func (svc *ChannelService) buildChannelWithOutbounds(c *ent.Channel, apiKeyOverr
 			continue
 		}
 
-		if (c.Type == channel.TypeXai && ep.APIFormat == ch.Outbound.APIFormat().String() || c.Type != channel.TypeXai) &&
+		if ((c.Type != channel.TypeXai && c.Type != channel.TypeOpencode) || ep.APIFormat == ch.Outbound.APIFormat().String()) &&
 			(c.Type != channel.TypeMistralStudio || !isResponsesEndpoint(ep.APIFormat)) &&
 			(c.Type != channel.TypeCodex || !isNativeImageFormat(ep.APIFormat)) &&
 			(c.Type != channel.TypeCodex || !isResponsesEndpoint(ep.APIFormat) || ep.APIFormat == ch.Outbound.APIFormat().String()) {
@@ -260,6 +272,9 @@ func (svc *ChannelService) buildChannelWithOutbounds(c *ent.Channel, apiKeyOverr
 		out, err := svc.buildNonDefaultEndpointOutbound(c, ch, ep)
 		if err != nil {
 			return nil, fmt.Errorf("failed to build default outbound for api_format %q on channel %s: %w", ep.APIFormat, c.Name, err)
+		}
+		if isOpencodeChannelType(c.Type) {
+			out = opencode.WithSessionHeader(out)
 		}
 		outbounds[ep.APIFormat] = out
 	}
@@ -276,7 +291,7 @@ func (svc *ChannelService) buildChannelWithOutbounds(c *ent.Channel, apiKeyOverr
 		if err != nil {
 			return nil, fmt.Errorf("failed to build outbound for api_format %q on channel %s: %w", ep.APIFormat, c.Name, err)
 		}
-		if c.Type == channel.TypeOpencodeGo || c.Type == channel.TypeOpencodeGoAnthropic {
+		if usesOpencodeSessionHeader(c.Type) {
 			out = opencode.WithSessionHeader(out)
 		}
 		outbounds[ep.APIFormat] = out
@@ -417,7 +432,7 @@ func (svc *ChannelService) buildCodexOutboundWithRefresh(
 		})
 
 		if ch != nil && ch.startTokenProvider == nil {
-			setupAutoRefresh(ch, p, oauth.AutoRefreshOptions{})
+			svc.setupAutoRefresh(ch, p, oauth.AutoRefreshOptions{})
 		}
 
 		return codex.NewOutboundTransformer(codex.Params{
@@ -456,7 +471,7 @@ func (svc *ChannelService) buildNonDefaultEndpointOutbound(
 	ep objects.ChannelEndpoint,
 ) (transformer.Outbound, error) {
 	if c.Type == channel.TypeGeminiVertex && len(c.Credentials.VertexServiceAccounts) > 0 &&
-		ep.APIFormat != llm.APIFormatGeminiContents.String() && ep.APIFormat != llm.APIFormatGeminiEmbedding.String() {
+		ep.APIFormat != llm.APIFormatGeminiContents.String() && ep.APIFormat != llm.APIFormatGeminiEmbedding.String() && ep.APIFormat != llm.APIFormatGeminiInteractions.String() {
 		return nil, errors.New("Vertex service accounts require Gemini endpoints")
 	}
 	// Codex and image endpoints authenticate with the channel's own token
@@ -680,15 +695,25 @@ func (svc *ChannelService) buildNonDefaultEndpointOutbound(
 			})
 		})
 	case llm.APIFormatAnthropicMessage.String():
-		// Command Code only accepts Authorization: Bearer, for both the
-		// Anthropic-format channel type and the chat-completions channel type
-		// opting into a custom Anthropic endpoint; ordinary Anthropic direct
+		// Command Code requires Authorization: Bearer. OpenCode Console accepts
+		// both Bearer and x-api-key for Anthropic Messages, and we use Bearer
+		// consistently across both its Anthropic-format channel types and channels
+		// opting into a custom Anthropic endpoint. Ordinary Anthropic direct
 		// channels keep X-API-Key.
-		switch c.Type {
-		case channel.TypeCommandcode, channel.TypeCommandcodeAnthropic:
+		switch {
+		case isCommandCodeChannelType(c.Type):
 			return withAPIKey(func(provider auth.APIKeyProvider) (transformer.Outbound, error) {
 				return anthropic.NewOutboundTransformerWithConfig(&anthropic.Config{
 					Type:           anthropic.PlatformCommandCode,
+					BaseURL:        baseURL,
+					APIKeyProvider: provider,
+					EndpointPath:   ep.Path,
+				})
+			})
+		case isOpencodeChannelType(c.Type):
+			return withAPIKey(func(provider auth.APIKeyProvider) (transformer.Outbound, error) {
+				return anthropic.NewOutboundTransformerWithConfig(&anthropic.Config{
+					Type:           anthropic.PlatformOpenCode,
 					BaseURL:        baseURL,
 					APIKeyProvider: provider,
 					EndpointPath:   ep.Path,
@@ -702,6 +727,15 @@ func (svc *ChannelService) buildNonDefaultEndpointOutbound(
 				BaseURL:        baseURL,
 				APIKeyProvider: provider,
 				EndpointPath:   ep.Path,
+			})
+		})
+	case llm.APIFormatGeminiInteractions.String():
+		if c.Type == channel.TypeGeminiVertex {
+			return newVertexInteractionsOutbound(ch, baseURL, ep.Path)
+		}
+		return withAPIKey(func(provider auth.APIKeyProvider) (transformer.Outbound, error) {
+			return interactions.NewOutboundTransformerWithConfig(interactions.Config{
+				BaseURL: baseURL, APIKeyProvider: provider, EndpointPath: ep.Path,
 			})
 		})
 	case llm.APIFormatGeminiContents.String():
@@ -1184,7 +1218,7 @@ func (svc *ChannelService) buildChannelWithTransformer(c *ent.Channel, apiKeyOve
 			return nil, fmt.Errorf("failed to create xAI subscription outbound transformer: %w", err)
 		}
 		ch.Outbound = outbound
-		setupAutoRefresh(ch, tokens, oauth.AutoRefreshOptions{})
+		svc.setupAutoRefresh(ch, tokens, oauth.AutoRefreshOptions{})
 
 		return ch, nil
 	case channel.TypeLongcatAnthropic:
@@ -1275,7 +1309,7 @@ func (svc *ChannelService) buildChannelWithTransformer(c *ent.Channel, apiKeyOve
 					HTTPClient:  httpClient,
 					OnRefreshed: svc.onTokenRefreshed(c),
 				})
-				setupAutoRefresh(ch, provider, oauth.AutoRefreshOptions{})
+				svc.setupAutoRefresh(ch, provider, oauth.AutoRefreshOptions{})
 				tokens = provider
 			}
 
@@ -1575,6 +1609,56 @@ func (svc *ChannelService) buildChannelWithTransformer(c *ent.Channel, apiKeyOve
 		ch.Outbound = transformer
 
 		return ch, nil
+	case channel.TypeOpencodeAnthropic:
+		apiKeyProvider, err := getAPIKeyProvider(ch)
+		if err != nil {
+			return nil, err
+		}
+		transformer, err := anthropic.NewOutboundTransformerWithConfig(&anthropic.Config{
+			Type:           anthropic.PlatformOpenCode,
+			BaseURL:        c.BaseURL,
+			APIKeyProvider: apiKeyProvider,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to create outbound transformer: %w", err)
+		}
+
+		ch.Outbound = opencode.WithSessionHeader(transformer)
+
+		return ch, nil
+	case channel.TypeOpencodeResponses:
+		apiKeyProvider, err := getAPIKeyProvider(ch)
+		if err != nil {
+			return nil, err
+		}
+		transformer, err := responses.NewOutboundTransformerWithConfig(&responses.Config{
+			BaseURL:        c.BaseURL,
+			APIKeyProvider: apiKeyProvider,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to create outbound transformer: %w", err)
+		}
+
+		ch.Outbound = opencode.WithSessionHeader(transformer)
+
+		return ch, nil
+	case channel.TypeOpencode:
+		apiKeyProvider, err := getAPIKeyProvider(ch)
+		if err != nil {
+			return nil, err
+		}
+		transformer, err := openai.NewOutboundTransformerWithConfig(&openai.Config{
+			PlatformType:   openai.PlatformOpenAI,
+			BaseURL:        c.BaseURL,
+			APIKeyProvider: apiKeyProvider,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to create outbound transformer: %w", err)
+		}
+
+		ch.Outbound = opencode.WithSessionHeader(transformer)
+
+		return ch, nil
 	case channel.TypeCommandcode:
 		apiKeyProvider, err := getAPIKeyProvider(ch)
 		if err != nil {
@@ -1655,7 +1739,7 @@ func (svc *ChannelService) buildChannelWithTransformer(c *ent.Channel, apiKeyOve
 			return nil, fmt.Errorf("failed to create github_copilot outbound transformer: %w", err)
 		}
 		ch.Outbound = transformer
-		setupAutoRefresh(ch, p, oauth.AutoRefreshOptions{
+		svc.setupAutoRefresh(ch, p, oauth.AutoRefreshOptions{
 			Interval:      5 * time.Minute,
 			RefreshBefore: 5 * time.Minute,
 		})
@@ -1807,7 +1891,7 @@ func (svc *ChannelService) buildChannelWithTransformer(c *ent.Channel, apiKeyOve
 		ch.Outbound = transformer
 		tokens := transformer.GetTokenProvider()
 		if tokens != nil {
-			setupAutoRefresh(ch, tokens, oauth.AutoRefreshOptions{})
+			svc.setupAutoRefresh(ch, tokens, oauth.AutoRefreshOptions{})
 		}
 
 		return ch, nil
@@ -1948,7 +2032,10 @@ func vertexServiceBaseURL(baseURL string) string {
 		trimmed = trimmed[:idx]
 	}
 
-	return strings.TrimSuffix(trimmed, "/v1")
+	for _, version := range []string{"/v1beta1", "/v1beta", "/v1"} {
+		trimmed = strings.TrimSuffix(trimmed, version)
+	}
+	return trimmed
 }
 
 func isOAuthJSON(s string) bool {

@@ -468,7 +468,7 @@ func TestTokenProviderNilConflictStopsAutoRefresh(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		_ = provider.runAutoRefreshOnce(autoCtx, time.Minute)
+		provider.runAutoRefreshOnce(autoCtx, time.Minute)
 		close(done)
 	}()
 

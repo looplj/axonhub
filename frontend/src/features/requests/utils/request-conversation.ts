@@ -317,7 +317,41 @@ export function parseRequestConversation(body: unknown, format?: string): Conver
   // System instruction extraction (Anthropic / Gemini).
   let systemText = '';
 
-  if (fmt.startsWith('anthropic') || isAnthropicShape(body.messages)) {
+  if (fmt === 'gemini/interactions') {
+    if (typeof body.system_instruction === 'string' && body.system_instruction) {
+      messages.push({ index: 0, role: 'system', content: body.system_instruction, raw: body.system_instruction });
+    }
+    const input = typeof body.input === 'string' ? [{ type: 'user_input', content: body.input }] : body.input;
+    if (Array.isArray(input)) {
+      input.forEach((item) => {
+        if (!isRecord(item)) return;
+        const parts = Array.isArray(item.content) ? item.content : [item];
+        const toolCalls = parts
+          .filter((part) => isRecord(part) && part.type === 'function_call')
+          .map((part) => ({ id: stringify(part.id), name: stringify(part.name), arguments: prettyJson(part.arguments) }));
+        const result = parts.find((part) => isRecord(part) && part.type === 'function_result');
+        const assistant = item.type === 'model_output' || item.type === 'thought' || item.type === 'function_call' || item.role === 'model';
+        const text = parts.filter(isRecord).map((part) => stringify(part.text)).filter(Boolean).join('\n');
+        const summary = Array.isArray(item.summary) ? item.summary.filter(isRecord).map((part) => stringify(part.text)).join('\n') : undefined;
+        messages.push({
+          index: messages.length,
+          role: result ? 'tool' : assistant ? 'assistant' : 'user',
+          content: typeof item.content === 'string' ? item.content : result ? stringify(result.result) : text,
+          reasoning: summary,
+          contentParts: parts,
+          toolCalls: toolCalls.length ? toolCalls : undefined,
+          toolCallId: result ? stringify(result.call_id) : undefined,
+          raw: item,
+        });
+      });
+    }
+    if (Array.isArray(body.tools)) {
+      tools = body.tools
+        .filter(isRecord)
+        .filter((tool) => tool.type === 'function')
+        .map((tool) => ({ name: stringify(tool.name), description: stringify(tool.description), parameters: tool.parameters }));
+    }
+  } else if (fmt.startsWith('anthropic') || isAnthropicShape(body.messages)) {
     if (typeof body.system === 'string') systemText = body.system;
     else if (Array.isArray(body.system)) {
       systemText = body.system

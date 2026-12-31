@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import {
@@ -189,6 +189,7 @@ function RequestsContent() {
   );
   const debouncedModelIDFilter = useDebounce(modelIDFilter, 300);
   const [autoRefreshInterval, setAutoRefreshInterval] = useAutoRefreshInterval('requests-auto-refresh-interval-ms');
+  const [includeRequestBodySize, setIncludeRequestBodySize] = useState(false);
 
   const { statuses: statusValues, hasRetries } = useMemo(() => splitRequestStatusFilter(statusFilter), [statusFilter]);
 
@@ -220,6 +221,7 @@ function RequestsContent() {
     ...paginationArgs,
     where: whereClause,
     hasRetries,
+    includeRequestBodySize,
     orderBy: {
       field: 'CREATED_AT',
       direction: 'DESC',
@@ -368,6 +370,7 @@ function RequestsContent() {
         autoRefreshInterval={autoRefreshInterval}
         autoRefreshResumeKey={autoRefreshResumeKey}
         onAutoRefreshIntervalChange={setAutoRefreshInterval}
+        onRequestBodySizeVisibilityChange={setIncludeRequestBodySize}
       />
     </div>
   );

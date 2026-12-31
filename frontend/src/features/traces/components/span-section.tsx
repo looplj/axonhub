@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { format } from 'date-fns';
 import { Activity } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { isDiscardedMedia } from '@/lib/discarded-media';
 import { formatNumber } from '@/utils/format-number';
 import { Badge } from '@/components/ui/badge';
 import { JsonViewer } from '@/components/json-tree-view';
@@ -119,19 +120,18 @@ export function SpanSection({ selectedTrace, selectedSpan, selectedSpanType }: S
     if (userImageUrl?.url) {
       sections.push({
         title: t('traces.detail.userImage'),
-        content: (
-          <img
-            src={userImageUrl.url || ''}
-            alt={t('traces.detail.userImageAlt')}
-            className='max-h-96 w-full rounded-lg border object-contain'
-          />
+        content: isDiscardedMedia(userImageUrl.url) ? (
+          <p className='text-muted-foreground text-sm'>{t('common.media.base64Discarded')}</p>
+        ) : (
+          <img src={userImageUrl.url} alt={t('traces.detail.userImageAlt')} className='max-h-96 w-full rounded-lg border object-contain' />
         ),
       });
     }
 
     if (userInputAudio?.format || userInputAudio?.data) {
+      const discarded = isDiscardedMedia(userInputAudio.data);
       const audioSrc =
-        userInputAudio.data && userInputAudio.format
+        !discarded && userInputAudio.data && userInputAudio.format
           ? `data:audio/${userInputAudio.format};base64,${userInputAudio.data}`
           : undefined;
 
@@ -145,7 +145,8 @@ export function SpanSection({ selectedTrace, selectedSpan, selectedSpanType }: S
                 <span className='font-mono text-xs'>{userInputAudio.format}</span>
               </div>
             )}
-            {audioSrc ? <audio controls src={audioSrc} className='w-full' /> : null}
+            {discarded && <p className='text-muted-foreground text-sm'>{t('common.media.base64Discarded')}</p>}
+            {audioSrc && <audio controls src={audioSrc} className='w-full' />}
           </div>
         ),
       });
@@ -154,15 +155,25 @@ export function SpanSection({ selectedTrace, selectedSpan, selectedSpanType }: S
     if (imageUrl?.url) {
       sections.push({
         title: t('traces.detail.image'),
-        content: (
-          <img src={imageUrl.url || ''} alt={t('traces.detail.imageAlt')} className='max-h-96 w-full rounded-lg border object-contain' />
+        content: isDiscardedMedia(imageUrl.url) ? (
+          <p className='text-muted-foreground text-sm'>{t('common.media.base64Discarded')}</p>
+        ) : (
+          <img src={imageUrl.url} alt={t('traces.detail.imageAlt')} className='max-h-96 w-full rounded-lg border object-contain' />
         ),
       });
     }
 
+    if (isDiscardedMedia(selectedSpan.value.userVideoUrl?.url) || isDiscardedMedia(selectedSpan.value.videoUrl?.url)) {
+      sections.push({
+        title: getLocalizedSpanType(selectedSpan.type, t),
+        content: <p className='text-muted-foreground text-sm'>{t('common.media.base64Discarded')}</p>,
+      });
+    }
+
     if (audio?.transcript || audio?.data || audio?.format || audio?.id) {
-      const audioMime = audio?.format ? `audio/${audio.format}` : 'audio/mpeg';
-      const audioSrc = audio?.data ? `data:${audioMime};base64,${audio.data}` : undefined;
+      const discarded = isDiscardedMedia(audio.data);
+      const audioMime = audio.format ? `audio/${audio.format}` : 'audio/mpeg';
+      const audioSrc = !discarded && audio.data ? `data:${audioMime};base64,${audio.data}` : undefined;
 
       sections.push({
         title: t('traces.detail.audio'),
@@ -180,7 +191,8 @@ export function SpanSection({ selectedTrace, selectedSpan, selectedSpanType }: S
                 <span className='font-mono text-xs'>{audio.format}</span>
               </div>
             )}
-            {audioSrc ? <audio controls src={audioSrc} className='w-full' /> : null}
+            {discarded && <p className='text-muted-foreground text-sm'>{t('common.media.base64Discarded')}</p>}
+            {audioSrc && <audio controls src={audioSrc} className='w-full' />}
             {audio.transcript ? (
               <div>
                 <p className='text-muted-foreground text-xs tracking-wide uppercase'>{t('traces.detail.transcriptLabel')}</p>

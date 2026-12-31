@@ -179,8 +179,8 @@ test('removes stale ZenMux video overrides when an edited channel leaves video f
 
 const configurableFormats = ['openai/chat_completions', 'openai/responses', 'typesafe/systemone', 'openai/decisions'];
 
-test('shows the OpenAI Decisions endpoint for OpenAI and both OpenCode Go channel types', () => {
-  for (const channelType of ['openai', 'opencode_go', 'opencode_go_anthropic']) {
+test('shows the OpenAI Decisions endpoint for OpenAI and OpenCode channel types', () => {
+  for (const channelType of ['openai', 'opencode', 'opencode_responses', 'opencode_go', 'opencode_go_anthropic']) {
     const formats = getConfigurableApiFormatsForChannelType(channelType, configurableFormats);
     assert.ok(formats.includes('openai/decisions'), `${channelType} should offer openai/decisions`);
   }
@@ -194,6 +194,14 @@ test('shows the OpenAI Decisions endpoint for OpenAI and both OpenCode Go channe
 test('keeps the SystemOne endpoint option unchanged when openai/decisions is offered', () => {
   assert.deepEqual(getConfigurableApiFormatsForChannelType('typesafe', configurableFormats), ['typesafe/systemone']);
   assert.ok(getConfigurableApiFormatsForChannelType('openai', configurableFormats).includes('typesafe/systemone'));
+});
+
+test('offers the SystemOne endpoint on OpenCode Console OpenAI-compatible channels', () => {
+  for (const channelType of ['opencode', 'opencode_responses']) {
+    const formats = getConfigurableApiFormatsForChannelType(channelType, configurableFormats);
+    assert.ok(formats.includes('typesafe/systemone'), `${channelType} should offer typesafe/systemone`);
+    assert.ok(formats.includes('openai/decisions'), `${channelType} should offer openai/decisions`);
+  }
 });
 
 test('offers the SystemOne endpoint on Cloudflare Workers AI channels', () => {

@@ -30,3 +30,18 @@ func TestStreamTerminalTracker_RequiresEveryObservedChoice(t *testing.T) {
 	require.False(t, unknown.Observe(&httpclient.StreamEvent{Data: []byte(`{"choices":[{"index":0,"finish_reason":"stop"}]}`)}))
 	require.False(t, unknown.Observe(&httpclient.StreamEvent{Data: []byte(`{"choices":[{"index":1,"finish_reason":null}]}`)}))
 }
+
+func TestStreamTerminalTracker_Interactions(t *testing.T) {
+	for status, want := range map[string]streamTerminalState{
+		"completed": streamTerminalCompleted, "requires_action": streamTerminalCompleted,
+		"failed": streamTerminalFailed, "cancelled": streamTerminalCanceled, "incomplete": streamTerminalIncomplete,
+	} {
+		t.Run(status, func(t *testing.T) {
+			tracker := NewStreamTerminalTracker(1)
+			require.False(t, tracker.Observe(&httpclient.StreamEvent{Type: "step.stop", Data: []byte(`{"index":0}`)}))
+			event := &httpclient.StreamEvent{Data: []byte(`{"event_type":"interaction.completed","interaction":{"status":"` + status + `"}}`)}
+			require.True(t, tracker.Observe(event))
+			require.Equal(t, want, classifyAcceptedTerminalEvent(event))
+		})
+	}
+}

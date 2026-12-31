@@ -121,6 +121,22 @@ func (o *s3ObjectStore) OpenObject(ctx context.Context, key string) (io.ReadClos
 	return out.Body, aws.ToInt64(out.ContentLength), nil
 }
 
+func (o *s3ObjectStore) StatObject(ctx context.Context, key string) (int64, error) {
+	out, err := o.client.HeadObject(ctx, &awss3.HeadObjectInput{
+		Bucket: aws.String(o.bucket),
+		Key:    aws.String(key),
+	})
+	if err != nil {
+		if isS3NotFound(err) {
+			return 0, fmt.Errorf("%w: %s", os.ErrNotExist, key)
+		}
+
+		return 0, fmt.Errorf("s3 stat object %q: %w", key, err)
+	}
+
+	return aws.ToInt64(out.ContentLength), nil
+}
+
 func (o *s3ObjectStore) DeleteObject(ctx context.Context, key string) error {
 	// DeleteObject is idempotent: deleting a missing key returns success (204),
 	// so we never pre-Stat and never escalate to a ListObjectsV2.

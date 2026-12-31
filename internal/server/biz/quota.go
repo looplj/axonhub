@@ -2,6 +2,7 @@ package biz
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -14,6 +15,9 @@ import (
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/pkg/xtime"
 )
+
+// ErrCurrentAPIKeyRequired reports a missing or mismatched API-key identity.
+var ErrCurrentAPIKeyRequired = errors.New("current API key authentication required")
 
 type QuotaWindow struct {
 	Start        *time.Time
@@ -45,6 +49,27 @@ type QuotaService struct {
 
 func NewQuotaService(entClient *ent.Client, systemService *SystemService) *QuotaService {
 	return &QuotaService{ent: entClient, system: systemService}
+}
+
+// CurrentAPIKeyUsage returns all-time usage for the authenticated API key. It
+// accepts no target identifier and fails closed if the principal and key entity
+// do not identify the same key.
+func (s *QuotaService) CurrentAPIKeyUsage(ctx context.Context) (QuotaUsage, error) {
+	apiKeyID, err := currentAPIKeyID(ctx)
+	if err != nil {
+		return QuotaUsage{}, err
+	}
+
+	// Capture the authenticated ID before GetQuota detaches host reads from the
+	// caller's identity and request-scoped values.
+	result, err := s.GetQuota(ctx, apiKeyID, &objects.APIKeyQuota{
+		Period: objects.APIKeyQuotaPeriod{Type: objects.APIKeyQuotaPeriodTypeAllTime},
+	})
+	if err != nil {
+		return QuotaUsage{}, err
+	}
+
+	return result.Usage, nil
 }
 
 func (s *QuotaService) CheckAPIKeyQuota(ctx context.Context, apiKeyID int, quota *objects.APIKeyQuota) (QuotaCheckResult, error) {
@@ -166,29 +191,12 @@ func (s *QuotaService) GetQuota(ctx context.Context, apiKeyID int, quota *object
 		return QuotaResult{}, err
 	}
 
-	// The caller authorized access to the key; the usage aggregates are host reads.
-	reqCount, err := authz.RunAsHost(ctx, s.ent, "quota-request-count", func(hostCtx context.Context) (int64, error) {
-		return s.requestCount(hostCtx, apiKeyID, window)
-	})
+	usage, err := s.usageForWindow(ctx, apiKeyID, window)
 	if err != nil {
 		return QuotaResult{}, err
 	}
 
-	usageAgg, err := authz.RunAsHost(ctx, s.ent, "quota-usage-agg", func(hostCtx context.Context) (usageAggResult, error) {
-		return s.usageAgg(hostCtx, apiKeyID, window, true, true)
-	})
-	if err != nil {
-		return QuotaResult{}, err
-	}
-
-	return QuotaResult{
-		Window: window,
-		Usage: QuotaUsage{
-			RequestCount: reqCount,
-			TotalTokens:  usageAgg.TotalTokens,
-			TotalCost:    usageAgg.TotalCost,
-		},
-	}, nil
+	return QuotaResult{Window: window, Usage: usage}, nil
 }
 
 func quotaWindow(now time.Time, period objects.APIKeyQuotaPeriod, loc *time.Location) (QuotaWindow, error) {

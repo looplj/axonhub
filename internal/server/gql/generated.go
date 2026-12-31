@@ -87,9 +87,11 @@ type ResolverRoot interface {
 	ProviderQuotaStatus() ProviderQuotaStatusResolver
 	Query() QueryResolver
 	Request() RequestResolver
+	RequestConnection() RequestConnectionResolver
 	RequestExecution() RequestExecutionResolver
 	Role() RoleResolver
 	Segment() SegmentResolver
+	StoragePolicy() StoragePolicyResolver
 	Thread() ThreadResolver
 	Trace() TraceResolver
 	UsageLog() UsageLogResolver
@@ -1274,7 +1276,7 @@ type ComplexityRoot struct {
 		UpdateRetryPolicy                     func(childComplexity int, input biz.RetryPolicy) int
 		UpdateRole                            func(childComplexity int, id objects.GUID, input ent.UpdateRoleInput) int
 		UpdateSecuritySettings                func(childComplexity int, input UpdateSecuritySettingsInput) int
-		UpdateStoragePolicy                   func(childComplexity int, input biz.StoragePolicy) int
+		UpdateStoragePolicy                   func(childComplexity int, input biz.UpdateStoragePolicyInput) int
 		UpdateSystemChannelSettings           func(childComplexity int, input biz.UpdateSystemChannelSettings) int
 		UpdateSystemGeneralSettings           func(childComplexity int, input biz.SystemGeneralSettings) int
 		UpdateSystemModelSettings             func(childComplexity int, input biz.SystemModelSettings) int
@@ -1879,10 +1881,16 @@ type ComplexityRoot struct {
 		UserAgent                  func(childComplexity int) int
 	}
 
+	RequestBodySize struct {
+		RequestBodySize func(childComplexity int) int
+		RequestID       func(childComplexity int) int
+	}
+
 	RequestConnection struct {
-		Edges      func(childComplexity int) int
-		PageInfo   func(childComplexity int) int
-		TotalCount func(childComplexity int) int
+		Edges            func(childComplexity int) int
+		PageInfo         func(childComplexity int) int
+		RequestBodySizes func(childComplexity int) int
+		TotalCount       func(childComplexity int) int
 	}
 
 	RequestEdge struct {
@@ -2110,11 +2118,13 @@ type ComplexityRoot struct {
 	}
 
 	StoragePolicy struct {
-		CleanupOptions    func(childComplexity int) int
-		LivePreview       func(childComplexity int) int
-		StoreChunks       func(childComplexity int) int
-		StoreRequestBody  func(childComplexity int) int
-		StoreResponseBody func(childComplexity int) int
+		CleanupOptions     func(childComplexity int) int
+		DiscardBase64Media func(childComplexity int) int
+		LivePreview        func(childComplexity int) int
+		RequestBodyZstd    func(childComplexity int) int
+		StoreChunks        func(childComplexity int) int
+		StoreRequestBody   func(childComplexity int) int
+		StoreResponseBody  func(childComplexity int) int
 	}
 
 	SyncChannelModelsPayload struct {
@@ -2676,7 +2686,7 @@ type MutationResolver interface {
 	UpdateCodexCompatibilitySettings(ctx context.Context, input biz.CodexCompatibilitySettings) (bool, error)
 	TestCodexCatalog(ctx context.Context, channelID int) (*CodexCatalogTestResult, error)
 	UpdateBrandSettings(ctx context.Context, input UpdateBrandSettingsInput) (bool, error)
-	UpdateStoragePolicy(ctx context.Context, input biz.StoragePolicy) (bool, error)
+	UpdateStoragePolicy(ctx context.Context, input biz.UpdateStoragePolicyInput) (bool, error)
 	UpdateRetryPolicy(ctx context.Context, input biz.RetryPolicy) (bool, error)
 	UpdateWebhookNotifierConfig(ctx context.Context, input biz.WebhookNotifierConfig) (bool, error)
 	UpdateSystemModelSettings(ctx context.Context, input biz.SystemModelSettings) (bool, error)
@@ -2886,6 +2896,9 @@ type RequestResolver interface {
 
 	Channel(ctx context.Context, obj *ent.Request) (*ent.Channel, error)
 }
+type RequestConnectionResolver interface {
+	RequestBodySizes(ctx context.Context, obj *ent.RequestConnection) ([]*biz.RequestBodySize, error)
+}
 type RequestExecutionResolver interface {
 	ID(ctx context.Context, obj *ent.RequestExecution) (*objects.GUID, error)
 
@@ -2912,6 +2925,9 @@ type RoleResolver interface {
 type SegmentResolver interface {
 	ID(ctx context.Context, obj *biz.Segment) (*objects.GUID, error)
 	ParentID(ctx context.Context, obj *biz.Segment) (*objects.GUID, error)
+}
+type StoragePolicyResolver interface {
+	RequestBodyZstd(ctx context.Context, obj *biz.StoragePolicy) (bool, error)
 }
 type ThreadResolver interface {
 	ID(ctx context.Context, obj *ent.Thread) (*objects.GUID, error)
@@ -8364,7 +8380,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.complexity.Mutation.UpdateStoragePolicy(childComplexity, args["input"].(biz.StoragePolicy)), true
+		return e.complexity.Mutation.UpdateStoragePolicy(childComplexity, args["input"].(biz.UpdateStoragePolicyInput)), true
 	case "Mutation.updateSystemChannelSettings":
 		if e.complexity.Mutation.UpdateSystemChannelSettings == nil {
 			break
@@ -11265,6 +11281,19 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.Request.UserAgent(childComplexity), true
 
+	case "RequestBodySize.requestBodySize":
+		if e.complexity.RequestBodySize.RequestBodySize == nil {
+			break
+		}
+
+		return e.complexity.RequestBodySize.RequestBodySize(childComplexity), true
+	case "RequestBodySize.requestID":
+		if e.complexity.RequestBodySize.RequestID == nil {
+			break
+		}
+
+		return e.complexity.RequestBodySize.RequestID(childComplexity), true
+
 	case "RequestConnection.edges":
 		if e.complexity.RequestConnection.Edges == nil {
 			break
@@ -11277,6 +11306,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.RequestConnection.PageInfo(childComplexity), true
+	case "RequestConnection.requestBodySizes":
+		if e.complexity.RequestConnection.RequestBodySizes == nil {
+			break
+		}
+
+		return e.complexity.RequestConnection.RequestBodySizes(childComplexity), true
 	case "RequestConnection.totalCount":
 		if e.complexity.RequestConnection.TotalCount == nil {
 			break
@@ -12112,12 +12147,24 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.StoragePolicy.CleanupOptions(childComplexity), true
+	case "StoragePolicy.discardBase64Media":
+		if e.complexity.StoragePolicy.DiscardBase64Media == nil {
+			break
+		}
+
+		return e.complexity.StoragePolicy.DiscardBase64Media(childComplexity), true
 	case "StoragePolicy.livePreview":
 		if e.complexity.StoragePolicy.LivePreview == nil {
 			break
 		}
 
 		return e.complexity.StoragePolicy.LivePreview(childComplexity), true
+	case "StoragePolicy.requestBodyZstd":
+		if e.complexity.StoragePolicy.RequestBodyZstd == nil {
+			break
+		}
+
+		return e.complexity.StoragePolicy.RequestBodyZstd(childComplexity), true
 	case "StoragePolicy.storeChunks":
 		if e.complexity.StoragePolicy.StoreChunks == nil {
 			break
@@ -16156,7 +16203,7 @@ func (ec *executionContext) field_Mutation_updateSecuritySettings_args(ctx conte
 func (ec *executionContext) field_Mutation_updateStoragePolicy_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "input", ec.unmarshalNUpdateStoragePolicyInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐStoragePolicy)
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "input", ec.unmarshalNUpdateStoragePolicyInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐUpdateStoragePolicyInput)
 	if err != nil {
 		return nil, err
 	}
@@ -18587,6 +18634,8 @@ func (ec *executionContext) fieldContext_APIKey_requests(ctx context.Context, fi
 				return ec.fieldContext_RequestConnection_pageInfo(ctx, field)
 			case "totalCount":
 				return ec.fieldContext_RequestConnection_totalCount(ctx, field)
+			case "requestBodySizes":
+				return ec.fieldContext_RequestConnection_requestBodySizes(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RequestConnection", field.Name)
 		},
@@ -25053,6 +25102,8 @@ func (ec *executionContext) fieldContext_Channel_requests(ctx context.Context, f
 				return ec.fieldContext_RequestConnection_pageInfo(ctx, field)
 			case "totalCount":
 				return ec.fieldContext_RequestConnection_totalCount(ctx, field)
+			case "requestBodySizes":
+				return ec.fieldContext_RequestConnection_requestBodySizes(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RequestConnection", field.Name)
 		},
@@ -32887,6 +32938,8 @@ func (ec *executionContext) fieldContext_DataStorage_requests(ctx context.Contex
 				return ec.fieldContext_RequestConnection_pageInfo(ctx, field)
 			case "totalCount":
 				return ec.fieldContext_RequestConnection_totalCount(ctx, field)
+			case "requestBodySizes":
+				return ec.fieldContext_RequestConnection_requestBodySizes(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RequestConnection", field.Name)
 		},
@@ -42898,7 +42951,7 @@ func (ec *executionContext) _Mutation_updateStoragePolicy(ctx context.Context, f
 		ec.fieldContext_Mutation_updateStoragePolicy,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.resolvers.Mutation().UpdateStoragePolicy(ctx, fc.Args["input"].(biz.StoragePolicy))
+			return ec.resolvers.Mutation().UpdateStoragePolicy(ctx, fc.Args["input"].(biz.UpdateStoragePolicyInput))
 		},
 		nil,
 		ec.marshalNBoolean2bool,
@@ -51434,6 +51487,8 @@ func (ec *executionContext) fieldContext_Project_requests(ctx context.Context, f
 				return ec.fieldContext_RequestConnection_pageInfo(ctx, field)
 			case "totalCount":
 				return ec.fieldContext_RequestConnection_totalCount(ctx, field)
+			case "requestBodySizes":
+				return ec.fieldContext_RequestConnection_requestBodySizes(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RequestConnection", field.Name)
 		},
@@ -55102,6 +55157,8 @@ func (ec *executionContext) fieldContext_Query_requests(ctx context.Context, fie
 				return ec.fieldContext_RequestConnection_pageInfo(ctx, field)
 			case "totalCount":
 				return ec.fieldContext_RequestConnection_totalCount(ctx, field)
+			case "requestBodySizes":
+				return ec.fieldContext_RequestConnection_requestBodySizes(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RequestConnection", field.Name)
 		},
@@ -55628,6 +55685,8 @@ func (ec *executionContext) fieldContext_Query_queryRequests(ctx context.Context
 				return ec.fieldContext_RequestConnection_pageInfo(ctx, field)
 			case "totalCount":
 				return ec.fieldContext_RequestConnection_totalCount(ctx, field)
+			case "requestBodySizes":
+				return ec.fieldContext_RequestConnection_requestBodySizes(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RequestConnection", field.Name)
 		},
@@ -57237,6 +57296,10 @@ func (ec *executionContext) fieldContext_Query_storagePolicy(_ context.Context, 
 				return ec.fieldContext_StoragePolicy_livePreview(ctx, field)
 			case "storeRequestBody":
 				return ec.fieldContext_StoragePolicy_storeRequestBody(ctx, field)
+			case "discardBase64Media":
+				return ec.fieldContext_StoragePolicy_discardBase64Media(ctx, field)
+			case "requestBodyZstd":
+				return ec.fieldContext_StoragePolicy_requestBodyZstd(ctx, field)
 			case "storeResponseBody":
 				return ec.fieldContext_StoragePolicy_storeResponseBody(ctx, field)
 			case "cleanupOptions":
@@ -60551,6 +60614,64 @@ func (ec *executionContext) fieldContext_Request_usageLogs(ctx context.Context, 
 	return fc, nil
 }
 
+func (ec *executionContext) _RequestBodySize_requestID(ctx context.Context, field graphql.CollectedField, obj *biz.RequestBodySize) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RequestBodySize_requestID,
+		func(ctx context.Context) (any, error) {
+			return obj.RequestID, nil
+		},
+		nil,
+		ec.marshalNID2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGUID,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RequestBodySize_requestID(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RequestBodySize",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RequestBodySize_requestBodySize(ctx context.Context, field graphql.CollectedField, obj *biz.RequestBodySize) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RequestBodySize_requestBodySize,
+		func(ctx context.Context) (any, error) {
+			return obj.RequestBodySize, nil
+		},
+		nil,
+		ec.marshalOInt2ᚖint,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_RequestBodySize_requestBodySize(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RequestBodySize",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _RequestConnection_edges(ctx context.Context, field graphql.CollectedField, obj *ent.RequestConnection) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -60649,6 +60770,41 @@ func (ec *executionContext) fieldContext_RequestConnection_totalCount(_ context.
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RequestConnection_requestBodySizes(ctx context.Context, field graphql.CollectedField, obj *ent.RequestConnection) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RequestConnection_requestBodySizes,
+		func(ctx context.Context) (any, error) {
+			return ec.resolvers.RequestConnection().RequestBodySizes(ctx, obj)
+		},
+		nil,
+		ec.marshalORequestBodySize2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐRequestBodySizeᚄ,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_RequestConnection_requestBodySizes(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RequestConnection",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "requestID":
+				return ec.fieldContext_RequestBodySize_requestID(ctx, field)
+			case "requestBodySize":
+				return ec.fieldContext_RequestBodySize_requestBodySize(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RequestBodySize", field.Name)
 		},
 	}
 	return fc, nil
@@ -65134,6 +65290,64 @@ func (ec *executionContext) fieldContext_StoragePolicy_storeRequestBody(_ contex
 	return fc, nil
 }
 
+func (ec *executionContext) _StoragePolicy_discardBase64Media(ctx context.Context, field graphql.CollectedField, obj *biz.StoragePolicy) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_StoragePolicy_discardBase64Media,
+		func(ctx context.Context) (any, error) {
+			return obj.DiscardBase64Media, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_StoragePolicy_discardBase64Media(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "StoragePolicy",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _StoragePolicy_requestBodyZstd(ctx context.Context, field graphql.CollectedField, obj *biz.StoragePolicy) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_StoragePolicy_requestBodyZstd,
+		func(ctx context.Context) (any, error) {
+			return ec.resolvers.StoragePolicy().RequestBodyZstd(ctx, obj)
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_StoragePolicy_requestBodyZstd(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "StoragePolicy",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _StoragePolicy_storeResponseBody(ctx context.Context, field graphql.CollectedField, obj *biz.StoragePolicy) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -68602,6 +68816,8 @@ func (ec *executionContext) fieldContext_Trace_requests(ctx context.Context, fie
 				return ec.fieldContext_RequestConnection_pageInfo(ctx, field)
 			case "totalCount":
 				return ec.fieldContext_RequestConnection_totalCount(ctx, field)
+			case "requestBodySizes":
+				return ec.fieldContext_RequestConnection_requestBodySizes(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RequestConnection", field.Name)
 		},
@@ -98560,14 +98776,14 @@ func (ec *executionContext) unmarshalInputUpdateSecuritySettingsInput(ctx contex
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputUpdateStoragePolicyInput(ctx context.Context, obj any) (biz.StoragePolicy, error) {
-	var it biz.StoragePolicy
+func (ec *executionContext) unmarshalInputUpdateStoragePolicyInput(ctx context.Context, obj any) (biz.UpdateStoragePolicyInput, error) {
+	var it biz.UpdateStoragePolicyInput
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"storeChunks", "livePreview", "storeRequestBody", "storeResponseBody", "cleanupOptions"}
+	fieldsInOrder := [...]string{"storeChunks", "livePreview", "storeRequestBody", "discardBase64Media", "requestBodyZstd", "storeResponseBody", "cleanupOptions"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -98595,6 +98811,20 @@ func (ec *executionContext) unmarshalInputUpdateStoragePolicyInput(ctx context.C
 				return it, err
 			}
 			it.StoreRequestBody = data
+		case "discardBase64Media":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("discardBase64Media"))
+			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.DiscardBase64Media = data
+		case "requestBodyZstd":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("requestBodyZstd"))
+			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.RequestBodyZstd = data
 		case "storeResponseBody":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("storeResponseBody"))
 			data, err := ec.unmarshalOBoolean2bool(ctx, v)
@@ -119559,6 +119789,47 @@ func (ec *executionContext) _Request(ctx context.Context, sel ast.SelectionSet, 
 	return out
 }
 
+var requestBodySizeImplementors = []string{"RequestBodySize"}
+
+func (ec *executionContext) _RequestBodySize(ctx context.Context, sel ast.SelectionSet, obj *biz.RequestBodySize) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, requestBodySizeImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("RequestBodySize")
+		case "requestID":
+			out.Values[i] = ec._RequestBodySize_requestID(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "requestBodySize":
+			out.Values[i] = ec._RequestBodySize_requestBodySize(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var requestConnectionImplementors = []string{"RequestConnection"}
 
 func (ec *executionContext) _RequestConnection(ctx context.Context, sel ast.SelectionSet, obj *ent.RequestConnection) graphql.Marshaler {
@@ -119575,13 +119846,46 @@ func (ec *executionContext) _RequestConnection(ctx context.Context, sel ast.Sele
 		case "pageInfo":
 			out.Values[i] = ec._RequestConnection_pageInfo(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "totalCount":
 			out.Values[i] = ec._RequestConnection_totalCount(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
+		case "requestBodySizes":
+			field := field
+
+			innerFunc := func(ctx context.Context, _ *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._RequestConnection_requestBodySizes(ctx, field, obj)
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -121740,27 +122044,68 @@ func (ec *executionContext) _StoragePolicy(ctx context.Context, sel ast.Selectio
 		case "storeChunks":
 			out.Values[i] = ec._StoragePolicy_storeChunks(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "livePreview":
 			out.Values[i] = ec._StoragePolicy_livePreview(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "storeRequestBody":
 			out.Values[i] = ec._StoragePolicy_storeRequestBody(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
+		case "discardBase64Media":
+			out.Values[i] = ec._StoragePolicy_discardBase64Media(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				atomic.AddUint32(&out.Invalids, 1)
+			}
+		case "requestBodyZstd":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._StoragePolicy_requestBodyZstd(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "storeResponseBody":
 			out.Values[i] = ec._StoragePolicy_storeResponseBody(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "cleanupOptions":
 			out.Values[i] = ec._StoragePolicy_cleanupOptions(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
@@ -132167,6 +132512,16 @@ func (ec *executionContext) marshalNRequest2ᚖgithubᚗcomᚋloopljᚋaxonhub�
 	return ec._Request(ctx, sel, v)
 }
 
+func (ec *executionContext) marshalNRequestBodySize2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐRequestBodySize(ctx context.Context, sel ast.SelectionSet, v *biz.RequestBodySize) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._RequestBodySize(ctx, sel, v)
+}
+
 func (ec *executionContext) marshalNRequestConnection2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚐRequestConnection(ctx context.Context, sel ast.SelectionSet, v ent.RequestConnection) graphql.Marshaler {
 	return ec._RequestConnection(ctx, sel, &v)
 }
@@ -133498,7 +133853,7 @@ func (ec *executionContext) unmarshalNUpdateSecuritySettingsInput2githubᚗcom�
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) unmarshalNUpdateStoragePolicyInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐStoragePolicy(ctx context.Context, v any) (biz.StoragePolicy, error) {
+func (ec *executionContext) unmarshalNUpdateStoragePolicyInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐUpdateStoragePolicyInput(ctx context.Context, v any) (biz.UpdateStoragePolicyInput, error) {
 	res, err := ec.unmarshalInputUpdateStoragePolicyInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
@@ -139160,6 +139515,53 @@ func (ec *executionContext) marshalORequest2ᚖgithubᚗcomᚋloopljᚋaxonhub�
 		return graphql.Null
 	}
 	return ec._Request(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalORequestBodySize2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐRequestBodySizeᚄ(ctx context.Context, sel ast.SelectionSet, v []*biz.RequestBodySize) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNRequestBodySize2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐRequestBodySize(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
 }
 
 func (ec *executionContext) marshalORequestEdge2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚐRequestEdge(ctx context.Context, sel ast.SelectionSet, v []*ent.RequestEdge) graphql.Marshaler {

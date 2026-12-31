@@ -1,4 +1,5 @@
 import type { TFunction } from 'i18next';
+import { isDiscardedMedia } from '@/lib/discarded-media';
 import type { Span } from '../data/schema';
 
 const DEFAULT_SPAN_TYPE_KEY = 'default';
@@ -77,6 +78,15 @@ export function getLocalizedSpanType(type: string | null | undefined, t: TFuncti
 export function getSpanDisplayLabels(span: Span, t: TFunction): { primary: string; secondary?: string } {
   const typeLabel = getLocalizedSpanType(span.type, t);
   const normalizedType = normalizeSpanType(span.type);
+  const value = span.value;
+
+  if (value && (
+    isDiscardedMedia(value.userImageUrl?.url) || isDiscardedMedia(value.imageUrl?.url) ||
+    isDiscardedMedia(value.userVideoUrl?.url) || isDiscardedMedia(value.videoUrl?.url) ||
+    isDiscardedMedia(value.userInputAudio?.data) || isDiscardedMedia(value.audio?.data)
+  )) {
+    return { primary: typeLabel, secondary: t('common.media.base64Discarded') };
+  }
 
   if (normalizedType === 'tool_use') {
     const toolName = span.value?.toolUse?.name;

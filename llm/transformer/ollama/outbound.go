@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/looplj/axonhub/llm"
@@ -59,6 +60,11 @@ type ChatMessage struct {
 	Images    []string         `json:"images,omitempty"`
 	Thinking  string           `json:"thinking,omitempty"`
 	ToolCalls []ollamaToolCall `json:"tool_calls,omitempty"`
+	// ToolName and ToolCallID tie a "tool" message to the call it answers. Model
+	// renderers read one or the other, so both are sent, as Ollama's own
+	// OpenAI-compatible endpoint does.
+	ToolName   string `json:"tool_name,omitempty"`
+	ToolCallID string `json:"tool_call_id,omitempty"`
 }
 
 type ollamaToolDefinition struct {
@@ -73,6 +79,7 @@ type ollamaToolFunction struct {
 }
 
 type ollamaToolCall struct {
+	ID       string                 `json:"id,omitempty"`
 	Function ollamaToolCallFunction `json:"function"`
 }
 
@@ -140,11 +147,18 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 		Stream:   stream,
 	}
 
-	for _, msg := range llmReq.Messages {
+	for i, msg := range llmReq.Messages {
 		chatMsg := ChatMessage{
 			Role:    msg.Role,
 			Content: getContentString(msg.Content),
 			Images:  getImages(msg.Content),
+		}
+
+		if msg.Role == "tool" {
+			chatMsg.ToolName = toolResultName(llmReq.Messages[:i], msg)
+			if msg.ToolCallID != nil {
+				chatMsg.ToolCallID = *msg.ToolCallID
+			}
 		}
 
 		if len(msg.ToolCalls) > 0 {
@@ -161,6 +175,7 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 				}
 
 				chatMsg.ToolCalls = append(chatMsg.ToolCalls, ollamaToolCall{
+					ID: tc.ID,
 					Function: ollamaToolCallFunction{
 						Name:      tc.Function.Name,
 						Arguments: args,
@@ -248,6 +263,29 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 	}
 
 	return req, nil
+}
+
+// toolResultName returns the name of the tool whose result msg carries: its own
+// tool call name if set, otherwise the name of the earlier tool call it answers.
+func toolResultName(previous []llm.Message, msg llm.Message) string {
+	if msg.ToolCallName != nil && *msg.ToolCallName != "" {
+		return *msg.ToolCallName
+	}
+
+	if msg.ToolCallID == nil || *msg.ToolCallID == "" {
+		return ""
+	}
+
+	// Search backwards so the most recent call wins if a client reuses IDs.
+	for _, prev := range slices.Backward(previous) {
+		for _, tc := range prev.ToolCalls {
+			if tc.ID == *msg.ToolCallID {
+				return tc.Function.Name
+			}
+		}
+	}
+
+	return ""
 }
 
 func getContentString(content llm.MessageContent) string {

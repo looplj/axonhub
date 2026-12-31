@@ -5,6 +5,7 @@ import { ChevronRight, ChevronDown, Workflow, ChevronsDownUp, ExternalLink, Filt
 import { useTranslation } from 'react-i18next';
 import { AnimatePresence, motion } from 'framer-motion';
 import { appPath } from '@/lib/app-path';
+import { isDiscardedMedia } from '@/lib/discarded-media';
 import { buildGUID, cn } from '@/lib/utils';
 import { formatNumber } from '@/utils/format-number';
 import { Badge } from '@/components/ui/badge';
@@ -376,10 +377,10 @@ function SpanRow({ span, kind, segment, totalDuration, timeRange, selectedSpanId
         </div>
 
         <div className='flex min-w-0 flex-1 items-center gap-3'>
-          {imageUrl && (
+          {imageUrl && !isDiscardedMedia(imageUrl) && (
             <img src={imageUrl} alt='' className='h-8 w-8 flex-shrink-0 rounded border object-cover' />
           )}
-          {!imageUrl && videoUrl && (
+          {!imageUrl && videoUrl && !isDiscardedMedia(videoUrl) && (
             <video src={videoUrl} className='h-8 w-8 flex-shrink-0 rounded border object-cover' muted preload='metadata' />
           )}
           <span className='truncate text-sm font-medium'>{spanDisplay?.primary || span.type}</span>

@@ -50,9 +50,10 @@ type ChannelProbeServiceParams struct {
 type ChannelProbeService struct {
 	*AbstractService
 
-	SystemService     *SystemService
-	mu                sync.Mutex
-	lastExecutionTime time.Time
+	SystemService *SystemService
+	mu            sync.Mutex
+	inFlight      time.Time
+	lastCompleted time.Time
 }
 
 // NewChannelProbeService creates a new ChannelProbeService.
@@ -61,8 +62,7 @@ func NewChannelProbeService(params ChannelProbeServiceParams) *ChannelProbeServi
 		AbstractService: &AbstractService{
 			db: params.Ent,
 		},
-		SystemService:     params.SystemService,
-		lastExecutionTime: time.Time{},
+		SystemService: params.SystemService,
 	}
 
 	return svc
@@ -75,32 +75,6 @@ func (svc *ChannelProbeService) RegisterScheduledTasks(ctx context.Context, s *s
 		CronExpr:    "* * * * *",
 		Timezone:    "UTC",
 	}, svc.runProbePeriodically)
-}
-
-// shouldRunProbe determines if a probe should be executed based on frequency, current time, and last execution time.
-// It returns true if the current aligned time is different from the last execution time.
-// This is a pure function that does not depend on any external state.
-func shouldRunProbe(frequency ProbeFrequency, now time.Time, lastExecution time.Time) bool {
-	intervalMinutes := getIntervalMinutesFromFrequency(frequency)
-	alignedTime := now.Truncate(time.Duration(intervalMinutes) * time.Minute)
-
-	return !lastExecution.Equal(alignedTime)
-}
-
-// getIntervalMinutesFromFrequency returns the interval in minutes based on the probe frequency.
-func getIntervalMinutesFromFrequency(frequency ProbeFrequency) int {
-	switch frequency {
-	case ProbeFrequency1Min:
-		return 1
-	case ProbeFrequency5Min:
-		return 5
-	case ProbeFrequency30Min:
-		return 30
-	case ProbeFrequency1Hour:
-		return 60
-	default:
-		return 1
-	}
 }
 
 type channelProbeStats struct {
@@ -236,36 +210,52 @@ func (svc *ChannelProbeService) computeAllChannelProbeStats(
 
 // runProbe executes the probe task.
 func (svc *ChannelProbeService) runProbe(ctx context.Context) {
-	// Check if probe is enabled
-	setting := svc.SystemService.ChannelSettingOrDefault(ctx)
+	// A transient read error must not mark a window complete at the default frequency.
+	setting, err := svc.SystemService.ChannelSetting(ctx)
+	if err != nil {
+		log.Error(ctx, "Failed to get channel probe settings", log.Cause(err))
+		return
+	}
+
 	if !setting.Probe.Enabled {
 		log.Debug(ctx, "Channel probe is disabled, skipping")
 		return
 	}
 
 	intervalMinutes := setting.Probe.GetIntervalMinutes()
-	now := xtime.UTCNow()
-	// Align current time to interval boundary
-	alignedTime := now.Truncate(time.Duration(intervalMinutes) * time.Minute)
-	timestamp := alignedTime.Unix()
+	duration := time.Duration(intervalMinutes) * time.Minute
 
-	// Check if we should execute based on last execution time
 	svc.mu.Lock()
-
-	lastExecution := svc.lastExecutionTime
-	if !lastExecution.IsZero() && !shouldRunProbe(setting.Probe.Frequency, now, lastExecution) {
-		// Already executed for this interval
+	alignedTime := xtime.UTCNow().Truncate(duration)
+	if svc.lastCompleted.Equal(alignedTime) || svc.inFlight.Equal(alignedTime) {
 		svc.mu.Unlock()
-		log.Debug(ctx, "Skipping probe, already executed for this interval",
-			log.Int64("timestamp", timestamp),
-		)
+		log.Debug(ctx, "Skipping running or completed channel probe", log.Int64("timestamp", alignedTime.Unix()))
 
 		return
 	}
-	// Update last execution time
-	svc.lastExecutionTime = alignedTime
+	svc.inFlight = alignedTime
 	svc.mu.Unlock()
 
+	completed := false
+	defer func() {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+
+		// A later window may have started while this one was writing.
+		if svc.inFlight.Equal(alignedTime) {
+			svc.inFlight = time.Time{}
+			if completed {
+				svc.lastCompleted = alignedTime
+			}
+		}
+	}()
+
+	completed = svc.collectProbeWindow(ctx, alignedTime, intervalMinutes)
+}
+
+// collectProbeWindow returns true for a successful write or an empty window.
+func (svc *ChannelProbeService) collectProbeWindow(ctx context.Context, alignedTime time.Time, intervalMinutes int) bool {
+	timestamp := alignedTime.Unix()
 	ctx = ent.NewContext(ctx, svc.db)
 
 	log.Debug(ctx, "Starting channel probe",
@@ -280,12 +270,12 @@ func (svc *ChannelProbeService) runProbe(ctx context.Context) {
 		All(ctx)
 	if err != nil {
 		log.Error(ctx, "Failed to query enabled channels", log.Cause(err))
-		return
+		return false
 	}
 
 	if len(channels) == 0 {
 		log.Debug(ctx, "No enabled channels to probe")
-		return
+		return true
 	}
 
 	// Calculate time range based on frequency
@@ -301,7 +291,7 @@ func (svc *ChannelProbeService) runProbe(ctx context.Context) {
 	allStats, err := svc.computeAllChannelProbeStats(ctx, channelIDs, startTime, alignedTime)
 	if err != nil {
 		log.Error(ctx, "Failed to compute channel probe stats", log.Cause(err))
-		return
+		return false
 	}
 
 	// Collect probe data for each channel
@@ -325,19 +315,21 @@ func (svc *ChannelProbeService) runProbe(ctx context.Context) {
 
 	if len(probes) == 0 {
 		log.Debug(ctx, "No probe data to store (all channels have 0 requests)")
-		return
+		return true
 	}
 
 	// Bulk create probes
 	if err := svc.db.ChannelProbe.CreateBulk(probes...).Exec(ctx); err != nil {
 		log.Error(ctx, "Failed to create channel probes", log.Cause(err))
-		return
+		return false
 	}
 
 	log.Debug(ctx, "Channel probe completed",
 		log.Int("channels_probed", len(probes)),
 		log.Int64("timestamp", timestamp),
 	)
+
+	return true
 }
 
 // generateTimestamps generates a slice of Unix timestamps from startTime to endTime

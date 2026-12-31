@@ -51,6 +51,79 @@ test.describe('Admin System Management', () => {
     await expect(page.locator('#default-data-storage')).toBeVisible()
   })
 
+  test('request-body Zstd sends only explicit changes and shows saved state after reload', async ({ page }) => {
+    const skipTour = page.getByTestId('onboarding-skip-tour')
+    await page.addLocatorHandler(skipTour, () => skipTour.click())
+    let policy = {
+      storeChunks: false,
+      livePreview: false,
+      storeRequestBody: true,
+      requestBodyZstd: true,
+      storeResponseBody: true,
+      cleanupOptions: [],
+    }
+    let rejectSave = false
+    const updates: Array<Partial<typeof policy>> = []
+    await page.route('**/admin/graphql', async (route) => {
+      const { operationName, variables } = route.request().postDataJSON()
+      if (operationName === 'StoragePolicy') {
+        return route.fulfill({ json: { data: { storagePolicy: policy } } })
+      }
+      if (operationName === 'UpdateStoragePolicy') {
+        updates.push(variables.input)
+        if (rejectSave) return route.fulfill({ json: { errors: [{ message: 'Update rejected' }] } })
+        policy = { ...policy, ...variables.input }
+        return route.fulfill({ json: { data: { updateStoragePolicy: true } } })
+      }
+      return route.fallback()
+    })
+
+    await page.goto('/system/operations?tab=storage')
+    const compression = page.getByTestId('storage-policy-request-body-zstd')
+    const requestBodies = page.getByRole('switch', { name: /Store Request Body|存储请求体/i })
+    const save = page.getByTestId('storage-policy-save')
+    await expect(compression).toBeChecked()
+    await expect(save).toBeDisabled()
+
+    await compression.click()
+    await compression.click()
+    await expect(save).toBeDisabled()
+
+    await page.locator('#storage-policy-store-response-body').click()
+    await save.click()
+    await expect.poll(() => updates.length).toBe(1)
+    expect(updates[0]).toMatchObject({ storeResponseBody: false })
+    expect(updates[0]).not.toHaveProperty('requestBodyZstd')
+    await expect(compression).toBeChecked()
+
+    await requestBodies.click()
+    await expect(compression).toBeDisabled()
+    await expect(compression).toBeChecked()
+    await save.click()
+    await expect.poll(() => updates.length).toBe(2)
+    expect(updates[1]).not.toHaveProperty('requestBodyZstd')
+
+    await requestBodies.click()
+    await compression.click()
+    rejectSave = true
+    await save.click()
+    await expect(page.getByRole('alert').filter({ hasText: /Failed to update system settings|系统设置更新失败/i })).toBeVisible()
+    await expect(page.getByText(/You have unsaved changes|您有未保存的更改/i)).toBeVisible()
+    await expect(save).toBeEnabled()
+    expect(updates[2]).toMatchObject({ storeRequestBody: true, requestBodyZstd: false })
+
+    rejectSave = false
+    await save.click()
+    await expect.poll(() => updates.length).toBe(4)
+    expect(updates[3]).toMatchObject({ storeRequestBody: true, requestBodyZstd: false })
+    await expect(page.getByText(/You have unsaved changes|您有未保存的更改/i)).toBeHidden()
+    await expect(save).toBeDisabled()
+    await page.reload()
+    await expect(compression).toBeEnabled()
+    await expect(compression).not.toBeChecked()
+    await expect(compression).toHaveAccessibleDescription(/Older instances still cannot read already-compressed chunks|旧版实例仍无法读取已压缩的分块/i)
+    await expect(save).toBeDisabled()
+  })
   test('can control provider quota collection with existing system settings UI', async ({ page }) => {
     await page.goto('/system/requests?tab=quota')
 

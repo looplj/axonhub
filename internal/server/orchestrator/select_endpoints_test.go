@@ -170,7 +170,7 @@ func TestSelectAPIFormat_PrefersResponsesTransportFamilyOverUnrelatedFormat(t *t
 	}
 }
 
-func TestSelectForcedAPIFormat_PreservesConfiguredPriority(t *testing.T) {
+func TestSelectForcedAPIFormat_PrefersResponsesTransportFamily(t *testing.T) {
 	endpoints := []objects.ChannelEndpoint{
 		{APIFormat: llm.APIFormatAnthropicMessage.String()},
 		{APIFormat: llm.APIFormatOpenAIResponse.String()},
@@ -181,7 +181,7 @@ func TestSelectForcedAPIFormat_PreservesConfiguredPriority(t *testing.T) {
 		APIFormat:   llm.APIFormatOpenAIResponseWebSocket,
 	})
 
-	require.Equal(t, llm.APIFormatAnthropicMessage.String(), format)
+	require.Equal(t, llm.APIFormatOpenAIResponse.String(), format)
 }
 
 func TestSelectAPIFormat_KeepsUnrelatedFallbackWithoutResponsesFamilyEndpoint(t *testing.T) {
@@ -552,7 +552,7 @@ func TestPopulateAPIFormat_AppliesModelProtocols(t *testing.T) {
 	})
 }
 
-func TestPopulateAPIFormat_ModelProtocolsPreserveConfiguredPriority(t *testing.T) {
+func TestPopulateAPIFormat_ModelProtocolsPreferResponsesTransportFamily(t *testing.T) {
 	newChannel := func(settings *objects.ChannelSettings) *biz.Channel {
 		return &biz.Channel{Channel: &ent.Channel{
 			ID:       1,
@@ -582,7 +582,7 @@ func TestPopulateAPIFormat_ModelProtocolsPreserveConfiguredPriority(t *testing.T
 		require.Equal(t, llm.APIFormatOpenAIResponse.String(), result[0].APIFormat)
 	})
 
-	t.Run("with override keeps the first configured format", func(t *testing.T) {
+	t.Run("with override prefers Responses HTTP when allowed", func(t *testing.T) {
 		candidates := []*ChannelModelsCandidate{{
 			Channel: newChannel(&objects.ChannelSettings{
 				ModelProtocols: []objects.ModelProtocol{{
@@ -596,8 +596,8 @@ func TestPopulateAPIFormat_ModelProtocolsPreserveConfiguredPriority(t *testing.T
 		result := populateAPIFormat(context.Background(), candidates, req)
 
 		require.Len(t, result, 1)
-		require.Equal(t, llm.APIFormatAnthropicMessage.String(), result[0].APIFormat)
-		require.Equal(t, []string{llm.APIFormatAnthropicMessage.String()}, result[0].modelAPIFormats)
+		require.Equal(t, llm.APIFormatOpenAIResponse.String(), result[0].APIFormat)
+		require.Equal(t, []string{llm.APIFormatOpenAIResponse.String()}, result[0].modelAPIFormats)
 	})
 }
 

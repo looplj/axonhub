@@ -1,5 +1,30 @@
 # Gemini API 参考
 
+## 配置 Interactions 上游
+
+复用 **Gemini**（`gemini`）或 **Gemini Vertex AI**（`gemini_vertex`）渠道。在渠道端点配置中添加自定义端点，API 格式选择 **Gemini（Interactions）**（`gemini/interactions`）。现有默认端点保持不变。要让 OpenAI、Anthropic 等客户端通过该端点访问指定模型，请在渠道的模型协议配置中为这些模型选择 `gemini/interactions`。
+
+- Gemini API 使用基础 URL `https://generativelanguage.googleapis.com` 和 Gemini API key。留空端点路径时使用 `/v1beta/interactions`。
+- Vertex AI 使用基础 URL `https://aiplatform.googleapis.com/v1`，在渠道凭证中绑定项目和 `global`。网关使用所选凭证生成 `/v1beta1/projects/{project}/locations/global/interactions`。路径留空即可。Interactions 仅支持 `global`、`us` 和 `eu`，具体模型的区域可用性以 Google 为准。
+
+客户端使用 AxonHub 的 API key 调用 `POST /v1beta/interactions` 或 `POST /gemini/v1beta/interactions`。以下三个示例分别展示无状态对话、图片和视频生成。
+
+```json
+{"model":"gemini-3.8-flash","store":false,"input":"用一句话介绍月球。"}
+```
+
+```json
+{"model":"gemini-nano-banana-3","store":false,"input":"白色背景上的蓝色圆形","response_format":{"type":"image","image_size":"1K"}}
+```
+
+```json
+{"model":"gemini-omni-1.2-flash","store":true,"background":true,"input":"一个球在桌面滚动","response_format":[{"type":"video","duration":"3s","resolution":"360p","delivery":"inline"}]}
+```
+
+对话可设置 `stream: true` 获取 SSE。多轮对话需在 `input` 中重发完整的 `user_input`、`model_output`、`thought`、`function_call` 和 `function_result` 步骤，保留签名与调用 ID。可使用 `generation_config.tool_choice` 指定函数调用策略或限制可用函数。暂不支持 `previous_interaction_id`、代理、内置工具、带蒙版的图片编辑或流式媒体生成。
+
+视频使用异步任务。用创建时返回的 `id` 调用 `GET /v1beta/interactions/{id}`，直到 `status` 为 `completed` 或 `failed`。视频位于 `steps[].content[]` 中。`DELETE /v1beta/interactions/{id}` 删除任务。查询和删除仅适用于视频，聊天和图片不会开启 Google 的会话存储。AxonHub 本地请求记录仍遵循本地存储设置。
+
 ## 概述
 
 AxonHub 原生支持 Gemini API，可访问 Gemini 强大的多模态功能。您可以使用 Gemini SDK 访问 Gemini 模型，也可以访问 OpenAI、Anthropic 和其他支持的模型。

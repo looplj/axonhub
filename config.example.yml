@@ -99,6 +99,10 @@ server:
       - "10.0.0.1"
     redirect_url: "https://example.com/unauthorized"  # Redirect target for non-allowed IPs (env: AXONHUB_SERVER_IP_ACCESS_CONTROL_REDIRECT_URL)
 
+# Before migration disable auto-migration on legacy instances. Enable only after
+# all readers support Zstd. Disabling writes does not make old readers safe.
+request_body_zstd: false          # Compress new database chunks (env: AXONHUB_REQUEST_BODY_ZSTD)
+
 # Database configuration
 db:
   dialect: "sqlite3"            # Database dialect: sqlite3, postgres, mysql (env: AXONHUB_DB_DIALECT)
