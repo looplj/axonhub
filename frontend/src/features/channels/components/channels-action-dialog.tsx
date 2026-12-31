@@ -117,6 +117,7 @@ import { getChannelBaseURLInputValue, getModelFetchBaseURL, getRealtimeClientEve
 interface Props {
   currentRow?: Channel;
   duplicateFromRow?: Channel;
+  hasChannelDetails?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   showModelsPanel?: boolean;
@@ -644,6 +645,7 @@ function getThirdPartyCredentialError(channel: {
 export function ChannelsActionDialog({
   currentRow,
   duplicateFromRow,
+  hasChannelDetails,
   open,
   onOpenChange,
   showModelsPanel = false,
@@ -1332,20 +1334,39 @@ export function ChannelsActionDialog({
   }, [selectedType, derivedChannelType, selectedApiFormat, responsesTransport, t]);
 
   const watchedBaseURL = form.watch('baseURL');
-  const claudeCredential = isClaudeCodeType
-    ? getFetchModelsApiKey({
+  const vertexApiKeys = isGeminiVertex ? form.watch('credentials.vertexApiKeys') : undefined;
+  const selectedVertexCredential = vertexApiKeys?.find(
+    (credential) => credential.apiKey?.trim() && credential.projectID?.trim() && credential.region?.trim()
+  );
+  const fetchCredential = isGeminiVertex
+    ? selectedVertexCredential?.apiKey.trim() || ''
+    : getFetchModelsApiKey({
         type: activeChannelType,
         authMode,
         oauthApiKey: form.watch('credentials.apiKey'),
         apiKeys: form.watch('credentials.apiKeys'),
-      })
-    : undefined;
+      });
   useEffect(() => {
     resetFetchedCatalog();
     return () => {
       catalogGeneration.current++;
     };
-  }, [activeChannelType, authMode, claudeCredential, watchedBaseURL, currentRow?.id, open, resetFetchedCatalog]);
+  }, [
+    activeChannelType,
+    authMode,
+    selectedApiFormat,
+    watchedBaseURL,
+    realtimeHost,
+    fetchCredential,
+    selectedVertexCredential?.projectID,
+    selectedVertexCredential?.region,
+    keepSavedClaudeOAuth,
+    proxyType,
+    proxyConfig,
+    initialRow?.id,
+    open,
+    resetFetchedCatalog,
+  ]);
   const codexResponsesWebSocketURL =
     isCodexType && codexResponsesWebSocket ? getCodexResponsesWebSocketURL(watchedBaseURL, initialRow?.endpoints) : undefined;
 
@@ -2134,12 +2155,6 @@ export function ChannelsActionDialog({
   const handleFetchModels = useCallback(async () => {
     const channelType = form.getValues('type');
     const baseURL = getModelFetchBaseURL(selectedApiFormat, form.getValues('baseURL'), realtimeHost);
-    const apiKeys = form.getValues('credentials.apiKeys');
-    const oauthApiKey = form.getValues('credentials.apiKey');
-    const vertexApiKeys = channelType === 'gemini_vertex' ? form.getValues('credentials.vertexApiKeys') : undefined;
-    const selectedVertexCredential = vertexApiKeys?.find(
-      (credential) => credential.apiKey.trim().length > 0 && credential.projectID.trim().length > 0 && credential.region.trim().length > 0
-    );
 
     if (!channelType || !baseURL) {
       return;
@@ -2152,19 +2167,15 @@ export function ChannelsActionDialog({
 
     const generation = ++catalogGeneration.current;
     try {
-      // For OAuth-based providers (like Copilot), prefer oauthApiKey first
-      let firstApiKey = '';
-      if (channelType === 'gemini_vertex') {
-        firstApiKey = selectedVertexCredential?.apiKey.trim() || '';
-      } else {
-        firstApiKey = getFetchModelsApiKey({
-          type: channelType,
-          authMode,
-          oauthApiKey,
-          apiKeys,
-        });
-      }
-
+      const firstApiKey =
+        channelType === 'gemini_vertex'
+          ? fetchCredential
+          : getFetchModelsApiKey({
+              type: channelType,
+              authMode,
+              oauthApiKey: form.getValues('credentials.apiKey'),
+              apiKeys: form.getValues('credentials.apiKeys'),
+            });
       const claudeOAuth = channelType === 'claudecode' && authMode === 'official';
       const sameSavedClaudeOAuth = claudeOAuth && keepSavedClaudeOAuth && baseURL === currentRow?.baseURL;
       // A blank draft in official mode must not borrow the stored third-party key.
@@ -2219,7 +2230,21 @@ export function ChannelsActionDialog({
     } catch (_error) {
       // Error is already handled by the mutation
     }
-  }, [fetchModels, form, isEdit, currentRow, authMode, selectedApiFormat, realtimeHost, keepSavedClaudeOAuth, proxyConfig, proxyType, proxyUrl]);
+  }, [
+    fetchModels,
+    form,
+    isEdit,
+    currentRow,
+    authMode,
+    selectedApiFormat,
+    realtimeHost,
+    fetchCredential,
+    selectedVertexCredential,
+    keepSavedClaudeOAuth,
+    proxyConfig,
+    proxyType,
+    proxyUrl,
+  ]);
 
   const handleSyncNow = useCallback(async () => {
     if (!currentRow) return [];
@@ -2258,7 +2283,7 @@ export function ChannelsActionDialog({
       (vertexServiceAccounts?.some((account) => (account.jsonData?.trim().length ?? 0) > 0) ?? false);
 
     if (isClaudeCodeType) {
-      return !!baseURL && (authMode === 'official' || !!claudeCredential);
+      return !!baseURL && (authMode === 'official' || !!fetchCredential);
     }
 
     if (isCodexType || isAntigravityType || isClineType || isXAISubscriptionType) {
@@ -2397,7 +2422,8 @@ export function ChannelsActionDialog({
     [form, t]
   );
 
-  const catalog = showFetchedModelsPanel && useFetchedModels && !syncChannelModels.isPending ? fetchModels.data : undefined;
+  const canCompareModels = (!initialRow || hasChannelDetails) && showFetchedModelsPanel && useFetchedModels && !syncChannelModels.isPending;
+  const catalog = canCompareModels ? fetchModels.data : undefined;
   const missingModels = useMemo(
     () => getMissingChannelModels(supportedModels, manualModels, initialRow?.settings?.modelMappings, catalog),
     [supportedModels, manualModels, initialRow?.settings?.modelMappings, catalog]

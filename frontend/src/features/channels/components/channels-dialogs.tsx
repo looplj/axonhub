@@ -58,6 +58,8 @@ export function ChannelsDialogs() {
     partialCurrentRow && (!open || detailsQuery.isError || detailsQuery.data === partialCurrentRow)
       ? (detailsQuery.data ?? partialCurrentRow)
       : null;
+  // A list row can include supported models without their manual flags or alias mappings.
+  const hasChannelDetails = detailsQuery.isSuccess && detailsQuery.data === currentRow;
   return (
     <>
       <ChannelsSystemSettingsDialog />
@@ -102,6 +104,7 @@ export function ChannelsDialogs() {
             key={`channel-edit-${currentRow.id}`}
             onOpenModelMapping={() => setOpen('modelMapping')}
             open={open === 'edit'}
+            hasChannelDetails={hasChannelDetails}
             onOpenChange={(isOpen) => {
               if (isOpen) {
                 setOpen('edit');
@@ -115,6 +118,7 @@ export function ChannelsDialogs() {
           <ChannelsActionDialog
             key={`channel-duplicate-${currentRow.id}`}
             open={open === 'duplicate'}
+            hasChannelDetails={hasChannelDetails}
             onOpenChange={(isOpen) => {
               if (isOpen) {
                 setOpen('duplicate');
@@ -129,6 +133,7 @@ export function ChannelsDialogs() {
             key={`channel-view-models-${currentRow.id}`}
             onOpenModelMapping={() => setOpen('modelMapping')}
             open={open === 'viewModels'}
+            hasChannelDetails={hasChannelDetails}
             onOpenChange={(isOpen) => {
               if (isOpen) {
                 setOpen('viewModels');
