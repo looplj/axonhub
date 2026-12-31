@@ -49,6 +49,7 @@ import { AtlasCloudIcon } from '../components/atlas-cloud-icon';
 import { CommandCodeIcon } from '../components/commandcode-icon';
 import { EvolinkIcon } from '../components/evolink-icon';
 import { FennoIcon } from '../components/fenno-icon';
+import { TrustedRouterIcon } from '../components/trustedrouter-icon';
 import { TypeSafeIcon } from '../components/typesafe-icon';
 import { NanoGPTIcon } from '../components/nanogpt-icon';
 import { BURNCLOUD_DEFAULT_MODELS } from './burncloud-models';
@@ -978,6 +979,37 @@ export const CHANNEL_CONFIGS: Record<ChannelType, ChannelConfig> = {
     color: 'bg-cyan-100 text-cyan-800 border-cyan-200',
     icon: CommandCodeIcon,
   },
+  trustedrouter: {
+    channelType: 'trustedrouter',
+    baseURL: 'https://api.trustedrouter.com/v1',
+    defaultModels: [
+      'anthropic/claude-opus-5.6',
+      'anthropic/claude-sonnet-5.6',
+      'openai/gpt-6.3-astra',
+      'openai/gpt-6.2-sol',
+      'google/gemini-4-neon',
+      'google/gemini-3.8-flash',
+      'x-ai/grok-4.7',
+      'deepseek/deepseek-v4.1-flash',
+      'qwen/qwen3.8-max',
+      'moonshotai/kimi-k3.1-pro',
+      'z-ai/glm-5.4',
+      'mistralai/mistral-large-4',
+      'meta/muse-spark-1.3',
+      'minimax/minimax-m4',
+    ],
+    apiFormat: OPENAI_CHAT_COMPLETIONS,
+    color: 'bg-blue-100 text-blue-800 border-blue-200',
+    icon: TrustedRouterIcon,
+  },
+  trustedrouter_anthropic: {
+    channelType: 'trustedrouter_anthropic',
+    baseURL: 'https://api.trustedrouter.com',
+    defaultModels: ['anthropic/claude-opus-5.6', 'anthropic/claude-sonnet-5.6', 'anthropic/claude-haiku-5.5'],
+    apiFormat: ANTHROPIC_MESSAGES,
+    color: 'bg-blue-100 text-blue-800 border-blue-200',
+    icon: TrustedRouterIcon,
+  },
 };
 
 /**
@@ -1044,7 +1076,8 @@ export type Provider =
   | 'evolink'
   | 'groq'
   | 'zenmux'
-  | 'commandcode';
+  | 'commandcode'
+  | 'trustedrouter';
 
 /**
  * Map channel type to provider
@@ -1130,6 +1163,8 @@ export const CHANNEL_TYPE_TO_PROVIDER: Record<ChannelType, Provider> = {
   zenmux_video: 'zenmux',
   commandcode: 'commandcode',
   commandcode_anthropic: 'commandcode',
+  trustedrouter: 'trustedrouter',
+  trustedrouter_anthropic: 'trustedrouter',
 };
 
 /**

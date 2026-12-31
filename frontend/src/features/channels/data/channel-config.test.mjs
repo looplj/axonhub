@@ -159,6 +159,33 @@ test('OpenCode Console exposes OpenAI, Responses, and Anthropic channel variants
   }
 });
 
+test('TrustedRouter exposes OpenAI and Anthropic channel variants', () => {
+  const schema = read('features/channels/data/schema.ts');
+  const channelsConfig = read('features/channels/data/config_channels.ts');
+  const providersConfig = read('features/channels/data/config_providers.ts');
+
+  assert.match(schema, /channelTypeSchema[\s\S]*'trustedrouter'[\s\S]*'trustedrouter_anthropic'/);
+  assert.match(
+    channelsConfig,
+    /trustedrouter:\s*{[^}]*baseURL:\s*'https:\/\/api\.trustedrouter\.com\/v1'[^}]*apiFormat:\s*OPENAI_CHAT_COMPLETIONS/
+  );
+  assert.match(
+    channelsConfig,
+    /trustedrouter_anthropic:\s*{[^}]*baseURL:\s*'https:\/\/api\.trustedrouter\.com'[^}]*apiFormat:\s*ANTHROPIC_MESSAGES/
+  );
+  assert.match(channelsConfig, /CHANNEL_TYPE_TO_PROVIDER[\s\S]*trustedrouter_anthropic:\s*'trustedrouter'/);
+  assert.match(providersConfig, /trustedrouter:\s*{[\s\S]*channelTypes:\s*\['trustedrouter', 'trustedrouter_anthropic'\]/);
+
+  for (const locale of ['en', 'zh-CN']) {
+    const messages = parseLocale(locale);
+
+    assert.equal(messages['channels.types.trustedrouter'], 'TrustedRouter');
+    assert.ok(messages['channels.types.trustedrouter_anthropic']);
+    assert.equal(messages['channels.providers.trustedrouter'], 'TrustedRouter');
+    assert.match(messages['channels.dialogs.bulkImport.supportedTypes'], /trustedrouter, trustedrouter_anthropic/);
+  }
+});
+
 test('Cline has localized channel and provider labels', () => {
   for (const locale of ['en', 'zh-CN']) {
     const messages = parseLocale(locale);
