@@ -173,6 +173,17 @@ go run -C cmd/pack-plugin . ../../plugins/examples/<name>
 
 动态密钥列表可声明为 `{"type":"array","items":{"type":"string","format":"secret"}}`。列表初始为空，设置表单可以逐项添加、更换和删除。插件页面收到的每个已保存项均显示为 `******`。管理接口返回绑定配置版本的编辑引用，原样提交引用可保留该项，省略该项可删除。引用过期时需要重新加载设置。服务端任务通过 `ctx.config` 读取已保存的原始字符串数组。
 
+密钥列表可选填 `"labelsFromKV": "tokenLabels"`，在设置表单中为每行显示标签。任务向当前插件默认 KV 命名空间中的这个键写入可公开显示的文本。例如：
+
+```js
+ctx.kv.set("tokenLabels", JSON.stringify({
+  configRevision: ctx.configRevision,
+  labels,
+}));
+```
+
+配置保存后，`onTask` 可通过 `ctx.configRevision` 读取该版本标识。`labels` 应根据同一份配置生成，按已保存列表的顺序为每项提供一个字符串。空字符串表示该行没有标签。设置表单在掩码输入框旁显示匹配的标签，KV 条目缺失、过期或属于旧配置版本时显示行序号。
+
 `ui.pages[]` 必须有 `key`、`entry` 和 `title`。`key` 匹配 `^[a-z0-9][a-z0-9-]{0,31}$`，并且在该插件内唯一。`entry` 是 `ui/` 下已经存在的 `.html`。`title` 可以是字符串，也可以是至少包含非空 `en` 的语言映射。侧栏按当前语言、`en`、`key` 的顺序取值。
 
 ## plugin.js

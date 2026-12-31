@@ -187,6 +187,68 @@ func TestEnqueueOwnPluginTaskGraphQL(t *testing.T) {
 	require.Equal(t, true, deleted["data"].(map[string]any)["deleteOwnPluginTaskPlan"])
 }
 
+func TestPluginConfigLabelsFromTask(t *testing.T) {
+	fx := newPluginEndpointFixture(t, "plugin_config_labels")
+	pack := zipPluginTaskFixture(t, map[string]string{
+		"manifest.json": `{
+  "schemaVersion":1, "id":"acme.labels", "name":"Labels", "version":"1.0.0",
+  "axonhubVersion":"^1.0.0", "pluginApiVersion":1,
+  "configSchema":{"type":"object", "properties":{
+    "tokens":{"type":"array","items":{"type":"string","format":"secret"},"labelsFromKV":"tokenLabels"}
+  }},
+  "tasks":{"label-tokens":{}}
+}`,
+		"plugin.js": `export function onTask(ctx) {
+  const labels = ctx.config.tokens.map((token) => token === "first-secret-value" ? "Primary account" : token);
+  ctx.kv.set("tokenLabels", JSON.stringify({configRevision: ctx.configRevision, labels}));
+}`,
+	})
+	installed, err := fx.manager.Install(fx.setupCtx, pack, nil, nil)
+	require.NoError(t, err)
+	id := installed.Plugin.ID
+	require.NoError(t, fx.manager.UpdateSettings(fx.setupCtx, id, 100, map[string]any{
+		"tokens": []string{"first-secret-value", "second-secret-value"},
+	}))
+	require.NoError(t, fx.manager.Enable(fx.setupCtx, id, nil, nil))
+	query := fmt.Sprintf(`{ pluginConfigLabels(id:"gid://axonhub/Plugin/%d") { field reference label } }`, id)
+	_, denied, raw := fx.postAdmin(fx.readerToken, query)
+	require.Contains(t, denied, "errors", raw)
+	_, empty, raw := fx.postAdmin(fx.ownerToken, query)
+	require.NotContains(t, empty, "errors", raw)
+	require.Empty(t, empty["data"].(map[string]any)["pluginConfigLabels"])
+
+	run, err := fx.manager.RunTask(fx.setupCtx, id, "label-tokens")
+	require.NoError(t, err)
+	require.Equal(t, "succeeded", run.Status)
+	shown, err := fx.manager.Get(fx.setupCtx, id)
+	require.NoError(t, err)
+	refs := shown.Config["tokens"].([]string)
+	_, payload, raw := fx.postAdmin(fx.ownerToken, query)
+	require.NotContains(t, payload, "errors", raw)
+	require.NotContains(t, raw, "first-secret-value")
+	require.NotContains(t, raw, "second-secret-value")
+	require.Equal(t, []any{map[string]any{
+		"field": "tokens", "reference": refs[0], "label": "Primary account",
+	}}, payload["data"].(map[string]any)["pluginConfigLabels"])
+
+	require.NoError(t, fx.manager.UpdateSettings(fx.setupCtx, id, 100, map[string]any{"tokens": []string{refs[1], refs[0]}}))
+	_, stale, raw := fx.postAdmin(fx.ownerToken, query)
+	require.NotContains(t, stale, "errors", raw)
+	require.Empty(t, stale["data"].(map[string]any)["pluginConfigLabels"])
+
+	run, err = fx.manager.RunTask(fx.setupCtx, id, "label-tokens")
+	require.NoError(t, err)
+	require.Equal(t, "succeeded", run.Status)
+	shown, err = fx.manager.Get(fx.setupCtx, id)
+	require.NoError(t, err)
+	refs = shown.Config["tokens"].([]string)
+	_, payload, raw = fx.postAdmin(fx.ownerToken, query)
+	require.NotContains(t, payload, "errors", raw)
+	require.Equal(t, []any{map[string]any{
+		"field": "tokens", "reference": refs[1], "label": "Primary account",
+	}}, payload["data"].(map[string]any)["pluginConfigLabels"])
+}
+
 func TestPluginTaskGraphQLAndBadges(t *testing.T) {
 	const fetchModels = `{ fetchModels(input:{channelType:"openai",baseURL:"https://model-fetch.example.invalid/v1",apiKey:"test-key"}) { models { id } } }`
 	var modelFetchCalls atomic.Int32

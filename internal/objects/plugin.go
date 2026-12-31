@@ -84,15 +84,16 @@ var (
 		"required":   {},
 	}
 	configPropertyFieldNames = map[string]struct{}{
-		"type":        {},
-		"enum":        {},
-		"minimum":     {},
-		"maximum":     {},
-		"default":     {},
-		"title":       {},
-		"description": {},
-		"format":      {},
-		"items":       {},
+		"type":         {},
+		"enum":         {},
+		"minimum":      {},
+		"maximum":      {},
+		"default":      {},
+		"title":        {},
+		"description":  {},
+		"format":       {},
+		"items":        {},
+		"labelsFromKV": {},
 	}
 	configItemsFieldNames = map[string]struct{}{
 		"type": {}, "format": {},
@@ -260,7 +261,8 @@ type PluginConfigProperty struct {
 	Description string   `json:"description,omitempty"`
 	Format      string   `json:"format,omitempty"`
 	// Items is set only for type array. Array items are always strings.
-	Items *PluginConfigItems `json:"items,omitempty"`
+	Items        *PluginConfigItems `json:"items,omitempty"`
+	LabelsFromKV string             `json:"labelsFromKV,omitempty"`
 }
 
 // PluginConfigItems describes the elements of an array property.
@@ -507,6 +509,9 @@ func (p PluginConfigProperty) validate(fieldPath string) error {
 	}
 	if p.Format == ConfigFormatSecret && p.Type != ConfigTypeString {
 		return fmt.Errorf("%s.format secret is only valid for string", fieldPath)
+	}
+	if p.LabelsFromKV != "" && !p.IsSecretList() {
+		return fmt.Errorf("%s.labelsFromKV is only valid for a secret list", fieldPath)
 	}
 	if p.Minimum != nil || p.Maximum != nil {
 		if p.Type != ConfigTypeInteger && p.Type != ConfigTypeNumber {
@@ -1331,6 +1336,12 @@ func (p *PluginConfigProperty) unmarshalJSONAt(data []byte, fieldPath string) er
 			return err
 		}
 		p.Format = parsed
+	}
+	if value, ok := raw["labelsFromKV"]; ok {
+		p.LabelsFromKV, err = decodeJSONString(value, fieldPath+".labelsFromKV")
+		if err != nil {
+			return err
+		}
 	}
 	if value, ok := raw["items"]; ok {
 		items, err := decodeObject(value, fieldPath+".items")

@@ -320,6 +320,26 @@ func (r *queryResolver) Plugins(ctx context.Context) ([]*plugin.InstalledPlugin,
 	return manager.List(ctx)
 }
 
+// PluginConfigLabels is the resolver for the pluginConfigLabels field.
+func (r *queryResolver) PluginConfigLabels(ctx context.Context, id objects.GUID) ([]*plugin.ConfigLabel, error) {
+	if err := requirePluginRead(ctx); err != nil {
+		return nil, err
+	}
+	manager, err := r.pluginManagerOrErr()
+	if err != nil {
+		return nil, err
+	}
+	rowID, err := pluginRowID(id)
+	if err != nil {
+		return nil, err
+	}
+	labels, err := manager.ConfigLabels(ctx, rowID)
+	if err != nil {
+		return nil, err
+	}
+	return lo.Map(labels, func(label plugin.ConfigLabel, _ int) *plugin.ConfigLabel { return &label }), nil
+}
+
 // PluginRuntimeStatuses is the resolver for the pluginRuntimeStatuses field.
 func (r *queryResolver) PluginRuntimeStatuses(ctx context.Context) ([]*plugin.RuntimeStatusView, error) {
 	if err := requirePluginRead(ctx); err != nil {

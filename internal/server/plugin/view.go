@@ -54,16 +54,17 @@ type ManifestAttemptHook struct {
 // ConfigField is one configSchema property for the admin form.
 // DefaultJSON is a JSON literal, or empty when the property has no default.
 type ConfigField struct {
-	Name        string
-	Type        string
-	Title       string
-	Description string
-	Format      string
-	EnumValues  []string
-	Minimum     *float64
-	Maximum     *float64
-	DefaultJSON string
-	Required    bool
+	Name         string
+	Type         string
+	Title        string
+	Description  string
+	Format       string
+	EnumValues   []string
+	Minimum      *float64
+	Maximum      *float64
+	DefaultJSON  string
+	Required     bool
+	LabelsFromKV string
 }
 
 // RuntimeStatusView is one process-local runtime status row.
@@ -271,16 +272,17 @@ func configFields(schema *objects.PluginConfigSchema) []ConfigField {
 			format, defaultValue = objects.ConfigFormatSecret, ""
 		}
 		fields = append(fields, ConfigField{
-			Name:        name,
-			Type:        prop.Type,
-			Title:       prop.Title,
-			Description: prop.Description,
-			Format:      format,
-			EnumValues:  enumStrings(prop.Enum),
-			Minimum:     prop.Minimum,
-			Maximum:     prop.Maximum,
-			DefaultJSON: defaultValue,
-			Required:    slices.Contains(schema.Required, name),
+			Name:         name,
+			Type:         prop.Type,
+			Title:        prop.Title,
+			Description:  prop.Description,
+			Format:       format,
+			EnumValues:   enumStrings(prop.Enum),
+			Minimum:      prop.Minimum,
+			Maximum:      prop.Maximum,
+			DefaultJSON:  defaultValue,
+			Required:     slices.Contains(schema.Required, name),
+			LabelsFromKV: prop.LabelsFromKV,
 		})
 	}
 	return fields

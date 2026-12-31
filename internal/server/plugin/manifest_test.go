@@ -413,6 +413,23 @@ func TestManifest(t *testing.T) {
 			want: "format must be secret",
 		},
 		{
+			name: "config labels require a secret list",
+			mutate: func(t *testing.T, manifest map[string]any) {
+				propertiesOf(t, manifest)["token"].(map[string]any)["labelsFromKV"] = "tokenLabel"
+			},
+			want: "labelsFromKV is only valid for a secret list",
+		},
+		{
+			name: "config labels require a valid KV key",
+			mutate: func(t *testing.T, manifest map[string]any) {
+				propertiesOf(t, manifest)["tokens"] = map[string]any{
+					"type": "array", "items": map[string]any{"type": "string", "format": "secret"},
+					"labelsFromKV": "token labels",
+				}
+			},
+			want: "configSchema.properties.tokens.labelsFromKV",
+		},
+		{
 			name: "unknown config schema keyword",
 			mutate: func(t *testing.T, manifest map[string]any) {
 				manifest["configSchema"].(map[string]any)["additionalProperties"] = false

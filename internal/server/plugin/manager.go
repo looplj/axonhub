@@ -1462,8 +1462,9 @@ type LoadedPlugin struct {
 	Status             RuntimeStatus
 	Reason             string
 
-	generation *Generation
-	resource   *pluginResource
+	generation     *Generation
+	resource       *pluginResource
+	configRevision string
 }
 
 // ResourceDir is the published UI directory, or empty when this row has no files loaded.
@@ -1726,6 +1727,7 @@ func (row pluginRecord) loaded() *LoadedPlugin {
 		GrantedPermissions: granted,
 		GrantedNetwork:     network,
 		Config:             config,
+		configRevision:     row.ConfigRevision,
 		PackageSHA256:      row.PackageSHA256,
 	}
 }

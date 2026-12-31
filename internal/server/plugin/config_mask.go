@@ -24,7 +24,11 @@ func maskConfig(schema *objects.PluginConfigSchema, stored map[string]any) map[s
 }
 
 func editableConfig(schema *objects.PluginConfigSchema, stored map[string]any, revision string) map[string]any {
-	return presentConfig(schema, stored, secretListRefPrefix+revision+":")
+	return presentConfig(schema, stored, secretListReferencePrefix(revision))
+}
+
+func secretListReferencePrefix(revision string) string {
+	return secretListRefPrefix + revision + ":"
 }
 
 func presentConfig(schema *objects.PluginConfigSchema, stored map[string]any, listRef string) map[string]any {
@@ -103,7 +107,7 @@ func restoreSecretLists(schema *objects.PluginConfigSchema, stored, incoming map
 	if schema == nil {
 		return nil
 	}
-	ref := secretListRefPrefix + revision + ":"
+	ref := secretListReferencePrefix(revision)
 	for name, prop := range schema.Properties {
 		if !prop.IsSecretList() {
 			continue

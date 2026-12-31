@@ -114,6 +114,11 @@ func (h *hostCall) build(in callExportInput) (moejs.Value, error) {
 	if err := defineValue(h.rt, ctxObj, "config", configValue); err != nil {
 		return moejs.Undefined(), err
 	}
+	if in.configRevision != "" {
+		if err := defineValue(h.rt, ctxObj, "configRevision", moejs.String(in.configRevision)); err != nil {
+			return moejs.Undefined(), err
+		}
+	}
 	if err := defineValue(h.rt, ctxObj, "state", stateValue); err != nil {
 		return moejs.Undefined(), err
 	}

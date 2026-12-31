@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { PLUGIN_SECRET_MASK, useUpdatePluginSettings, type Plugin, type PluginConfigField } from '../data/plugins';
+import { PLUGIN_SECRET_MASK, usePluginConfigLabels, useUpdatePluginSettings, type Plugin, type PluginConfigField } from '../data/plugins';
 
 type FieldValue = string | boolean | string[];
 
@@ -19,6 +19,16 @@ interface PluginConfigFormProps {
 export function PluginConfigForm({ plugin }: PluginConfigFormProps) {
   const { t } = useTranslation();
   const updateSettings = useUpdatePluginSettings();
+  const { data: configLabels } = usePluginConfigLabels(plugin.id, plugin.configFields.some((field) => Boolean(field.labelsFromKV)));
+  const labelsByField = new Map<string, Map<string, string>>();
+  for (const { field, reference, label } of configLabels ?? []) {
+    let labels = labelsByField.get(field);
+    if (!labels) {
+      labels = new Map();
+      labelsByField.set(field, labels);
+    }
+    labels.set(reference, label);
+  }
   const [priority, setPriority] = useState(String(plugin.priority));
   const [values, setValues] = useState<Record<string, FieldValue>>({});
   const [secrets, setSecrets] = useState<Record<string, { edited: boolean; value: string }>>({});
@@ -117,6 +127,7 @@ export function PluginConfigForm({ plugin }: PluginConfigFormProps) {
           value={values[field.name]}
           secretValue={secrets[field.name]?.value ?? ''}
           secretStored={plugin.config[field.name] === PLUGIN_SECRET_MASK}
+          rowLabels={labelsByField.get(field.name)}
           onValueChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))}
           onSecretChange={(value) =>
             setSecrets((current) => ({ ...current, [field.name]: { edited: true, value } }))
@@ -138,6 +149,7 @@ function ConfigInput({
   value,
   secretValue,
   secretStored,
+  rowLabels,
   onValueChange,
   onSecretChange,
 }: {
@@ -146,6 +158,7 @@ function ConfigInput({
   value: FieldValue | undefined;
   secretValue: string;
   secretStored: boolean;
+  rowLabels?: ReadonlyMap<string, string>;
   onValueChange: (value: FieldValue) => void;
   onSecretChange: (value: string) => void;
 }) {
@@ -170,6 +183,7 @@ function ConfigInput({
           items={Array.isArray(value) ? value : []}
           onChange={onValueChange}
           secret={field.format === 'secret'}
+          labels={rowLabels}
         />
       ) : field.format === 'secret' ? (
         <Input
@@ -217,11 +231,13 @@ function StringListInput({
   items,
   onChange,
   secret,
+  labels,
 }: {
   id: string;
   items: string[];
   onChange: (items: string[]) => void;
   secret: boolean;
+  labels?: ReadonlyMap<string, string>;
 }) {
   const { t } = useTranslation();
   // Keep ordinary list inputs available when empty. Secret entries are added explicitly.
@@ -231,22 +247,27 @@ function StringListInput({
     <div className='space-y-2'>
       {rows.map((item, index) => {
         const masked = secret && item.startsWith(`${PLUGIN_SECRET_MASK}:`);
+        const label = masked ? labels?.get(item) : undefined;
         return (
-          <div key={index} className='flex items-center gap-2'>
-            <Input
-              id={index === 0 ? id : undefined}
-              type={secret ? 'password' : 'text'}
-              autoComplete={secret ? 'new-password' : undefined}
-              value={masked ? '' : item}
-              placeholder={masked ? t('plugins.config.secretPlaceholder') : t('plugins.config.itemPlaceholder', { index: index + 1 })}
-              onChange={(event) => onChange(rows.map((current, i) => (i === index ? event.target.value : current)))}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  onChange([...rows.slice(0, index + 1), '', ...rows.slice(index + 1)]);
-                }
-              }}
-            />
+          <div key={index} className='flex items-end gap-2'>
+            {secret && <span className='text-muted-foreground flex h-9 shrink-0 items-center text-xs tabular-nums'>#{index + 1}</span>}
+            <div className='min-w-0 flex-1 space-y-1'>
+              {label && <span className='block truncate text-sm' title={label}>{label}</span>}
+              <Input
+                id={index === 0 ? id : undefined}
+                type={secret ? 'password' : 'text'}
+                autoComplete={secret ? 'new-password' : undefined}
+                value={masked ? '' : item}
+                placeholder={masked ? t('plugins.config.secretPlaceholder') : t('plugins.config.itemPlaceholder', { index: index + 1 })}
+                onChange={(event) => onChange(rows.map((current, i) => (i === index ? event.target.value : current)))}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    onChange([...rows.slice(0, index + 1), '', ...rows.slice(index + 1)]);
+                  }
+                }}
+              />
+            </div>
             <Button
               type='button'
               variant='ghost'

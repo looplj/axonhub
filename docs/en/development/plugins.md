@@ -173,6 +173,17 @@ A `network` entry is either an exact `https` URL or `{ "regex": "^https://api\\.
 
 For a dynamic list of sensitive strings, use `{"type":"array","items":{"type":"string","format":"secret"}}`. The list starts empty and the settings form can add, replace, and remove entries. Plugin pages receive `******` for each saved entry. The administration API returns opaque, revision-bound references in the editable list. Pass a reference back unchanged to keep that entry, or omit it to remove the entry. A stale reference requires reloading the settings. The server-side task receives the stored strings in `ctx.config`.
 
+A secret list may declare `"labelsFromKV": "tokenLabels"` to show optional row labels in the settings form. The task writes public display text to that key in its own default KV namespace. For example:
+
+```js
+ctx.kv.set("tokenLabels", JSON.stringify({
+  configRevision: ctx.configRevision,
+  labels,
+}));
+```
+
+`ctx.configRevision` is available in `onTask` after the settings have been saved. Compute `labels` from the same settings snapshot, with one string per saved entry in list order. An empty string leaves that row unlabeled. The form displays matching labels beside the masked inputs and falls back to row numbers when the KV entry is missing, expired, or for an earlier configuration revision.
+
 `ui.pages[]` requires `key`, `entry`, and `title`. `key` matches `^[a-z0-9][a-z0-9-]{0,31}$` and is unique in the plugin. `entry` is an existing `.html` file under `ui/`. `title` is a string, or a language map that includes a non-empty `en`. The sidebar prefers the current language, then `en`, then `key`.
 
 ## plugin.js

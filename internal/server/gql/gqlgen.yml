@@ -866,6 +866,9 @@ models:
   PluginConfigField:
     model:
       - github.com/looplj/axonhub/internal/server/plugin.ConfigField
+  PluginConfigLabel:
+    model:
+      - github.com/looplj/axonhub/internal/server/plugin.ConfigLabel
   PluginRuntimeStatus:
     model:
       - github.com/looplj/axonhub/internal/server/plugin.RuntimeStatusView

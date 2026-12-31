@@ -1399,16 +1399,23 @@ type ComplexityRoot struct {
 	}
 
 	PluginConfigField struct {
-		DefaultJSON func(childComplexity int) int
-		Description func(childComplexity int) int
-		EnumValues  func(childComplexity int) int
-		Format      func(childComplexity int) int
-		Maximum     func(childComplexity int) int
-		Minimum     func(childComplexity int) int
-		Name        func(childComplexity int) int
-		Required    func(childComplexity int) int
-		Title       func(childComplexity int) int
-		Type        func(childComplexity int) int
+		DefaultJSON  func(childComplexity int) int
+		Description  func(childComplexity int) int
+		EnumValues   func(childComplexity int) int
+		Format       func(childComplexity int) int
+		LabelsFromKV func(childComplexity int) int
+		Maximum      func(childComplexity int) int
+		Minimum      func(childComplexity int) int
+		Name         func(childComplexity int) int
+		Required     func(childComplexity int) int
+		Title        func(childComplexity int) int
+		Type         func(childComplexity int) int
+	}
+
+	PluginConfigLabel struct {
+		Field     func(childComplexity int) int
+		Label     func(childComplexity int) int
+		Reference func(childComplexity int) int
 	}
 
 	PluginInstallResult struct {
@@ -1794,6 +1801,7 @@ type ComplexityRoot struct {
 		OwnPluginTaskPlans              func(childComplexity int, key string) int
 		OwnPluginTaskRuns               func(childComplexity int, key string, runID *int) int
 		PassThroughSettings             func(childComplexity int) int
+		PluginConfigLabels              func(childComplexity int, id objects.GUID) int
 		PluginCountersArePerInstance    func(childComplexity int) int
 		PluginKVList                    func(childComplexity int, namespace *string, prefix *string, first *int, after *string) int
 		PluginKv                        func(childComplexity int, namespace *string, key string) int
@@ -2894,6 +2902,7 @@ type QueryResolver interface {
 	AnalyticsDailyStats(ctx context.Context, filter *AnalyticsFilter) ([]*AnalyticsDailyStat, error)
 	AnalyticsDimensionStats(ctx context.Context, filter *AnalyticsFilter, dimension string) ([]*AnalyticsDimensionStat, error)
 	Plugins(ctx context.Context) ([]*plugin.InstalledPlugin, error)
+	PluginConfigLabels(ctx context.Context, id objects.GUID) ([]*plugin.ConfigLabel, error)
 	PluginRuntimeStatuses(ctx context.Context) ([]*plugin.RuntimeStatusView, error)
 	PluginCountersArePerInstance(ctx context.Context) (bool, error)
 	PluginMarket(ctx context.Context) ([]*plugin.MarketEntry, error)
@@ -8988,6 +8997,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.PluginConfigField.Format(childComplexity), true
+	case "PluginConfigField.labelsFromKV":
+		if e.complexity.PluginConfigField.LabelsFromKV == nil {
+			break
+		}
+
+		return e.complexity.PluginConfigField.LabelsFromKV(childComplexity), true
 	case "PluginConfigField.maximum":
 		if e.complexity.PluginConfigField.Maximum == nil {
 			break
@@ -9024,6 +9039,25 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.PluginConfigField.Type(childComplexity), true
+
+	case "PluginConfigLabel.field":
+		if e.complexity.PluginConfigLabel.Field == nil {
+			break
+		}
+
+		return e.complexity.PluginConfigLabel.Field(childComplexity), true
+	case "PluginConfigLabel.label":
+		if e.complexity.PluginConfigLabel.Label == nil {
+			break
+		}
+
+		return e.complexity.PluginConfigLabel.Label(childComplexity), true
+	case "PluginConfigLabel.reference":
+		if e.complexity.PluginConfigLabel.Reference == nil {
+			break
+		}
+
+		return e.complexity.PluginConfigLabel.Reference(childComplexity), true
 
 	case "PluginInstallResult.plugin":
 		if e.complexity.PluginInstallResult.Plugin == nil {
@@ -10735,6 +10769,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Query.PassThroughSettings(childComplexity), true
+	case "Query.pluginConfigLabels":
+		if e.complexity.Query.PluginConfigLabels == nil {
+			break
+		}
+
+		args, err := ec.field_Query_pluginConfigLabels_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Query.PluginConfigLabels(childComplexity, args["id"].(objects.GUID)), true
 	case "Query.pluginCountersArePerInstance":
 		if e.complexity.Query.PluginCountersArePerInstance == nil {
 			break
@@ -17418,6 +17463,17 @@ func (ec *executionContext) field_Query_ownPluginTaskRuns_args(ctx context.Conte
 		return nil, err
 	}
 	args["runId"] = arg1
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_pluginConfigLabels_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "id", ec.unmarshalNID2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGUID)
+	if err != nil {
+		return nil, err
+	}
+	args["id"] = arg0
 	return args, nil
 }
 
@@ -48571,6 +48627,8 @@ func (ec *executionContext) fieldContext_Plugin_configFields(_ context.Context, 
 				return ec.fieldContext_PluginConfigField_defaultJSON(ctx, field)
 			case "required":
 				return ec.fieldContext_PluginConfigField_required(ctx, field)
+			case "labelsFromKV":
+				return ec.fieldContext_PluginConfigField_labelsFromKV(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type PluginConfigField", field.Name)
 		},
@@ -48950,6 +49008,122 @@ func (ec *executionContext) fieldContext_PluginConfigField_required(_ context.Co
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PluginConfigField_labelsFromKV(ctx context.Context, field graphql.CollectedField, obj *plugin.ConfigField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PluginConfigField_labelsFromKV,
+		func(ctx context.Context) (any, error) {
+			return obj.LabelsFromKV, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_PluginConfigField_labelsFromKV(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PluginConfigField",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PluginConfigLabel_field(ctx context.Context, field graphql.CollectedField, obj *plugin.ConfigLabel) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PluginConfigLabel_field,
+		func(ctx context.Context) (any, error) {
+			return obj.Field, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_PluginConfigLabel_field(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PluginConfigLabel",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PluginConfigLabel_reference(ctx context.Context, field graphql.CollectedField, obj *plugin.ConfigLabel) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PluginConfigLabel_reference,
+		func(ctx context.Context) (any, error) {
+			return obj.Reference, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_PluginConfigLabel_reference(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PluginConfigLabel",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PluginConfigLabel_label(ctx context.Context, field graphql.CollectedField, obj *plugin.ConfigLabel) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PluginConfigLabel_label,
+		func(ctx context.Context) (any, error) {
+			return obj.Label, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_PluginConfigLabel_label(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PluginConfigLabel",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
 		},
 	}
 	return fc, nil
@@ -59490,6 +59664,55 @@ func (ec *executionContext) fieldContext_Query_plugins(_ context.Context, field 
 			}
 			return nil, fmt.Errorf("no field named %q was found under type Plugin", field.Name)
 		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_pluginConfigLabels(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_pluginConfigLabels,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Query().PluginConfigLabels(ctx, fc.Args["id"].(objects.GUID))
+		},
+		nil,
+		ec.marshalNPluginConfigLabel2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋpluginᚐConfigLabelᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_pluginConfigLabels(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "field":
+				return ec.fieldContext_PluginConfigLabel_field(ctx, field)
+			case "reference":
+				return ec.fieldContext_PluginConfigLabel_reference(ctx, field)
+			case "label":
+				return ec.fieldContext_PluginConfigLabel_label(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type PluginConfigLabel", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_pluginConfigLabels_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
 	}
 	return fc, nil
 }
@@ -114841,6 +115064,60 @@ func (ec *executionContext) _PluginConfigField(ctx context.Context, sel ast.Sele
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "labelsFromKV":
+			out.Values[i] = ec._PluginConfigField_labelsFromKV(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var pluginConfigLabelImplementors = []string{"PluginConfigLabel"}
+
+func (ec *executionContext) _PluginConfigLabel(ctx context.Context, sel ast.SelectionSet, obj *plugin.ConfigLabel) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, pluginConfigLabelImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("PluginConfigLabel")
+		case "field":
+			out.Values[i] = ec._PluginConfigLabel_field(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "reference":
+			out.Values[i] = ec._PluginConfigLabel_reference(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "label":
+			out.Values[i] = ec._PluginConfigLabel_label(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -119823,6 +120100,28 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 					}
 				}()
 				res = ec._Query_plugins(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "pluginConfigLabels":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_pluginConfigLabels(ctx, field)
 				if res == graphql.Null {
 					atomic.AddUint32(&fs.Invalids, 1)
 				}
@@ -132154,6 +132453,60 @@ func (ec *executionContext) marshalNPluginConfigField2ᚕgithubᚗcomᚋlooplj�
 	}
 
 	return ret
+}
+
+func (ec *executionContext) marshalNPluginConfigLabel2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋpluginᚐConfigLabelᚄ(ctx context.Context, sel ast.SelectionSet, v []*plugin.ConfigLabel) graphql.Marshaler {
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNPluginConfigLabel2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋpluginᚐConfigLabel(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNPluginConfigLabel2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋpluginᚐConfigLabel(ctx context.Context, sel ast.SelectionSet, v *plugin.ConfigLabel) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._PluginConfigLabel(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalNPluginInstallResult2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋpluginᚐInstallView(ctx context.Context, sel ast.SelectionSet, v plugin.InstallView) graphql.Marshaler {

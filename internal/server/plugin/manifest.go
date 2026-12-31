@@ -151,6 +151,15 @@ func ValidateManifest(manifest *objects.PluginManifest, axonhubVersion string) e
 	if err := validateTasks(manifest.Tasks); err != nil {
 		return err
 	}
+	if manifest.ConfigSchema != nil {
+		for name, field := range manifest.ConfigSchema.Properties {
+			if field.LabelsFromKV != "" {
+				if err := validateKVName("key", field.LabelsFromKV); err != nil {
+					return fmt.Errorf("configSchema.properties.%s.labelsFromKV: %w", name, err)
+				}
+			}
+		}
+	}
 	return validatePluginTables(manifest.Tables, manifest.Permissions)
 }
 

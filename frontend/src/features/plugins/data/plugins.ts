@@ -34,6 +34,7 @@ const PLUGIN_FIELDS = `
     maximum
     defaultJSON
     required
+    labelsFromKV
   }
   config
   runtimeStatus
@@ -152,6 +153,7 @@ export interface PluginConfigField {
   maximum?: number | null;
   defaultJSON: string;
   required: boolean;
+  labelsFromKV: string;
 }
 
 /** Required fields with no stored value and no default; the server refuses to enable the plugin while any remain. */
@@ -255,6 +257,24 @@ export function usePlugins() {
   return useQuery({
     queryKey: ['plugins'],
     queryFn: () => graphqlRequest<PluginsQueryResult>(PLUGINS_QUERY),
+  });
+}
+
+const PLUGIN_CONFIG_LABELS_QUERY = `
+  query PluginConfigLabels($id: ID!) {
+    pluginConfigLabels(id: $id) { field reference label }
+  }
+`;
+
+type PluginConfigLabel = { field: string; reference: string; label: string };
+
+export function usePluginConfigLabels(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['pluginConfigLabels', id],
+    queryFn: async () =>
+      (await graphqlRequest<{ pluginConfigLabels: PluginConfigLabel[] }>(PLUGIN_CONFIG_LABELS_QUERY, { id })).pluginConfigLabels,
+    enabled,
+    refetchInterval: 5000,
   });
 }
 

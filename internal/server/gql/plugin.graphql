@@ -1,5 +1,6 @@
 extend type Query {
   plugins: [Plugin!]!
+  pluginConfigLabels(id: ID!): [PluginConfigLabel!]!
   pluginRuntimeStatuses: [PluginRuntimeStatus!]!
   pluginCountersArePerInstance: Boolean!
   pluginMarket: [PluginMarketEntry!]!
@@ -108,6 +109,13 @@ type PluginConfigField {
   maximum: Float
   defaultJSON: String!
   required: Boolean!
+  labelsFromKV: String!
+}
+
+type PluginConfigLabel {
+  field: String!
+  reference: String!
+  label: String!
 }
 
 type PluginRuntimeStatus {
