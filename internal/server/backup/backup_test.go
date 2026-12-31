@@ -26,8 +26,9 @@ func setupBackupTest(t *testing.T) (*ent.Client, *BackupService, context.Context
 	client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=1&_time_format=sqlite")
 
 	service := NewBackupService(BackupServiceParams{
-		Ent:           client,
-		SystemService: biz.NewSystemService(biz.SystemServiceParams{Ent: client}),
+		Ent:            client,
+		ProjectService: biz.NewProjectService(biz.ProjectServiceParams{Ent: client}),
+		SystemService:  biz.NewSystemService(biz.SystemServiceParams{Ent: client}),
 	})
 
 	ctx := context.Background()

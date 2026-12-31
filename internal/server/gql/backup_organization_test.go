@@ -21,6 +21,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/enttest"
 	"github.com/looplj/axonhub/internal/server/backup"
+	"github.com/looplj/axonhub/internal/server/biz"
 )
 
 func TestOrganizationBackupOperatorMapping(t *testing.T) {
@@ -29,7 +30,10 @@ func TestOrganizationBackupOperatorMapping(t *testing.T) {
 		db := enttest.NewEntClient(t, "sqlite3", "file:"+filepath.Join(t.TempDir(), "operator.db")+"?_fk=1")
 		t.Cleanup(func() { _ = db.Close() })
 		owner := db.User.Create().SetIsOwner(true).SetEmail(email).SetPassword("unused").SaveX(setup)
-		svc := backup.NewBackupService(backup.BackupServiceParams{Ent: db})
+		svc := backup.NewBackupService(backup.BackupServiceParams{
+			Ent:            db,
+			ProjectService: biz.NewProjectService(biz.ProjectServiceParams{Ent: db}),
+		})
 		return db, &mutationResolver{&Resolver{backupService: svc}}, contexts.WithUser(authz.NewUserContext(t.Context(), owner.ID), owner)
 	}
 	src, export, source := instance("source@example.com")
