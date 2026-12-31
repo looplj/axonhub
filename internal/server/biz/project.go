@@ -179,7 +179,7 @@ func (s *ProjectService) UpdateProject(ctx context.Context, id int, input ent.Up
 	}
 
 	// Invalidate cache
-	s.invalidateProjectCache(ctx, id)
+	s.InvalidateProjectCache(ctx, id)
 
 	return project, nil
 }
@@ -247,7 +247,7 @@ func (s *ProjectService) UpdateProjectProfiles(ctx context.Context, id int, prof
 	}
 
 	// Invalidate cache
-	s.invalidateProjectCache(ctx, id)
+	s.InvalidateProjectCache(ctx, id)
 
 	return proj, nil
 }
@@ -306,7 +306,7 @@ func (s *ProjectService) UpdateProjectStatus(ctx context.Context, id int, status
 	}
 
 	// Invalidate cache
-	s.invalidateProjectCache(ctx, id)
+	s.InvalidateProjectCache(ctx, id)
 
 	return proj, nil
 }
@@ -315,8 +315,8 @@ func buildProjectCacheKey(id int) string {
 	return fmt.Sprintf("project:%d", id)
 }
 
-// invalidateProjectCache removes a project from cache.
-func (s *ProjectService) invalidateProjectCache(ctx context.Context, id int) {
+// InvalidateProjectCache evicts both cached projects and cached misses after a write.
+func (s *ProjectService) InvalidateProjectCache(ctx context.Context, id int) {
 	cacheKey := buildProjectCacheKey(id)
 	_ = s.ProjectCache.Delete(ctx, cacheKey)
 }
@@ -412,7 +412,7 @@ func (s *ProjectService) DeleteProject(ctx context.Context, id int) error {
 		}
 
 		// 6. Invalidate project cache
-		s.invalidateProjectCache(ctx, id)
+		s.InvalidateProjectCache(ctx, id)
 
 		return nil
 	})

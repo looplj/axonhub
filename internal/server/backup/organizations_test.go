@@ -34,7 +34,10 @@ func organizationBackupDB(t *testing.T) (*ent.Client, *BackupService, context.Co
 	setup := authz.WithTestBypass(t.Context())
 	owner := db.User.Create().SetEmail("backup@example.com").SetPassword("unused").SetIsOwner(true).SaveX(setup)
 	session := contexts.WithUser(authz.NewUserContext(t.Context(), owner.ID), owner)
-	return db, NewBackupService(BackupServiceParams{Ent: db}), setup, session
+	return db, NewBackupService(BackupServiceParams{
+		Ent:            db,
+		ProjectService: biz.NewProjectService(biz.ProjectServiceParams{Ent: db}),
+	}), setup, session
 }
 
 type trackingReader struct{ read bool }
