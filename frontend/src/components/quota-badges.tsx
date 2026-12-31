@@ -3301,9 +3301,9 @@ function QuotaRow({
                 hasUsed && hasLimit
                   ? `${formatTokenCount(model.counted_used as number)} / ${formatTokenCount(model.counted_tokens_per_week as number)}`
                   : hasUsed
-                    ? t('quota.label.dlnew.used', { count: formatTokenCount(model.counted_used as number) })
+                    ? t('quota.label.dlnew.used', { amount: formatTokenCount(model.counted_used as number) })
                     : hasLimit
-                      ? t('quota.label.dlnew.limit', { count: formatTokenCount(model.counted_tokens_per_week as number) })
+                      ? t('quota.label.dlnew.limit', { amount: formatTokenCount(model.counted_tokens_per_week as number) })
                       : null;
               const percentText = hasPercent
                 ? t('quota.label.percent_used', { percent: Math.round(model.percent as number) })
