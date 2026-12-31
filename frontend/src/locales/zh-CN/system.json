@@ -408,7 +408,6 @@
   "quota.label.mistral.kind.vibe": "Vibe 密钥",
   "quota.label.mistral.kind.studio": "Studio 密钥",
   "quota.label.mistral.kind.codestral": "Codestral",
-  "quota.label.dlnew.state.ok": "正常",
   "quota.label.dlnew.state.warning": "预警",
   "quota.label.dlnew.state.used_up": "已用尽",
   "quota.label.dlnew.used": "已用 {{count}}",

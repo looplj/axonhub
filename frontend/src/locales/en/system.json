@@ -409,7 +409,6 @@
   "quota.label.mistral.kind.vibe": "Vibe key",
   "quota.label.mistral.kind.studio": "Studio key",
   "quota.label.mistral.kind.codestral": "Codestral",
-  "quota.label.dlnew.state.ok": "OK",
   "quota.label.dlnew.state.warning": "Warning",
   "quota.label.dlnew.state.used_up": "Used up",
   "quota.label.dlnew.used": "{{count}} used",

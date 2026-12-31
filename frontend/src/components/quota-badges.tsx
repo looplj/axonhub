@@ -3288,13 +3288,11 @@ function QuotaRow({
               if (!model.model) continue;
 
               const stateLabel =
-                model.state === 'ok'
-                  ? t('quota.label.dlnew.state.ok')
-                  : model.state === 'warning'
-                    ? t('quota.label.dlnew.state.warning')
-                    : model.state === 'used_up'
-                      ? t('quota.label.dlnew.state.used_up')
-                      : null;
+                model.state === 'warning'
+                  ? t('quota.label.dlnew.state.warning')
+                  : model.state === 'used_up'
+                    ? t('quota.label.dlnew.state.used_up')
+                    : null;
 
               const hasPercent = model.percent != null;
               const hasUsed = model.counted_used != null;
@@ -3317,7 +3315,7 @@ function QuotaRow({
                     <span className='text-muted-foreground min-w-0 font-medium wrap-anywhere'>{model.model}</span>
                     {stateLabel ? (
                       <Badge
-                        variant={model.state === 'used_up' ? 'destructive' : model.state === 'warning' ? 'outline' : 'secondary'}
+                        variant={model.state === 'used_up' ? 'destructive' : 'outline'}
                         className='h-4 shrink-0 px-1.5 py-0 text-[10px] font-medium'
                       >
                         {stateLabel}

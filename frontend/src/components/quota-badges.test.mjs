@@ -1169,10 +1169,10 @@ test('dl.new partial model rows preserve counts and drive the visible percentage
             models: [
               { percent: 100 },
               { model: 'model-a', percent: 31, counted_used: 310 },
-              { model: 'model-b', percent: 85, counted_tokens_per_week: 2000 },
-              { model: 'model-c', percent: 0, counted_used: 0, counted_tokens_per_week: 500 },
+              { model: 'model-b', state: 'warning', percent: 85, counted_tokens_per_week: 2000 },
+              { model: 'model-c', state: 'ok', percent: 0, counted_used: 0, counted_tokens_per_week: 500 },
               { model: 'model-d', counted_used: 42 },
-              { model: 'model-e', percent: 144, counted_used: 184_400_000, counted_tokens_per_week: 128_200_000 },
+              { model: 'model-e', state: 'used_up', percent: 144, counted_used: 184_400_000, counted_tokens_per_week: 128_200_000 },
             ],
           }),
         })
@@ -1184,6 +1184,9 @@ test('dl.new partial model rows preserve counts and drive the visible percentage
   const html = renderDLNewPopover(DLNewPopover);
   const htmlZh = renderDLNewPopover(DLNewPopoverZh);
   assert.doesNotMatch(html, /0 \/ 310|310 \/ 0|0 \/ 2\.0K|2\.0K \/ 0/);
+  assert.doesNotMatch(html, />OK<|quota\.label\.dlnew\.state\.ok/);
+  assert.match(html, />Warning</);
+  assert.match(html, />Used up</);
   assert.match(html, /310 used/);
   assert.match(html, /2\.0K limit/);
   assert.match(html, /0 \/ 500/);
