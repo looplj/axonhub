@@ -12,6 +12,22 @@ import (
 	"github.com/looplj/axonhub/llm"
 )
 
+func TestGeminiDecisionsProtectCriteria(t *testing.T) {
+	req := &llm.Request{APIFormat: llm.APIFormatGeminiDecisions, Decisions: &llm.DecisionsRequest{Body: []byte(`{"questions":{
+		"q1":{"criteria":{"true_description":"secret","false_description":"secret"}},
+		"q2":{"criteria":{"secret.test*":"secret","other":"keep"}},
+		"q3":{"criteria":["low","secret"]}}}`)}}
+	rule := &ent.PromptProtectionRule{Pattern: "secret", Settings: &objects.PromptProtectionSettings{Action: objects.PromptProtectionActionReject}}
+	require.True(t, ApplyPromptProtectionRules(req, []*ent.PromptProtectionRule{rule}).Rejected)
+	rule.Settings.Action = objects.PromptProtectionActionMask
+	rule.Settings.Replacement = "masked"
+	require.Len(t, ApplyPromptProtectionRules(req, []*ent.PromptProtectionRule{rule}).MatchedRules, 1)
+	require.JSONEq(t, `{"questions":{
+		"q1":{"criteria":{"true_description":"masked","false_description":"masked"}},
+		"q2":{"criteria":{"secret.test*":"masked","other":"keep"}},
+		"q3":{"criteria":["low","masked"]}}}`, string(req.Decisions.Body))
+}
+
 func TestGeminiDecisionsMaskInputAndInstructions(t *testing.T) {
 	req := &llm.Request{APIFormat: llm.APIFormatGeminiDecisions, Decisions: &llm.DecisionsRequest{
 		Body: []byte(`{"input":[{"type":"text","text":"secret"},{"type":"image","data":"abc"}],"questions":{"q0":{"type":"noul","instructions":"a secret?"}}}`),

@@ -168,16 +168,19 @@ func (t *DecisionsOutbound) TransformResponse(ctx context.Context, resp *httpcli
 		return nil, t.TransformError(ctx, &httpclient.Error{StatusCode: resp.StatusCode, Headers: resp.Headers, Body: resp.Body})
 	}
 	var wire struct {
-		Model   string                     `json:"model"`
-		Answers map[string]json.RawMessage `json:"answers"`
-		Usage   *struct {
+		Model          string                     `json:"model"`
+		Answers        map[string]json.RawMessage `json:"answers"`
+		PromptFeedback struct {
+			BlockReason string `json:"block_reason"`
+		} `json:"prompt_feedback"`
+		Usage *struct {
 			Input  int64 `json:"total_input_tokens"`
 			Output int64 `json:"total_output_tokens"`
 			Total  int64 `json:"total_tokens"`
 			Cached int64 `json:"total_cached_tokens"`
 		} `json:"usage"`
 	}
-	if err := json.Unmarshal(resp.Body, &wire); err != nil || wire.Answers == nil {
+	if err := json.Unmarshal(resp.Body, &wire); err != nil || (wire.Answers == nil && wire.PromptFeedback.BlockReason == "") {
 		return nil, fmt.Errorf("%w: expected a Gemini Decisions answers object", transformer.ErrInvalidResponse)
 	}
 	result := &llm.Response{
@@ -185,6 +188,10 @@ func (t *DecisionsOutbound) TransformResponse(ctx context.Context, resp *httpcli
 		APIFormat:   llm.APIFormatGeminiDecisions,
 		RequestType: llm.RequestTypeGeminiDecisions,
 		Decisions:   &llm.DecisionsResponse{Body: resp.Body, Model: wire.Model, GeminiAnswers: wire.Answers},
+	}
+	if wire.PromptFeedback.BlockReason != "" {
+		reason := "content_filter"
+		result.Choices = []llm.Choice{{FinishReason: &reason}}
 	}
 	if u := wire.Usage; u != nil {
 		result.Usage = &llm.Usage{PromptTokens: u.Input, CompletionTokens: u.Output, TotalTokens: u.Total}

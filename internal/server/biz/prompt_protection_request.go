@@ -112,6 +112,16 @@ func applyDecisionsPromptProtectionRules(req *llm.Request, rules []*ent.PromptPr
 	return PromptProtectionResult{Request: req, MatchedRules: matchedRules}
 }
 
+// GeminiDecisionsText returns the same model-visible text used for prompt protection.
+func GeminiDecisionsText(body []byte) []string {
+	fields := decisionsPromptFields(body, llm.APIFormatGeminiDecisions)
+	texts := make([]string, len(fields))
+	for i, field := range fields {
+		texts[i] = field.text
+	}
+	return texts
+}
+
 type decisionsPromptField struct {
 	path string
 	role string
@@ -138,7 +148,19 @@ func decisionsPromptFields(body []byte, format llm.APIFormat) []decisionsPromptF
 		}
 		add("input", gjson.GetBytes(body, "input"))
 		gjson.GetBytes(body, "questions").ForEach(func(id, q gjson.Result) bool {
-			add("questions."+id.String()+".instructions", q.Get("instructions"))
+			base := "questions." + gjson.Escape(id.String())
+			add(base+".instructions", q.Get("instructions"))
+			criteria := q.Get("criteria")
+			if criteria.IsArray() {
+				for i, rubric := range criteria.Array() {
+					add(fmt.Sprintf("%s.criteria.%d", base, i), rubric)
+				}
+			} else if criteria.IsObject() {
+				criteria.ForEach(func(key, description gjson.Result) bool {
+					add(base+".criteria."+gjson.Escape(key.String()), description)
+					return true
+				})
+			}
 			return true
 		})
 		return fields

@@ -79,6 +79,22 @@ func TestInjectPrompts_WithMatchingPrompts(t *testing.T) {
 	assert.Equal(t, "user", result.Messages[1].Role)
 }
 
+func TestGeminiDecisionsProjectPrompts(t *testing.T) {
+	for _, tc := range []struct{ input, blocks string }{
+		{`{"type":"text","text":"fact"}`, `{"type":"text","text":"fact"}`},
+		{`[{"type":"image","uri":"u"},{"type":"text","text":"fact"}]`, `{"type":"image","uri":"u"},{"type":"text","text":"fact"}`},
+	} {
+		req := &llm.Request{APIFormat: llm.APIFormatGeminiDecisions, Decisions: &llm.DecisionsRequest{Body: []byte(`{"extra":true,"input":` + tc.input + `}`)}}
+		err := injectDecisionsPrompts(req, []*ent.Prompt{
+			{Content: "before", Role: "system", Settings: objects.PromptSettings{Action: objects.PromptAction{Type: objects.PromptActionTypePrepend}}},
+			{Content: "skip", Role: "assistant"},
+			{Content: "after", Role: "user", Settings: objects.PromptSettings{Action: objects.PromptAction{Type: objects.PromptActionTypeAppend}}},
+		})
+		require.NoError(t, err)
+		require.JSONEq(t, `{"extra":true,"input":[{"type":"text","text":"before"},`+tc.blocks+`,{"type":"text","text":"after"}]}`, string(req.Decisions.Body))
+	}
+}
+
 func TestInjectPrompts_DecisionsMutatesRawInput(t *testing.T) {
 	ctx := contexts.WithProjectID(context.Background(), 1)
 	inbound := &PersistentInboundTransformer{

@@ -33,6 +33,24 @@ func TestDecisionsRejectInvalidPayloads(t *testing.T) {
 	}
 }
 
+func TestDecisionsBlockedResponse(t *testing.T) {
+	out := NewDecisionsOutbound("", "", auth.NewStaticKeyProvider("test"))
+	for _, body := range []string{`{"prompt_feedback":{"block_reason":"SAFETY"}}`, `{"answers":{},"prompt_feedback":{"block_reason":"SAFETY"}}`} {
+		resp, err := out.TransformResponse(t.Context(), &httpclient.Response{StatusCode: 200, Body: []byte(body)})
+		require.NoError(t, err)
+		require.Len(t, resp.Choices, 1)
+		require.Equal(t, "content_filter", *resp.Choices[0].FinishReason)
+		raw, err := (DecisionsInbound{}).TransformResponse(t.Context(), resp)
+		require.NoError(t, err)
+		require.Equal(t, body, string(raw.Body))
+	}
+	empty, err := out.TransformResponse(t.Context(), &httpclient.Response{StatusCode: 200, Body: []byte(`{"answers":{}}`)})
+	require.NoError(t, err)
+	require.Empty(t, empty.Choices)
+	_, err = out.TransformResponse(t.Context(), &httpclient.Response{StatusCode: 200, Body: []byte(`{}`)})
+	require.ErrorIs(t, err, transformer.ErrInvalidResponse)
+}
+
 func TestDecisionsNativeBlocksAndErrors(t *testing.T) {
 	ctx := t.Context()
 	in := DecisionsInbound{}
