@@ -7,6 +7,7 @@ package anthropic_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/samber/lo"
@@ -197,38 +198,48 @@ func TestDocument_UnsupportedSource(t *testing.T) {
 // document would bring the image back, and losing its first part would drop the
 // rest of the document.
 func TestDocument_ReplacedImage(t *testing.T) {
-	const image = `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw=="}}`
+	const (
+		removed = `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw=="}}`
+		kept    = `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORxo="}}`
+		text    = `{"type":"text","text":"one"}`
+	)
 
-	for _, content := range []string{
-		image + `,{"type":"text","text":"one"}`,
-		`{"type":"text","text":"one"},` + image,
+	for name, tt := range map[string]struct{ content, left string }{
+		"image first": {removed + "," + text + "," + kept, text + "," + kept},
+		"text first":  {text + "," + removed + "," + kept, text + "," + kept},
+		"image last":  {text + "," + kept + "," + removed, text + "," + kept},
 	} {
-		block := `{"type":"document","source":{"type":"content","content":[` + content + `]}}`
+		block := `{"type":"document","title":"Report","citations":{"enabled":true},"source":{"type":"content","content":[` + tt.content + `]}}`
+		want := `{"type":"document","citations":{"enabled":true},"source":{"type":"content","content":[{"type":"text","text":"Report"},` + tt.left + `]}}`
+
 		for path, body := range map[string]string{
 			"messages.0.content":           userTurn(block),
 			"messages.2.content.0.content": toolTurn(block, ""),
+			"messages.2.content":           toolTurn(question, ","+block),
 		} {
-			req, err := anthropic.NewInboundTransformer().TransformRequest(t.Context(), &httpclient.Request{
-				Headers: http.Header{"Content-Type": []string{"application/json"}},
-				Body:    []byte(body),
-			})
-			require.NoError(t, err)
+			t.Run(name+" "+path, func(t *testing.T) {
+				req, err := anthropic.NewInboundTransformer().TransformRequest(t.Context(), &httpclient.Request{
+					Headers: http.Header{"Content-Type": []string{"application/json"}},
+					Body:    []byte(body),
+				})
+				require.NoError(t, err)
 
-			for i := range req.Messages {
-				parts := req.Messages[i].Content.MultipleContent
-				for j := range parts {
-					if parts[j].Type == "image_url" {
-						parts[j] = llm.MessageContentPart{Type: "text", Text: lo.ToPtr("[image removed]")}
+				for i := range req.Messages {
+					parts := req.Messages[i].Content.MultipleContent
+					for j := range parts {
+						if parts[j].ImageURL != nil && strings.HasSuffix(parts[j].ImageURL.URL, "iVBORw==") {
+							parts[j] = llm.MessageContentPart{Type: "text", Text: lo.ToPtr("[image removed]")}
+						}
 					}
 				}
-			}
 
-			httpReq, err := anthropicOutbound(t).TransformRequest(t.Context(), req)
-			require.NoError(t, err)
-			require.NotContains(t, string(httpReq.Body), "iVBORw==")
+				httpReq, err := anthropicOutbound(t).TransformRequest(t.Context(), req)
+				require.NoError(t, err)
 
-			texts := gjson.GetBytes(httpReq.Body, path+".#.text")
-			require.ElementsMatch(t, []any{"one", "[image removed]"}, texts.Value())
+				blocks := gjson.GetBytes(httpReq.Body, path)
+				require.JSONEq(t, want, blocks.Get(`#(type=="document")`).Raw)
+				require.Equal(t, "[image removed]", blocks.Get(`#(text=="[image removed]").text`).String())
+			})
 		}
 	}
 }

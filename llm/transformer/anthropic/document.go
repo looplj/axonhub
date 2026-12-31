@@ -6,7 +6,7 @@
 //	llm/transformer/anthropic/outbound_convert.go
 //	llm/transformer/anthropic/model.go
 //
-// 注意事项: 一个 document 块可能展开成多个部分，每个部分都指向同一个原始块。MaxImages 会替换其中的图片，只有部分齐全时才能还原原始块。
+// 注意事项: 一个 document 块可能展开成多个部分，每个部分都指向同一个原始块。MaxImages 会替换其中的图片，此时用剩余部分重建 document 块。
 package anthropic
 
 import (
@@ -129,30 +129,57 @@ func isDocumentPart(part llm.MessageContentPart) bool {
 
 // foldDocumentParts keeps one part for each Anthropic document block that was
 // expanded into several. If a part was replaced since, as MaxImages does with
-// images, the original block would undo that, so the remaining parts are sent
-// as ordinary text and images instead.
+// images, the original block would undo that, so the document is rebuilt from
+// the parts that are left.
 func foldDocumentParts(parts []llm.MessageContentPart) []llm.MessageContentPart {
 	found := lo.CountValuesBy(parts, getOriginalDocument)
 	folded := make([]llm.MessageContentPart, 0, len(parts))
 	seen := make(map[*originalDocument]bool)
 
 	for _, part := range parts {
-		original := getOriginalDocument(part)
+		if original := getOriginalDocument(part); original != nil {
+			if seen[original] {
+				continue
+			}
 
-		switch {
-		case original == nil:
-		case found[original] != original.parts:
-			part.TransformerMetadata = lo.OmitByKeys(part.TransformerMetadata, []string{TransformerMetadataKeyAnthropicDocument})
-		case seen[original]:
-			continue
-		default:
 			seen[original] = true
+
+			if found[original] != original.parts {
+				part.TransformerMetadata = lo.Assign(part.TransformerMetadata, map[string]any{
+					TransformerMetadataKeyAnthropicDocument: rebuildDocument(original, parts),
+				})
+			}
 		}
 
 		folded = append(folded, part)
 	}
 
 	return folded
+}
+
+// rebuildDocument makes a document block from the parts that are left of the
+// original one. Its title and context are among them, as text.
+func rebuildDocument(original *originalDocument, parts []llm.MessageContentPart) *originalDocument {
+	block := original.block
+	block.Title, block.Context, block.CacheControl = "", "", nil
+
+	var left []llm.MessageContentPart
+
+	for _, part := range parts {
+		if getOriginalDocument(part) != original {
+			continue
+		}
+
+		block.CacheControl = convertToAnthropicCacheControl(part.CacheControl)
+		left = append(left, llm.MessageContentPart{Type: part.Type, Text: part.Text, ImageURL: part.ImageURL})
+	}
+
+	block.Source = &ImageSource{
+		Type:    "content",
+		Content: convertToAnthropicTrivialContent(llm.MessageContent{MultipleContent: left}),
+	}
+
+	return &originalDocument{block: block, parts: len(left)}
 }
 
 // convertDocumentPartToAnthropicBlock returns the original block for a part that
