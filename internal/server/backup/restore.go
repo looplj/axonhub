@@ -70,9 +70,12 @@ func (svc *BackupService) Restore(ctx context.Context, data io.Reader, opts Rest
 	if err := checkBackupOwner(txCtx, txClient); err != nil {
 		return err
 	}
+	if !opts.IncludeProjects && len(opts.OrganizationUserMappings) > 0 {
+		return fmt.Errorf("organization user mappings require project restore")
+	}
 	if opts.IncludeProjects {
 		if _, err := authz.RunAsHost(txCtx, txClient, "validate-organization-ledger-actors", func(host context.Context) (struct{}, error) {
-			return struct{}{}, backupData.resolveOrganizationUsers(host, txClient, ledger, opts.OrganizationUserIDs)
+			return struct{}{}, backupData.resolveOrganizationUsers(host, txClient, ledger, opts)
 		}); err != nil {
 			return err
 		}

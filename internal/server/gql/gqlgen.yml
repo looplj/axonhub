@@ -388,6 +388,9 @@ models:
   BackupOptionsInput:
     model:
       - github.com/looplj/axonhub/internal/server/backup.BackupOptions
+  OrganizationUserMappingInput:
+    model:
+      - github.com/looplj/axonhub/internal/server/backup.OrganizationUserMapping
   RestoreOptionsInput:
     model:
       - github.com/looplj/axonhub/internal/server/backup.RestoreOptions
