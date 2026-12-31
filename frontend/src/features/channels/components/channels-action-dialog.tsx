@@ -409,6 +409,7 @@ function MissingModelsReview({
   return (
     <ConfirmDialog
       open
+      className='max-h-[90dvh] auto-rows-max overflow-y-auto'
       onOpenChange={onClose}
       title={t('channels.dialogs.fetchModels.missingTitle')}
       desc={t('channels.dialogs.fetchModels.missingDescription')}
