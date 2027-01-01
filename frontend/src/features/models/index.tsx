@@ -18,12 +18,14 @@ import ModelsProvider, { useModels } from './context/models-context';
 import { useQueryAllModels } from './data/models';
 import { ModelsCatalogStatus } from './components/models-catalog-status';
 import { useDevelopersData } from './data/providers';
+import { DEFAULT_STATUSES } from '@/lib/archive-visibility';
 
 function ModelsContent() {
   useDevelopersData();
   const { t } = useTranslation();
   const { modelPermissions } = usePermissions();
   const [nameFilter, setNameFilter] = useState<string>('');
+  const [statusFilter, setStatusFilter] = useState<string[]>([]);
   const [sorting, setSorting] = useState<SortingState>(() => {
     const stored = localStorage.getItem('models-table-sorting');
     if (stored) {
@@ -42,14 +44,18 @@ function ModelsContent() {
 
   const debouncedNameFilter = useDebounce(nameFilter, 300);
 
-  const whereClause = (() => {
+  const whereClause = useMemo(() => {
+    const statusIn = statusFilter.length > 0 ? statusFilter : [...DEFAULT_STATUSES];
     if (debouncedNameFilter) {
       return {
-        or: [{ nameContainsFold: debouncedNameFilter }, { modelIDContainsFold: debouncedNameFilter }],
+        and: [
+          { or: [{ nameContainsFold: debouncedNameFilter }, { modelIDContainsFold: debouncedNameFilter }] },
+          { statusIn },
+        ],
       };
     }
-    return undefined;
-  })();
+    return { statusIn };
+  }, [debouncedNameFilter, statusFilter]);
 
   const { data, isLoading } = useQueryAllModels({
     where: whereClause,
@@ -62,6 +68,10 @@ function ModelsContent() {
     [setNameFilter]
   );
 
+  const handleStatusFilterChange = useCallback((filters: string[]) => {
+    setStatusFilter(filters);
+  }, []);
+
   const columns = useMemo(() => createColumns(t, modelPermissions.canWrite), [t, modelPermissions.canWrite]);
 
   return (
@@ -72,9 +82,11 @@ function ModelsContent() {
         loading={isLoading}
         totalCount={data?.totalCount}
         nameFilter={nameFilter}
+        statusFilter={statusFilter}
         sorting={sorting}
         onSortingChange={setSorting}
         onNameFilterChange={handleNameFilterChange}
+        onStatusFilterChange={handleStatusFilterChange}
         canWrite={modelPermissions.canWrite}
       />
     </div>

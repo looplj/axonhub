@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { systemApi } from '@/lib/api-client';
@@ -37,6 +37,7 @@ export function useSystemStatus() {
 
 export function useInitializeSystem() {
   const router = useRouter();
+  const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: async (input: InitializeSystemInput): Promise<InitializeSystemPayload> => {
@@ -44,6 +45,7 @@ export function useInitializeSystem() {
     },
     onSuccess: (data) => {
       if (data.success) {
+        queryClient.setQueryData(['systemStatus'], { isInitialized: true });
         toast.success(data.message);
 
         // 初始化成功后跳转到登录页面
