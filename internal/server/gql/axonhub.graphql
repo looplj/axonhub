@@ -1010,6 +1010,15 @@ type RequestMetadata {
   cachedTokens: Int
 }
 
+type RequestBodySize {
+  requestID: ID!
+  requestBodySize: Int
+}
+
+extend type RequestConnection {
+  requestBodySizes: [RequestBodySize!] @goField(forceResolver: true)
+}
+
 type Span {
   id: String!
   type: String!
@@ -1107,6 +1116,7 @@ type Mutation {
   saveChannelEndpoints(input: SaveChannelEndpointsInput!): Channel!
   detectChannelEndpoints(input: DetectChannelEndpointsInput!): DetectChannelEndpointsPayload!
   updateChannelStatus(id: ID!, status: ChannelStatus!): Channel!
+  setChannelManuallyRemoved(id: ID!, removed: Boolean!): Channel!
   deleteChannel(id: ID!): Boolean!
   bulkArchiveChannels(ids: [ID!]!): Boolean!
   bulkDisableChannels(ids: [ID!]!): Boolean!

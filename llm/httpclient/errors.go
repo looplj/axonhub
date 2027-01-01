@@ -52,14 +52,26 @@ func ParseRetryAfter(err error) (time.Duration, bool) {
 	}
 
 	// 1. Try to parse as integer seconds (delta-seconds)
-	if seconds, err := strconv.Atoi(value); err == nil {
-		if seconds <= 0 {
-			return 0, true
+	if value[0] != '+' {
+		if seconds, err := strconv.ParseInt(value, 10, 64); err == nil {
+			if seconds <= 0 {
+				return 0, true
+			}
+
+			maxSeconds := int64(MaxRetryAfterDuration / time.Second)
+			if seconds > maxSeconds {
+				return MaxRetryAfterDuration, true
+			}
+
+			return time.Duration(seconds) * time.Second, true
+		} else if errors.Is(err, strconv.ErrRange) {
+			if value[0] == '-' && isASCIIUnsignedDigits(value[1:]) {
+				return 0, true
+			}
+			if isASCIIUnsignedDigits(value) {
+				return MaxRetryAfterDuration, true
+			}
 		}
-
-		duration := time.Duration(seconds) * time.Second
-
-		return min(duration, MaxRetryAfterDuration), true
 	}
 
 	// 2. Try to parse as HTTP-date
@@ -74,6 +86,20 @@ func ParseRetryAfter(err error) (time.Duration, bool) {
 
 	// 3. Failed to parse, use default
 	return DefaultRetryAfterSeconds * time.Second, true
+}
+
+func isASCIIUnsignedDigits(value string) bool {
+	if value == "" {
+		return false
+	}
+
+	for i := 0; i < len(value); i++ {
+		if value[i] < '0' || value[i] > '9' {
+			return false
+		}
+	}
+
+	return true
 }
 
 type Error struct {

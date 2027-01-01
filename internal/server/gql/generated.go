@@ -87,6 +87,7 @@ type ResolverRoot interface {
 	ProviderQuotaStatus() ProviderQuotaStatusResolver
 	Query() QueryResolver
 	Request() RequestResolver
+	RequestConnection() RequestConnectionResolver
 	RequestExecution() RequestExecutionResolver
 	Role() RoleResolver
 	Segment() SegmentResolver
@@ -447,6 +448,7 @@ type ComplexityRoot struct {
 		ProviderQuotaStatus     func(childComplexity int) int
 		Remark                  func(childComplexity int) int
 		Requests                func(childComplexity int, after *entgql.Cursor[int], first *int, before *entgql.Cursor[int], last *int, orderBy *ent.RequestOrder, where *ent.RequestWhereInput) int
+		RoutingPaused           func(childComplexity int) int
 		Settings                func(childComplexity int) int
 		Status                  func(childComplexity int) int
 		SupportedModels         func(childComplexity int) int
@@ -1233,6 +1235,7 @@ type ComplexityRoot struct {
 		SaveChannelEndpoints                  func(childComplexity int, input biz.SaveChannelEndpointsInput) int
 		SaveChannelModelPrices                func(childComplexity int, channelID objects.GUID, input []*biz.SaveChannelModelPriceInput) int
 		SaveProxyPreset                       func(childComplexity int, input biz.ProxyPreset) int
+		SetChannelManuallyRemoved             func(childComplexity int, id objects.GUID, removed bool) int
 		SetPluginKv                           func(childComplexity int, namespace *string, key string, value string, ttlSeconds *int) int
 		SyncChannelModels                     func(childComplexity int, channelID objects.GUID, pattern *string) int
 		TestChannel                           func(childComplexity int, input TestChannelInput) int
@@ -1886,10 +1889,16 @@ type ComplexityRoot struct {
 		UserAgent                  func(childComplexity int) int
 	}
 
+	RequestBodySize struct {
+		RequestBodySize func(childComplexity int) int
+		RequestID       func(childComplexity int) int
+	}
+
 	RequestConnection struct {
-		Edges      func(childComplexity int) int
-		PageInfo   func(childComplexity int) int
-		TotalCount func(childComplexity int) int
+		Edges            func(childComplexity int) int
+		PageInfo         func(childComplexity int) int
+		RequestBodySizes func(childComplexity int) int
+		TotalCount       func(childComplexity int) int
 	}
 
 	RequestEdge struct {
@@ -2615,6 +2624,7 @@ type MutationResolver interface {
 	SaveChannelEndpoints(ctx context.Context, input biz.SaveChannelEndpointsInput) (*ent.Channel, error)
 	DetectChannelEndpoints(ctx context.Context, input biz.DetectChannelEndpointsInput) (*biz.DetectChannelEndpointsPayload, error)
 	UpdateChannelStatus(ctx context.Context, id objects.GUID, status channel.Status) (*ent.Channel, error)
+	SetChannelManuallyRemoved(ctx context.Context, id objects.GUID, removed bool) (*ent.Channel, error)
 	DeleteChannel(ctx context.Context, id objects.GUID) (bool, error)
 	BulkArchiveChannels(ctx context.Context, ids []*objects.GUID) (bool, error)
 	BulkDisableChannels(ctx context.Context, ids []*objects.GUID) (bool, error)
@@ -2894,6 +2904,9 @@ type RequestResolver interface {
 	ChannelID(ctx context.Context, obj *ent.Request) (*objects.GUID, error)
 
 	Channel(ctx context.Context, obj *ent.Request) (*ent.Channel, error)
+}
+type RequestConnectionResolver interface {
+	RequestBodySizes(ctx context.Context, obj *ent.RequestConnection) ([]*biz.RequestBodySize, error)
 }
 type RequestExecutionResolver interface {
 	ID(ctx context.Context, obj *ent.RequestExecution) (*objects.GUID, error)
@@ -4350,6 +4363,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Channel.Requests(childComplexity, args["after"].(*entgql.Cursor[int]), args["first"].(*int), args["before"].(*entgql.Cursor[int]), args["last"].(*int), args["orderBy"].(*ent.RequestOrder), args["where"].(*ent.RequestWhereInput)), true
+	case "Channel.routingPaused":
+		if e.complexity.Channel.RoutingPaused == nil {
+			break
+		}
+
+		return e.complexity.Channel.RoutingPaused(childComplexity), true
 	case "Channel.settings":
 		if e.complexity.Channel.Settings == nil {
 			break
@@ -7862,6 +7881,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Mutation.SaveProxyPreset(childComplexity, args["input"].(biz.ProxyPreset)), true
+	case "Mutation.setChannelManuallyRemoved":
+		if e.complexity.Mutation.SetChannelManuallyRemoved == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_setChannelManuallyRemoved_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.SetChannelManuallyRemoved(childComplexity, args["id"].(objects.GUID), args["removed"].(bool)), true
 	case "Mutation.setPluginKV":
 		if e.complexity.Mutation.SetPluginKv == nil {
 			break
@@ -11296,6 +11326,19 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.Request.UserAgent(childComplexity), true
 
+	case "RequestBodySize.requestBodySize":
+		if e.complexity.RequestBodySize.RequestBodySize == nil {
+			break
+		}
+
+		return e.complexity.RequestBodySize.RequestBodySize(childComplexity), true
+	case "RequestBodySize.requestID":
+		if e.complexity.RequestBodySize.RequestID == nil {
+			break
+		}
+
+		return e.complexity.RequestBodySize.RequestID(childComplexity), true
+
 	case "RequestConnection.edges":
 		if e.complexity.RequestConnection.Edges == nil {
 			break
@@ -11308,6 +11351,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.RequestConnection.PageInfo(childComplexity), true
+	case "RequestConnection.requestBodySizes":
+		if e.complexity.RequestConnection.RequestBodySizes == nil {
+			break
+		}
+
+		return e.complexity.RequestConnection.RequestBodySizes(childComplexity), true
 	case "RequestConnection.totalCount":
 		if e.complexity.RequestConnection.TotalCount == nil {
 			break
@@ -15505,6 +15554,22 @@ func (ec *executionContext) field_Mutation_saveProxyPreset_args(ctx context.Cont
 	return args, nil
 }
 
+func (ec *executionContext) field_Mutation_setChannelManuallyRemoved_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "id", ec.unmarshalNID2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGUID)
+	if err != nil {
+		return nil, err
+	}
+	args["id"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "removed", ec.unmarshalNBoolean2bool)
+	if err != nil {
+		return nil, err
+	}
+	args["removed"] = arg1
+	return args, nil
+}
+
 func (ec *executionContext) field_Mutation_setPluginKV_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -18631,6 +18696,8 @@ func (ec *executionContext) fieldContext_APIKey_requests(ctx context.Context, fi
 				return ec.fieldContext_RequestConnection_pageInfo(ctx, field)
 			case "totalCount":
 				return ec.fieldContext_RequestConnection_totalCount(ctx, field)
+			case "requestBodySizes":
+				return ec.fieldContext_RequestConnection_requestBodySizes(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RequestConnection", field.Name)
 		},
@@ -21593,6 +21660,8 @@ func (ec *executionContext) fieldContext_ApplyChannelOverrideTemplatePayload_cha
 				return ec.fieldContext_Channel_name(ctx, field)
 			case "status":
 				return ec.fieldContext_Channel_status(ctx, field)
+			case "routingPaused":
+				return ec.fieldContext_Channel_routingPaused(ctx, field)
 			case "supportedModels":
 				return ec.fieldContext_Channel_supportedModels(ctx, field)
 			case "manualModels":
@@ -22609,6 +22678,8 @@ func (ec *executionContext) fieldContext_BulkImportChannelsResult_channels(_ con
 				return ec.fieldContext_Channel_name(ctx, field)
 			case "status":
 				return ec.fieldContext_Channel_status(ctx, field)
+			case "routingPaused":
+				return ec.fieldContext_Channel_routingPaused(ctx, field)
 			case "supportedModels":
 				return ec.fieldContext_Channel_supportedModels(ctx, field)
 			case "manualModels":
@@ -22762,6 +22833,8 @@ func (ec *executionContext) fieldContext_BulkUpdateChannelAutoDisablePayload_cha
 				return ec.fieldContext_Channel_name(ctx, field)
 			case "status":
 				return ec.fieldContext_Channel_status(ctx, field)
+			case "routingPaused":
+				return ec.fieldContext_Channel_routingPaused(ctx, field)
 			case "supportedModels":
 				return ec.fieldContext_Channel_supportedModels(ctx, field)
 			case "manualModels":
@@ -22915,6 +22988,8 @@ func (ec *executionContext) fieldContext_BulkUpdateChannelOrderingResult_channel
 				return ec.fieldContext_Channel_name(ctx, field)
 			case "status":
 				return ec.fieldContext_Channel_status(ctx, field)
+			case "routingPaused":
+				return ec.fieldContext_Channel_routingPaused(ctx, field)
 			case "supportedModels":
 				return ec.fieldContext_Channel_supportedModels(ctx, field)
 			case "manualModels":
@@ -24586,6 +24661,35 @@ func (ec *executionContext) fieldContext_Channel_status(_ context.Context, field
 	return fc, nil
 }
 
+func (ec *executionContext) _Channel_routingPaused(ctx context.Context, field graphql.CollectedField, obj *ent.Channel) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Channel_routingPaused,
+		func(ctx context.Context) (any, error) {
+			return obj.RoutingPaused, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Channel_routingPaused(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Channel",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Channel_supportedModels(ctx context.Context, field graphql.CollectedField, obj *ent.Channel) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -25099,6 +25203,8 @@ func (ec *executionContext) fieldContext_Channel_requests(ctx context.Context, f
 				return ec.fieldContext_RequestConnection_pageInfo(ctx, field)
 			case "totalCount":
 				return ec.fieldContext_RequestConnection_totalCount(ctx, field)
+			case "requestBodySizes":
+				return ec.fieldContext_RequestConnection_requestBodySizes(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RequestConnection", field.Name)
 		},
@@ -25957,6 +26063,8 @@ func (ec *executionContext) fieldContext_ChannelEdge_node(_ context.Context, fie
 				return ec.fieldContext_Channel_name(ctx, field)
 			case "status":
 				return ec.fieldContext_Channel_status(ctx, field)
+			case "routingPaused":
+				return ec.fieldContext_Channel_routingPaused(ctx, field)
 			case "supportedModels":
 				return ec.fieldContext_Channel_supportedModels(ctx, field)
 			case "manualModels":
@@ -26725,6 +26833,8 @@ func (ec *executionContext) fieldContext_ChannelModelPrice_channel(_ context.Con
 				return ec.fieldContext_Channel_name(ctx, field)
 			case "status":
 				return ec.fieldContext_Channel_status(ctx, field)
+			case "routingPaused":
+				return ec.fieldContext_Channel_routingPaused(ctx, field)
 			case "supportedModels":
 				return ec.fieldContext_Channel_supportedModels(ctx, field)
 			case "manualModels":
@@ -28726,6 +28836,8 @@ func (ec *executionContext) fieldContext_ChannelProbe_channel(_ context.Context,
 				return ec.fieldContext_Channel_name(ctx, field)
 			case "status":
 				return ec.fieldContext_Channel_status(ctx, field)
+			case "routingPaused":
+				return ec.fieldContext_Channel_routingPaused(ctx, field)
 			case "supportedModels":
 				return ec.fieldContext_Channel_supportedModels(ctx, field)
 			case "manualModels":
@@ -31632,6 +31744,8 @@ func (ec *executionContext) fieldContext_ClearChannelOverrideTemplatesPayload_ch
 				return ec.fieldContext_Channel_name(ctx, field)
 			case "status":
 				return ec.fieldContext_Channel_status(ctx, field)
+			case "routingPaused":
+				return ec.fieldContext_Channel_routingPaused(ctx, field)
 			case "supportedModels":
 				return ec.fieldContext_Channel_supportedModels(ctx, field)
 			case "manualModels":
@@ -33026,6 +33140,8 @@ func (ec *executionContext) fieldContext_DataStorage_requests(ctx context.Contex
 				return ec.fieldContext_RequestConnection_pageInfo(ctx, field)
 			case "totalCount":
 				return ec.fieldContext_RequestConnection_totalCount(ctx, field)
+			case "requestBodySizes":
+				return ec.fieldContext_RequestConnection_requestBodySizes(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RequestConnection", field.Name)
 		},
@@ -37271,6 +37387,8 @@ func (ec *executionContext) fieldContext_ModelChannelConnection_channel(_ contex
 				return ec.fieldContext_Channel_name(ctx, field)
 			case "status":
 				return ec.fieldContext_Channel_status(ctx, field)
+			case "routingPaused":
+				return ec.fieldContext_Channel_routingPaused(ctx, field)
 			case "supportedModels":
 				return ec.fieldContext_Channel_supportedModels(ctx, field)
 			case "manualModels":
@@ -38568,6 +38686,8 @@ func (ec *executionContext) fieldContext_Mutation_createChannel(ctx context.Cont
 				return ec.fieldContext_Channel_name(ctx, field)
 			case "status":
 				return ec.fieldContext_Channel_status(ctx, field)
+			case "routingPaused":
+				return ec.fieldContext_Channel_routingPaused(ctx, field)
 			case "supportedModels":
 				return ec.fieldContext_Channel_supportedModels(ctx, field)
 			case "manualModels":
@@ -38675,6 +38795,8 @@ func (ec *executionContext) fieldContext_Mutation_duplicateChannel(ctx context.C
 				return ec.fieldContext_Channel_name(ctx, field)
 			case "status":
 				return ec.fieldContext_Channel_status(ctx, field)
+			case "routingPaused":
+				return ec.fieldContext_Channel_routingPaused(ctx, field)
 			case "supportedModels":
 				return ec.fieldContext_Channel_supportedModels(ctx, field)
 			case "manualModels":
@@ -38782,6 +38904,8 @@ func (ec *executionContext) fieldContext_Mutation_bulkCreateChannels(ctx context
 				return ec.fieldContext_Channel_name(ctx, field)
 			case "status":
 				return ec.fieldContext_Channel_status(ctx, field)
+			case "routingPaused":
+				return ec.fieldContext_Channel_routingPaused(ctx, field)
 			case "supportedModels":
 				return ec.fieldContext_Channel_supportedModels(ctx, field)
 			case "manualModels":
@@ -38889,6 +39013,8 @@ func (ec *executionContext) fieldContext_Mutation_updateChannel(ctx context.Cont
 				return ec.fieldContext_Channel_name(ctx, field)
 			case "status":
 				return ec.fieldContext_Channel_status(ctx, field)
+			case "routingPaused":
+				return ec.fieldContext_Channel_routingPaused(ctx, field)
 			case "supportedModels":
 				return ec.fieldContext_Channel_supportedModels(ctx, field)
 			case "manualModels":
@@ -38996,6 +39122,8 @@ func (ec *executionContext) fieldContext_Mutation_updateChannelSettings(ctx cont
 				return ec.fieldContext_Channel_name(ctx, field)
 			case "status":
 				return ec.fieldContext_Channel_status(ctx, field)
+			case "routingPaused":
+				return ec.fieldContext_Channel_routingPaused(ctx, field)
 			case "supportedModels":
 				return ec.fieldContext_Channel_supportedModels(ctx, field)
 			case "manualModels":
@@ -39103,6 +39231,8 @@ func (ec *executionContext) fieldContext_Mutation_saveChannelEndpoints(ctx conte
 				return ec.fieldContext_Channel_name(ctx, field)
 			case "status":
 				return ec.fieldContext_Channel_status(ctx, field)
+			case "routingPaused":
+				return ec.fieldContext_Channel_routingPaused(ctx, field)
 			case "supportedModels":
 				return ec.fieldContext_Channel_supportedModels(ctx, field)
 			case "manualModels":
@@ -39255,6 +39385,8 @@ func (ec *executionContext) fieldContext_Mutation_updateChannelStatus(ctx contex
 				return ec.fieldContext_Channel_name(ctx, field)
 			case "status":
 				return ec.fieldContext_Channel_status(ctx, field)
+			case "routingPaused":
+				return ec.fieldContext_Channel_routingPaused(ctx, field)
 			case "supportedModels":
 				return ec.fieldContext_Channel_supportedModels(ctx, field)
 			case "manualModels":
@@ -39317,6 +39449,115 @@ func (ec *executionContext) fieldContext_Mutation_updateChannelStatus(ctx contex
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Mutation_updateChannelStatus_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_setChannelManuallyRemoved(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Mutation_setChannelManuallyRemoved,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Mutation().SetChannelManuallyRemoved(ctx, fc.Args["id"].(objects.GUID), fc.Args["removed"].(bool))
+		},
+		nil,
+		ec.marshalNChannel2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚐChannel,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Mutation_setChannelManuallyRemoved(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_Channel_id(ctx, field)
+			case "createdAt":
+				return ec.fieldContext_Channel_createdAt(ctx, field)
+			case "updatedAt":
+				return ec.fieldContext_Channel_updatedAt(ctx, field)
+			case "type":
+				return ec.fieldContext_Channel_type(ctx, field)
+			case "baseURL":
+				return ec.fieldContext_Channel_baseURL(ctx, field)
+			case "name":
+				return ec.fieldContext_Channel_name(ctx, field)
+			case "status":
+				return ec.fieldContext_Channel_status(ctx, field)
+			case "routingPaused":
+				return ec.fieldContext_Channel_routingPaused(ctx, field)
+			case "supportedModels":
+				return ec.fieldContext_Channel_supportedModels(ctx, field)
+			case "manualModels":
+				return ec.fieldContext_Channel_manualModels(ctx, field)
+			case "autoSyncSupportedModels":
+				return ec.fieldContext_Channel_autoSyncSupportedModels(ctx, field)
+			case "autoSyncModelPattern":
+				return ec.fieldContext_Channel_autoSyncModelPattern(ctx, field)
+			case "tags":
+				return ec.fieldContext_Channel_tags(ctx, field)
+			case "defaultTestModel":
+				return ec.fieldContext_Channel_defaultTestModel(ctx, field)
+			case "policies":
+				return ec.fieldContext_Channel_policies(ctx, field)
+			case "settings":
+				return ec.fieldContext_Channel_settings(ctx, field)
+			case "orderingWeight":
+				return ec.fieldContext_Channel_orderingWeight(ctx, field)
+			case "errorMessage":
+				return ec.fieldContext_Channel_errorMessage(ctx, field)
+			case "autoDisabledAt":
+				return ec.fieldContext_Channel_autoDisabledAt(ctx, field)
+			case "autoDisableExpiresAt":
+				return ec.fieldContext_Channel_autoDisableExpiresAt(ctx, field)
+			case "remark":
+				return ec.fieldContext_Channel_remark(ctx, field)
+			case "endpoints":
+				return ec.fieldContext_Channel_endpoints(ctx, field)
+			case "requests":
+				return ec.fieldContext_Channel_requests(ctx, field)
+			case "executions":
+				return ec.fieldContext_Channel_executions(ctx, field)
+			case "usageLogs":
+				return ec.fieldContext_Channel_usageLogs(ctx, field)
+			case "channelProbes":
+				return ec.fieldContext_Channel_channelProbes(ctx, field)
+			case "channelModelPrices":
+				return ec.fieldContext_Channel_channelModelPrices(ctx, field)
+			case "providerQuotaStatus":
+				return ec.fieldContext_Channel_providerQuotaStatus(ctx, field)
+			case "defaultEndpoints":
+				return ec.fieldContext_Channel_defaultEndpoints(ctx, field)
+			case "allModelEntries":
+				return ec.fieldContext_Channel_allModelEntries(ctx, field)
+			case "credentials":
+				return ec.fieldContext_Channel_credentials(ctx, field)
+			case "disabledAPIKeys":
+				return ec.fieldContext_Channel_disabledAPIKeys(ctx, field)
+			case "liveLimiterStats":
+				return ec.fieldContext_Channel_liveLimiterStats(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type Channel", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_setChannelManuallyRemoved_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -51573,6 +51814,8 @@ func (ec *executionContext) fieldContext_Project_requests(ctx context.Context, f
 				return ec.fieldContext_RequestConnection_pageInfo(ctx, field)
 			case "totalCount":
 				return ec.fieldContext_RequestConnection_totalCount(ctx, field)
+			case "requestBodySizes":
+				return ec.fieldContext_RequestConnection_requestBodySizes(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RequestConnection", field.Name)
 		},
@@ -54204,6 +54447,8 @@ func (ec *executionContext) fieldContext_ProviderQuotaStatus_channel(_ context.C
 				return ec.fieldContext_Channel_name(ctx, field)
 			case "status":
 				return ec.fieldContext_Channel_status(ctx, field)
+			case "routingPaused":
+				return ec.fieldContext_Channel_routingPaused(ctx, field)
 			case "supportedModels":
 				return ec.fieldContext_Channel_supportedModels(ctx, field)
 			case "manualModels":
@@ -55241,6 +55486,8 @@ func (ec *executionContext) fieldContext_Query_requests(ctx context.Context, fie
 				return ec.fieldContext_RequestConnection_pageInfo(ctx, field)
 			case "totalCount":
 				return ec.fieldContext_RequestConnection_totalCount(ctx, field)
+			case "requestBodySizes":
+				return ec.fieldContext_RequestConnection_requestBodySizes(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RequestConnection", field.Name)
 		},
@@ -55543,6 +55790,8 @@ func (ec *executionContext) fieldContext_Query_allChannelSummarys(ctx context.Co
 				return ec.fieldContext_Channel_name(ctx, field)
 			case "status":
 				return ec.fieldContext_Channel_status(ctx, field)
+			case "routingPaused":
+				return ec.fieldContext_Channel_routingPaused(ctx, field)
 			case "supportedModels":
 				return ec.fieldContext_Channel_supportedModels(ctx, field)
 			case "manualModels":
@@ -55767,6 +56016,8 @@ func (ec *executionContext) fieldContext_Query_queryRequests(ctx context.Context
 				return ec.fieldContext_RequestConnection_pageInfo(ctx, field)
 			case "totalCount":
 				return ec.fieldContext_RequestConnection_totalCount(ctx, field)
+			case "requestBodySizes":
+				return ec.fieldContext_RequestConnection_requestBodySizes(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RequestConnection", field.Name)
 		},
@@ -60588,6 +60839,8 @@ func (ec *executionContext) fieldContext_Request_channel(_ context.Context, fiel
 				return ec.fieldContext_Channel_name(ctx, field)
 			case "status":
 				return ec.fieldContext_Channel_status(ctx, field)
+			case "routingPaused":
+				return ec.fieldContext_Channel_routingPaused(ctx, field)
 			case "supportedModels":
 				return ec.fieldContext_Channel_supportedModels(ctx, field)
 			case "manualModels":
@@ -60694,6 +60947,64 @@ func (ec *executionContext) fieldContext_Request_usageLogs(ctx context.Context, 
 	return fc, nil
 }
 
+func (ec *executionContext) _RequestBodySize_requestID(ctx context.Context, field graphql.CollectedField, obj *biz.RequestBodySize) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RequestBodySize_requestID,
+		func(ctx context.Context) (any, error) {
+			return obj.RequestID, nil
+		},
+		nil,
+		ec.marshalNID2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGUID,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RequestBodySize_requestID(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RequestBodySize",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RequestBodySize_requestBodySize(ctx context.Context, field graphql.CollectedField, obj *biz.RequestBodySize) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RequestBodySize_requestBodySize,
+		func(ctx context.Context) (any, error) {
+			return obj.RequestBodySize, nil
+		},
+		nil,
+		ec.marshalOInt2ᚖint,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_RequestBodySize_requestBodySize(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RequestBodySize",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _RequestConnection_edges(ctx context.Context, field graphql.CollectedField, obj *ent.RequestConnection) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -60792,6 +61103,41 @@ func (ec *executionContext) fieldContext_RequestConnection_totalCount(_ context.
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RequestConnection_requestBodySizes(ctx context.Context, field graphql.CollectedField, obj *ent.RequestConnection) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RequestConnection_requestBodySizes,
+		func(ctx context.Context) (any, error) {
+			return ec.resolvers.RequestConnection().RequestBodySizes(ctx, obj)
+		},
+		nil,
+		ec.marshalORequestBodySize2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐRequestBodySizeᚄ,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_RequestConnection_requestBodySizes(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RequestConnection",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "requestID":
+				return ec.fieldContext_RequestBodySize_requestID(ctx, field)
+			case "requestBodySize":
+				return ec.fieldContext_RequestBodySize_requestBodySize(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RequestBodySize", field.Name)
 		},
 	}
 	return fc, nil
@@ -61882,6 +62228,8 @@ func (ec *executionContext) fieldContext_RequestExecution_channel(_ context.Cont
 				return ec.fieldContext_Channel_name(ctx, field)
 			case "status":
 				return ec.fieldContext_Channel_status(ctx, field)
+			case "routingPaused":
+				return ec.fieldContext_Channel_routingPaused(ctx, field)
 			case "supportedModels":
 				return ec.fieldContext_Channel_supportedModels(ctx, field)
 			case "manualModels":
@@ -68803,6 +69151,8 @@ func (ec *executionContext) fieldContext_Trace_requests(ctx context.Context, fie
 				return ec.fieldContext_RequestConnection_pageInfo(ctx, field)
 			case "totalCount":
 				return ec.fieldContext_RequestConnection_totalCount(ctx, field)
+			case "requestBodySizes":
+				return ec.fieldContext_RequestConnection_requestBodySizes(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RequestConnection", field.Name)
 		},
@@ -69502,6 +69852,8 @@ func (ec *executionContext) fieldContext_UnassociatedChannel_channel(_ context.C
 				return ec.fieldContext_Channel_name(ctx, field)
 			case "status":
 				return ec.fieldContext_Channel_status(ctx, field)
+			case "routingPaused":
+				return ec.fieldContext_Channel_routingPaused(ctx, field)
 			case "supportedModels":
 				return ec.fieldContext_Channel_supportedModels(ctx, field)
 			case "manualModels":
@@ -70616,6 +70968,8 @@ func (ec *executionContext) fieldContext_UsageLog_channel(_ context.Context, fie
 				return ec.fieldContext_Channel_name(ctx, field)
 			case "status":
 				return ec.fieldContext_Channel_status(ctx, field)
+			case "routingPaused":
+				return ec.fieldContext_Channel_routingPaused(ctx, field)
 			case "supportedModels":
 				return ec.fieldContext_Channel_supportedModels(ctx, field)
 			case "manualModels":
@@ -81047,7 +81401,7 @@ func (ec *executionContext) unmarshalInputChannelWhereInput(ctx context.Context,
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"not", "and", "or", "id", "idNEQ", "idIn", "idNotIn", "idGT", "idGTE", "idLT", "idLTE", "createdAt", "createdAtNEQ", "createdAtIn", "createdAtNotIn", "createdAtGT", "createdAtGTE", "createdAtLT", "createdAtLTE", "updatedAt", "updatedAtNEQ", "updatedAtIn", "updatedAtNotIn", "updatedAtGT", "updatedAtGTE", "updatedAtLT", "updatedAtLTE", "type", "typeNEQ", "typeIn", "typeNotIn", "baseURL", "baseURLNEQ", "baseURLIn", "baseURLNotIn", "baseURLGT", "baseURLGTE", "baseURLLT", "baseURLLTE", "baseURLContains", "baseURLHasPrefix", "baseURLHasSuffix", "baseURLIsNil", "baseURLNotNil", "baseURLEqualFold", "baseURLContainsFold", "name", "nameNEQ", "nameIn", "nameNotIn", "nameGT", "nameGTE", "nameLT", "nameLTE", "nameContains", "nameHasPrefix", "nameHasSuffix", "nameEqualFold", "nameContainsFold", "status", "statusNEQ", "statusIn", "statusNotIn", "autoSyncSupportedModels", "autoSyncSupportedModelsNEQ", "autoSyncModelPattern", "autoSyncModelPatternNEQ", "autoSyncModelPatternIn", "autoSyncModelPatternNotIn", "autoSyncModelPatternGT", "autoSyncModelPatternGTE", "autoSyncModelPatternLT", "autoSyncModelPatternLTE", "autoSyncModelPatternContains", "autoSyncModelPatternHasPrefix", "autoSyncModelPatternHasSuffix", "autoSyncModelPatternIsNil", "autoSyncModelPatternNotNil", "autoSyncModelPatternEqualFold", "autoSyncModelPatternContainsFold", "defaultTestModel", "defaultTestModelNEQ", "defaultTestModelIn", "defaultTestModelNotIn", "defaultTestModelGT", "defaultTestModelGTE", "defaultTestModelLT", "defaultTestModelLTE", "defaultTestModelContains", "defaultTestModelHasPrefix", "defaultTestModelHasSuffix", "defaultTestModelEqualFold", "defaultTestModelContainsFold", "orderingWeight", "orderingWeightNEQ", "orderingWeightIn", "orderingWeightNotIn", "orderingWeightGT", "orderingWeightGTE", "orderingWeightLT", "orderingWeightLTE", "errorMessage", "errorMessageNEQ", "errorMessageIn", "errorMessageNotIn", "errorMessageGT", "errorMessageGTE", "errorMessageLT", "errorMessageLTE", "errorMessageContains", "errorMessageHasPrefix", "errorMessageHasSuffix", "errorMessageIsNil", "errorMessageNotNil", "errorMessageEqualFold", "errorMessageContainsFold", "autoDisabledAt", "autoDisabledAtNEQ", "autoDisabledAtIn", "autoDisabledAtNotIn", "autoDisabledAtGT", "autoDisabledAtGTE", "autoDisabledAtLT", "autoDisabledAtLTE", "autoDisabledAtIsNil", "autoDisabledAtNotNil", "autoDisableExpiresAt", "autoDisableExpiresAtNEQ", "autoDisableExpiresAtIn", "autoDisableExpiresAtNotIn", "autoDisableExpiresAtGT", "autoDisableExpiresAtGTE", "autoDisableExpiresAtLT", "autoDisableExpiresAtLTE", "autoDisableExpiresAtIsNil", "autoDisableExpiresAtNotNil", "remark", "remarkNEQ", "remarkIn", "remarkNotIn", "remarkGT", "remarkGTE", "remarkLT", "remarkLTE", "remarkContains", "remarkHasPrefix", "remarkHasSuffix", "remarkIsNil", "remarkNotNil", "remarkEqualFold", "remarkContainsFold", "hasRequests", "hasRequestsWith", "hasExecutions", "hasExecutionsWith", "hasUsageLogs", "hasUsageLogsWith", "hasChannelProbes", "hasChannelProbesWith", "hasChannelModelPrices", "hasChannelModelPricesWith", "hasProviderQuotaStatus", "hasProviderQuotaStatusWith"}
+	fieldsInOrder := [...]string{"not", "and", "or", "id", "idNEQ", "idIn", "idNotIn", "idGT", "idGTE", "idLT", "idLTE", "createdAt", "createdAtNEQ", "createdAtIn", "createdAtNotIn", "createdAtGT", "createdAtGTE", "createdAtLT", "createdAtLTE", "updatedAt", "updatedAtNEQ", "updatedAtIn", "updatedAtNotIn", "updatedAtGT", "updatedAtGTE", "updatedAtLT", "updatedAtLTE", "type", "typeNEQ", "typeIn", "typeNotIn", "baseURL", "baseURLNEQ", "baseURLIn", "baseURLNotIn", "baseURLGT", "baseURLGTE", "baseURLLT", "baseURLLTE", "baseURLContains", "baseURLHasPrefix", "baseURLHasSuffix", "baseURLIsNil", "baseURLNotNil", "baseURLEqualFold", "baseURLContainsFold", "name", "nameNEQ", "nameIn", "nameNotIn", "nameGT", "nameGTE", "nameLT", "nameLTE", "nameContains", "nameHasPrefix", "nameHasSuffix", "nameEqualFold", "nameContainsFold", "status", "statusNEQ", "statusIn", "statusNotIn", "routingPaused", "routingPausedNEQ", "autoSyncSupportedModels", "autoSyncSupportedModelsNEQ", "autoSyncModelPattern", "autoSyncModelPatternNEQ", "autoSyncModelPatternIn", "autoSyncModelPatternNotIn", "autoSyncModelPatternGT", "autoSyncModelPatternGTE", "autoSyncModelPatternLT", "autoSyncModelPatternLTE", "autoSyncModelPatternContains", "autoSyncModelPatternHasPrefix", "autoSyncModelPatternHasSuffix", "autoSyncModelPatternIsNil", "autoSyncModelPatternNotNil", "autoSyncModelPatternEqualFold", "autoSyncModelPatternContainsFold", "defaultTestModel", "defaultTestModelNEQ", "defaultTestModelIn", "defaultTestModelNotIn", "defaultTestModelGT", "defaultTestModelGTE", "defaultTestModelLT", "defaultTestModelLTE", "defaultTestModelContains", "defaultTestModelHasPrefix", "defaultTestModelHasSuffix", "defaultTestModelEqualFold", "defaultTestModelContainsFold", "orderingWeight", "orderingWeightNEQ", "orderingWeightIn", "orderingWeightNotIn", "orderingWeightGT", "orderingWeightGTE", "orderingWeightLT", "orderingWeightLTE", "errorMessage", "errorMessageNEQ", "errorMessageIn", "errorMessageNotIn", "errorMessageGT", "errorMessageGTE", "errorMessageLT", "errorMessageLTE", "errorMessageContains", "errorMessageHasPrefix", "errorMessageHasSuffix", "errorMessageIsNil", "errorMessageNotNil", "errorMessageEqualFold", "errorMessageContainsFold", "autoDisabledAt", "autoDisabledAtNEQ", "autoDisabledAtIn", "autoDisabledAtNotIn", "autoDisabledAtGT", "autoDisabledAtGTE", "autoDisabledAtLT", "autoDisabledAtLTE", "autoDisabledAtIsNil", "autoDisabledAtNotNil", "autoDisableExpiresAt", "autoDisableExpiresAtNEQ", "autoDisableExpiresAtIn", "autoDisableExpiresAtNotIn", "autoDisableExpiresAtGT", "autoDisableExpiresAtGTE", "autoDisableExpiresAtLT", "autoDisableExpiresAtLTE", "autoDisableExpiresAtIsNil", "autoDisableExpiresAtNotNil", "remark", "remarkNEQ", "remarkIn", "remarkNotIn", "remarkGT", "remarkGTE", "remarkLT", "remarkLTE", "remarkContains", "remarkHasPrefix", "remarkHasSuffix", "remarkIsNil", "remarkNotNil", "remarkEqualFold", "remarkContainsFold", "hasRequests", "hasRequestsWith", "hasExecutions", "hasExecutionsWith", "hasUsageLogs", "hasUsageLogsWith", "hasChannelProbes", "hasChannelProbesWith", "hasChannelModelPrices", "hasChannelModelPricesWith", "hasProviderQuotaStatus", "hasProviderQuotaStatusWith"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -81527,6 +81881,20 @@ func (ec *executionContext) unmarshalInputChannelWhereInput(ctx context.Context,
 				return it, err
 			}
 			it.StatusNotIn = data
+		case "routingPaused":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("routingPaused"))
+			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.RoutingPaused = data
+		case "routingPausedNEQ":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("routingPausedNEQ"))
+			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.RoutingPausedNEQ = data
 		case "autoSyncSupportedModels":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("autoSyncSupportedModels"))
 			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
@@ -105838,6 +106206,11 @@ func (ec *executionContext) _Channel(ctx context.Context, sel ast.SelectionSet, 
 			if out.Values[i] == graphql.Null {
 				atomic.AddUint32(&out.Invalids, 1)
 			}
+		case "routingPaused":
+			out.Values[i] = ec._Channel_routingPaused(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				atomic.AddUint32(&out.Invalids, 1)
+			}
 		case "supportedModels":
 			out.Values[i] = ec._Channel_supportedModels(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -112154,6 +112527,13 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 		case "updateChannelStatus":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_updateChannelStatus(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "setChannelManuallyRemoved":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_setChannelManuallyRemoved(ctx, field)
 			})
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
@@ -119868,6 +120248,47 @@ func (ec *executionContext) _Request(ctx context.Context, sel ast.SelectionSet, 
 	return out
 }
 
+var requestBodySizeImplementors = []string{"RequestBodySize"}
+
+func (ec *executionContext) _RequestBodySize(ctx context.Context, sel ast.SelectionSet, obj *biz.RequestBodySize) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, requestBodySizeImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("RequestBodySize")
+		case "requestID":
+			out.Values[i] = ec._RequestBodySize_requestID(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "requestBodySize":
+			out.Values[i] = ec._RequestBodySize_requestBodySize(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var requestConnectionImplementors = []string{"RequestConnection"}
 
 func (ec *executionContext) _RequestConnection(ctx context.Context, sel ast.SelectionSet, obj *ent.RequestConnection) graphql.Marshaler {
@@ -119884,13 +120305,46 @@ func (ec *executionContext) _RequestConnection(ctx context.Context, sel ast.Sele
 		case "pageInfo":
 			out.Values[i] = ec._RequestConnection_pageInfo(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "totalCount":
 			out.Values[i] = ec._RequestConnection_totalCount(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
+		case "requestBodySizes":
+			field := field
+
+			innerFunc := func(ctx context.Context, _ *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._RequestConnection_requestBodySizes(ctx, field, obj)
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -132517,6 +132971,16 @@ func (ec *executionContext) marshalNRequest2ᚖgithubᚗcomᚋloopljᚋaxonhub�
 	return ec._Request(ctx, sel, v)
 }
 
+func (ec *executionContext) marshalNRequestBodySize2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐRequestBodySize(ctx context.Context, sel ast.SelectionSet, v *biz.RequestBodySize) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._RequestBodySize(ctx, sel, v)
+}
+
 func (ec *executionContext) marshalNRequestConnection2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚐRequestConnection(ctx context.Context, sel ast.SelectionSet, v ent.RequestConnection) graphql.Marshaler {
 	return ec._RequestConnection(ctx, sel, &v)
 }
@@ -139525,6 +139989,53 @@ func (ec *executionContext) marshalORequest2ᚖgithubᚗcomᚋloopljᚋaxonhub�
 		return graphql.Null
 	}
 	return ec._Request(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalORequestBodySize2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐRequestBodySizeᚄ(ctx context.Context, sel ast.SelectionSet, v []*biz.RequestBodySize) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNRequestBodySize2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐRequestBodySize(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
 }
 
 func (ec *executionContext) marshalORequestEdge2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚐRequestEdge(ctx context.Context, sel ast.SelectionSet, v []*ent.RequestEdge) graphql.Marshaler {

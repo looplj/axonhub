@@ -94,6 +94,10 @@ type ExchangeParams struct {
 type AutoRefreshOptions struct {
 	Interval      time.Duration
 	RefreshBefore time.Duration
+
+	// OnRefreshRejected runs once when a permanent OAuth error stops this
+	// TokenProvider loop. It receives only the allowlisted OAuth error code.
+	OnRefreshRejected func(code string)
 }
 
 const (
@@ -103,10 +107,11 @@ const (
 )
 
 type autoRefreshConfig struct {
-	refreshBefore    time.Duration
-	fallbackInterval time.Duration
-	failureBase      time.Duration
-	failureMax       time.Duration
+	onRefreshRejected func(string)
+	refreshBefore     time.Duration
+	fallbackInterval  time.Duration
+	failureBase       time.Duration
+	failureMax        time.Duration
 }
 
 type autoRefreshOutcome int
@@ -456,10 +461,11 @@ func (p *TokenProvider) StartAutoRefresh(ctx context.Context, opts AutoRefreshOp
 	}
 
 	cfg := autoRefreshConfig{
-		refreshBefore:    refreshBefore,
-		fallbackInterval: fallbackInterval,
-		failureBase:      fallbackInterval,
-		failureMax:       fallbackInterval * autoRefreshFailureMaxMultiplier,
+		onRefreshRejected: opts.OnRefreshRejected,
+		refreshBefore:     refreshBefore,
+		fallbackInterval:  fallbackInterval,
+		failureBase:       fallbackInterval,
+		failureMax:        fallbackInterval * autoRefreshFailureMaxMultiplier,
 	}
 
 	p.autoMu.Lock()
@@ -511,11 +517,14 @@ func (p *TokenProvider) runAutoRefresh(
 			return
 		}
 
-		switch p.runAutoRefreshOnce(autoCtx, cfg.refreshBefore) {
+		outcome, code := p.runAutoRefreshOnce(autoCtx, cfg.refreshBefore)
+		switch outcome {
 		case autoRefreshStopped:
 			return
 		case autoRefreshPermanentFailure:
-			p.retireAutoRefresh(id, cancel)
+			if p.retireAutoRefresh(id, cancel) && cfg.onRefreshRejected != nil {
+				cfg.onRefreshRejected(code)
+			}
 			return
 		case autoRefreshTransientFailure:
 			delay = backoff.next()
@@ -530,17 +539,19 @@ func (p *TokenProvider) runAutoRefresh(
 
 // retireAutoRefresh clears the loop state only when the finishing loop is still
 // the active one, so a concurrently started loop keeps its own cancellation.
-func (p *TokenProvider) retireAutoRefresh(id uint64, cancel context.CancelFunc) {
+func (p *TokenProvider) retireAutoRefresh(id uint64, cancel context.CancelFunc) bool {
 	p.autoMu.Lock()
-	if p.autoSeq == id && p.autoCancel != nil {
+	active := p.autoSeq == id && p.autoCancel != nil
+	if active {
 		p.autoCancel = nil
 	}
 	p.autoMu.Unlock()
 
 	cancel()
+	return active
 }
 
-func (p *TokenProvider) runAutoRefreshOnce(autoCtx context.Context, refreshBefore time.Duration) (outcome autoRefreshOutcome) {
+func (p *TokenProvider) runAutoRefreshOnce(autoCtx context.Context, refreshBefore time.Duration) (outcome autoRefreshOutcome, rejectionCode string) {
 	defer func() {
 		if r := recover(); r != nil {
 			slog.ErrorContext(autoCtx, "auto refresh token provider panicked", slog.Any("cause", r))
@@ -549,36 +560,37 @@ func (p *TokenProvider) runAutoRefreshOnce(autoCtx context.Context, refreshBefor
 	}()
 
 	if autoCtx.Err() != nil {
-		return autoRefreshStopped
+		return autoRefreshStopped, ""
 	}
 
 	if _, err := p.EnsureFresh(autoCtx, refreshBefore); err != nil {
 		if autoCtx.Err() != nil {
-			return autoRefreshStopped
+			return autoRefreshStopped, ""
 		}
 
 		attrs := []slog.Attr{slog.String("error", sanitizedOAuthRefreshError(err))}
 
-		if code := oauthRefreshErrorCode(err); code != "" {
-			attrs = append(attrs, slog.String("oauth_error", safeOAuthErrorCode(code)))
+		code, permanent := classifyOAuthRefreshError(err)
+		if code != "" {
+			attrs = append(attrs, slog.String("oauth_error", code))
 		}
 
-		if isPermanentOAuthRefreshError(err) {
+		if permanent {
 			slog.LogAttrs(autoCtx, slog.LevelWarn, "oauth token refresh rejected by provider; stopping automatic refresh", attrs...)
 
-			return autoRefreshPermanentFailure
+			return autoRefreshPermanentFailure, code
 		}
 
 		slog.LogAttrs(autoCtx, slog.LevelWarn, "failed to auto refresh token", attrs...)
 
-		return autoRefreshTransientFailure
+		return autoRefreshTransientFailure, ""
 	}
 
 	if autoCtx.Err() != nil {
-		return autoRefreshStopped
+		return autoRefreshStopped, ""
 	}
 
-	return autoRefreshSucceeded
+	return autoRefreshSucceeded, ""
 }
 
 func sleepForAutoRefresh(ctx context.Context, delay time.Duration) bool {
@@ -643,15 +655,15 @@ func safeOAuthErrorCode(code string) string {
 	return unknownOAuthErrorCode
 }
 
-func isPermanentOAuthRefreshError(err error) bool {
+// classifyOAuthRefreshError returns only codes safe for logs and callbacks.
+func classifyOAuthRefreshError(err error) (string, bool) {
 	code := oauthRefreshErrorCode(err)
 	if code == "" {
-		return false
+		return "", false
 	}
 
-	_, ok := permanentOAuthRefreshErrors[code]
-
-	return ok
+	_, permanent := permanentOAuthRefreshErrors[code]
+	return safeOAuthErrorCode(code), permanent
 }
 
 func oauthRefreshErrorCode(err error) string {

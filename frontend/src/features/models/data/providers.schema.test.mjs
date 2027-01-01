@@ -26,3 +26,29 @@ test('bundled providers.json matches providersDataSchema', () => {
 
   assert.ok(Object.keys(result.data.providers).length > 0, 'bundled providers.json must contain at least one provider');
 });
+
+test('bundled providers.json includes Inkling 2 picker models', () => {
+  const raw = JSON.parse(readFileSync(providersJsonPath, 'utf8'));
+  const models = raw.providers.thinkingmachines.models;
+  const expectedIDs = [
+    'thinkingmachines/inkling-small',
+    'thinkingmachines/inkling',
+    'thinkingmachines/inkling-2-mini',
+    'thinkingmachines/inkling-2-small',
+  ];
+
+  for (const id of expectedIDs) {
+    assert.ok(
+      models.some((model) => model.canonical_model_id === id || model.id === id),
+      `missing ${id}`
+    );
+  }
+
+  for (const id of expectedIDs.slice(2)) {
+    const model = models.find((candidate) => candidate.canonical_model_id === id);
+    assert.ok(model, `missing ${id}`);
+    assert.equal(model.reasoning.supported, true);
+    assert.equal(model.reasoning.default, true);
+    assert.deepEqual(model.reasoning_options, [{ type: 'effort', values: ['none', 'low', 'medium', 'high', 'xhigh', 'max'] }]);
+  }
+});

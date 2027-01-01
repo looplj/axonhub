@@ -39,6 +39,7 @@ const (
 	PlatformClaudeCode  PlatformType = "claudecode"  // Claude Code CLI
 	PlatformOllama      PlatformType = "ollama"      // Ollama with Anthropic format (Bearer auth)
 	PlatformCommandCode PlatformType = "commandcode" // Command Code provider (Bearer auth)
+	PlatformOpenCode    PlatformType = "opencode"    // OpenCode Console provider (Bearer auth)
 )
 
 // Config holds all configuration for the Anthropic outbound transformer.
@@ -66,6 +67,10 @@ type Config struct {
 	// Thinking configuration
 	// Maps ReasoningEffort values to Anthropic thinking budget tokens
 	ReasoningEffortToBudget map[string]int64 `json:"reasoning_effort_to_budget,omitempty"`
+
+	// OmitImplicitBudgetWithEffort keeps native output_config.effort without
+	// adding a conflicting budget_tokens on providers such as Bailian.
+	OmitImplicitBudgetWithEffort bool `json:"omit_implicit_budget_with_effort,omitempty"`
 
 	// CommandCodeCompatibilityModels lists exact upstream model IDs that opt in
 	// to the Command Code Anthropic transport request fixes.
@@ -266,7 +271,7 @@ func (t *OutboundTransformer) TransformRequest(
 	if containsLegacyNativeWebSearchTool(anthropicReq.Tools) {
 		//nolint:exhaustive // Checked.
 		switch t.config.Type {
-		case PlatformDirect:
+		case PlatformDirect, PlatformOpenCode:
 			headers.Add("Anthropic-Beta", "web-search-2025-03-05")
 		case PlatformBedrock:
 			anthropicReq.AnthropicBeta = append(anthropicReq.AnthropicBeta, "web-search-2025-03-05")
@@ -277,8 +282,8 @@ func (t *OutboundTransformer) TransformRequest(
 	var authConfig *httpclient.AuthConfig
 
 	if apiKey != "" {
-		// LongCat and Ollama use Bearer token authentication instead of X-API-Key
-		if t.config.Type == PlatformLongCat || t.config.Type == PlatformOllama || t.config.Type == PlatformBedrock || t.config.Type == PlatformCommandCode {
+		// LongCat, Ollama, and OpenCode Console use Bearer token authentication instead of X-API-Key
+		if t.config.Type == PlatformLongCat || t.config.Type == PlatformOllama || t.config.Type == PlatformBedrock || t.config.Type == PlatformCommandCode || t.config.Type == PlatformOpenCode {
 			authConfig = &httpclient.AuthConfig{
 				Type:   httpclient.AuthTypeBearer,
 				APIKey: apiKey,

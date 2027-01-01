@@ -23,6 +23,9 @@ func selectCandidates(inbound *PersistentInboundTransformer, quotaProvider Provi
 		}
 
 		selector := inbound.state.CandidateSelector
+		if _, explicitChannelDiagnostic := selector.(*SpecifiedChannelSelector); !explicitChannelDiagnostic {
+			selector = WithRoutingPausedSelector(selector)
+		}
 
 		// Project-level profile filtering (upper boundary)
 		if inbound.state.APIKey != nil {

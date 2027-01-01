@@ -803,6 +803,30 @@ export const CHANNEL_CONFIGS: Record<ChannelType, ChannelConfig> = {
     color: 'bg-indigo-100 text-indigo-800 border-indigo-200',
     icon: OpenCode,
   },
+  opencode: {
+    channelType: 'opencode',
+    baseURL: 'https://opencode.ai/inference/openai/v1',
+    defaultModels: ['deepseek-v4.1-flash', 'deepseek-v4-pro', 'glm-5.3', 'kimi-k3', 'minimax-m3', 'qwen3.8-max', 'mistral-large-4', 'big-pickle'],
+    apiFormat: OPENAI_CHAT_COMPLETIONS,
+    color: 'bg-indigo-100 text-indigo-800 border-indigo-200',
+    icon: OpenCode,
+  },
+  opencode_responses: {
+    channelType: 'opencode_responses',
+    baseURL: 'https://opencode.ai/inference/openai/v1',
+    defaultModels: ['gpt-6-luna', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-5.6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.5', 'grok-4.7'],
+    apiFormat: OPENAI_RESPONSES,
+    color: 'bg-indigo-100 text-indigo-800 border-indigo-200',
+    icon: OpenCode,
+  },
+  opencode_anthropic: {
+    channelType: 'opencode_anthropic',
+    baseURL: 'https://opencode.ai/inference/anthropic',
+    defaultModels: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-opus-5', 'qwen3.8-flash', 'qwen3.6-plus'],
+    apiFormat: ANTHROPIC_MESSAGES,
+    color: 'bg-indigo-100 text-indigo-800 border-indigo-200',
+    icon: OpenCode,
+  },
   ollama: {
     channelType: 'ollama',
     baseURL: 'https://ollama.com',
@@ -1015,6 +1039,7 @@ export type Provider =
   | 'nanogpt'
   | 'fireworks'
   | 'opencode_go'
+  | 'opencode'
   | 'ollama'
   | 'evolink'
   | 'groq'
@@ -1090,6 +1115,9 @@ export const CHANNEL_TYPE_TO_PROVIDER: Record<ChannelType, Provider> = {
   fireworks: 'fireworks',
   opencode_go: 'opencode_go',
   opencode_go_anthropic: 'opencode_go',
+  opencode: 'opencode',
+  opencode_responses: 'opencode',
+  opencode_anthropic: 'opencode',
   ollama: 'ollama',
   ollama_anthropic: 'ollama',
   evolink: 'evolink',

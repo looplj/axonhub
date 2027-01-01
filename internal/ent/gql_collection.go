@@ -777,6 +777,11 @@ func (_q *ChannelQuery) collectField(ctx context.Context, oneNode bool, opCtx *g
 				selectedFields = append(selectedFields, channel.FieldStatus)
 				fieldSeen[channel.FieldStatus] = struct{}{}
 			}
+		case "routingPaused":
+			if _, ok := fieldSeen[channel.FieldRoutingPaused]; !ok {
+				selectedFields = append(selectedFields, channel.FieldRoutingPaused)
+				fieldSeen[channel.FieldRoutingPaused] = struct{}{}
+			}
 		case "supportedModels":
 			if _, ok := fieldSeen[channel.FieldSupportedModels]; !ok {
 				selectedFields = append(selectedFields, channel.FieldSupportedModels)

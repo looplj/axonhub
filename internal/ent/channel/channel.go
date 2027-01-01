@@ -33,6 +33,8 @@ const (
 	FieldName = "name"
 	// FieldStatus holds the string denoting the status field in the database.
 	FieldStatus = "status"
+	// FieldRoutingPaused holds the string denoting the routing_paused field in the database.
+	FieldRoutingPaused = "routing_paused"
 	// FieldCredentials holds the string denoting the credentials field in the database.
 	FieldCredentials = "credentials"
 	// FieldDisabledAPIKeys holds the string denoting the disabled_api_keys field in the database.
@@ -133,6 +135,7 @@ var Columns = []string{
 	FieldBaseURL,
 	FieldName,
 	FieldStatus,
+	FieldRoutingPaused,
 	FieldCredentials,
 	FieldDisabledAPIKeys,
 	FieldSupportedModels,
@@ -178,6 +181,8 @@ var (
 	UpdateDefaultUpdatedAt func() time.Time
 	// DefaultDeletedAt holds the default value on creation for the "deleted_at" field.
 	DefaultDeletedAt int
+	// DefaultRoutingPaused holds the default value on creation for the "routing_paused" field.
+	DefaultRoutingPaused bool
 	// DefaultDisabledAPIKeys holds the default value on creation for the "disabled_api_keys" field.
 	DefaultDisabledAPIKeys []objects.DisabledAPIKey
 	// DefaultManualModels holds the default value on creation for the "manual_models" field.
@@ -280,6 +285,9 @@ const (
 	TypeCommandcodeAnthropic Type = "commandcode_anthropic"
 	TypeTypesafe             Type = "typesafe"
 	TypeCloudflare           Type = "cloudflare"
+	TypeOpencode             Type = "opencode"
+	TypeOpencodeResponses    Type = "opencode_responses"
+	TypeOpencodeAnthropic    Type = "opencode_anthropic"
 )
 
 func (_type Type) String() string {
@@ -289,7 +297,7 @@ func (_type Type) String() string {
 // TypeValidator is a validator for the "type" field enum values. It is called by the builders before save.
 func TypeValidator(_type Type) error {
 	switch _type {
-	case TypeOpenai, TypeOpenaiResponses, TypeAtlascloud, TypeCline, TypeMistralStudio, TypeMistralVibe, TypeCodex, TypeVercel, TypeAnthropic, TypeAnthropicAWS, TypeAnthropicGcp, TypeGeminiOpenai, TypeGemini, TypeGeminiVertex, TypeDeepseek, TypeDeepseekAnthropic, TypeDeepinfra, TypeQiniu, TypeFireworks, TypeDoubao, TypeDoubaoAnthropic, TypeMoonshot, TypeMoonshotAnthropic, TypeZhipu, TypeZai, TypeZhipuAnthropic, TypeZaiAnthropic, TypeAnthropicFake, TypeOpenaiFake, TypeOpenrouter, TypeXiaomi, TypeXiaomiAnthropic, TypeXai, TypeXaiResponses, TypeXaiSubscription, TypePpio, TypeSiliconflow, TypeVolcengine, TypeVolcengineAnthropic, TypeLongcat, TypeLongcatAnthropic, TypeMinimax, TypeMinimaxAnthropic, TypeAihubmix, TypeAihubmixAnthropic, TypeBurncloud, TypeModelscope, TypeBailian, TypeBailianResponses, TypeBailianAnthropic, TypeMoonshotCoding, TypeJina, TypeGithub, TypeGithubCopilot, TypeClaudecode, TypeCerebras, TypeAntigravity, TypeNanogpt, TypeNanogptResponses, TypeOpencodeGo, TypeOpencodeGoAnthropic, TypeOllama, TypeOllamaAnthropic, TypeEvolink, TypeEvolinkAnthropic, TypeGroq, TypeQiniuAnthropic, TypeFenno, TypeZenmux, TypeZenmuxResponses, TypeZenmuxAnthropic, TypeZenmuxGemini, TypeZenmuxVideo, TypeCommandcode, TypeCommandcodeAnthropic, TypeTypesafe, TypeCloudflare:
+	case TypeOpenai, TypeOpenaiResponses, TypeAtlascloud, TypeCline, TypeMistralStudio, TypeMistralVibe, TypeCodex, TypeVercel, TypeAnthropic, TypeAnthropicAWS, TypeAnthropicGcp, TypeGeminiOpenai, TypeGemini, TypeGeminiVertex, TypeDeepseek, TypeDeepseekAnthropic, TypeDeepinfra, TypeQiniu, TypeFireworks, TypeDoubao, TypeDoubaoAnthropic, TypeMoonshot, TypeMoonshotAnthropic, TypeZhipu, TypeZai, TypeZhipuAnthropic, TypeZaiAnthropic, TypeAnthropicFake, TypeOpenaiFake, TypeOpenrouter, TypeXiaomi, TypeXiaomiAnthropic, TypeXai, TypeXaiResponses, TypeXaiSubscription, TypePpio, TypeSiliconflow, TypeVolcengine, TypeVolcengineAnthropic, TypeLongcat, TypeLongcatAnthropic, TypeMinimax, TypeMinimaxAnthropic, TypeAihubmix, TypeAihubmixAnthropic, TypeBurncloud, TypeModelscope, TypeBailian, TypeBailianResponses, TypeBailianAnthropic, TypeMoonshotCoding, TypeJina, TypeGithub, TypeGithubCopilot, TypeClaudecode, TypeCerebras, TypeAntigravity, TypeNanogpt, TypeNanogptResponses, TypeOpencodeGo, TypeOpencodeGoAnthropic, TypeOllama, TypeOllamaAnthropic, TypeEvolink, TypeEvolinkAnthropic, TypeGroq, TypeQiniuAnthropic, TypeFenno, TypeZenmux, TypeZenmuxResponses, TypeZenmuxAnthropic, TypeZenmuxGemini, TypeZenmuxVideo, TypeCommandcode, TypeCommandcodeAnthropic, TypeTypesafe, TypeCloudflare, TypeOpencode, TypeOpencodeResponses, TypeOpencodeAnthropic:
 		return nil
 	default:
 		return fmt.Errorf("channel: invalid enum value for type field: %q", _type)
@@ -364,6 +372,11 @@ func ByName(opts ...sql.OrderTermOption) OrderOption {
 // ByStatus orders the results by the status field.
 func ByStatus(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldStatus, opts...).ToFunc()
+}
+
+// ByRoutingPaused orders the results by the routing_paused field.
+func ByRoutingPaused(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldRoutingPaused, opts...).ToFunc()
 }
 
 // ByAutoSyncSupportedModels orders the results by the auto_sync_supported_models field.

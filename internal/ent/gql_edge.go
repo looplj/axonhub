@@ -33,7 +33,8 @@ func (_m *APIKey) Requests(
 	}
 	alias := graphql.GetFieldContext(ctx).Field.Alias
 	totalCount, hasTotalCount := _m.Edges.totalCount[2][alias]
-	if nodes, err := _m.NamedRequests(alias); err == nil || hasTotalCount {
+	requestBodySizesSelected := collectedField(ctx, requestBodySizesField) != nil
+	if nodes, err := _m.NamedRequests(alias); err == nil || (hasTotalCount && !requestBodySizesSelected) {
 		pager, err := newRequestPager(opts, last != nil)
 		if err != nil {
 			return nil, err
@@ -62,7 +63,8 @@ func (_m *Channel) Requests(
 	}
 	alias := graphql.GetFieldContext(ctx).Field.Alias
 	totalCount, hasTotalCount := _m.Edges.totalCount[0][alias]
-	if nodes, err := _m.NamedRequests(alias); err == nil || hasTotalCount {
+	requestBodySizesSelected := collectedField(ctx, requestBodySizesField) != nil
+	if nodes, err := _m.NamedRequests(alias); err == nil || (hasTotalCount && !requestBodySizesSelected) {
 		pager, err := newRequestPager(opts, last != nil)
 		if err != nil {
 			return nil, err
@@ -201,7 +203,8 @@ func (_m *DataStorage) Requests(
 	}
 	alias := graphql.GetFieldContext(ctx).Field.Alias
 	totalCount, hasTotalCount := _m.Edges.totalCount[0][alias]
-	if nodes, err := _m.NamedRequests(alias); err == nil || hasTotalCount {
+	requestBodySizesSelected := collectedField(ctx, requestBodySizesField) != nil
+	if nodes, err := _m.NamedRequests(alias); err == nil || (hasTotalCount && !requestBodySizesSelected) {
 		pager, err := newRequestPager(opts, last != nil)
 		if err != nil {
 			return nil, err
@@ -314,7 +317,8 @@ func (_m *Project) Requests(
 	}
 	alias := graphql.GetFieldContext(ctx).Field.Alias
 	totalCount, hasTotalCount := _m.Edges.totalCount[3][alias]
-	if nodes, err := _m.NamedRequests(alias); err == nil || hasTotalCount {
+	requestBodySizesSelected := collectedField(ctx, requestBodySizesField) != nil
+	if nodes, err := _m.NamedRequests(alias); err == nil || (hasTotalCount && !requestBodySizesSelected) {
 		pager, err := newRequestPager(opts, last != nil)
 		if err != nil {
 			return nil, err
@@ -678,7 +682,8 @@ func (_m *Trace) Requests(
 	}
 	alias := graphql.GetFieldContext(ctx).Field.Alias
 	totalCount, hasTotalCount := _m.Edges.totalCount[2][alias]
-	if nodes, err := _m.NamedRequests(alias); err == nil || hasTotalCount {
+	requestBodySizesSelected := collectedField(ctx, requestBodySizesField) != nil
+	if nodes, err := _m.NamedRequests(alias); err == nil || (hasTotalCount && !requestBodySizesSelected) {
 		pager, err := newRequestPager(opts, last != nil)
 		if err != nil {
 			return nil, err

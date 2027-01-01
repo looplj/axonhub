@@ -12,6 +12,7 @@ import (
 // DefaultDeveloperIDs mirrors frontend/src/features/models/data/constants.ts.
 var DefaultDeveloperIDs = []string{
 	"deepseek",
+	"amazon",
 	"alibaba",
 	"tencent",
 	"zai",

@@ -2,14 +2,19 @@ package gemini
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
 )
+
+const embeddingEncodingFormatKey = "gemini_embedding_encoding_format"
 
 // EmbedContentConfig holds optional parameters for the EmbedContent method.
 type EmbedContentConfig struct {
@@ -147,6 +152,10 @@ func (t *OutboundTransformer) transformEmbeddingRequest(
 		APIFormat:             string(llm.APIFormatGeminiEmbedding),
 		SkipInboundQueryMerge: true,
 	}
+	// Gemini always returns floats. Keep the requested encoding off the wire.
+	if strings.EqualFold(strings.TrimSpace(llmReq.Embedding.EncodingFormat), "base64") {
+		httpReq.Metadata = map[string]string{embeddingEncodingFormatKey: "base64"}
+	}
 
 	return httpReq, nil
 }
@@ -182,10 +191,12 @@ func (t *OutboundTransformer) transformEmbeddingResponse(
 		return nil, fmt.Errorf("response body is empty")
 	}
 
+	asBase64 := httpResp.Request != nil && httpResp.Request.Metadata[embeddingEncodingFormatKey] == "base64"
+
 	// Try parsing as batch response first (has "embeddings" array)
 	var batchResp BatchEmbedContentsResponse
 	if err := json.Unmarshal(httpResp.Body, &batchResp); err == nil && len(batchResp.Embeddings) > 0 {
-		return convertBatchEmbeddingResponse(&batchResp), nil
+		return convertBatchEmbeddingResponse(&batchResp, asBase64), nil
 	}
 
 	// Parse as single embedContent response (has "embedding" object)
@@ -194,17 +205,17 @@ func (t *OutboundTransformer) transformEmbeddingResponse(
 		return nil, fmt.Errorf("failed to unmarshal embed content response: %w", err)
 	}
 
-	return convertSingleEmbeddingResponse(&singleResp), nil
+	return convertSingleEmbeddingResponse(&singleResp, asBase64), nil
 }
 
 // convertSingleEmbeddingResponse converts a single EmbedContentResponse to unified llm.Response.
-func convertSingleEmbeddingResponse(resp *EmbedContentResponse) *llm.Response {
+func convertSingleEmbeddingResponse(resp *EmbedContentResponse, asBase64 bool) *llm.Response {
 	var data []llm.EmbeddingData
 	if resp.Embedding != nil {
 		data = []llm.EmbeddingData{
 			{
 				Object:    "embedding",
-				Embedding: llm.Embedding{Embedding: float32sToFloat64s(resp.Embedding.Values)},
+				Embedding: convertEmbedding(resp.Embedding.Values, asBase64),
 				Index:     0,
 			},
 		}
@@ -221,12 +232,12 @@ func convertSingleEmbeddingResponse(resp *EmbedContentResponse) *llm.Response {
 }
 
 // convertBatchEmbeddingResponse converts BatchEmbedContentsResponse to unified llm.Response.
-func convertBatchEmbeddingResponse(resp *BatchEmbedContentsResponse) *llm.Response {
+func convertBatchEmbeddingResponse(resp *BatchEmbedContentsResponse, asBase64 bool) *llm.Response {
 	data := make([]llm.EmbeddingData, len(resp.Embeddings))
 	for i, emb := range resp.Embeddings {
 		data[i] = llm.EmbeddingData{
 			Object:    "embedding",
-			Embedding: llm.Embedding{Embedding: float32sToFloat64s(emb.Values)},
+			Embedding: convertEmbedding(emb.Values, asBase64),
 			Index:     i,
 		}
 	}
@@ -279,12 +290,19 @@ func mapEmbeddingTaskType(task string) string {
 	}
 }
 
-// float32sToFloat64s converts a []float32 to []float64.
-func float32sToFloat64s(f32s []float32) []float64 {
+func convertEmbedding(f32s []float32, asBase64 bool) llm.Embedding {
+	if asBase64 {
+		buf := make([]byte, 0, 4*len(f32s))
+		for _, v := range f32s {
+			buf = binary.LittleEndian.AppendUint32(buf, math.Float32bits(v))
+		}
+		return llm.Embedding{Base64: base64.StdEncoding.EncodeToString(buf)}
+	}
+
 	f64s := make([]float64, len(f32s))
 	for i, v := range f32s {
 		f64s[i] = float64(v)
 	}
 
-	return f64s
+	return llm.Embedding{Embedding: f64s}
 }

@@ -67,7 +67,7 @@ func TestResponsesNativeContinuationSurvivesRetentionLimit(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	executor := NewWebSocketExecutor(nil)
-	executor.maxRetainedInput = 8
+	executor.maxRetainedTurn = 8
 	t.Cleanup(func() { require.NoError(t, executor.Close()) })
 	ctx := shared.WithSessionID(webSocketTestContext(), "native")
 	first := []byte(`{"input":[{"role":"user","content":"` + strings.Repeat("x", 1<<20) + `"}]}`)

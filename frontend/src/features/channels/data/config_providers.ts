@@ -300,6 +300,12 @@ export const PROVIDER_CONFIGS: Record<string, ProviderConfig> = {
     color: 'bg-indigo-100 text-indigo-800 border-indigo-200',
     channelTypes: ['opencode_go', 'opencode_go_anthropic'],
   },
+  opencode: {
+    provider: 'opencode',
+    icon: OpenCode,
+    color: 'bg-indigo-100 text-indigo-800 border-indigo-200',
+    channelTypes: ['opencode', 'opencode_responses', 'opencode_anthropic'],
+  },
   ollama: {
     provider: 'ollama',
     icon: Ollama,

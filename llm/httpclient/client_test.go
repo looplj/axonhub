@@ -420,6 +420,34 @@ func TestNewHttpClient_WithInsecureSkipVerify_PreservesDefaultTransportSettings(
 	require.True(t, tr.TLSClientConfig.InsecureSkipVerify)
 }
 
+func TestHttpClient_HTTP2HealthCheck(t *testing.T) {
+	tests := []struct {
+		name   string
+		client *HttpClient
+	}{
+		{
+			name:   "NewHttpClient",
+			client: NewHttpClient(),
+		},
+		{
+			name:   "NewHttpClientWithProxy",
+			client: NewHttpClientWithProxy(&ProxyConfig{Type: ProxyTypeDisabled}),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			defer tt.client.CloseIdleConnections()
+
+			tr, ok := tt.client.GetNativeClient().Transport.(*http.Transport)
+			require.True(t, ok)
+			require.NotNil(t, tr.HTTP2)
+			require.Equal(t, 30*time.Second, tr.HTTP2.SendPingTimeout)
+			require.Equal(t, 15*time.Second, tr.HTTP2.PingTimeout)
+		})
+	}
+}
+
 func TestNewHttpClientWithProxy_RejectsHTTPSDowngrade(t *testing.T) {
 	client := NewHttpClientWithProxy(nil, WithInsecureSkipVerify(true)).WithRejectHTTPSDowngrade().WithProxy(nil)
 	previous := httptest.NewRequest(http.MethodGet, "https://example.com", nil)
@@ -826,6 +854,67 @@ func TestHttpClientImpl_extractHeaders(t *testing.T) {
 	if _, exists := result["Empty-Header"]; exists {
 		t.Errorf("extractHeaders() should not include headers with empty values")
 	}
+}
+
+func TestHttpClientImpl_DoRaw(t *testing.T) {
+	t.Run("streams binary body without buffering", func(t *testing.T) {
+		payload := []byte{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'm', 'p', '4', '2'}
+
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			require.Equal(t, "*/*", r.Header.Get("Accept"))
+			require.Equal(t, "Bearer test-secret", r.Header.Get("Authorization"))
+			require.Equal(t, "bytes=0-11", r.Header.Get("Range"))
+			w.Header().Set("Content-Type", "video/mp4")
+			w.Header().Set("Accept-Ranges", "bytes")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(payload)
+		}))
+		defer server.Close()
+
+		client := NewHttpClientWithClient(server.Client())
+		resp, err := client.DoRaw(t.Context(), &Request{
+			Method: http.MethodGet,
+			URL:    server.URL + "/v1/videos/vid_1/content",
+			Headers: http.Header{
+				"Accept": []string{"*/*"},
+				"Range":  []string{"bytes=0-11"},
+			},
+			Auth: &AuthConfig{Type: AuthTypeBearer, APIKey: "test-secret"},
+		})
+		require.NoError(t, err)
+		defer func() { _ = resp.Body.Close() }()
+
+		require.Equal(t, http.StatusPartialContent, resp.StatusCode)
+		require.Equal(t, "video/mp4", resp.Header.Get("Content-Type"))
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		require.Equal(t, payload, body)
+	})
+
+	t.Run("returns httpclient.Error on 4xx/5xx", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"detail":"not completed"}`))
+		}))
+		defer server.Close()
+
+		client := NewHttpClientWithClient(server.Client())
+		resp, err := client.DoRaw(t.Context(), &Request{
+			Method:  http.MethodGet,
+			URL:     server.URL + "/v1/videos/vid_1/content",
+			Headers: http.Header{"Accept": []string{"*/*"}},
+		})
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		require.Nil(t, resp)
+
+		var httpErr *Error
+		require.ErrorAs(t, err, &httpErr)
+		require.Equal(t, http.StatusConflict, httpErr.StatusCode)
+		require.JSONEq(t, `{"detail":"not completed"}`, string(httpErr.Body))
+	})
 }
 
 // Test SSE Stream implementation.

@@ -88,3 +88,10 @@ type VideoTaskOutbound interface {
 
 	BuildDeleteVideoTaskRequest(ctx context.Context, providerTaskID string) (*httpclient.Request, error)
 }
+
+// VideoContentOutbound is an optional extension interface for outbound transformers that support
+// downloading generated video content via a dedicated content endpoint
+// (e.g. OpenAI GET /v1/videos/{id}/content).
+type VideoContentOutbound interface {
+	BuildGetVideoContentRequest(ctx context.Context, providerTaskID string, variant string) (*httpclient.Request, error)
+}
