@@ -80,6 +80,11 @@ func Name(v string) predicate.Channel {
 	return predicate.Channel(sql.FieldEQ(FieldName, v))
 }
 
+// RoutingPaused applies equality check predicate on the "routing_paused" field. It's identical to RoutingPausedEQ.
+func RoutingPaused(v bool) predicate.Channel {
+	return predicate.Channel(sql.FieldEQ(FieldRoutingPaused, v))
+}
+
 // AutoSyncSupportedModels applies equality check predicate on the "auto_sync_supported_models" field. It's identical to AutoSyncSupportedModelsEQ.
 func AutoSyncSupportedModels(v bool) predicate.Channel {
 	return predicate.Channel(sql.FieldEQ(FieldAutoSyncSupportedModels, v))
@@ -418,6 +423,16 @@ func StatusIn(vs ...Status) predicate.Channel {
 // StatusNotIn applies the NotIn predicate on the "status" field.
 func StatusNotIn(vs ...Status) predicate.Channel {
 	return predicate.Channel(sql.FieldNotIn(FieldStatus, vs...))
+}
+
+// RoutingPausedEQ applies the EQ predicate on the "routing_paused" field.
+func RoutingPausedEQ(v bool) predicate.Channel {
+	return predicate.Channel(sql.FieldEQ(FieldRoutingPaused, v))
+}
+
+// RoutingPausedNEQ applies the NEQ predicate on the "routing_paused" field.
+func RoutingPausedNEQ(v bool) predicate.Channel {
+	return predicate.Channel(sql.FieldNEQ(FieldRoutingPaused, v))
 }
 
 // DisabledAPIKeysIsNil applies the IsNil predicate on the "disabled_api_keys" field.

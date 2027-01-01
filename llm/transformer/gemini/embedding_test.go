@@ -11,6 +11,9 @@ import (
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/auth"
 	"github.com/looplj/axonhub/llm/httpclient"
+	"github.com/looplj/axonhub/llm/transformer"
+	"github.com/looplj/axonhub/llm/transformer/jina"
+	"github.com/looplj/axonhub/llm/transformer/openai"
 )
 
 func newTestEmbeddingTransformer() *OutboundTransformer {
@@ -136,6 +139,72 @@ func TestTransformEmbeddingRequest_NilEmbedding(t *testing.T) {
 	_, err := tr.TransformRequest(context.Background(), llmReq)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "embedding request is nil")
+}
+
+func TestEmbeddingEncodingFormat(t *testing.T) {
+	outbound := newTestEmbeddingTransformer()
+	inbounds := map[string]transformer.Inbound{
+		"openai": openai.NewEmbeddingInboundTransformer(),
+		"jina":   jina.NewEmbeddingInboundTransformer(),
+	}
+
+	// The base64 strings encode each vector as little-endian float32 values.
+	for _, tt := range []struct {
+		name     string
+		request  string
+		response string
+		wantData string
+	}{
+		{
+			name:     "single base64",
+			request:  `{"model":"gemini-embedding-001","input":"hello","encoding_format":"base64"}`,
+			response: `{"embedding":{"values":[1,-0.5]}}`,
+			wantData: `[{"object":"embedding","index":0,"embedding":"AACAPwAAAL8="}]`,
+		},
+		{
+			name:     "batch base64",
+			request:  `{"model":"gemini-embedding-001","input":["hello","world"],"encoding_format":"base64"}`,
+			response: `{"embeddings":[{"values":[1,-0.5]},{"values":[0,2.25]}]}`,
+			wantData: `[{"object":"embedding","index":0,"embedding":"AACAPwAAAL8="},{"object":"embedding","index":1,"embedding":"AAAAAAAAEEA="}]`,
+		},
+		{
+			name:     "explicit float",
+			request:  `{"model":"gemini-embedding-001","input":"hello","encoding_format":"float"}`,
+			response: `{"embedding":{"values":[1,-0.5]}}`,
+			wantData: `[{"object":"embedding","index":0,"embedding":[1,-0.5]}]`,
+		},
+		{
+			name:     "default float",
+			request:  `{"model":"gemini-embedding-001","input":"hello"}`,
+			response: `{"embedding":{"values":[1,-0.5]}}`,
+			wantData: `[{"object":"embedding","index":0,"embedding":[1,-0.5]}]`,
+		},
+	} {
+		for name, inbound := range inbounds {
+			t.Run(name+"/"+tt.name, func(t *testing.T) {
+				req, err := inbound.TransformRequest(t.Context(), &httpclient.Request{Body: []byte(tt.request)})
+				require.NoError(t, err)
+				upstream, err := outbound.TransformRequest(t.Context(), req)
+				require.NoError(t, err)
+				require.NotContains(t, string(upstream.Body), "encoding_format")
+
+				resp, err := outbound.TransformResponse(t.Context(), &httpclient.Response{
+					Request:    upstream,
+					StatusCode: http.StatusOK,
+					Body:       []byte(tt.response),
+				})
+				require.NoError(t, err)
+				result, err := inbound.TransformResponse(t.Context(), resp)
+				require.NoError(t, err)
+
+				var body struct {
+					Data json.RawMessage `json:"data"`
+				}
+				require.NoError(t, json.Unmarshal(result.Body, &body))
+				require.JSONEq(t, tt.wantData, string(body.Data))
+			})
+		}
+	}
 }
 
 func TestTransformEmbeddingResponse_Single(t *testing.T) {

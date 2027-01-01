@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/channel"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/server/biz"
@@ -157,6 +158,7 @@ func TestSpecifiedChannelSelector_Select_ValidChannel(t *testing.T) {
 		SetCredentials(objects.ChannelCredentials{APIKey: "test-key"}).
 		SetSupportedModels([]string{"gpt-4", "gpt-3.5-turbo"}).
 		SetDefaultTestModel("gpt-4").
+		SetRoutingPaused(true).
 		SetStatus(channel.StatusDisabled). // Can be disabled for SpecifiedChannelSelector
 		Save(ctx)
 	require.NoError(t, err)
@@ -172,6 +174,16 @@ func TestSpecifiedChannelSelector_Select_ValidChannel(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, result, 1)
 	require.Equal(t, ch.ID, result[0].Channel.ID)
+
+	inbound := &PersistentInboundTransformer{state: &PersistenceState{
+		CandidateSelector: selector,
+		APIKey:            &ent.APIKey{},
+		Settings:          &RequestSettings{},
+	}}
+	_, err = selectCandidates(inbound, nil).OnInboundLlmRequest(ctx, req)
+	require.NoError(t, err)
+	require.Len(t, inbound.state.ChannelModelsCandidates, 1)
+	require.Equal(t, ch.ID, inbound.state.ChannelModelsCandidates[0].Channel.ID)
 }
 
 func TestSpecifiedChannelSelector_Select_ModelMapping(t *testing.T) {
