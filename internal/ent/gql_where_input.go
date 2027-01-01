@@ -846,6 +846,10 @@ type ChannelWhereInput struct {
 	StatusIn    []channel.Status `json:"statusIn,omitempty"`
 	StatusNotIn []channel.Status `json:"statusNotIn,omitempty"`
 
+	// "routing_paused" field predicates.
+	RoutingPaused    *bool `json:"routingPaused,omitempty"`
+	RoutingPausedNEQ *bool `json:"routingPausedNEQ,omitempty"`
+
 	// "auto_sync_supported_models" field predicates.
 	AutoSyncSupportedModels    *bool `json:"autoSyncSupportedModels,omitempty"`
 	AutoSyncSupportedModelsNEQ *bool `json:"autoSyncSupportedModelsNEQ,omitempty"`
@@ -1225,6 +1229,12 @@ func (i *ChannelWhereInput) P() (predicate.Channel, error) {
 	}
 	if len(i.StatusNotIn) > 0 {
 		predicates = append(predicates, channel.StatusNotIn(i.StatusNotIn...))
+	}
+	if i.RoutingPaused != nil {
+		predicates = append(predicates, channel.RoutingPausedEQ(*i.RoutingPaused))
+	}
+	if i.RoutingPausedNEQ != nil {
+		predicates = append(predicates, channel.RoutingPausedNEQ(*i.RoutingPausedNEQ))
 	}
 	if i.AutoSyncSupportedModels != nil {
 		predicates = append(predicates, channel.AutoSyncSupportedModelsEQ(*i.AutoSyncSupportedModels))

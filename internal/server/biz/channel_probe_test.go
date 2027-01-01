@@ -1,7 +1,10 @@
 package biz
 
 import (
+	"context"
+	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -11,10 +14,12 @@ import (
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/channel"
 	"github.com/looplj/axonhub/internal/ent/enttest"
+	"github.com/looplj/axonhub/internal/ent/hook"
 	"github.com/looplj/axonhub/internal/ent/request"
 	"github.com/looplj/axonhub/internal/ent/requestexecution"
 	"github.com/looplj/axonhub/internal/ent/usagelog"
 	"github.com/looplj/axonhub/internal/objects"
+	"github.com/looplj/axonhub/internal/pkg/xcache"
 )
 
 // TestTPSCalculation_RetryScenario tests that only successful executions are counted
@@ -1104,4 +1109,114 @@ func TestComputeAllChannelProbeStats_FailedExecutionsCountTowardTotalOnly(t *tes
 	// TPS: 100 tokens / ((3000-500)/1000) = 100 / 2.5 = 40 tokens/s
 	require.NotNil(t, channelStats.avgTokensPerSecond)
 	assert.InDelta(t, 40.0, *channelStats.avgTokensPerSecond, 0.01)
+}
+
+func TestChannelProbeRetriesFailedWindow(t *testing.T) {
+	system, client := setupTestSystemService(t, xcache.Config{})
+	defer client.Close()
+
+	ctx := authz.WithTestBypass(ent.NewContext(t.Context(), client))
+	setting := defaultChannelSetting
+	setting.Probe = ChannelProbeSetting{Enabled: true, Frequency: ProbeFrequency5Min}
+	require.NoError(t, system.SetChannelSetting(ctx, setting))
+	svc := NewChannelProbeService(ChannelProbeServiceParams{Ent: client, SystemService: system})
+
+	ch := client.Channel.Create().
+		SetType(channel.TypeOpenaiFake).
+		SetName("retry").
+		SetStatus(channel.StatusEnabled).
+		SetSupportedModels([]string{"gpt-4"}).
+		SetDefaultTestModel("gpt-4").
+		SetCredentials(objects.ChannelCredentials{}).
+		SaveX(ctx)
+
+	synctest.Test(t, func(t *testing.T) {
+		end := time.Now().UTC().Truncate(5 * time.Minute)
+		at := end.Add(-time.Minute)
+		req := client.Request.Create().
+			SetModelID("gpt-4").
+			SetRequestBody(objects.JSONRawMessage(`{}`)).
+			SetStatus(request.StatusCompleted).
+			SetChannelID(ch.ID).
+			SetCreatedAt(at).
+			SaveX(ctx)
+		client.RequestExecution.Create().
+			SetRequestID(req.ID).
+			SetChannelID(ch.ID).
+			SetModelID("gpt-4").
+			SetRequestBody(objects.JSONRawMessage(`{}`)).
+			SetStatus(requestexecution.StatusCompleted).
+			SetMetricsLatencyMs(100).
+			SetCreatedAt(at).
+			SaveX(ctx)
+
+		attempts := 0
+		client.ChannelProbe.Use(func(next ent.Mutator) ent.Mutator {
+			return hook.ChannelProbeFunc(func(ctx context.Context, m *ent.ChannelProbeMutation) (ent.Value, error) {
+				attempts++
+				if attempts == 1 {
+					// A manual trigger during the scheduled write must not start a second write.
+					svc.RunProbeNow(ctx)
+					return nil, errors.New("transient write failure")
+				}
+
+				return next.Mutate(ctx, m)
+			})
+		})
+
+		svc.runProbePeriodically(ctx)
+		require.Equal(t, 1, attempts)
+		require.Zero(t, client.ChannelProbe.Query().CountX(ctx))
+
+		time.Sleep(time.Minute)
+		svc.runProbePeriodically(ctx)
+		require.Equal(t, 2, attempts)
+		svc.RunProbeNow(ctx)
+		require.Equal(t, 2, attempts)
+		probe := client.ChannelProbe.Query().OnlyX(ctx)
+		require.Equal(t, end.Unix(), probe.Timestamp)
+		require.Equal(t, ch.ID, probe.ChannelID)
+		require.Equal(t, 1, probe.TotalRequestCount)
+	})
+}
+
+func TestChannelProbeEmptyWindowAcrossTicks(t *testing.T) {
+	system, client := setupTestSystemService(t, xcache.Config{})
+	defer client.Close()
+
+	svc := NewChannelProbeService(ChannelProbeServiceParams{Ent: client, SystemService: system})
+	failSettings := true
+	client.System.Intercept(ent.InterceptFunc(func(next ent.Querier) ent.Querier {
+		return ent.QuerierFunc(func(ctx context.Context, q ent.Query) (ent.Value, error) {
+			if failSettings {
+				return nil, errors.New("unavailable settings")
+			}
+			return next.Query(ctx, q)
+		})
+	}))
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx := authz.WithTestBypass(ent.NewContext(t.Context(), client))
+		queries := 0
+		client.Channel.Intercept(ent.InterceptFunc(func(next ent.Querier) ent.Querier {
+			return ent.QuerierFunc(func(ctx context.Context, q ent.Query) (ent.Value, error) {
+				queries++
+				if queries == 1 {
+					// The next tick finishes before the first empty window returns.
+					time.Sleep(5 * time.Minute)
+					svc.runProbePeriodically(ctx)
+				}
+				return next.Query(ctx, q)
+			})
+		}))
+
+		svc.RunProbeNow(ctx)
+		require.Zero(t, queries, "a settings failure must not collect using a guessed frequency")
+
+		failSettings = false // No saved setting: use the default five-minute interval.
+		svc.RunProbeNow(ctx)
+		require.Equal(t, 2, queries)
+		svc.RunProbeNow(ctx)
+		require.Equal(t, 2, queries, "the older completion must not reopen the newer window")
+	})
 }

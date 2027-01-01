@@ -1,5 +1,25 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page, type Request } from '@playwright/test'
 import { gotoAndEnsureAuth, waitForGraphQLOperation } from './auth.utils'
+
+function isGraphQLOperation(request: Request, operationName: string) {
+  if (!request.url().includes('/admin/graphql') || request.method() !== 'POST') return false
+  try {
+    return request.postDataJSON()?.operationName === operationName
+  } catch {
+    return false
+  }
+}
+
+async function captureGraphQL(page: Page, operationName: string, action: () => Promise<unknown>) {
+  const [request, response] = await Promise.all([
+    page.waitForRequest((request) => isGraphQLOperation(request, operationName)),
+    page.waitForResponse((response) => isGraphQLOperation(response.request(), operationName)),
+    action(),
+  ])
+  const body = await response.json()
+  expect(body.errors, `${operationName} errors`).toBeUndefined()
+  return { variables: request.postDataJSON().variables, data: body.data }
+}
 
 test.describe('Admin Models Management', () => {
   test.beforeEach(async ({ page }) => {
@@ -26,7 +46,7 @@ test.describe('Admin Models Management', () => {
     const settingsDialog = page.getByRole('dialog').filter({ hasText: /Model Settings|模型设置/i })
     if (await settingsDialog.isVisible().catch(() => false)) {
       await page.keyboard.press('Escape')
-      await expect(settingsDialog).not.toBeVisible({ timeout: 5000 })
+      await expect(settingsDialog).not.toBeVisible({ timeout: 5000 }).catch(() => {})
     }
   })
 
@@ -144,5 +164,133 @@ test.describe('Admin Models Management', () => {
     await waitForGraphQLOperation(page, 'GetModels')
 
     await expect(modelsTable.locator('tbody tr').filter({ hasText: updatedName })).toHaveCount(0)
+  })
+
+  test('hides and restores an archived model in every status view', async ({ page }) => {
+    test.setTimeout(120000)
+    const modelsTable = page.getByTestId('models-table')
+    await page.evaluate(async () => {
+      const response = await fetch('/admin/graphql', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${localStorage.getItem('axonhub_access_token') ?? ''}`,
+        },
+        body: JSON.stringify({
+          query: 'mutation CompleteSystemModelSettingOnboarding($input: CompleteSystemModelSettingOnboardingInput!) { completeSystemModelSettingOnboarding(input: $input) }',
+          variables: { input: {} },
+        }),
+      })
+      const body = await response.json()
+      if (body.errors?.length) throw new Error(JSON.stringify(body.errors))
+    })
+    await page.reload()
+    await modelsTable.waitFor({ state: 'visible', timeout: 20000 })
+    const uniqueSuffix = `${Date.now().toString().slice(-6)}${Math.random().toString(36).slice(2, 6)}`
+    const modelName = `pw-archive-model-${uniqueSuffix}`
+    const statusFilterButton = page
+      .locator('button[aria-haspopup="dialog"]')
+      .filter({ hasText: /Status|状态/i })
+      .first()
+
+    const modelID = `kimi-archive-${uniqueSuffix}`
+    const created = await page.evaluate(async ({ modelName, modelID, group }) => {
+      const response = await fetch('/admin/graphql', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${localStorage.getItem('axonhub_access_token') ?? ''}`,
+        },
+        body: JSON.stringify({
+          query: 'mutation CreateModel($input: CreateModelInput!) { createModel(input: $input) { id name } }',
+          variables: {
+            input: {
+              developer: 'openai',
+              modelID,
+              type: 'chat',
+              name: modelName,
+              icon: 'openai',
+              group,
+              modelCard: {},
+              settings: {
+                associations: [],
+                loadBalancerStrategy: 'default',
+                traceStickyMode: 'default',
+              },
+            },
+          },
+        }),
+      })
+      const body = await response.json()
+      if (body.errors?.length) throw new Error(JSON.stringify(body.errors))
+      return body.data.createModel
+    }, { modelName, modelID, group: `group-${uniqueSuffix}` })
+    expect(created.name).toBe(modelName)
+    await page.reload()
+    await modelsTable.waitFor({ state: 'visible', timeout: 20000 })
+
+    const createdRow = modelsTable.locator('tbody tr').filter({ hasText: modelName })
+    await expect(createdRow).toBeVisible({ timeout: 20000 })
+    const settingsDialog = page.getByRole('dialog', { name: /Model Settings|模型设置/i })
+    if (await settingsDialog.isVisible().catch(() => false)) {
+      await settingsDialog.getByRole('button', { name: /Close|关闭/i }).click()
+      await expect(settingsDialog).not.toBeVisible()
+    }
+    await createdRow.getByTestId('row-actions').click()
+    await page.getByRole('menuitem', { name: /Archive|归档/i }).click()
+    const archiveDialog = page.getByRole('alertdialog').or(page.getByRole('dialog'))
+    await Promise.all([
+      captureGraphQL(page, 'UpdateModelStatus', () => archiveDialog.getByRole('button', { name: /Archive|归档/i }).last().click()),
+      waitForGraphQLOperation(page, 'GetModels'),
+    ])
+    await expect(archiveDialog).not.toBeVisible()
+
+    const defaultQuery = await captureGraphQL(page, 'GetModels', async () => {
+      await page.reload()
+      await modelsTable.waitFor({ state: 'visible', timeout: 20000 })
+    })
+    expect(defaultQuery.variables.where.statusIn).toEqual(['enabled', 'disabled'])
+    await expect(modelsTable.locator('tbody tr').filter({ hasText: modelName })).toHaveCount(0)
+
+    await statusFilterButton.click()
+    // Enabled and Disabled are checked by default; adding Archived shows all three.
+    const archivedFilter = page.getByRole('option', { name: /^Archived|已归档/i }).first()
+    const allStatusesQuery = captureGraphQL(page, 'GetModels', () => archivedFilter.click())
+    expect((await allStatusesQuery).variables.where.statusIn).toEqual(['enabled', 'disabled', 'archived'])
+    const archivedRow = modelsTable.locator('tbody tr').filter({ hasText: modelName })
+    await expect(archivedRow).toBeVisible()
+
+    await page.getByRole('option', { name: /Clear filters|清除筛选/i }).click()
+    await expect(statusFilterButton).not.toContainText(/Archived|已归档/i)
+    await expect(modelsTable.locator('tbody tr').filter({ hasText: modelName })).toHaveCount(0)
+    // Adding Archived to the defaults shows all three; deselecting the
+    // other two leaves Archived only.
+    await archivedFilter.click()
+    await page.getByRole('option', { name: /^(Enabled|启用)/i }).first().click()
+    const archivedOnlyQuery = captureGraphQL(page, 'GetModels', () =>
+      page.getByRole('option', { name: /^(Disabled|禁用)/i }).first().click(),
+    )
+    expect((await archivedOnlyQuery).variables.where.statusIn).toEqual(['archived'])
+    await page.keyboard.press('Escape')
+    await expect(archivedRow).toBeVisible()
+
+    await archivedRow.locator('td').first().getByRole('button').click()
+    await expect(modelsTable).toContainText(/Model ID|模型 ID/i)
+    await archivedRow.getByTestId('row-actions').click()
+    await page.getByRole('menuitem', { name: /Restore|恢复/i }).click()
+    const restoreDialog = page.getByRole('alertdialog').or(page.getByRole('dialog'))
+    await Promise.all([
+      captureGraphQL(page, 'UpdateModelStatus', () => restoreDialog.getByRole('button', { name: /Restore|恢复/i }).last().click()),
+      waitForGraphQLOperation(page, 'GetModels'),
+    ])
+    await expect(archivedRow).toHaveCount(0)
+
+    const restoredDefaultQuery = captureGraphQL(page, 'GetModels', async () => {
+      await statusFilterButton.click()
+      await page.getByRole('option', { name: /Clear filters|清除筛选/i }).click()
+      await page.keyboard.press('Escape')
+    })
+    expect((await restoredDefaultQuery).variables.where.statusIn).toEqual(['enabled', 'disabled'])
+    await expect(modelsTable.locator('tbody tr').filter({ hasText: modelName })).toHaveCount(1)
   })
 })

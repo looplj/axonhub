@@ -18,6 +18,8 @@ interface DataTableFacetedFilterProps<TData, TValue> {
     icon?: React.ComponentType<{ className?: string }>;
   }[];
   singleSelect?: boolean;
+  defaultValues?: readonly string[];
+  onToggleValue?: (values: string[], value: string) => string[];
   footer?: React.ReactNode;
   searchValue?: string;
   onSearchValueChange?: (value: string) => void;
@@ -33,6 +35,8 @@ export function DataTableFacetedFilter<TData, TValue>({
   title,
   options = [],
   singleSelect = false,
+  defaultValues,
+  onToggleValue,
   footer,
   searchValue,
   onSearchValueChange,
@@ -45,7 +49,8 @@ export function DataTableFacetedFilter<TData, TValue>({
 
   const facets = column?.getFacetedUniqueValues() || new Map();
   const filterValue = column?.getFilterValue();
-  const selectedValues = singleSelect ? new Set(filterValue ? [filterValue as string] : []) : new Set((filterValue || []) as string[]);
+  const storedValues = singleSelect ? new Set(filterValue ? [filterValue as string] : []) : new Set((filterValue || []) as string[]);
+  const selectedValues = defaultValues && !storedValues.size ? new Set(defaultValues) : storedValues;
 
   return (
     <Popover
@@ -57,20 +62,20 @@ export function DataTableFacetedFilter<TData, TValue>({
         <Button variant='outline' size='sm' className='h-8 border-dashed'>
           <PlusCircledIcon className='h-4 w-4' />
           {title}
-          {selectedValues?.size > 0 && (
+          {storedValues?.size > 0 && (
             <>
               <Separator orientation='vertical' className='mx-2 h-4' />
               <Badge variant='secondary' className='rounded-sm px-1 font-normal lg:hidden'>
-                {selectedValues.size}
+                {storedValues.size}
               </Badge>
               <div className='hidden space-x-1 lg:flex'>
-                {selectedValues.size > 2 ? (
+                {storedValues.size > 2 ? (
                   <Badge variant='secondary' className='rounded-sm px-1 font-normal'>
-                    {t('common.selectedItems', { count: selectedValues.size })}
+                    {t('common.selectedItems', { count: storedValues.size })}
                   </Badge>
                 ) : (
                   options
-                    ?.filter((option) => selectedValues.has(option.value))
+                    ?.filter((option) => storedValues.has(option.value))
                     .map((option) => (
                       <Badge variant='secondary' key={option.value} className='rounded-sm px-1 font-normal'>
                         {option.label}
@@ -104,6 +109,9 @@ export function DataTableFacetedFilter<TData, TValue>({
                         if (singleSelect) {
                           // Single select mode: set value directly or clear if already selected
                           column?.setFilterValue(isSelected ? undefined : option.value);
+                        } else if (onToggleValue) {
+                          const next = onToggleValue(Array.from(storedValues), option.value);
+                          column?.setFilterValue(next.length ? next : undefined);
                         } else {
                           // Multi select mode: toggle selection
                           if (isSelected) {
@@ -143,7 +151,7 @@ export function DataTableFacetedFilter<TData, TValue>({
                 <CommandGroup>{footer}</CommandGroup>
               </>
             )}
-            {selectedValues.size > 0 && (
+            {storedValues.size > 0 && (
               <>
                 <CommandSeparator />
                 <CommandGroup>
