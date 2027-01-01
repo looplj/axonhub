@@ -715,7 +715,10 @@ func convertGeminiCandidateToLLMChoiceWithState(candidate *Candidate, isStream b
 				}
 
 			case part.FunctionCall != nil:
-				argsJSON, _ := json.Marshal(part.FunctionCall.Args)
+				argsJSON := []byte("{}")
+				if part.FunctionCall.Args != nil {
+					argsJSON, _ = json.Marshal(part.FunctionCall.Args)
+				}
 				tc := llm.ToolCall{
 					Index: nextToolCallIndex,
 					ID:    part.FunctionCall.ID,
