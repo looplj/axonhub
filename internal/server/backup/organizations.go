@@ -52,7 +52,7 @@ func (svc *BackupService) requireBackupOwner(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	return checkBackupOwner(ctx, tx.Client())
 }
 
@@ -90,7 +90,7 @@ func (svc *BackupService) streamProjectSnapshot(ctx context.Context, o *objWrite
 	if err != nil {
 		return fmt.Errorf("start project backup snapshot: %w", err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	db := tx.Client()
 	_, err = authz.RunAsHost(ctx, db, "backup-project-organizations", func(host context.Context) (struct{}, error) {
 		if err := streamProjects(host, db, o); err != nil {

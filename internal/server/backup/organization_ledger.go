@@ -106,7 +106,10 @@ func decodeBackup(data io.Reader, includeProjects bool) (_ BackupData, _ io.Read
 		if err != nil {
 			return BackupData{}, nil, nil, err
 		}
-		name := key.(string)
+		name, ok := key.(string)
+		if !ok {
+			return BackupData{}, nil, nil, fmt.Errorf("expected a backup object key")
+		}
 		if name == "organization_entries" {
 			if file != nil {
 				return BackupData{}, nil, nil, fmt.Errorf("duplicate organization ledger section")
