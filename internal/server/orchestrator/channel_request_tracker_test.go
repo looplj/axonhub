@@ -412,3 +412,73 @@ func TestChannelRequestTracker_Cooldown_ConcurrentReadWrite(t *testing.T) {
 	// Should still be in cooldown
 	assert.True(t, tracker.IsCoolingDown(1))
 }
+
+func TestChannelRequestTracker_TryAcquireTokensReservesWithinLimit(t *testing.T) {
+	tracker := NewChannelRequestTracker()
+
+	assert.True(t, tracker.TryAcquireTokens(1, 400, 1000))
+	assert.True(t, tracker.TryAcquireTokens(1, 600, 1000))
+	assert.Equal(t, int64(1000), tracker.GetTokenCount(1))
+
+	// The next reservation would pass the limit, so it is rejected and adds nothing.
+	assert.False(t, tracker.TryAcquireTokens(1, 1, 1000))
+	assert.Equal(t, int64(1000), tracker.GetTokenCount(1))
+
+	// A full reservation that fits exactly is accepted.
+	tracker2 := NewChannelRequestTracker()
+	assert.True(t, tracker2.TryAcquireTokens(2, 1000, 1000))
+	assert.False(t, tracker2.TryAcquireTokens(2, 0, 1000), "a full channel rejects even an empty reservation")
+}
+
+func TestChannelRequestTracker_TryAcquireTokensNoLimitBypasses(t *testing.T) {
+	tracker := NewChannelRequestTracker()
+	assert.True(t, tracker.TryAcquireTokens(1, 500, 0))
+	assert.True(t, tracker.TryAcquireTokens(1, 500, -1))
+	assert.Equal(t, int64(0), tracker.GetTokenCount(1))
+}
+
+func TestChannelRequestTracker_AdjustTokensSettlesAndClamps(t *testing.T) {
+	tracker := NewChannelRequestTracker()
+	assert.True(t, tracker.TryAcquireTokens(1, 1000, 10000))
+
+	// Actual usage lower than the reservation releases the difference.
+	tracker.AdjustTokens(1, 700-1000)
+	assert.Equal(t, int64(700), tracker.GetTokenCount(1))
+
+	// Actual usage higher than the reservation adds the difference.
+	tracker.AdjustTokens(1, 1500-700)
+	assert.Equal(t, int64(1500), tracker.GetTokenCount(1))
+
+	// Releasing more than counted never goes below zero.
+	tracker.AdjustTokens(1, -5000)
+	assert.Equal(t, int64(0), tracker.GetTokenCount(1))
+}
+
+func TestChannelRequestTracker_TryAcquireTokensIsAtomicUnderBurst(t *testing.T) {
+	tracker := NewChannelRequestTracker()
+	const (
+		limit     = int64(10000)
+		estimate  = int64(1000)
+		requests  = 40
+		wantAllow = int(limit / estimate)
+	)
+
+	var (
+		allowed atomic.Int64
+		wg      sync.WaitGroup
+		start   = make(chan struct{})
+	)
+	for range requests {
+		wg.Go(func() {
+			<-start
+			if tracker.TryAcquireTokens(1, estimate, limit) {
+				allowed.Add(1)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+
+	assert.Equal(t, int64(wantAllow), allowed.Load())
+	assert.Equal(t, limit, tracker.GetTokenCount(1))
+}

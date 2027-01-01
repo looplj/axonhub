@@ -870,6 +870,25 @@ func (p *PersistentOutboundTransformer) GetRequest() *ent.Request {
 	return p.state.Request
 }
 
+// setReservedTokens records the TPM reservation held by the current attempt.
+func (p *PersistentOutboundTransformer) setReservedTokens(channelID int, tokens int64) {
+	if p == nil || p.state == nil {
+		return
+	}
+	p.state.ReservedTokensChannelID = channelID
+	p.state.ReservedTokens = tokens
+}
+
+// takeReservedTokens returns and clears the current attempt's TPM reservation.
+func (p *PersistentOutboundTransformer) takeReservedTokens() (int, int64) {
+	if p == nil || p.state == nil {
+		return 0, 0
+	}
+	channelID, tokens := p.state.ReservedTokensChannelID, p.state.ReservedTokens
+	p.state.ReservedTokensChannelID, p.state.ReservedTokens = 0, 0
+	return channelID, tokens
+}
+
 // GetCurrentChannel returns the current channel.
 func (p *PersistentOutboundTransformer) GetCurrentChannel() *biz.Channel {
 	if p.state == nil || p.state.CurrentCandidate == nil {
