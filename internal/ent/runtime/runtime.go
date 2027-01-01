@@ -178,40 +178,44 @@ func init() {
 	channelDescDeletedAt := channelMixinFields1[0].Descriptor()
 	// channel.DefaultDeletedAt holds the default value on creation for the deleted_at field.
 	channel.DefaultDeletedAt = channelDescDeletedAt.Default.(int)
+	// channelDescRoutingPaused is the schema descriptor for routing_paused field.
+	channelDescRoutingPaused := channelFields[4].Descriptor()
+	// channel.DefaultRoutingPaused holds the default value on creation for the routing_paused field.
+	channel.DefaultRoutingPaused = channelDescRoutingPaused.Default.(bool)
 	// channelDescDisabledAPIKeys is the schema descriptor for disabled_api_keys field.
-	channelDescDisabledAPIKeys := channelFields[5].Descriptor()
+	channelDescDisabledAPIKeys := channelFields[6].Descriptor()
 	// channel.DefaultDisabledAPIKeys holds the default value on creation for the disabled_api_keys field.
 	channel.DefaultDisabledAPIKeys = channelDescDisabledAPIKeys.Default.([]objects.DisabledAPIKey)
 	// channelDescManualModels is the schema descriptor for manual_models field.
-	channelDescManualModels := channelFields[7].Descriptor()
+	channelDescManualModels := channelFields[8].Descriptor()
 	// channel.DefaultManualModels holds the default value on creation for the manual_models field.
 	channel.DefaultManualModels = channelDescManualModels.Default.([]string)
 	// channelDescAutoSyncSupportedModels is the schema descriptor for auto_sync_supported_models field.
-	channelDescAutoSyncSupportedModels := channelFields[8].Descriptor()
+	channelDescAutoSyncSupportedModels := channelFields[9].Descriptor()
 	// channel.DefaultAutoSyncSupportedModels holds the default value on creation for the auto_sync_supported_models field.
 	channel.DefaultAutoSyncSupportedModels = channelDescAutoSyncSupportedModels.Default.(bool)
 	// channelDescAutoSyncModelPattern is the schema descriptor for auto_sync_model_pattern field.
-	channelDescAutoSyncModelPattern := channelFields[9].Descriptor()
+	channelDescAutoSyncModelPattern := channelFields[10].Descriptor()
 	// channel.DefaultAutoSyncModelPattern holds the default value on creation for the auto_sync_model_pattern field.
 	channel.DefaultAutoSyncModelPattern = channelDescAutoSyncModelPattern.Default.(string)
 	// channelDescTags is the schema descriptor for tags field.
-	channelDescTags := channelFields[10].Descriptor()
+	channelDescTags := channelFields[11].Descriptor()
 	// channel.DefaultTags holds the default value on creation for the tags field.
 	channel.DefaultTags = channelDescTags.Default.([]string)
 	// channelDescPolicies is the schema descriptor for policies field.
-	channelDescPolicies := channelFields[12].Descriptor()
+	channelDescPolicies := channelFields[13].Descriptor()
 	// channel.DefaultPolicies holds the default value on creation for the policies field.
 	channel.DefaultPolicies = channelDescPolicies.Default.(objects.ChannelPolicies)
 	// channelDescSettings is the schema descriptor for settings field.
-	channelDescSettings := channelFields[13].Descriptor()
+	channelDescSettings := channelFields[14].Descriptor()
 	// channel.DefaultSettings holds the default value on creation for the settings field.
 	channel.DefaultSettings = channelDescSettings.Default.(*objects.ChannelSettings)
 	// channelDescOrderingWeight is the schema descriptor for ordering_weight field.
-	channelDescOrderingWeight := channelFields[14].Descriptor()
+	channelDescOrderingWeight := channelFields[15].Descriptor()
 	// channel.DefaultOrderingWeight holds the default value on creation for the ordering_weight field.
 	channel.DefaultOrderingWeight = channelDescOrderingWeight.Default.(int)
 	// channelDescEndpoints is the schema descriptor for endpoints field.
-	channelDescEndpoints := channelFields[19].Descriptor()
+	channelDescEndpoints := channelFields[20].Descriptor()
 	// channel.DefaultEndpoints holds the default value on creation for the endpoints field.
 	channel.DefaultEndpoints = channelDescEndpoints.Default.([]objects.ChannelEndpoint)
 	channelmodelpriceMixin := schema.ChannelModelPrice{}.Mixin()
@@ -1076,6 +1080,10 @@ func init() {
 	requestbodychunkDescCreatedAt := requestbodychunkFields[3].Descriptor()
 	// requestbodychunk.DefaultCreatedAt holds the default value on creation for the created_at field.
 	requestbodychunk.DefaultCreatedAt = requestbodychunkDescCreatedAt.Default.(func() time.Time)
+	// requestbodychunkDescEncoding is the schema descriptor for encoding field.
+	requestbodychunkDescEncoding := requestbodychunkFields[4].Descriptor()
+	// requestbodychunk.DefaultEncoding holds the default value on creation for the encoding field.
+	requestbodychunk.DefaultEncoding = requestbodychunkDescEncoding.Default.(int16)
 	requestbodychunkref.Policy = privacy.NewPolicies(schema.RequestBodyChunkRef{})
 	requestbodychunkref.Hooks[0] = func(next ent.Mutator) ent.Mutator {
 		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
@@ -1092,6 +1100,15 @@ func init() {
 	// requestbodychunkref.PositionValidator is a validator for the "position" field. It is called by the builders before save.
 	requestbodychunkref.PositionValidator = requestbodychunkrefDescPosition.Validators[0].(func(int) error)
 	requestexecutionMixin := schema.RequestExecution{}.Mixin()
+	requestexecution.Policy = privacy.NewPolicies(schema.RequestExecution{})
+	requestexecution.Hooks[0] = func(next ent.Mutator) ent.Mutator {
+		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+			if err := requestexecution.Policy.EvalMutation(ctx, m); err != nil {
+				return nil, err
+			}
+			return next.Mutate(ctx, m)
+		})
+	}
 	requestexecutionMixinFields0 := requestexecutionMixin[0].Fields()
 	_ = requestexecutionMixinFields0
 	requestexecutionFields := schema.RequestExecution{}.Fields()

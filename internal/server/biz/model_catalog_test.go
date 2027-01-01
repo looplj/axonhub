@@ -116,6 +116,24 @@ func selection(t *testing.T, preview *CatalogImportPreview, id string) CatalogIm
 	return sel
 }
 
+func TestCatalogImportInkling2(t *testing.T) {
+	f := catalogFixture(t)
+	f.changeCatalog(`{"providers":{"thinkingmachines":{"id":"thinkingmachines","models":[
+		{"id":"thinkingmachines/Inkling-2-Mini","name":"Inkling 2 Mini","canonical_model_id":"thinkingmachines/inkling-2-mini","type":"chat"},
+		{"id":"thinkingmachines/Inkling-2-Small","name":"Inkling 2 Small","canonical_model_id":"thinkingmachines/inkling-2-small","type":"chat"}
+	]}}}`)
+
+	preview := f.preview(t, CatalogImportScope{Providers: []string{"thinkingmachines"}})
+	require.Len(t, preview.Rows, 2)
+	for _, row := range preview.Rows {
+		require.Len(t, row.Offers, 1)
+		offer := row.Offers[0]
+		require.Equal(t, "thinkingmachines", offer.Provider)
+		require.Contains(t, []string{"thinkingmachines/Inkling-2-Mini", "thinkingmachines/Inkling-2-Small"}, offer.ModelID)
+		require.Equal(t, strings.ToLower(offer.ModelID), offer.Canonical)
+	}
+}
+
 func TestCatalogImportScopesAndConflicts(t *testing.T) {
 	f := catalogFixture(t)
 	f.channel(t, channel.StatusEnabled, "kimi-k3", "a/shared", "b/shared", "a/variant")
@@ -643,10 +661,15 @@ func TestCatalogImportMalformedMetadataFailsOnlyItsRow(t *testing.T) {
 
 func TestCatalogCanonicalAliasMatchesOnlyUnambiguousVariants(t *testing.T) {
 	f := catalogFixture(t)
-	f.changeCatalog(string(fallbackCatalogJSON()))
+	f.changeCatalog(`{"providers":{"moonshot":{"models":[
+		{"id":"kimi-k3","canonical_model_id":"moonshotai/kimi-k3"},
+		{"id":"kimi-k3.1-pro","canonical_model_id":"moonshotai/kimi-k3.1-pro","cost":{"input":2}},
+		{"id":"kimi-k3.1-pro-highspeed","canonical_model_id":"moonshotai/kimi-k3.1-pro","cost":{"input":4}}
+	]}}}`)
 	f.channel(t, channel.StatusEnabled, "kimi-k3", "moonshotai/kimi-k3", "kimi-k3.1-pro", "moonshotai/kimi-k3.1-pro")
 	p := f.preview(t, CatalogImportScope{Channels: true, IgnorePrefix: true})
 	require.Len(t, p.Rows, 3)
 	require.Equal(t, []string{"kimi-k3", "moonshotai/kimi-k3"}, memberIDs(selection(t, p, "kimi-k3")))
-	require.Len(t, selection(t, p, "moonshotai/kimi-k3.1-pro").Members, 1)
+	require.Equal(t, []string{"kimi-k3.1-pro"}, memberIDs(selection(t, p, "kimi-k3.1-pro")))
+	require.Equal(t, []string{"moonshotai/kimi-k3.1-pro"}, memberIDs(selection(t, p, "moonshotai/kimi-k3.1-pro")))
 }

@@ -92,6 +92,22 @@ func TestDefaultEndpointsForChannelType_UseLLMAPIFormatValues(t *testing.T) {
 			expected: []string{llm.APIFormatOpenAIChatCompletion.String()},
 		},
 		{
+			name: "mistral studio exposes verified openai protocols",
+			typ:  channel.TypeMistralStudio,
+			expected: []string{
+				llm.APIFormatOpenAIChatCompletion.String(),
+				llm.APIFormatOpenAIResponse.String(),
+				llm.APIFormatOpenAIEmbedding.String(),
+				llm.APIFormatOpenAIModeration.String(),
+				llm.APIFormatOpenAISpeech.String(),
+			},
+		},
+		{
+			name:     "mistral vibe exposes chat only",
+			typ:      channel.TypeMistralVibe,
+			expected: []string{llm.APIFormatOpenAIChatCompletion.String()},
+		},
+		{
 			name: "minimax exposes chat and image generation",
 			typ:  channel.TypeMinimax,
 			expected: []string{

@@ -1,6 +1,7 @@
 package gemini
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -17,11 +18,11 @@ import (
 
 // convertLLMToGeminiRequest converts unified Request to Gemini GenerateContentRequest.
 func convertLLMToGeminiRequest(chatReq *llm.Request) *GenerateContentRequest {
-	return convertLLMToGeminiRequestWithConfig(chatReq, nil)
+	return convertLLMToGeminiRequestWithConfig(context.Background(), chatReq, nil)
 }
 
 //nolint:maintidx // Checked.
-func convertLLMToGeminiRequestWithConfig(chatReq *llm.Request, config *Config) *GenerateContentRequest {
+func convertLLMToGeminiRequestWithConfig(ctx context.Context, chatReq *llm.Request, config *Config) *GenerateContentRequest {
 	req := &GenerateContentRequest{}
 
 	// Convert generation config
@@ -71,102 +72,24 @@ func convertLLMToGeminiRequestWithConfig(chatReq *llm.Request, config *Config) *
 		hasGenerationConfig = true
 	}
 
-	// Priority 1: Parse ExtraBody from llm.Request (higher priority)
-	var hasExtraBodyThinkingConfig bool
-
-	if len(chatReq.ExtraBody) > 0 {
-		extraBody := geminioai.ParseExtraBody(chatReq.ExtraBody)
-		if extraBody != nil && extraBody.Google != nil && extraBody.Google.ThinkingConfig != nil {
-			// Convert geminioai.ThinkingConfig to gemini.ThinkingConfig
-			geminiThinkingConfig := &ThinkingConfig{
-				IncludeThoughts: extraBody.Google.ThinkingConfig.IncludeThoughts,
-			}
-
-			// Priority 1: Use ThinkingLevel if present (takes absolute priority)
-			if extraBody.Google.ThinkingConfig.ThinkingLevel != "" {
-				level := extraBody.Google.ThinkingConfig.ThinkingLevel
-				// Map "minimal" to "low" for consistency
-				if strings.ToLower(level) == "minimal" {
-					level = "low"
-				}
-
-				geminiThinkingConfig.ThinkingLevel = level
-				// Don't set ThinkingBudget when ThinkingLevel is present
-			} else if extraBody.Google.ThinkingConfig.ThinkingBudget != nil {
-				// Priority 2: Use ThinkingBudget if no level
-				if extraBody.Google.ThinkingConfig.ThinkingBudget.IntValue != nil {
-					// Integer budget: use as ThinkingBudget
-					geminiThinkingConfig.ThinkingBudget = lo.ToPtr(int64(*extraBody.Google.ThinkingConfig.ThinkingBudget.IntValue))
-				} else if extraBody.Google.ThinkingConfig.ThinkingBudget.StringValue != nil {
-					// String budget: convert to ThinkingLevel for standard values
-					strVal := strings.ToLower(*extraBody.Google.ThinkingConfig.ThinkingBudget.StringValue)
-					switch strVal {
-					case "low", "minimal":
-						geminiThinkingConfig.ThinkingLevel = "low"
-					case "medium":
-						geminiThinkingConfig.ThinkingLevel = "medium"
-					case "high":
-						geminiThinkingConfig.ThinkingLevel = "high"
-					default:
-						// Unknown string value, use as-is
-						geminiThinkingConfig.ThinkingLevel = strVal
-					}
-				}
-			}
-
-			gc.ThinkingConfig = geminiThinkingConfig
-			hasGenerationConfig = true
-			hasExtraBodyThinkingConfig = true
-		}
+	// An explicit provider level or budget overrides the unified budget and effort.
+	thinkingInput := shared.GeminiThinkingInput{Effort: chatReq.ReasoningEffort, Budget: chatReq.ReasoningBudget}
+	if extraBody := geminioai.ParseExtraBody(chatReq.ExtraBody); extraBody != nil && extraBody.Google != nil && extraBody.Google.ThinkingConfig != nil {
+		thinkingInput = extraBody.Google.ThinkingConfig.ThinkingInput(thinkingInput)
 	}
 
-	// Convert reasoning effort to thinking config
-	// Priority: ExtraBody > ReasoningBudget > ReasoningEffort > default
-	if !hasExtraBodyThinkingConfig {
-		if chatReq.ReasoningBudget != nil {
-			// Priority 1: Use ReasoningBudget if provided
-			// Prefer ThinkingLevel for Gemini 3 models when budget falls within standard ranges
-			if shouldUseThinkingLevelForBudget(chatReq.Model, *chatReq.ReasoningBudget) {
-				// Convert budget to effort level for standard ranges
-				effort := thinkingBudgetToReasoningEffort(*chatReq.ReasoningBudget)
-				gc.ThinkingConfig = &ThinkingConfig{
-					IncludeThoughts: true,
-					ThinkingLevel:   effort,
-				}
-			} else {
-				// Use ThinkingBudget for non-standard values
-				gc.ThinkingConfig = &ThinkingConfig{
-					IncludeThoughts: true,
-					// Gemini max thinking budget is 24576
-					ThinkingBudget: lo.ToPtr(min(*chatReq.ReasoningBudget, 24576)),
-				}
-			}
+	var budgetOverrides map[string]int64
+	if config != nil {
+		budgetOverrides = config.ReasoningEffortToBudget
+	}
 
-			hasGenerationConfig = true
-		} else if chatReq.ReasoningEffort != "" {
-			// Priority 2: Convert from ReasoningEffort if provided
-			// Use ThinkingLevel for standard effort values (low, medium, high)
-			// to preserve the original format when possible
-			thinkingConfig := &ThinkingConfig{
-				IncludeThoughts: true,
-			}
-
-			// For standard effort levels, use ThinkingLevel
-			switch strings.ToLower(chatReq.ReasoningEffort) {
-			case "none", "low", "medium", "high":
-				thinkingConfig.ThinkingLevel = chatReq.ReasoningEffort
-			case "xhigh":
-				// "xhigh" comes from Anthropic "max"; Gemini's highest level is "high".
-				thinkingConfig.ThinkingLevel = "high"
-			default:
-				// For non-standard effort values, convert to budget
-				thinkingBudget := reasoningEffortToThinkingBudgetWithConfig(chatReq.ReasoningEffort, config)
-				thinkingConfig.ThinkingBudget = lo.ToPtr(min(thinkingBudget, 24576))
-			}
-
-			gc.ThinkingConfig = thinkingConfig
-			hasGenerationConfig = true
+	if thinking := shared.ResolveGeminiThinking(ctx, chatReq.Model, thinkingInput, budgetOverrides); thinking != nil {
+		gc.ThinkingConfig = &ThinkingConfig{
+			IncludeThoughts: thinking.IncludeThoughts,
+			ThinkingLevel:   thinking.Level,
+			ThinkingBudget:  thinking.Budget,
 		}
+		hasGenerationConfig = true
 	}
 
 	// Convert modalities to responseModalities
@@ -368,7 +291,7 @@ func convertLLMMessageToGeminiContent(msg *llm.Message) *Content {
 		for _, part := range msg.Content.MultipleContent {
 			switch part.Type {
 			case "text":
-				if part.Text != nil {
+				if part.Text != nil && *part.Text != "" {
 					p := &Part{Text: *part.Text}
 					parts = append(parts, p)
 					lastPart = p
@@ -513,16 +436,16 @@ func convertLLMToolResultToGeminiContent(msg *llm.Message, contents []*Content) 
 		Role: "user", // Function responses come from user role in Gemini
 	}
 
+	resultText := toolResultText(msg.Content)
+
 	var responseData map[string]any
-	if msg.Content.Content != nil {
-		_ = json.Unmarshal([]byte(*msg.Content.Content), &responseData)
-	}
+	_ = json.Unmarshal([]byte(resultText), &responseData)
 
 	if responseData == nil || geminiFunctionResponseContainsRef(responseData) {
 		// Keep the original text when it is not a JSON object, or when it
 		// contains "$ref". Gemini only treats an object key named "$ref" as a
 		// media-part pointer, so the schema reference stays intact inside a string.
-		responseData = map[string]any{"result": lo.FromPtrOr(msg.Content.Content, "")}
+		responseData = map[string]any{"result": resultText}
 	}
 
 	toolCallID := lo.FromPtr(msg.ToolCallID)
@@ -544,6 +467,25 @@ func convertLLMToolResultToGeminiContent(msg *llm.Message, contents []*Content) 
 	}
 
 	return content
+}
+
+// toolResultText returns the text of a tool result. Clients may send it either
+// as a plain string or as a list of content parts, whose text is joined by
+// newlines.
+func toolResultText(content llm.MessageContent) string {
+	if content.Content != nil {
+		return *content.Content
+	}
+
+	var texts []string
+
+	for _, part := range content.MultipleContent {
+		if part.Type == "text" && part.Text != nil && *part.Text != "" {
+			texts = append(texts, *part.Text)
+		}
+	}
+
+	return strings.Join(texts, "\n")
 }
 
 func findToolNameByToolCallID(contents []*Content, id string) string {
@@ -736,6 +678,17 @@ func convertGeminiCandidateToLLMChoiceWithState(candidate *Candidate, isStream b
 			reasoningContent string
 		)
 
+		appendTextParts := func() {
+			for _, text := range textParts {
+				contentParts = append(contentParts, llm.MessageContentPart{
+					Type: "text",
+					Text: lo.ToPtr(text),
+				})
+			}
+
+			textParts = textParts[:0]
+		}
+
 		for _, part := range candidate.Content.Parts {
 			if msg.ReasoningSignature == nil && part.ThoughtSignature != "" {
 				msg.ReasoningSignature = shared.EncodeGeminiThoughtSignature(&part.ThoughtSignature)
@@ -750,6 +703,8 @@ func convertGeminiCandidateToLLMChoiceWithState(candidate *Candidate, isStream b
 				}
 
 			case part.InlineData != nil:
+				appendTextParts()
+
 				// Convert inline data based on MIME type
 				dataURL := xurl.BuildDataURL(part.InlineData.MIMEType, part.InlineData.Data, true)
 
@@ -773,7 +728,10 @@ func convertGeminiCandidateToLLMChoiceWithState(candidate *Candidate, isStream b
 				}
 
 			case part.FunctionCall != nil:
-				argsJSON, _ := json.Marshal(part.FunctionCall.Args)
+				argsJSON := []byte("{}")
+				if part.FunctionCall.Args != nil {
+					argsJSON, _ = json.Marshal(part.FunctionCall.Args)
+				}
 				tc := llm.ToolCall{
 					Index: nextToolCallIndex,
 					ID:    part.FunctionCall.ID,
@@ -794,15 +752,8 @@ func convertGeminiCandidateToLLMChoiceWithState(candidate *Candidate, isStream b
 			}
 		}
 
-		// Set content - prefer multipart if we have images
 		if len(contentParts) > 0 {
-			// Add text parts to content parts
-			for _, text := range textParts {
-				contentParts = append([]llm.MessageContentPart{{
-					Type: "text",
-					Text: lo.ToPtr(text),
-				}}, contentParts...)
-			}
+			appendTextParts()
 
 			msg.Content = llm.MessageContent{
 				MultipleContent: contentParts,

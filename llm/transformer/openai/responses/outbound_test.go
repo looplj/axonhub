@@ -3,6 +3,7 @@ package responses
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -105,6 +106,65 @@ func TestOutboundTransformer_TransformResponse_IncompleteFinishReason(t *testing
 			require.Len(t, result.Choices, 1)
 			require.NotNil(t, result.Choices[0].FinishReason)
 			require.Equal(t, tt.expected, *result.Choices[0].FinishReason)
+		})
+	}
+}
+
+func TestOutboundTransformer_TransformResponse_ResponseFailedError(t *testing.T) {
+	transformer, err := NewOutboundTransformer("https://api.openai.com", "test-api-key")
+	require.NoError(t, err)
+
+	tests := []struct {
+		name           string
+		body           string
+		wantStatus     int
+		wantDetail     llm.ErrorDetail
+		wantEmptyCause bool
+	}{
+		{
+			name:           "code-less error without id or model is allowed",
+			body:           `{"object":"response","status":"failed","error":{"type":"server_error","message":"provider failed"}}`,
+			wantStatus:     http.StatusBadGateway,
+			wantDetail:     llm.ErrorDetail{Type: "server_error", Message: "provider failed"},
+			wantEmptyCause: false,
+		},
+		{
+			name:           "error without id or model maps code",
+			body:           `{"object":"response","status":"failed","error":{"code":"server_is_overloaded","type":"server_error","message":"server overloaded"}}`,
+			wantStatus:     http.StatusBadGateway,
+			wantDetail:     llm.ErrorDetail{Code: "server_is_overloaded", Type: "server_error", Message: "server overloaded"},
+			wantEmptyCause: true,
+		},
+		{
+			name:           "failed response maps code, message, type and param",
+			body:           `{"id":"resp_failed","model":"gpt-5","status":"failed","output":[],"error":{"code":"server_is_overloaded","type":"server_error","message":"server overloaded","param":"model"}}`,
+			wantStatus:     http.StatusBadGateway,
+			wantDetail:     llm.ErrorDetail{Code: "server_is_overloaded", Type: "server_error", Message: "server overloaded", Param: "model"},
+			wantEmptyCause: true,
+		},
+		{
+			name:           "client error code keeps its own classification",
+			body:           `{"id":"resp_failed","model":"gpt-5","status":"failed","output":[],"error":{"code":"context_length_exceeded","type":"invalid_request_error","message":"context too long"}}`,
+			wantStatus:     http.StatusBadGateway,
+			wantDetail:     llm.ErrorDetail{Code: "context_length_exceeded", Type: "invalid_request_error", Message: "context too long"},
+			wantEmptyCause: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := transformer.TransformResponse(context.Background(), &httpclient.Response{
+				StatusCode: http.StatusOK,
+				Body:       []byte(tt.body),
+			})
+			require.NoError(t, err)
+			require.NotNil(t, result.Error)
+			require.Equal(t, tt.wantStatus, result.Error.StatusCode)
+			require.Equal(t, tt.wantDetail, result.Error.Detail)
+			require.Equal(t, tt.wantEmptyCause, errors.Is(result.Error, llm.ErrEmptyResponse))
+			require.Len(t, result.Choices, 1)
+			require.NotNil(t, result.Choices[0].FinishReason)
+			require.Equal(t, "error", *result.Choices[0].FinishReason)
 		})
 	}
 }

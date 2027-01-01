@@ -1,16 +1,19 @@
-// 职责: 展示渠道额度窗口、逐 API key 额度账户、路由状态及可用的手动重置操作。
+// 职责: 展示渠道额度窗口、积分余额、逐 API key 额度账户、路由状态及可用的手动重置操作。
 // 关联文件:
 //   frontend/src/features/system/data/quotas.ts
+//   frontend/src/features/system/data/mistral-quota.ts
 //   frontend/src/components/claude-reset-credits.tsx
 //   frontend/src/locales/en/system.json
 //   frontend/src/locales/zh-CN/system.json
 // 注意事项:
 //   多密钥渠道折叠时按窗口展示可服务 key 的平均用量（最省 key 只决定重置标记），
 //   限流窗口不能相加；逐 key 明细只在展开后挂载。
+//   Mistral 是例外：月度花费按 ISO 币种汇总（多币种总电池取有可用 key 参与的币种池最小值），不渲染 PeriodQuotaEstimate；
+//   金额必须经 currencies.format 格式化，不能硬编码货币符号。
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { format } from 'date-fns';
 import { useQueryClient } from '@tanstack/react-query';
-import { Loader2, RefreshCw, Zap, Battery, BatteryLow, BatteryMedium, BatteryFull, BatteryWarning, ArrowUpDown } from 'lucide-react';
+import { Loader2, RefreshCw, Zap, Battery, BatteryLow, BatteryMedium, BatteryFull, BatteryWarning, ArrowUpDown, Pause, Play } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
@@ -29,16 +32,27 @@ import { ClaudeResetCredits } from '@/components/claude-reset-credits';
 import type { ChannelQuotaRoutingMode } from '@/features/channels/data/schema';
 import { getChannelQuotaRoutingIndicator } from '@/features/channels/utils/quota-routing-status';
 import {
+  isMistralChannelType,
+  mistralAccountBudgetPool,
+  mistralBarPercent,
+  mistralChannelBudgetPool,
+  mistralKeyCaption,
+  sumMistralCurrencyBars,
+  type MistralBudgetPool,
+} from '@/features/system/data/mistral-quota';
+import {
   useProviderQuotaStatuses,
   ProviderQuotaBalance,
   ProviderQuotaChannel,
   ProviderQuotaLimit,
+  ProviderCodexCredits,
   ProviderNanoGPTQuotaData,
   NanoGPTQuotaWindow,
   ProviderSyntheticQuotaData,
   ProviderNeuralWattQuotaData,
   ProviderApertisQuotaData,
   ProviderCharmHyperQuotaData,
+  formatCodexCreditBalance,
   formatQuotaBalance,
   parseQuotaBalances,
   ProviderKimiCodeQuotaData,
@@ -54,10 +68,12 @@ import {
   CommandCodeQuotaWindow,
   ProviderOllamaQuotaData,
   resetChannelQuotaNow,
+  setChannelManuallyRemoved,
   checkProviderQuotas,
 } from '@/features/system/data/quotas';
 import { useGeneralSettings, useQuotaRoutingSettings, type QuotaRoutingMode } from '@/features/system/data/system';
 import { capitalizeZenmuxTier, getZenmuxMonthlyQuotaUSD, getZenmuxUsagePercentage } from '@/features/system/data/zenmux-quota-display';
+import { usePermissions } from '@/hooks/usePermissions';
 
 const syntheticWeeklyRegenTickPct = 0.02;
 
@@ -113,11 +129,49 @@ function mostRestrictiveRoutingMode(modes: Array<QuotaRoutingMode | null>): Quot
   return best;
 }
 
+type QuotaChannelMember = Pick<ProviderQuotaChannel, 'id' | 'name' | 'routingPaused'>;
+type QuotaDisplayChannel = ProviderQuotaChannel & {
+  members?: QuotaChannelMember[];
+  sharesAccount?: boolean;
+};
+
+function groupQuotaChannels(channels: readonly ProviderQuotaChannel[]): QuotaDisplayChannel[] {
+  const rows: QuotaDisplayChannel[] = [];
+  const byProvider = new Map<string, number>();
+  const byAccount = new Map<string, number>();
+  let nanoGPTIndex: number | undefined;
+
+  for (const channel of channels) {
+    const provider = isOpenaiType(channel.type) && 'providerType' in channel ? channel.providerType : undefined;
+    const account = channel.accountKey;
+    const sharesAccount = channel.type !== 'nanogpt_responses' && !provider && Boolean(account);
+    const index = channel.type === 'nanogpt_responses'
+      ? nanoGPTIndex
+      : provider ? byProvider.get(provider) : account ? byAccount.get(account) : undefined;
+
+    if (index === undefined) {
+      if (channel.type === 'nanogpt') nanoGPTIndex ??= rows.length;
+      if (provider) byProvider.set(provider, rows.length);
+      if (account && !byAccount.has(account)) byAccount.set(account, rows.length);
+      rows.push(sharesAccount ? { ...channel, sharesAccount } : channel);
+      continue;
+    }
+
+    const row = rows[index];
+    const members = row.members ?? [];
+    members.push(channel);
+    if (!row.members || (sharesAccount && !row.sharesAccount)) {
+      rows[index] = { ...row, members, sharesAccount: sharesAccount || row.sharesAccount };
+    }
+  }
+  return rows;
+}
+
 // Resolve each displayed row once. Filtering the complete channel list for
 // every grouped row made quota rendering quadratic as the channel count grew.
 function buildEffectiveModeByChannel(
   channels: readonly ProviderQuotaChannel[],
-  displayChannels: readonly ProviderQuotaChannel[],
+  displayChannels: readonly QuotaDisplayChannel[],
   defaultMode?: QuotaRoutingMode | null
 ): Map<string, QuotaRoutingMode | null> {
   const modesByAccount = new Map<string, Array<QuotaRoutingMode | null>>();
@@ -131,7 +185,7 @@ function buildEffectiveModeByChannel(
 
   const modesByChannel = new Map<string, QuotaRoutingMode | null>();
   for (const channel of displayChannels) {
-    const mode = channel.sharedAccountNames
+    const mode = channel.sharesAccount
       ? mostRestrictiveRoutingMode(channel.accountKey ? (modesByAccount.get(channel.accountKey) ?? []) : [])
       : resolveEffectiveRoutingMode(channel.quotaRoutingMode, defaultMode);
     modesByChannel.set(channel.id, mode);
@@ -222,6 +276,20 @@ function getClineUsagePercent(window?: ClineQuotaWindow): number {
 // getChannelPercentage maps provider quota data onto the 0-100 used percentage
 // shown by the quota badge.
 function getChannelPercentage(channel: ProviderQuotaChannel): number | undefined {
+  // Mistral keys report monthly money, not rate windows: spend adds up per
+  // currency, and the channel battery follows the least-used currency pool
+  // that still has a usable key (mirroring other multi-key channels).
+  if (isMistralChannelType(channel.type)) {
+    if (channel.quotaStatus.status === 'exhausted') return 100;
+    const bars = sumMistralCurrencyBars(channel.quotaStatus.apiKeyQuotas);
+    const activeBars = bars.filter((bar) => bar.hasUsableKey);
+    if (activeBars.length > 0) return Math.min(...activeBars.map((bar) => bar.percent));
+    const hasServiceableKey = channel.quotaStatus.apiKeyQuotas.some(
+      (account) => !account.disabled && !account.errorCode && (account.status === 'available' || account.status === 'warning')
+    );
+    return hasServiceableKey ? 0 : undefined;
+  }
+
   if (channel.quotaStatus.apiKeyQuotas.length > 0) {
     if (channel.quotaStatus.status === 'exhausted') return 100;
 
@@ -830,6 +898,239 @@ function APIKeyQuotaList({
   );
 }
 
+// MistralKeyDetails renders the expanded per-key rows of a Mistral channel.
+function MistralKeyDetails({
+  channelType,
+  accounts,
+  formatTimeToReset,
+}: {
+  channelType?: string;
+  accounts: ProviderAPIKeyQuota[];
+  formatTimeToReset: (resetAt?: string) => string;
+}) {
+  const { t, i18n } = useTranslation();
+  const [showDisabledAccounts, setShowDisabledAccounts] = useState(false);
+
+  const formatMoney = (val: number, currency: string) =>
+    t('currencies.format', {
+      val,
+      currency,
+      locale: i18n.language.startsWith('zh') ? 'zh-CN' : 'en-US',
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+
+  const hiddenCount = accounts.filter((account) => account.disabled && !account.quotaDisabled).length;
+  const visibleAccounts = accounts.filter((account) => showDisabledAccounts || !(account.disabled && !account.quotaDisabled));
+  const monthlyLabel = t('quota.window.monthly');
+
+  return (
+    <div className='space-y-2.5'>
+      {visibleAccounts.map((account, accountIndex) => {
+        const state = quotaAccountState(t, account);
+        const keyLabel = `${t('quota.label.key_index', { index: account.index })}${account.suffix ? ` · ****${account.suffix}` : ''}`;
+        const caption = mistralKeyCaption(account.quotaData as Parameters<typeof mistralKeyCaption>[0]);
+        const captionParts = [
+          caption.kind ? t(`quota.label.mistral.kind.${caption.kind}`) : '',
+          // An unrecognised plan name from Mistral is shown as reported.
+          caption.plan ? t(`quota.label.mistral.plan.${caption.plan}`, { defaultValue: caption.plan }) : '',
+          caption.payg ? t('quota.label.mistral.payg') : '',
+        ].filter(Boolean);
+        const currency = typeof account.quotaData?.currency === 'string' ? account.quotaData.currency : '';
+        const pool = mistralAccountBudgetPool(account.quotaData as { budget_pool?: unknown } | undefined, channelType);
+        const poolLabel = pool ? t(`quota.label.mistral.pool_monthly.${pool}`) : monthlyLabel;
+        // Codestral keys carry no spend allowance, so they show the caption only.
+        const limit =
+          caption.kind === 'codestral' || !currency
+            ? undefined
+            : account.limits.find((l) => (!l.type || l.type === 'token') && l.periodQuota != null && l.periodQuota > 0);
+        const noBudget =
+          !limit &&
+          caption.kind !== 'codestral' &&
+          !account.errorCode &&
+          account.status === 'exhausted' &&
+          Boolean(currency) &&
+          pool != null;
+        const used = limit?.periodCost ?? 0;
+        const percent = limit ? mistralBarPercent(used, limit.periodQuota as number) : 0;
+        const money = limit ? `${formatMoney(used, currency)} / ${formatMoney(limit.periodQuota as number, currency)}` : '';
+
+        return (
+          <div
+            key={account.ref ?? `account-${accountIndex}`}
+            className={accountIndex > 0 ? 'border-border/60 space-y-1.5 border-t border-dashed pt-2.5' : 'space-y-1.5'}
+          >
+            <div className='flex items-baseline justify-between gap-3'>
+              <span className='text-foreground truncate text-xs font-medium' title={keyLabel}>
+                {keyLabel}
+              </span>
+              <span className={`shrink-0 text-[11px] ${state.className}`}>{state.label}</span>
+            </div>
+            {captionParts.length > 0 && <div className='text-muted-foreground text-[11px]'>{captionParts.join(' · ')}</div>}
+            {noBudget && <div className='text-muted-foreground text-[11px]'>{t(`quota.label.mistral.no_budget.${pool}`)}</div>}
+            {limit && (
+              <div className='min-w-0 space-y-1'>
+                <div className='flex items-baseline justify-between gap-2 text-xs'>
+                  <span className='text-muted-foreground truncate font-medium'>{`${poolLabel} · ${currency}`}</span>
+                  <span className={`shrink-0 font-normal tabular-nums ${quotaPercentClass(percent)}`}>{Math.round(percent)}%</span>
+                </div>
+                <UsageTimeBar
+                  usagePercent={Math.min(100, percent)}
+                  durationPercent={getLimitDurationPercent(limit)}
+                  ariaLabel={t('quota.label.key_usage', { window: poolLabel, key: keyLabel })}
+                  ariaValueText={`${Math.round(percent)}% · ${money}`}
+                  tooltip={
+                    <div className='space-y-0.5'>
+                      <div className='font-medium'>{`${poolLabel} · ${currency}`}</div>
+                      <div>{money}</div>
+                      <div>{t('quota.label.percent_used', { percent: Math.round(percent) })}</div>
+                      {limit.nextResetAt && <div>{formatTimeToReset(limit.nextResetAt)}</div>}
+                    </div>
+                  }
+                />
+                <div className='text-muted-foreground flex flex-wrap items-baseline justify-between gap-x-2 text-[11px] tabular-nums'>
+                  <span>{money}</span>
+                  {limit.nextResetAt && <span>{formatTimeToReset(limit.nextResetAt)}</span>}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      {hiddenCount > 0 && (
+        <button
+          type='button'
+          className='text-primary hover:text-primary/80 focus-visible:ring-ring/50 -my-1 rounded py-1 text-[11px] font-medium hover:underline focus-visible:ring-2 focus-visible:outline-none'
+          onClick={() => setShowDisabledAccounts((shown) => !shown)}
+        >
+          {showDisabledAccounts
+            ? t('quota.label.hide_disabled_accounts', { count: hiddenCount })
+            : t('quota.label.show_disabled_accounts', { count: hiddenCount })}
+        </button>
+      )}
+    </div>
+  );
+}
+
+// MistralQuotaList renders a Mistral channel. Each key reports its own monthly
+// spend allowance in money, so collapsed it adds the keys up per ISO currency
+// (one bar each, never mixing currencies); the expanded rows name each key's
+// product, subscription plan and PAYG state.
+function MistralQuotaList({
+  channelType,
+  accounts,
+  formatTimeToReset,
+}: {
+  channelType?: string;
+  accounts: ProviderAPIKeyQuota[];
+  formatTimeToReset: (resetAt?: string) => string;
+}) {
+  const { t, i18n } = useTranslation();
+  const [showKeys, setShowKeys] = useState(false);
+  const detailId = `${useId()}-mistral-key-detail`;
+
+  const formatMoney = (val: number, currency: string) =>
+    t('currencies.format', {
+      val,
+      currency,
+      locale: i18n.language.startsWith('zh') ? 'zh-CN' : 'en-US',
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+
+  const usableCount = accounts.filter(
+    (account) => !account.disabled && !account.errorCode && (account.status === 'available' || account.status === 'warning')
+  ).length;
+  const exhaustedCount = accounts.filter((account) => account.status === 'exhausted').length;
+  const bars = sumMistralCurrencyBars(accounts);
+  const monthlyLabel = t('quota.window.monthly');
+  const channelPool =
+    mistralChannelBudgetPool(channelType) ??
+    accounts
+      .map((account) => mistralAccountBudgetPool(account.quotaData as { budget_pool?: unknown } | undefined))
+      .find((pool): pool is MistralBudgetPool => pool != null);
+  const poolLabel = channelPool ? t(`quota.label.mistral.pool_monthly.${channelPool}`) : monthlyLabel;
+  const hasOnlyNoBudgetKeys =
+    bars.length === 0 &&
+    channelPool != null &&
+    accounts.some(
+      (account) =>
+        !(account.disabled && !account.quotaDisabled) &&
+        !account.errorCode &&
+        account.status === 'exhausted' &&
+        typeof account.quotaData?.currency === 'string' &&
+        account.quotaData.currency !== ''
+    );
+
+  return (
+    <div className='@container mt-3 space-y-2'>
+      <div className='flex flex-wrap items-baseline justify-between gap-x-2 text-[11px]'>
+        <span className='text-muted-foreground tabular-nums'>
+          {t('quota.label.accounts_summary', { usable: usableCount, total: accounts.length })}
+        </span>
+        {exhaustedCount > 0 && (
+          <span className='text-red-600 tabular-nums dark:text-red-400'>{t('quota.label.exhausted_count', { count: exhaustedCount })}</span>
+        )}
+      </div>
+
+      {hasOnlyNoBudgetKeys && (
+        <div className='text-muted-foreground text-[11px]'>{t(`quota.label.mistral.no_budget.${channelPool}`)}</div>
+      )}
+
+      {bars.length > 0 && (
+        <div className='space-y-1.5'>
+          {bars.map((bar) => {
+            const label = `${poolLabel} · ${bar.currency}`;
+            const money = `${formatMoney(bar.used, bar.currency)} / ${formatMoney(bar.cap, bar.currency)}`;
+            const percent = Math.round(bar.percent);
+
+            return (
+              <div key={`mistral-${bar.currency}`} className='space-y-1'>
+                <div className='flex items-baseline justify-between gap-2 text-xs'>
+                  <span className='text-muted-foreground truncate font-medium'>{label}</span>
+                  <span className={`shrink-0 font-normal tabular-nums ${quotaPercentClass(bar.percent)}`}>{percent}%</span>
+                </div>
+                <UsageTimeBar
+                  usagePercent={Math.min(100, bar.percent)}
+                  durationPercent={getDurationPercent(bar.periodStart, bar.nextResetAt)}
+                  ariaLabel={label}
+                  ariaValueText={`${percent}% · ${money}`}
+                  tooltip={
+                    <div className='space-y-0.5'>
+                      <div className='font-medium'>{label}</div>
+                      <div>{money}</div>
+                      <div>{t('quota.label.percent_used', { percent })}</div>
+                      {bar.nextResetAt && <div>{formatTimeToReset(bar.nextResetAt)}</div>}
+                    </div>
+                  }
+                />
+                <div className='text-muted-foreground flex flex-wrap items-baseline justify-between gap-x-2 text-[11px] tabular-nums'>
+                  <span>{money}</span>
+                  {bar.nextResetAt && <span>{formatTimeToReset(bar.nextResetAt)}</span>}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <button
+        type='button'
+        aria-expanded={showKeys}
+        aria-controls={detailId}
+        onClick={() => setShowKeys((shown) => !shown)}
+        className='text-primary hover:text-primary/80 focus-visible:ring-ring/50 -my-1 rounded py-1 text-[11px] font-medium hover:underline focus-visible:ring-2 focus-visible:outline-none'
+      >
+        {showKeys ? t('quota.label.hide_key_details') : t('quota.label.show_key_details', { count: accounts.length })}
+      </button>
+      <div id={detailId} hidden={!showKeys} className='space-y-2.5'>
+        {showKeys && <MistralKeyDetails channelType={channelType} accounts={accounts} formatTimeToReset={formatTimeToReset} />}
+      </div>
+    </div>
+  );
+}
+
 // periodStart only exists because the backend priced the window from usage
 // logs: only limits with a pinned period start take part in the cost
 // aggregation, and that pricing runs for no provider that reports the window's
@@ -924,6 +1225,28 @@ function PeriodQuotaEstimate({ limits, currency }: { limits: ProviderQuotaLimit[
   );
 }
 
+function CodexCreditBalance({ credits }: { credits?: ProviderCodexCredits | null }) {
+  const { t } = useTranslation();
+  if (!credits) return null;
+
+  const balance = formatCodexCreditBalance(credits.balance);
+  let value;
+  if (credits.unlimited === true) {
+    value = t('quota.label.unlimited');
+  } else if (balance !== undefined) {
+    value = t('quota.codex.creditBalanceValue', { balance });
+  } else {
+    value = credits.has_credits === true ? t('quota.codex.balanceUnknown') : t('quota.status.unknown');
+  }
+
+  return (
+    <div className='border-border/60 flex items-baseline justify-between gap-2 border-t border-dashed pt-3 text-xs'>
+      <span className='text-muted-foreground shrink-0 font-medium'>{t('quota.codex.creditBalance')}</span>
+      <span className='text-foreground text-right font-medium wrap-anywhere tabular-nums'>{value}</span>
+    </div>
+  );
+}
+
 // Cached quota data can outlive the reset credit it describes: a credit that
 // lapsed after the last quota poll is no longer redeemable. Excluding those
 // keeps the "expires at" row from advertising a date in the past.
@@ -933,14 +1256,90 @@ function isResetCreditUnexpired(reset: { expiresAt?: string }, now = Date.now())
   return !Number.isNaN(expiresAtMs) && expiresAtMs > now;
 }
 
-// QuotaRow renders one channel's quota details in the provider quota popover.
+function QuotaPauseButton({ channel }: { channel: QuotaChannelMember }) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const [isToggling, setIsToggling] = useState(false);
+
+  const handleToggleRoutingPaused = async () => {
+    setIsToggling(true);
+    try {
+      await setChannelManuallyRemoved(channel.id, !channel.routingPaused);
+      queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['channel', channel.id] });
+      await queryClient.invalidateQueries({ queryKey: ['provider-quotas'] });
+    } catch (err) {
+      toast.error(t('quota.toggle.updateError'), {
+        description: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setIsToggling(false);
+    }
+  };
+
+  return (
+    <Button
+      type='button'
+      size='icon-sm'
+      variant='ghost'
+      className='text-muted-foreground hover:text-foreground pointer-coarse:size-10'
+      disabled={isToggling}
+      aria-label={t(channel.routingPaused ? 'quota.label.resumeRoutingFor' : 'quota.label.pauseRoutingFor', { channel: channel.name })}
+      title={t(channel.routingPaused ? 'quota.label.resumeRouting' : 'quota.label.pauseRouting')}
+      data-testid='quota-row-pause-toggle'
+      onClick={handleToggleRoutingPaused}
+    >
+      {isToggling ? (
+        <Loader2 className='h-4 w-4 animate-spin' />
+      ) : channel.routingPaused ? (
+        <Play className='h-4 w-4' />
+      ) : (
+        <Pause className='h-4 w-4' />
+      )}
+    </Button>
+  );
+}
+
+function QuotaChannelMembers({
+  members,
+  canWrite,
+  sharesAccount,
+}: {
+  members: readonly QuotaChannelMember[];
+  canWrite: boolean;
+  sharesAccount: boolean;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className='space-y-0.5'>
+      {sharesAccount && (
+        <p className='text-muted-foreground text-xs'>{t('quota.label.shared_account_channels', { count: members.length + 1 })}</p>
+      )}
+      <ul className='space-y-0.5'>
+        {members.map((member) => (
+          <li key={member.id} className='flex min-w-0 items-center gap-2'>
+            <span className='min-w-0 flex-1 truncate text-xs' title={member.name}>
+              {member.name}
+            </span>
+            {member.routingPaused && <Badge variant='outline'>{t('quota.status.paused')}</Badge>}
+            {canWrite && <QuotaPauseButton channel={member} />}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+// QuotaRow renders one shared or standalone quota balance.
 function QuotaRow({
   channel,
   effectiveMode,
+  canWrite,
   fullWidth,
 }: {
-  channel: ProviderQuotaChannel;
+  channel: QuotaDisplayChannel;
   effectiveMode: QuotaRoutingMode | null;
+  canWrite: boolean;
   // The wide popover lays channels out two-up; a channel that publishes one
   // meter per API key needs the whole width to keep its windows in one row.
   fullWidth?: boolean;
@@ -1105,29 +1504,33 @@ function QuotaRow({
   };
   return (
     <div className={`min-w-0 space-y-3 border-b py-3 first:pt-1 last:border-0 last:pb-1 ${fullWidth ? 'col-span-full' : ''}`}>
-      <div className='flex items-center justify-between'>
-        <div className='flex min-w-0 flex-1 items-center gap-2'>
-          <BatteryIcon
-            className={`h-4 w-4 shrink-0 ${status === 'exhausted' || batteryUnknown ? 'text-red-500' : status === 'warning' ? 'text-yellow-500' : 'text-muted-foreground'}`}
-          />
-          <span className='text-foreground truncate font-medium' title={channel.name}>
-            {channel.name}
-          </span>
-        </div>
-        <div className='ml-2 flex shrink-0 items-center gap-1.5'>
-          <Badge
-            variant={status === 'exhausted' ? 'destructive' : 'outline'}
-            className={status === 'available' ? BADGE_COLOR_CLASSES.green : status === 'warning' ? BADGE_COLOR_CLASSES.amber : ''}
-          >
-            {statusLabel}
-          </Badge>
-          {modeBadge && (
-            <Badge variant='outline' className={BADGE_COLOR_CLASSES[modeBadge.color]}>
-              {t(modeBadge.key)}
-            </Badge>
-          )}
-        </div>
+      <div className='flex items-center gap-2'>
+        <BatteryIcon
+          className={`h-4 w-4 shrink-0 ${status === 'exhausted' || batteryUnknown ? 'text-red-500' : status === 'warning' ? 'text-yellow-500' : 'text-muted-foreground'}`}
+        />
+        <span className='text-foreground min-w-0 flex-1 truncate font-medium' title={channel.name}>
+          {channel.name}
+        </span>
+        {channel.members && channel.routingPaused && <Badge variant='outline'>{t('quota.status.paused')}</Badge>}
+        {canWrite && <QuotaPauseButton channel={channel} />}
       </div>
+      <div className='-mt-2 flex flex-wrap items-center gap-1.5'>
+        <Badge
+          variant={status === 'exhausted' ? 'destructive' : 'outline'}
+          className={status === 'available' ? BADGE_COLOR_CLASSES.green : status === 'warning' ? BADGE_COLOR_CLASSES.amber : ''}
+        >
+          {statusLabel}
+        </Badge>
+        {modeBadge && (
+          <Badge variant='outline' className={BADGE_COLOR_CLASSES[modeBadge.color]}>
+            {t(modeBadge.key)}
+          </Badge>
+        )}
+        {!channel.members && channel.routingPaused && <Badge variant='outline'>{t('quota.status.paused')}</Badge>}
+      </div>
+      {channel.members && (
+        <QuotaChannelMembers members={channel.members} canWrite={canWrite} sharesAccount={Boolean(channel.sharesAccount) && isZenmuxType(channel.type)} />
+      )}
 
       {channel.type === 'claudecode' && (
         <div className='mt-4 space-y-4'>
@@ -1471,6 +1874,8 @@ function QuotaRow({
                     );
                   })}
 
+                <CodexCreditBalance credits={qd.credits} />
+
                 <div className='border-border/60 space-y-2 border-t border-dashed pt-3'>
                   <div className='flex items-center justify-between text-xs'>
                     <span className='text-muted-foreground font-medium'>{t('quota.codex.availableResets')}</span>
@@ -1810,7 +2215,14 @@ function QuotaRow({
       )}
 
       {/* One key has nothing to compare: keep that channel's native window rows. */}
-      {quota.apiKeyQuotas.length > 1 && <APIKeyQuotaList accounts={quota.apiKeyQuotas} formatTimeToReset={formatTimeToReset} />}
+      {quota.apiKeyQuotas.length > 1 && !isMistralChannelType(channel.type) && (
+        <APIKeyQuotaList accounts={quota.apiKeyQuotas} formatTimeToReset={formatTimeToReset} />
+      )}
+
+      {/* Mistral keys are summed per currency even when there is only one key. */}
+      {isMistralChannelType(channel.type) && quota.apiKeyQuotas.length !== 0 && (
+        <MistralQuotaList channelType={channel.type} accounts={quota.apiKeyQuotas} formatTimeToReset={formatTimeToReset} />
+      )}
 
       {quota.apiKeyQuotas.length < 2 && (channel.type === 'opencode_go' || channel.type === 'opencode_go_anthropic') && (
         <div className='mt-3 space-y-3'>
@@ -2964,19 +3376,6 @@ function QuotaRow({
             if (!qd) return null;
             const items: React.ReactNode[] = [];
 
-            // Channels configured with the same ZenMux management key share one
-            // account, so the popover shows one row per account and lists the
-            // member channels behind it.
-            const sharedNames = channel.sharedAccountNames ?? [];
-            if (sharedNames.length > 1) {
-              items.push(
-                <div key='shared-account' className='bg-muted/40 text-muted-foreground rounded p-2 text-[11px]'>
-                  <div>{t('quota.label.shared_account_channels', { count: sharedNames.length })}</div>
-                  <div>{sharedNames.join(', ')}</div>
-                </div>
-              );
-            }
-
             const monthlyUSD = getZenmuxMonthlyQuotaUSD(qd);
             if (qd.plan?.tier || monthlyUSD != null) {
               const tier = qd.plan?.tier ? capitalizeZenmuxTier(qd.plan.tier) : '';
@@ -3049,7 +3448,10 @@ function QuotaRow({
         </div>
       )}
 
-      <PeriodQuotaEstimate limits={quota.limits} currency={channel.providerType === 'synthetic' ? 'USD' : undefined} />
+      {/* Mistral reports provider-side spend; the log-derived estimate would repeat it as an approximation. */}
+      {!isMistralChannelType(channel.type) && (
+        <PeriodQuotaEstimate limits={quota.limits} currency={channel.providerType === 'synthetic' ? 'USD' : undefined} />
+      )}
     </div>
   );
 }
@@ -3223,7 +3625,7 @@ function resolveActiveQuotaCategory(
 // and made pill order diverge from what users expect when scanning for a
 // provider. Created mode: backend default order (Channel.ID ASC), i.e. the
 // pre-pills-pr creation order.
-function sortQuotaChannels(channels: readonly ProviderQuotaChannel[], sortMode: QuotaSortMode, t: TranslateFn): ProviderQuotaChannel[] {
+function sortQuotaChannels(channels: readonly QuotaDisplayChannel[], sortMode: QuotaSortMode, t: TranslateFn): QuotaDisplayChannel[] {
   const byCreated = (a: ProviderQuotaChannel, b: ProviderQuotaChannel) => a.id.localeCompare(b.id, 'en', { numeric: true });
   const compare =
     sortMode === 'alphabetical'
@@ -3248,10 +3650,10 @@ function sortQuotaChannels(channels: readonly ProviderQuotaChannel[], sortMode: 
 // the two-column grid keeps packing channel rows side-by-side across category
 // boundaries instead of stranding an empty cell beside every one-of-a-kind
 // channel — which also stopped the "NANOGPT" header / "NanoGPT" row repeat.
-type QuotaDisplayItem = { kind: 'header'; cat: QuotaCategory & { count: number } } | { kind: 'row'; channel: ProviderQuotaChannel };
+type QuotaDisplayItem = { kind: 'header'; cat: QuotaCategory & { count: number } } | { kind: 'row'; channel: QuotaDisplayChannel };
 
 function buildQuotaDisplayItems(
-  channels: ProviderQuotaChannel[],
+  channels: QuotaDisplayChannel[],
   categoryList: Array<QuotaCategory & { count: number }>,
   activeCategory: string,
   t: TranslateFn
@@ -3260,7 +3662,7 @@ function buildQuotaDisplayItems(
     return channels.map((channel) => ({ kind: 'row' as const, channel }));
   }
 
-  const byCategory = new Map<string, ProviderQuotaChannel[]>();
+  const byCategory = new Map<string, QuotaDisplayChannel[]>();
   for (const channel of channels) {
     const key = getChannelCategory(channel, t).key;
     const members = byCategory.get(key);
@@ -3286,6 +3688,8 @@ function buildQuotaDisplayItems(
 
 export function QuotaBadges({ isRefreshing, onRefresh }: { isRefreshing: boolean; onRefresh: () => void }) {
   const { t } = useTranslation();
+  const { hasSystemScope } = usePermissions();
+  const canWrite = hasSystemScope('write_channels');
   const { channels, isLoading, isError, error } = useProviderQuotaStatuses();
   const { data: routingSettings } = useQuotaRoutingSettings();
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -3300,37 +3704,7 @@ export function QuotaBadges({ isRefreshing, onRefresh }: { isRefreshing: boolean
     writeStoredPreference(QUOTA_SORT_MODE_STORAGE_KEY, sortMode);
   }, [sortMode]);
 
-  const dedupedChannels = useMemo(
-    () =>
-      channels.reduce((acc: ProviderQuotaChannel[], channel: ProviderQuotaChannel) => {
-        if (channel.type === 'nanogpt_responses') {
-          const existing = acc.find((c) => c.type === 'nanogpt');
-          if (!existing) {
-            acc.push(channel);
-          }
-        } else if (isOpenaiType(channel.type) && channel.providerType) {
-          const existing = acc.find((c) => isOpenaiType(c.type) && c.providerType === channel.providerType);
-          if (!existing) {
-            acc.push(channel);
-          }
-        } else if (channel.accountKey) {
-          // Channels sharing one ZenMux account (same non-empty accountKey) collapse
-          // into a single row: the first channel carries the shared quota, later
-          // members only contribute their names to the shared-account note. The
-          // representative is a shallow copy so the parsed query data stays untouched.
-          const existing = acc.find((c) => c.accountKey === channel.accountKey);
-          if (existing) {
-            existing.sharedAccountNames = [...(existing.sharedAccountNames ?? [existing.name]), channel.name];
-          } else {
-            acc.push({ ...channel, sharedAccountNames: [channel.name] });
-          }
-        } else {
-          acc.push(channel);
-        }
-        return acc;
-      }, [] as ProviderQuotaChannel[]),
-    [channels]
-  );
+  const dedupedChannels = useMemo(() => groupQuotaChannels(channels), [channels]);
 
   const sortedChannels = useMemo(() => sortQuotaChannels(dedupedChannels, sortMode, t), [dedupedChannels, sortMode, t]);
 
@@ -3413,6 +3787,7 @@ export function QuotaBadges({ isRefreshing, onRefresh }: { isRefreshing: boolean
             <QuotaRow
               key={item.channel.id}
               channel={item.channel}
+              canWrite={canWrite}
               effectiveMode={effectiveModeByChannel.get(item.channel.id) ?? null}
               fullWidth={item.channel.quotaStatus.apiKeyQuotas.length > 1}
             />

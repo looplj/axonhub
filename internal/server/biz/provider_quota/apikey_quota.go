@@ -52,6 +52,7 @@ var apiKeyQuotaUnknownBindingProviders = map[string]struct{}{
 	"opencode_go": {},
 	"zhipu":       {},
 	"zai":         {},
+	"mistral":     {},
 }
 
 // apiKeyQuotaTarget is one configured API key with its stable display ordinal.
@@ -206,6 +207,8 @@ func aggregateAPIKeyQuotaLimits(providerType string, accounts []APIKeyQuota, now
 	}
 
 	limits := make([]QuotaLimitStatus, 0, len(accounts))
+	_, emitUnknown := apiKeyQuotaUnknownBindingProviders[providerType]
+	var pendingWindowlessAccounts []QuotaLimitStatus
 
 	for _, account := range accounts {
 		if account.Disabled {
@@ -221,7 +224,7 @@ func aggregateAPIKeyQuotaLimits(providerType string, accounts []APIKeyQuota, now
 			continue
 		}
 
-		if _, ok := apiKeyQuotaUnknownBindingProviders[providerType]; ok && account.ErrorCode != "" {
+		if emitUnknown && account.ErrorCode != "" {
 			limits = append(limits, QuotaLimitStatus{
 				Type:              QuotaLimitTypeToken,
 				Status:            "unknown",
@@ -231,7 +234,42 @@ func aggregateAPIKeyQuotaLimits(providerType string, accounts []APIKeyQuota, now
 				AvailabilityGroup: apiKeyAccountsAvailabilityGroup,
 				Account:           label,
 			})
+
+			continue
 		}
+
+		if emitUnknown && account.Data.Status == "unknown" {
+			pendingWindowlessAccounts = append(pendingWindowlessAccounts, QuotaLimitStatus{
+				Type:              QuotaLimitTypeToken,
+				Status:            "unknown",
+				UsageRatio:        0,
+				Ready:             false,
+				Window:            QuotaWindowPrimary,
+				AvailabilityGroup: apiKeyAccountsAvailabilityGroup,
+				Account:           label,
+			})
+
+			continue
+		}
+
+		if IsReadyStatus(account.Data.Status) && len(account.Data.Balances) == 0 {
+			pendingWindowlessAccounts = append(pendingWindowlessAccounts, QuotaLimitStatus{
+				Type:              QuotaLimitTypeToken,
+				Status:            account.Data.Status,
+				UsageRatio:        0,
+				Ready:             true,
+				Window:            QuotaWindowPrimary,
+				AvailabilityGroup: apiKeyAccountsAvailabilityGroup,
+				Account:           label,
+			})
+		}
+	}
+
+	// Only publish synthetic slots for windowless accounts (such as Codestral or
+	// billing-restricted 403 keys) when at least one sibling in the pool emitted
+	// a binding limit. Single-key and pure windowless/balance pools keep empty limits.
+	if len(limits) > 0 && len(pendingWindowlessAccounts) > 0 {
+		limits = append(limits, pendingWindowlessAccounts...)
 	}
 
 	return limits

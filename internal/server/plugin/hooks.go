@@ -20,7 +20,6 @@ import (
 const (
 	hookBudget         = 10 * time.Second
 	hookBorrowWait     = 100 * time.Millisecond
-	hookInputLimit     = 2 << 20
 	onRequestExport    = "onRequest"
 	onAttemptExport    = "onAttempt"
 	hookOverloadedCode = "plugin_overloaded"
@@ -222,10 +221,6 @@ func (s *requestHookSession) callRequestHook(ctx context.Context, item *LoadedPl
 	if err != nil {
 		s.manager.noteCallFailure(item.ID)
 		return request, nil //nolint:nilerr // Hook input serialization failures are counted but must not block the request.
-	}
-	if len(raw) > hookInputLimit {
-		s.manager.noteCallFailure(item.ID)
-		return request, nil
 	}
 	args, err := json.Marshal([]json.RawMessage{raw})
 	if err != nil {

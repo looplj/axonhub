@@ -302,7 +302,19 @@ func MergeInboundRequest(dest, src *Request) *Request {
 		return dest
 	}
 
-	dest.Headers = MergeHTTPHeaders(dest.Headers, src.Headers)
+	srcHeaders := src.Headers
+	if dest.SkipInboundHeaderFilter != nil && len(srcHeaders) > 0 {
+		filtered := make(http.Header, len(srcHeaders))
+		for k, v := range srcHeaders {
+			if dest.SkipInboundHeaderFilter(http.CanonicalHeaderKey(k)) {
+				continue
+			}
+			filtered[k] = v
+		}
+		srcHeaders = filtered
+	}
+
+	dest.Headers = MergeHTTPHeaders(dest.Headers, srcHeaders)
 
 	if !dest.SkipInboundQueryMerge {
 		dest.Query = MergeHTTPQuery(dest.Query, src.Query)
@@ -368,6 +380,13 @@ func FinalizeAuthHeaders(req *Request) (*Request, error) {
 // Otherwise, it overwrites the destination header with the source values.
 // Blocked, sensitive, and library-managed headers are not merged.
 func MergeHTTPHeaders(dest, src http.Header) http.Header {
+	if len(src) == 0 {
+		return dest
+	}
+	if dest == nil {
+		dest = make(http.Header)
+	}
+
 	for k, v := range src {
 		canonicalKey := http.CanonicalHeaderKey(k)
 		if IsSensitiveHeader(canonicalKey) || libManagedHeaders[canonicalKey] || isBlockedHeader(canonicalKey) {
@@ -375,13 +394,13 @@ func MergeHTTPHeaders(dest, src http.Header) http.Header {
 		}
 
 		if mergeWithAppendHeaders[canonicalKey] {
-			if existingValues, ok := dest[k]; ok {
-				dest[k] = lo.Uniq(append(existingValues, v...))
+			if existingValues, ok := dest[canonicalKey]; ok {
+				dest[canonicalKey] = lo.Uniq(append(existingValues, v...))
 			} else {
-				dest[k] = v
+				dest[canonicalKey] = v
 			}
 		} else {
-			dest[k] = v
+			dest[canonicalKey] = v
 		}
 	}
 

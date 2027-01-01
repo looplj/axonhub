@@ -650,3 +650,12 @@ test('supported models cell bounds badge container width to prevent horizontal s
     'supported models badge container must have a max-width wrapper so badges wrap instead of stretching the table'
   );
 });
+
+test('quota cell renders exhausted status instead of unavailable for zero-limit exhausted channels', () => {
+  const columnsSource = read('features/channels/components/channels-columns.tsx');
+  assert.match(
+    columnsSource,
+    /if \(balances\.length === 0 && allLimits\.length === 0\) \{[\s\S]*?if \(quotaStatus\.status === 'exhausted'\)[\s\S]*?t\('quota\.status\.exhausted'\)[\s\S]*?t\('quota\.label\.unavailable'\)/,
+    'zero-limit exhausted channels (e.g. Mistral Studio free orgs) should show exhausted rather than unavailable'
+  );
+});

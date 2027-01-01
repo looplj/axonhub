@@ -24,6 +24,7 @@ const PROVIDER_QUOTA_STATUSES_QUERY = `
           name
           type
           orderingWeight
+          routingPaused
           settings {
             quotaRoutingMode
           }
@@ -55,6 +56,18 @@ export async function checkProviderQuotas() {
 
 export async function resetChannelQuotaNow(channelID: string, resetID?: string) {
   return graphqlRequest(RESET_CHANNEL_QUOTA_NOW_MUTATION, { channelID, resetID });
+}
+
+const SET_CHANNEL_MANUALLY_REMOVED_MUTATION = `
+  mutation SetChannelManuallyRemoved($id: ID!, $removed: Boolean!) {
+    setChannelManuallyRemoved(id: $id, removed: $removed) {
+      id
+    }
+  }
+`;
+
+export async function setChannelManuallyRemoved(channelID: string, removed: boolean) {
+  return graphqlRequest(SET_CHANNEL_MANUALLY_REMOVED_MUTATION, { id: channelID, removed });
 }
 
 export type ProviderQuotaReset = {
@@ -115,7 +128,14 @@ type ProviderClaudeQuotaData = ProviderQuotaDataCommon & {
   representative_claim?: string;
 };
 
+export type ProviderCodexCredits = {
+  has_credits?: boolean | null;
+  unlimited?: boolean | null;
+  balance?: string | number | null;
+};
+
 type ProviderCodexQuotaData = ProviderQuotaDataCommon & {
+  credits?: ProviderCodexCredits | null;
   rate_limit?: {
     primary_window?: {
       used_percent?: number;
@@ -736,6 +756,24 @@ export function formatQuotaBalance(value?: number | null): string | undefined {
   return value.toFixed(2);
 }
 
+export function formatCodexCreditBalance(value?: string | number | null): string | undefined {
+  if (typeof value !== 'string' && typeof value !== 'number') return undefined;
+  const text = String(value).trim();
+  const decimal = /^([+-]?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(text);
+  if (!decimal) return undefined;
+
+  const [, sign, integer, fraction = '', exponent = '0'] = decimal;
+  const firstNonZero = (integer + fraction).search(/[1-9]/);
+  if (firstNonZero === -1) return '0';
+
+  // Compare the leading digit's power of ten before a float can underflow or round up to 1e-4.
+  const leadingPower = integer.length - 1 - firstNonZero + Number(exponent);
+  if (sign !== '-' && leadingPower < -4) return '<0.0001';
+
+  if (!Number.isFinite(Number(text))) return undefined;
+  return new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 4 }).format(text as `${number}`);
+}
+
 const CLAUDE_WINDOW_KEYS = {
   '5h': '5h',
   '7d': '7d',
@@ -813,11 +851,10 @@ export type ProviderQuotaChannel = {
   // (e.g. the same ZenMux management key). Undefined means the channel has its
   // own quota account.
   accountKey?: string;
-  // Names of the channels sharing this account, only set on the representative
-  // entry built by the quota popover grouping.
-  sharedAccountNames?: string[];
   // Quota routing mode declared on the channel settings; INHERIT defers to the global default.
   quotaRoutingMode: ChannelQuotaRoutingMode;
+  // Operator-driven, on-demand exclusion from routing (pause toggle in the quota popover).
+  routingPaused: boolean;
   quotaStatus: {
     status: 'available' | 'warning' | 'exhausted' | 'unknown';
     nextResetAt: string | null;
@@ -965,6 +1002,13 @@ export type ProviderQuotaChannel = {
         quotaData: ProviderOllamaQuotaData;
       };
     }
+  | {
+      // Mistral's payload lives per key under apiKeyQuotas; the channel-level data is only the common shape.
+      type: 'mistral_studio' | 'mistral_vibe';
+      quotaStatus: {
+        quotaData: ProviderQuotaDataCommon;
+      };
+    }
 );
 
 type ProviderQuotaStatusNode = {
@@ -981,6 +1025,7 @@ type QueryChannelNode = {
   name: string;
   type: string;
   orderingWeight: number;
+  routingPaused: boolean;
   settings: { quotaRoutingMode: ChannelQuotaRoutingMode } | null;
   disabledAPIKeys: Array<{ key: string; expiresAt: string | null; quotaDisabled: boolean }> | null;
   providerQuotaStatus: ProviderQuotaStatusNode | null;
@@ -1104,6 +1149,7 @@ function parseChannelNode(node: QueryChannelNodeWithQuota): ProviderQuotaChannel
     name: node.name,
     orderingWeight: node.orderingWeight,
     quotaRoutingMode: node.settings?.quotaRoutingMode ?? 'INHERIT',
+    routingPaused: node.routingPaused,
     accountKey: optionalString(quotaStatus.accountKey),
     quotaStatus: {
       status: quotaStatus.status,

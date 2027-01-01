@@ -104,6 +104,10 @@ func (t *StreamTerminalTracker) AllChoicesObserved() bool {
 
 func isNonChoiceTerminalEvent(event *httpclient.StreamEvent) bool {
 	eventType := gjson.GetBytes(event.Data, "type").String()
+	interactionType := gjson.GetBytes(event.Data, "event_type").String()
+	if event.Type == "interaction.completed" || interactionType == "interaction.completed" {
+		return true
+	}
 	return isResponsesTerminalEvent(event.Type) ||
 		isResponsesTerminalEvent(eventType) ||
 		event.Type == "message_stop" ||

@@ -126,7 +126,7 @@ func (m *Manager) runServerMiddleware(req *http.Request, gen *Generation) (*http
 		if args == nil {
 			var err error
 			args, err = serverMiddlewareArgs(req)
-			if err != nil || len(args) > hookInputLimit {
+			if err != nil {
 				break
 			}
 		}

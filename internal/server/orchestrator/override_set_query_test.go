@@ -63,12 +63,15 @@ func TestApplyBodySet_QueryPathWithNoMatchLeavesBodyUntouched(t *testing.T) {
 }
 
 func TestApplyBodySet_NeverReturnsInvalidJSON(t *testing.T) {
-	body := []byte(`{"messages":[{"content":[{"type":"text"},{"type":"image_url"},{"type":"image_url"}]}]}`)
+	const body = `{"messages":[{"content":[{"type":"text"},{"type":"image_url"},{"type":"image_url"}]}]}`
 
-	// sjson turns this "all matches" form into broken JSON without reporting an error.
-	out, err := applyBodySet(context.Background(), body, setOp(`messages.#.content.#(type=="image_url")#`), RenderContext{})
-	require.Error(t, err)
-	require.JSONEq(t, string(body), string(out))
+	// For nested all-matches queries, sjson either skips the write or produces
+	// invalid JSON that applyBodySet must discard, depending on gjson's offsets.
+	out, err := applyBodySet(context.Background(), []byte(body), setOp(`messages.#.content.#(type=="image_url")#`), RenderContext{})
+	if err != nil {
+		require.ErrorContains(t, err, "produced invalid JSON")
+	}
+	require.Equal(t, body, string(out))
 }
 
 func TestApplyBodySet_QueryPathWithSuffixSetsFieldOnEveryMatch(t *testing.T) {

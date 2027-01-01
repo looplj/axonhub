@@ -54,22 +54,23 @@ func prepareSafeguardsRequest(request *httpclient.Request, config safeguards.Con
 type safeguardsStream struct {
 	streams.Stream[*httpclient.StreamEvent]
 
-	ctx           context.Context
-	reviewer      *safeguards.Stream
-	current       *httpclient.StreamEvent
-	err           error
-	pending       []*httpclient.StreamEvent
-	exhausted     bool
-	abortUpstream context.CancelFunc
+	ctx              context.Context
+	reviewer         *safeguards.Stream
+	current          *httpclient.StreamEvent
+	err              error
+	pending          []*httpclient.StreamEvent
+	exhausted        bool
+	abortUpstream    context.CancelFunc
+	releaseAdmission func()
 }
 
 // wrapSafeguardsStream adds per-request review state while preserving downstream
 // delivery acknowledgement. A nil evaluator leaves the source unchanged.
-func wrapSafeguardsStream(ctx context.Context, source streams.Stream[*httpclient.StreamEvent], evaluator *safeguards.Evaluator, abortUpstream context.CancelFunc) streams.Stream[*httpclient.StreamEvent] {
+func wrapSafeguardsStream(ctx context.Context, source streams.Stream[*httpclient.StreamEvent], evaluator *safeguards.Evaluator, abortUpstream context.CancelFunc, releaseAdmission func()) streams.Stream[*httpclient.StreamEvent] {
 	if evaluator == nil {
 		return source
 	}
-	return preserveStreamDelivery(&safeguardsStream{Stream: source, ctx: ctx, reviewer: safeguards.NewStream(evaluator), abortUpstream: abortUpstream}, source)
+	return preserveStreamDelivery(&safeguardsStream{Stream: source, ctx: ctx, reviewer: safeguards.NewStream(evaluator), abortUpstream: abortUpstream, releaseAdmission: releaseAdmission}, source)
 }
 
 // Next withholds the terminal delta until the upstream has completed and released
@@ -99,16 +100,22 @@ func (s *safeguardsStream) Next() bool {
 		} `json:"delta"`
 	}
 	if json.Unmarshal(event.Data, &envelope) == nil && envelope.Type == "message_delta" && envelope.Delta.StopReason != "" && !s.exhausted {
-		// Finish consuming the upstream before invoking the reviewer. Otherwise
-		// a reviewer sharing a channel with concurrency=1 waits on its own main
-		// request's slot. Delivery acknowledgement still happens only after the
-		// annotated terminal event has actually been sent to the client.
+		// Finish consuming the upstream and release the main request's channel
+		// admission before invoking the reviewer. Otherwise a reviewer sharing a
+		// channel with concurrency=1 waits on its own main request's slot.
+		// Delivery acknowledgement still happens only after the annotated
+		// terminal event has actually been sent to the client.
 		copy := *event
 		copy.Data = append([]byte(nil), event.Data...)
 		event = &copy
 		if err := s.drainTerminalTail(); err != nil {
 			s.err = err
 			return false
+		}
+		if s.releaseAdmission != nil {
+			release := s.releaseAdmission
+			s.releaseAdmission = nil
+			release()
 		}
 	}
 	data, err := s.reviewer.Observe(s.ctx, event.Data)

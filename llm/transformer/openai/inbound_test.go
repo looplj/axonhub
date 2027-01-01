@@ -470,13 +470,14 @@ func TestInboundTransformer_TransformStreamChunk(t *testing.T) {
 			},
 		},
 		{
-			name: "empty choices",
+			name: "empty choices with usage",
 			response: &llm.Response{
 				ID:      "chatcmpl-123",
 				Object:  "chat.completion.chunk",
 				Created: 1677652288,
 				Model:   "gpt-4",
 				Choices: []llm.Choice{},
+				Usage:   &llm.Usage{PromptTokens: 1, CompletionTokens: 1, TotalTokens: 2},
 			},
 			wantErr: false,
 			validate: func(event *httpclient.StreamEvent) bool {

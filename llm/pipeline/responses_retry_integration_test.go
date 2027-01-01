@@ -3,6 +3,7 @@ package pipeline_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -47,6 +48,16 @@ func (*retryTestInbound) TransformStream(_ context.Context, stream streams.Strea
 	}), nil
 }
 
+type retryTestNonStreamInbound struct{ transformer.Inbound }
+
+func (*retryTestNonStreamInbound) TransformRequest(context.Context, *httpclient.Request) (*llm.Request, error) {
+	stream := false
+	return &llm.Request{Stream: &stream}, nil
+}
+func (*retryTestNonStreamInbound) TransformResponse(context.Context, *llm.Response) (*httpclient.Response, error) {
+	return &httpclient.Response{StatusCode: http.StatusOK}, nil
+}
+
 type retryTestOutbound struct {
 	transformer.Outbound
 	real         transformer.Outbound
@@ -59,6 +70,9 @@ func (o *retryTestOutbound) TransformRequest(ctx context.Context, req *llm.Reque
 }
 func (o *retryTestOutbound) TransformStream(ctx context.Context, req *httpclient.Request, stream streams.Stream[*httpclient.StreamEvent]) (streams.Stream[*llm.Response], error) {
 	return o.real.TransformStream(ctx, req, stream)
+}
+func (o *retryTestOutbound) TransformResponse(ctx context.Context, resp *httpclient.Response) (*llm.Response, error) {
+	return o.real.TransformResponse(ctx, resp)
 }
 func (o *retryTestOutbound) CanRetry(err error) bool {
 	if o.canRetry != nil {
@@ -73,11 +87,20 @@ func (o *retryTestOutbound) PrepareForRetry(context.Context) error {
 }
 
 type retryTestExecutor struct {
-	attempts *int
-	streams  [][]*httpclient.StreamEvent
+	attempts  *int
+	streams   [][]*httpclient.StreamEvent
+	nonStream *httpclient.Response
 }
 
-func (*retryTestExecutor) Do(context.Context, *httpclient.Request) (*httpclient.Response, error) {
+func (e *retryTestExecutor) Do(context.Context, *httpclient.Request) (*httpclient.Response, error) {
+	if e.nonStream != nil {
+		if e.attempts != nil {
+			*e.attempts++
+		}
+
+		return e.nonStream, nil
+	}
+
 	return nil, errors.New("unexpected non-stream request")
 }
 func (e *retryTestExecutor) DoStream(context.Context, *httpclient.Request) (streams.Stream[*httpclient.StreamEvent], error) {
@@ -323,4 +346,84 @@ func TestPipelineResponsesDeltaThenFailedNoRetry(t *testing.T) {
 		payloads = append(payloads, string(event.Data))
 	}
 	require.Equal(t, 1, countPayload(payloads, "partial"))
+}
+
+func TestPipelineResponsesFailedWithoutCodeNotEmptyResponse(t *testing.T) {
+	realResponses, err := openairesponses.NewOutboundTransformer("https://api.openai.com", "test-api-key")
+	require.NoError(t, err)
+
+	tests := []struct {
+		name  string
+		event *httpclient.StreamEvent
+	}{
+		{
+			name: "response.failed message only",
+			event: &httpclient.StreamEvent{
+				Type: "response.failed",
+				Data: []byte(`{"type":"response.failed","response":{"id":"resp_failed","object":"response","created_at":1700000000,"model":"gpt-5","status":"failed","output":[],"error":{"message":"provider failed"}}}`),
+			},
+		},
+		{
+			name: "response.completed with failed status and message-only error",
+			event: &httpclient.StreamEvent{
+				Type: "response.completed",
+				Data: []byte(`{"type":"response.completed","response":{"id":"resp_failed","object":"response","created_at":1700000000,"model":"gpt-5","status":"failed","output":[],"error":{"message":"provider failed"}}}`),
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			attempts, prepareCalls := 0, 0
+			executor := &retryTestExecutor{
+				attempts: &attempts,
+				streams:  [][]*httpclient.StreamEvent{{tt.event}},
+			}
+			outbound := &retryTestOutbound{real: realResponses, prepareCalls: &prepareCalls}
+			p := llmpipeline.NewFactory(executor).Pipeline(&retryTestInbound{}, outbound,
+				llmpipeline.WithRetry(0, 0, 0),
+				llmpipeline.WithEmptyResponseDetection(),
+			)
+
+			res, err := p.Process(context.Background(), &httpclient.Request{})
+			require.NoError(t, err)
+			require.Equal(t, 1, attempts)
+			require.Equal(t, 0, prepareCalls)
+
+			events, streamErr := streams.All(res.EventStream)
+			require.NoError(t, streamErr)
+			require.NotEmpty(t, events)
+		})
+	}
+}
+
+func TestPipelineResponsesNonStreamFailedErrorNotEmptyResponse(t *testing.T) {
+	realResponses, err := openairesponses.NewOutboundTransformer("https://api.openai.com", "test-api-key")
+	require.NoError(t, err)
+
+	attempts, prepareCalls := 0, 0
+	executor := &retryTestExecutor{
+		attempts: &attempts,
+		nonStream: &httpclient.Response{
+			StatusCode: http.StatusOK,
+			Body:       []byte(`{"object":"response","status":"failed","error":{"message":"provider failed"}}`),
+		},
+	}
+	outbound := &retryTestOutbound{real: realResponses, prepareCalls: &prepareCalls}
+	p := llmpipeline.NewFactory(executor).Pipeline(&retryTestNonStreamInbound{}, outbound,
+		llmpipeline.WithRetry(0, 0, 0),
+		llmpipeline.WithEmptyResponseDetection(),
+	)
+
+	res, err := p.Process(context.Background(), &httpclient.Request{})
+	require.Nil(t, res)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, llmpipeline.ErrEmptyResponse)
+
+	var responseErr *llm.ResponseError
+	require.ErrorAs(t, err, &responseErr)
+	require.Equal(t, http.StatusBadGateway, responseErr.StatusCode)
+	require.Equal(t, "provider failed", responseErr.Detail.Message)
+	require.Equal(t, 1, attempts)
+	require.Equal(t, 0, prepareCalls)
 }

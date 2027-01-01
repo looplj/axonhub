@@ -86,7 +86,7 @@ func collectedField(ctx context.Context, path ...string) *graphql.CollectedField
 walk:
 	for _, name := range path {
 		for _, f := range graphql.CollectFields(oc, field.Selections, nil) {
-			if f.Alias == name {
+			if f.Alias == name || f.Name == name {
 				field = f
 				continue walk
 			}
@@ -104,10 +104,11 @@ func hasCollectedField(ctx context.Context, path ...string) bool {
 }
 
 const (
-	edgesField      = "edges"
-	nodeField       = "node"
-	pageInfoField   = "pageInfo"
-	totalCountField = "totalCount"
+	edgesField            = "edges"
+	nodeField             = "node"
+	pageInfoField         = "pageInfo"
+	totalCountField       = "totalCount"
+	requestBodySizesField = "requestBodySizes"
 )
 
 func paginateLimit(first, last *int) int {
@@ -4767,6 +4768,7 @@ func (_m *RequestQuery) Paginate(
 	}
 	conn := &RequestConnection{Edges: []*RequestEdge{}}
 	ignoredEdges := !hasCollectedField(ctx, edgesField)
+	requestBodySizesSelected := collectedField(ctx, requestBodySizesField) != nil
 	if hasCollectedField(ctx, totalCountField) || (hasCollectedField(ctx, pageInfoField) && ignoredEdges) {
 		hasPagination := after != nil || first != nil || before != nil || last != nil
 		if hasPagination || ignoredEdges {
@@ -4779,7 +4781,7 @@ func (_m *RequestQuery) Paginate(
 			conn.PageInfo.HasPreviousPage = last != nil && conn.TotalCount > 0
 		}
 	}
-	if ignoredEdges || (first != nil && *first == 0) || (last != nil && *last == 0) {
+	if (ignoredEdges && !requestBodySizesSelected) || (first != nil && *first == 0) || (last != nil && *last == 0) {
 		return conn, nil
 	}
 	if _m, err = pager.applyCursors(_m, after, before); err != nil {
@@ -4793,6 +4795,8 @@ func (_m *RequestQuery) Paginate(
 		if err := _m.collectField(ctx, limit == 1, graphql.GetOperationContext(ctx), *field, []string{edgesField, nodeField}); err != nil {
 			return nil, err
 		}
+	} else if graphql.GetFieldContext(ctx) != nil {
+		_m.Select(request.FieldID)
 	}
 	_m = pager.applyOrder(_m)
 	nodes, err := _m.All(ctx)

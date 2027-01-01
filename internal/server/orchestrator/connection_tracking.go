@@ -32,8 +32,10 @@ func withChannelLimiter(
 }
 
 // channelLimiterMiddleware acquires a slot before forwarding the request to the
-// upstream provider and releases it once the response is fully drained (or the
-// request fails).
+// upstream provider and returns it when the request ends (or the attempt fails).
+// Keeping the slot until request finalization keeps AxonHub admission aligned
+// with upstreams that release their own concurrency accounting after the
+// response completes.
 //
 // One instance per Process call, but Process re-enters OnOutboundRawRequest on
 // same-channel retry and channel switch. Each Acquire mints its own limiterSlot
@@ -99,7 +101,11 @@ func (m *channelLimiterMiddleware) OnOutboundRawRequest(ctx context.Context, req
 
 	m.metrics.ObserveQueueWait(ctx, channel, time.Since(acquireStart))
 
-	m.current.Store(&limiterSlot{lim: lim})
+	slot := &limiterSlot{lim: lim}
+	m.current.Store(slot)
+	if owner := streamLifecycleFromContext(ctx); owner != nil {
+		owner.AddAdmissionRelease(func() { m.releaseSlot(ctx, slot) })
+	}
 
 	if log.DebugEnabled(ctx) {
 		inFlight, waiting := lim.Stats()
@@ -114,21 +120,12 @@ func (m *channelLimiterMiddleware) OnOutboundRawRequest(ctx context.Context, req
 	return request, nil
 }
 
-func (m *channelLimiterMiddleware) OnOutboundLlmResponse(ctx context.Context, response *llm.Response) (*llm.Response, error) {
-	m.releaseCurrent(ctx)
-	return response, nil
-}
-
 func (m *channelLimiterMiddleware) OnOutboundLlmStream(ctx context.Context, stream streams.Stream[*llm.Response]) (streams.Stream[*llm.Response], error) {
-	slot := m.current.Load()
-	if slot == nil {
+	if m.current.Load() == nil {
 		return stream, nil
 	}
 
-	return &channelLimiterStream{
-		Stream:  stream,
-		release: func() { m.releaseSlot(ctx, slot) },
-	}, nil
+	return &channelLimiterStream{Stream: stream}, nil
 }
 
 func (m *channelLimiterMiddleware) OnOutboundRawError(ctx context.Context, err error) {
@@ -166,37 +163,29 @@ func (m *channelLimiterMiddleware) releaseSlot(ctx context.Context, slot *limite
 	})
 }
 
-// channelLimiterStream wraps an outbound stream and routes Close to the
-// middleware's release path. Because release is sync.Once-guarded, double calls
-// from Close + OnOutboundRawError are safe.
+// channelLimiterStream wraps an outbound stream so consuming it to EOF closes
+// the upstream connection promptly without returning admission capacity. The
+// slot stays held until the request finalizes, after downstream delivery and
+// persistence finish.
 type channelLimiterStream struct {
 	streams.Stream[*llm.Response]
 
-	release   func()
 	closeOnce sync.Once
 	closeErr  error
 }
 
-// Next releases upstream admission when iteration ends, before downstream
-// delivery finishes, so a follow-up reviewer can use the same channel slot.
 func (s *channelLimiterStream) Next() bool {
 	if s.Stream.Next() {
 		return true
 	}
-	// Upstream work is finished even when downstream transformations still have
-	// terminal events to deliver (or need another model call). Release admission
-	// without closing the outer persistence/delivery stream.
+	// Upstream data is exhausted; close its connection now while keeping the
+	// admission slot until the request ends.
 	_ = s.Close()
 	return false
 }
 
 func (s *channelLimiterStream) Close() error {
-	// Close the upstream stream/connection BEFORE releasing the limiter slot, so a
-	// queued waiter cannot be granted the slot (and dial a new upstream connection)
-	// while this request's connection is still open. defer guards the release so the
-	// slot is freed even if Stream.Close panics.
 	s.closeOnce.Do(func() {
-		defer s.release()
 		s.closeErr = s.Stream.Close()
 	})
 	return s.closeErr

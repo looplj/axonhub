@@ -45,9 +45,6 @@ func (m *Manager) RunUITableOperation(ctx context.Context, table, operation stri
 		}
 		input[i] = arg
 	}
-	if write && !m.allowWrite(call.ManifestID) {
-		return nil, xerrors.NewCodedError(xerrors.ErrorCode(hostRateLimited), "plugin write limit reached")
-	}
 	caller := pluginTableCaller{
 		installationID: call.InstallationID,
 		pluginID:       call.ManifestID,

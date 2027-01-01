@@ -22,6 +22,7 @@ export const apiFormatSchema = z.enum([
   'openai/audio_translations',
   'anthropic/messages',
   'gemini/contents',
+  'gemini/interactions',
   'gemini/embeddings',
   'aisdk/text',
   'aisdk/datastream',
@@ -50,6 +51,7 @@ export const configurableChannelEndpointApiFormats = [
   'openai/audio_translations',
   'anthropic/messages',
   'gemini/contents',
+  'gemini/interactions',
   'gemini/embeddings',
   'jina/rerank',
   'jina/embeddings',
@@ -86,6 +88,8 @@ export const channelTypeSchema = z.enum([
   'qiniu_anthropic',
   'fenno',
   'cline',
+  'mistral_vibe',
+  'mistral_studio',
   'codex',
   'anthropic',
   'anthropic_aws',
@@ -142,6 +146,9 @@ export const channelTypeSchema = z.enum([
   'fireworks',
   'opencode_go',
   'opencode_go_anthropic',
+  'opencode',
+  'opencode_responses',
+  'opencode_anthropic',
   'ollama',
   'ollama_anthropic',
   'evolink',
@@ -283,6 +290,8 @@ export const transformOptionsSchema = z.object({
   forceArrayStop: z.boolean().optional(),
   replaceDeveloperRoleWithSystem: z.boolean().optional(),
   reasoningEffortMapping: z.array(reasoningEffortMappingSchema).nullish(),
+  maxImages: z.number().int().positive().nullish(),
+  imagePruneBatchSize: z.number().int().positive().nullish(),
 });
 export type TransformOptions = z.infer<typeof transformOptionsSchema>;
 

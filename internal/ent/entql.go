@@ -110,6 +110,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			channel.FieldBaseURL:                 {Type: field.TypeString, Column: channel.FieldBaseURL},
 			channel.FieldName:                    {Type: field.TypeString, Column: channel.FieldName},
 			channel.FieldStatus:                  {Type: field.TypeEnum, Column: channel.FieldStatus},
+			channel.FieldRoutingPaused:           {Type: field.TypeBool, Column: channel.FieldRoutingPaused},
 			channel.FieldCredentials:             {Type: field.TypeJSON, Column: channel.FieldCredentials},
 			channel.FieldDisabledAPIKeys:         {Type: field.TypeJSON, Column: channel.FieldDisabledAPIKeys},
 			channel.FieldSupportedModels:         {Type: field.TypeJSON, Column: channel.FieldSupportedModels},
@@ -577,6 +578,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			requestbodychunk.FieldHash:      {Type: field.TypeString, Column: requestbodychunk.FieldHash},
 			requestbodychunk.FieldData:      {Type: field.TypeBytes, Column: requestbodychunk.FieldData},
 			requestbodychunk.FieldCreatedAt: {Type: field.TypeTime, Column: requestbodychunk.FieldCreatedAt},
+			requestbodychunk.FieldEncoding:  {Type: field.TypeInt16, Column: requestbodychunk.FieldEncoding},
 		},
 	}
 	graph.Nodes[23] = &sqlgraph.Node{
@@ -1964,6 +1966,11 @@ func (f *ChannelFilter) WhereName(p entql.StringP) {
 // WhereStatus applies the entql string predicate on the status field.
 func (f *ChannelFilter) WhereStatus(p entql.StringP) {
 	f.Where(p.Field(channel.FieldStatus))
+}
+
+// WhereRoutingPaused applies the entql bool predicate on the routing_paused field.
+func (f *ChannelFilter) WhereRoutingPaused(p entql.BoolP) {
+	f.Where(p.Field(channel.FieldRoutingPaused))
 }
 
 // WhereCredentials applies the entql json.RawMessage predicate on the credentials field.
@@ -4303,6 +4310,11 @@ func (f *RequestBodyChunkFilter) WhereData(p entql.BytesP) {
 // WhereCreatedAt applies the entql time.Time predicate on the created_at field.
 func (f *RequestBodyChunkFilter) WhereCreatedAt(p entql.TimeP) {
 	f.Where(p.Field(requestbodychunk.FieldCreatedAt))
+}
+
+// WhereEncoding applies the entql int16 predicate on the encoding field.
+func (f *RequestBodyChunkFilter) WhereEncoding(p entql.Int16P) {
+	f.Where(p.Field(requestbodychunk.FieldEncoding))
 }
 
 // WhereHasReferences applies a predicate to check if query has an edge references.

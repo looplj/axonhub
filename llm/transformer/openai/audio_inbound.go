@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -665,7 +666,7 @@ func buildAudioJSONBody(form *audioFormData) []byte {
 	return b
 }
 
-// parseOptionalFloat64 parses an optional float field; an invalid non-empty value is
+// parseOptionalFloat64 parses an optional finite float field; an invalid non-empty value is
 // rejected (fail-fast) instead of being silently dropped.
 func parseOptionalFloat64(name, s string) (*float64, error) {
 	s = strings.TrimSpace(s)
@@ -674,7 +675,7 @@ func parseOptionalFloat64(name, s string) (*float64, error) {
 	}
 
 	v, err := strconv.ParseFloat(s, 64)
-	if err != nil {
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
 		return nil, fmt.Errorf("%w: invalid %s: %q", transformer.ErrInvalidRequest, name, s)
 	}
 

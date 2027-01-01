@@ -12,13 +12,14 @@ import (
 )
 
 const (
-	TypeChannelAutoEnabled        = "channel.auto_enabled"
-	TypeChannelCredentialDisabled = "channel.credential_disabled"
-	TypeChannelCredentialEnabled  = "channel.credential_enabled"
-	TypeRequestAttemptFailed      = "request.attempt_failed"
-	TypeRequestFailover           = "request.failover"
-	TypeRequestFailed             = "request.failed"
-	TypeRequestCompleted          = "request.completed"
+	TypeChannelAutoEnabled          = "channel.auto_enabled"
+	TypeChannelCredentialDisabled   = "channel.credential_disabled"
+	TypeChannelCredentialEnabled    = "channel.credential_enabled"
+	TypeChannelOAuthRefreshRejected = "channel.oauth_refresh_rejected"
+	TypeRequestAttemptFailed        = "request.attempt_failed"
+	TypeRequestFailover             = "request.failover"
+	TypeRequestFailed               = "request.failed"
+	TypeRequestCompleted            = "request.completed"
 	//nolint:gosec // false positive.
 	TypeAPIKeyQuotaExceeded = "api_key.quota_exceeded"
 )
@@ -39,6 +40,7 @@ var openEventTypes = []string{
 	TypeChannelAutoEnabled,
 	TypeChannelCredentialDisabled,
 	TypeChannelCredentialEnabled,
+	TypeChannelOAuthRefreshRejected,
 	TypeRequestAttemptFailed,
 	TypeRequestFailover,
 	TypeRequestFailed,

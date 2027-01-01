@@ -130,6 +130,16 @@ func (p *TieredPricing) Validate() error {
 		if tier.UpTo == nil {
 			return fmt.Errorf("tiers[%d].upTo is required", i)
 		}
+
+		// Cost calculation walks the tiers in order, so a bound that does not
+		// increase would bill some tokens twice.
+		if i == 0 {
+			if *tier.UpTo <= 0 {
+				return fmt.Errorf("tiers[0].upTo must be greater than 0")
+			}
+		} else if *tier.UpTo <= *p.Tiers[i-1].UpTo {
+			return fmt.Errorf("tiers[%d].upTo must be greater than tiers[%d].upTo", i, i-1)
+		}
 	}
 
 	return nil

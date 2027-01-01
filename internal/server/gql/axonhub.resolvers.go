@@ -240,6 +240,14 @@ func (r *mutationResolver) UpdateChannelStatus(ctx context.Context, id objects.G
 	return r.channelService.UpdateChannelStatus(ctx, id.ID, status)
 }
 
+// SetChannelManuallyRemoved is the resolver for the setChannelManuallyRemoved field.
+func (r *mutationResolver) SetChannelManuallyRemoved(ctx context.Context, id objects.GUID, removed bool) (*ent.Channel, error) {
+	if err := authz.RequireSystemUserScope(ctx, scopes.ScopeWriteChannels); err != nil {
+		return nil, err
+	}
+	return r.channelService.SetChannelManuallyRemoved(ctx, id.ID, removed)
+}
+
 // DeleteChannel is the resolver for the deleteChannel field.
 func (r *mutationResolver) DeleteChannel(ctx context.Context, id objects.GUID) (bool, error) {
 	if err := r.channelService.DeleteChannel(ctx, id.ID); err != nil {
@@ -1026,6 +1034,39 @@ func (r *queryResolver) APIKeyQuotaUsages(ctx context.Context, apiKeyID objects.
 				TotalCost:    u.Usage.TotalCost,
 			},
 		})
+	}
+
+	return result, nil
+}
+
+// RequestBodySizes is the resolver for the requestBodySizes field.
+func (r *requestConnectionResolver) RequestBodySizes(ctx context.Context, obj *ent.RequestConnection) ([]*biz.RequestBodySize, error) {
+	if obj == nil || len(obj.Edges) == 0 {
+		return nil, nil
+	}
+
+	ids := make([]int, 0, len(obj.Edges))
+	for _, edge := range obj.Edges {
+		if edge == nil || edge.Node == nil {
+			continue
+		}
+		ids = append(ids, edge.Node.ID)
+	}
+
+	sizes, err := r.requestService.LoadRequestBodySizes(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+
+	result := make([]*biz.RequestBodySize, 0, len(ids))
+	for _, id := range ids {
+		item := &biz.RequestBodySize{
+			RequestID: objects.GUID{Type: ent.TypeRequest, ID: id},
+		}
+		if size, ok := sizes[id]; ok {
+			item.RequestBodySize = lo.ToPtr(size)
+		}
+		result = append(result, item)
 	}
 
 	return result, nil

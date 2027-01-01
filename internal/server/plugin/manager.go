@@ -166,7 +166,6 @@ type Manager struct {
 	countersClosed bool
 	redis          redis.UniversalClient
 	memCounters    *memoryCounters
-	writes         *pluginWriteLimiter
 	channels       *biz.ChannelService
 	webhooks       *biz.WebhookNotifier
 	dispatcher     *eventDispatcher
@@ -277,7 +276,6 @@ func newManager(params ManagerParams, cfg managerConfig) (*Manager, error) {
 		builtins:        map[string]Builtin{},
 		cacheMode:       cacheMode,
 		execs:           map[int]*pluginExec{},
-		writes:          newPluginWriteLimiter(),
 		channels:        params.Channels,
 		webhooks:        params.Webhooks,
 		sqlSlots:        make(chan struct{}, pluginSQLConcurrency),

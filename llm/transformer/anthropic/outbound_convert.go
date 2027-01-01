@@ -93,7 +93,7 @@ func shouldDecodeAnthropicSignature(config *Config) bool {
 	}
 
 	switch config.Type {
-	case "", PlatformDirect, PlatformClaudeCode, PlatformVertex, PlatformBedrock, PlatformCommandCode:
+	case "", PlatformDirect, PlatformClaudeCode, PlatformVertex, PlatformBedrock, PlatformCommandCode, PlatformOpenCode:
 		return true
 	default:
 		return false
@@ -216,6 +216,10 @@ func buildBaseRequest(chatReq *llm.Request, config *Config) *MessageRequest {
 		if effort, ok := chatReq.TransformerMetadata[TransformerMetadataKeyOutputConfigEffort].(string); ok && effort != "" && effort != llm.ReasoningEffortNone {
 			if supportsOutputConfig(config) {
 				req.OutputConfig = &OutputConfig{Effort: effort}
+				if config != nil && config.OmitImplicitBudgetWithEffort && chatReq.ReasoningBudget == nil &&
+					req.Thinking != nil && req.Thinking.Type == "enabled" {
+					req.Thinking.BudgetTokens = 0
+				}
 			} else if req.Thinking == nil || req.Thinking.Type == "adaptive" {
 				req.Thinking = &Thinking{
 					Type:         "enabled",
@@ -662,7 +666,7 @@ func extractUserContentBlocks(msg llm.Message) []MessageContentBlock {
 		})
 	} else if len(msg.Content.MultipleContent) > 0 {
 		for _, part := range msg.Content.MultipleContent {
-			if part.Type == "text" && part.Text != nil {
+			if part.Type == "text" && part.Text != nil && *part.Text != "" {
 				blocks = append(blocks, MessageContentBlock{
 					Type:         "text",
 					Text:         part.Text,
@@ -911,7 +915,7 @@ func convertToAnthropicTrivialContent(content llm.MessageContent) *MessageConten
 		for _, part := range content.MultipleContent {
 			switch part.Type {
 			case "text":
-				if part.Text != nil {
+				if part.Text != nil && *part.Text != "" {
 					blocks = append(blocks, MessageContentBlock{
 						Type:         "text",
 						Text:         part.Text,
@@ -1027,7 +1031,7 @@ func convertMultiplePartContent(msg llm.Message) (MessageContent, bool) {
 	for _, part := range msg.Content.MultipleContent {
 		switch part.Type {
 		case "text":
-			if part.Text != nil {
+			if part.Text != nil && *part.Text != "" {
 				appendOrdered(part.TransformerMetadata, MessageContentBlock{
 					Type:         "text",
 					Text:         part.Text,

@@ -9,10 +9,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/looplj/axonhub/internal/authz"
+	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/channel"
 	"github.com/looplj/axonhub/internal/ent/enttest"
 	"github.com/looplj/axonhub/internal/objects"
+	"github.com/looplj/axonhub/internal/scopes"
 	"github.com/looplj/axonhub/internal/server/biz"
 )
 
@@ -77,6 +79,52 @@ func TestChannelQuotaRoutingModeGraphQLRoundTrip(t *testing.T) {
 	require.NoError(t, json.Unmarshal(stored, &storedFields))
 	_, present := storedFields["quotaRoutingMode"]
 	require.False(t, present)
+}
+
+func TestChannelRoutingPauseSurvivesStaleSettingsEdit(t *testing.T) {
+	client := enttest.NewEntClient(t, "sqlite3", "file:channel-routing-pause?mode=memory&_fk=1")
+	defer client.Close()
+
+	ctx := ent.NewContext(t.Context(), client)
+	seedCtx := authz.WithTestBypass(ctx)
+	writerCtx := contexts.WithUser(authz.NewUserContext(ctx, 1), &ent.User{
+		ID:     1,
+		Scopes: []string{string(scopes.ScopeWriteChannels)},
+	})
+	service := biz.NewChannelServiceForTest(client)
+	defer service.Stop()
+	resolver := &mutationResolver{&Resolver{channelService: service}}
+	ch := client.Channel.Create().
+		SetType(channel.TypeOpenai).
+		SetName("Pause while editing").
+		SetStatus(channel.StatusEnabled).
+		SetCredentials(objects.ChannelCredentials{APIKey: "test-key"}).
+		SetSupportedModels([]string{"test-model"}).
+		SetDefaultTestModel("test-model").
+		SetSettings(&objects.ChannelSettings{QuotaRoutingMode: objects.QuotaRoutingModeBackpressure}).
+		SaveX(seedCtx)
+	id := objects.GUID{Type: "Channel", ID: ch.ID}
+	require.False(t, ch.RoutingPaused)
+
+	staleSettings := *ch.Settings
+	staleSettings.ExtraModelPrefix = "edited-"
+
+	paused, err := resolver.SetChannelManuallyRemoved(writerCtx, id, true)
+	require.NoError(t, err)
+	require.True(t, paused.RoutingPaused)
+	require.Equal(t, channel.StatusEnabled, paused.Status)
+
+	edited, err := resolver.UpdateChannel(writerCtx, id, ent.UpdateChannelInput{Settings: &staleSettings})
+	require.NoError(t, err)
+	require.True(t, edited.RoutingPaused, "saving stale settings must not resume routing")
+	require.Equal(t, "edited-", edited.Settings.ExtraModelPrefix)
+
+	resumed, err := resolver.SetChannelManuallyRemoved(writerCtx, id, false)
+	require.NoError(t, err)
+	require.False(t, resumed.RoutingPaused)
+	require.Equal(t, channel.StatusEnabled, resumed.Status)
+	require.Equal(t, "edited-", resumed.Settings.ExtraModelPrefix)
+	require.Equal(t, objects.QuotaRoutingModeBackpressure, resumed.Settings.QuotaRoutingMode)
 }
 
 func TestChannelQuotaRoutingModeGraphQLRejectsBogusValue(t *testing.T) {

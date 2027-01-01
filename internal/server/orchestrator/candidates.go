@@ -640,6 +640,42 @@ func (s *DefaultSelector) getLatestChannelUpdateTime(channels []*biz.Channel) ti
 	return latest
 }
 
+// RoutingPausedSelector removes paused channels from new routing candidates.
+type RoutingPausedSelector struct {
+	wrapped CandidateSelector
+}
+
+// WithRoutingPausedSelector excludes paused channels before later routing policy
+// can select, pin, or retain them as fallback candidates.
+func WithRoutingPausedSelector(wrapped CandidateSelector) *RoutingPausedSelector {
+	return &RoutingPausedSelector{wrapped: wrapped}
+}
+
+func (s *RoutingPausedSelector) Select(ctx context.Context, req *llm.Request) ([]*ChannelModelsCandidate, error) {
+	candidates, err := s.wrapped.Select(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+
+	for index, candidate := range candidates {
+		if !candidate.Channel.RoutingPaused {
+			continue
+		}
+
+		filtered := make([]*ChannelModelsCandidate, 0, len(candidates)-1)
+		filtered = append(filtered, candidates[:index]...)
+		for _, candidate := range candidates[index+1:] {
+			if !candidate.Channel.RoutingPaused {
+				filtered = append(filtered, candidate)
+			}
+		}
+
+		return filtered, nil
+	}
+
+	return candidates, nil
+}
+
 // SelectedChannelsSelector is a decorator that filters candidates by allowed channel IDs.
 type SelectedChannelsSelector struct {
 	wrapped           CandidateSelector
@@ -811,7 +847,7 @@ func (s *LoadBalancedSelector) selectCandidates(ctx context.Context, req *llm.Re
 	}
 	if pinned != nil {
 		fallbackCount := max(requiredCount-1, 0)
-		fallbackCandidates := s.sortCandidates(ctx, loadBalancer, remaining, req, fallbackCount, requiredCount, false)
+		fallbackCandidates := s.sortCandidatesWithCursor(ctx, loadBalancer, remaining, req, fallbackCount, requiredCount, false, false)
 		result := make([]*ChannelModelsCandidate, 0, 1+len(fallbackCandidates)+len(quotaFallback))
 		result = append(result, pinned)
 		result = append(result, fallbackCandidates...)
@@ -824,7 +860,7 @@ func (s *LoadBalancedSelector) selectCandidates(ctx context.Context, req *llm.Re
 		return result, nil
 	}
 
-	preferred := s.sortCandidates(ctx, loadBalancer, candidates, req, requiredCount, requiredCount, !selectAll)
+	preferred := s.sortCandidatesWithCursor(ctx, loadBalancer, candidates, req, requiredCount, requiredCount, !selectAll, true)
 	if len(quotaFallback) == 0 {
 		return preferred, nil
 	}
@@ -960,13 +996,32 @@ func (s *LoadBalancedSelector) sortCandidates(
 	sortTopK int,
 	trackSelection bool,
 ) []*ChannelModelsCandidate {
+	return s.sortCandidatesWithCursor(ctx, loadBalancer, candidates, req, requiredCount, sortTopK, trackSelection, trackSelection)
+}
+
+func (s *LoadBalancedSelector) sortCandidatesWithCursor(
+	ctx context.Context,
+	loadBalancer *LoadBalancer,
+	candidates []*ChannelModelsCandidate,
+	req *llm.Request,
+	requiredCount int,
+	// sortTopK stays the retry-policy size even when fewer candidates are
+	// required: the partial sort orders tied scores differently for each k.
+	sortTopK int,
+	trackSelection bool,
+	advanceCursor bool,
+) []*ChannelModelsCandidate {
 	if requiredCount <= 0 {
 		return nil
 	}
 
 	if len(candidates) <= 1 {
-		if trackSelection && loadBalancer != nil && len(candidates) == 1 {
-			loadBalancer.TrackSelection(candidates[0])
+		if loadBalancer != nil && len(candidates) == 1 {
+			if trackSelection {
+				loadBalancer.TrackModelSelection(req.Model, candidates[0])
+			} else if advanceCursor {
+				loadBalancer.advanceRoundRobinCursor(req.Model, candidates[0])
+			}
 		}
 		return candidates
 	}
@@ -996,7 +1051,7 @@ func (s *LoadBalancedSelector) sortCandidates(
 		if loadBalancer == nil {
 			sortedCandidates = group
 		} else {
-			sortedCandidates = loadBalancer.SortWithoutTracking(ctx, group, req.Model, useStream, sortTopK)
+			sortedCandidates = loadBalancer.sortForGroup(ctx, group, req.Model, useStream, sortTopK, advanceCursor && len(result) == 0)
 		}
 
 		// Add candidates, but stop if we have enough

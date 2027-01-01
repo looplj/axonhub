@@ -12,6 +12,7 @@ import (
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/transformer"
 	"github.com/looplj/axonhub/llm/transformer/anthropic"
+	"github.com/looplj/axonhub/llm/transformer/openai"
 )
 
 func TestFunctionToolStrictDefaults(t *testing.T) {
@@ -52,6 +53,12 @@ func TestFunctionToolStrictDefaults(t *testing.T) {
 			name:         "anthropic custom",
 			inbound:      anthropic.NewInboundTransformer(),
 			request:      `{"model":"test","max_tokens":1024,"messages":[{"role":"user","content":"Watch the build"}],"tools":[{"type":"custom","name":"Monitor","input_schema":` + schema + `%s}]}`,
+			defaultFalse: true,
+		},
+		{
+			name:         "openai chat completions",
+			inbound:      openai.NewInboundTransformer(),
+			request:      `{"model":"test","messages":[{"role":"user","content":"Watch the build"}],"tools":[{"type":"function","function":{"name":"Monitor","parameters":` + schema + `%s}}]}`,
 			defaultFalse: true,
 		},
 		{

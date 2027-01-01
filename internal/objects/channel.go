@@ -132,6 +132,17 @@ type TransformOptions struct {
 	// responses, anthropic messages) for all clients. Strong-typed to mirror
 	// ModelMapping; see llm.ReasoningEffortMapping.
 	ReasoningEffortMapping []llm.ReasoningEffortMapping `json:"reasoningEffortMapping,omitempty"`
+
+	// MaxImages caps the number of images sent in a single outbound request by
+	// replacing earlier historical images with a short text placeholder. Nil
+	// disables pruning. New Mistral channels default to 20.
+	MaxImages *int `json:"maxImages,omitempty"`
+
+	// ImagePruneBatchSize controls how many historical images are pruned per step
+	// once total images exceed MaxImages, reducing prompt-cache prefix churn on
+	// consecutive image-bearing turns (such as Computer Use). When nil, defaults
+	// to max(1, MaxImages/4); set to 1 for single-image sliding window pruning.
+	ImagePruneBatchSize *int `json:"imagePruneBatchSize,omitempty"`
 }
 
 // ModelProtocol force-specifies the outbound API protocols available for one model

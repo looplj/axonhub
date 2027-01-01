@@ -2,6 +2,7 @@ package provider_quota
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -559,4 +560,30 @@ func TestNanoGPT_CheckQuota_WeeklyExhausted(t *testing.T) {
 	require.Equal(t, QuotaLimitTypeToken, weeklyLimit.Type)
 	require.Equal(t, "exhausted", weeklyLimit.Status)
 	require.InDelta(t, 1.0, weeklyLimit.UsageRatio, 0.001)
+}
+
+func TestNanoGPTQuotaChecker_InactiveStateStaysExhaustedAfterWindowReset(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	resetMs := now.Add(time.Hour).UnixMilli()
+	body := fmt.Sprintf(`{
+		"active": false,
+		"state": "inactive",
+		"dailyInputTokens": {"used": 100, "remaining": 0, "percentUsed": 1, "resetAt": %d},
+		"weeklyInputTokens": {"used": 100, "remaining": 0, "percentUsed": 1, "resetAt": %d}
+	}`, resetMs, resetMs)
+
+	quota, err := (&NanoGPTQuotaChecker{}).parseResponse([]byte(body))
+	require.NoError(t, err)
+	require.Equal(t, "exhausted", quota.Status)
+	require.NotNil(t, quota.NextResetAt)
+
+	state, _ := EvaluateQuotaRoutingWithReset(
+		quota.Limits,
+		quota.Status,
+		quota.NextResetAt,
+		quota.ProviderType,
+		QuotaLimitTypeToken,
+		now.Add(2*time.Hour),
+	)
+	require.Equal(t, RoutingExhausted, state)
 }

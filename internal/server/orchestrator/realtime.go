@@ -373,7 +373,7 @@ func (s realtimeCandidateEligibilitySelector) Select(ctx context.Context, req *l
 }
 
 func (s *RealtimeService) selectCandidates(ctx context.Context, key *ent.APIKey, model string, eligible func(*ChannelModelsCandidate) bool) ([]*ChannelModelsCandidate, EffectiveRoutingPolicy, error) {
-	selector := s.Selector
+	var selector CandidateSelector = WithRoutingPausedSelector(s.Selector)
 	profile := key.GetActiveProfile()
 	if project := key.Edges.Project; project != nil {
 		if p := project.GetActiveProfile(); p != nil {
@@ -1480,7 +1480,7 @@ func newRealtimeLoadBalancers(channels *biz.ChannelService, limiterManager *Chan
 		biz.LoadBalancerStrategyRoundRobin: NewLoadBalancer(channels, channels,
 			NewRoundRobinStrategy(),
 			rateLimitStrategy,
-		).WithoutWeightTieBreaker().WithRoundRobinHealthFilter(NewRoundRobinHealthStrategy()),
+		).WithoutWeightTieBreaker().WithRoundRobinHealthFilter(NewRoundRobinHealthStrategy()).WithSharedRoundRobinCursor(limiterManager.RoundRobinCursorStore()),
 	}
 }
 

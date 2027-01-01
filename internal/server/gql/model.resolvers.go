@@ -8,6 +8,7 @@ package gql
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/99designs/gqlgen/graphql"
 	"github.com/looplj/axonhub/internal/authz"
@@ -172,6 +173,17 @@ func (r *queryResolver) FetchModels(ctx context.Context, input biz.FetchModelsIn
 	if err := authz.RequireScope(ctx, scopes.ScopeWriteChannels); err != nil {
 		return nil, err
 	}
+	// A caller-supplied proxy can see saved credentials. Match Channel.credentials access.
+	if input.ChannelID != nil && input.Proxy != nil && strings.TrimSpace(lo.FromPtr(input.APIKey)) == "" {
+		if err := authz.RequireSystemUserScope(ctx, scopes.ScopeWriteChannels); err != nil {
+			return nil, err
+		}
+	}
+	proxy, err := normalizeFetchModelsProxy(input.Proxy)
+	if err != nil {
+		return nil, err
+	}
+	input.Proxy = proxy
 
 	// Call the model fetcher service
 	result, err := r.modelFetcher.FetchModels(ctx, input)

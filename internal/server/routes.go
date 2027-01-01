@@ -29,6 +29,7 @@ type Handlers struct {
 
 	Graphql            *gql.GraphqlHandler
 	OpenAPIGraphql     *openapi.GraphqlHandler
+	APIKey             *api.APIKeyHandlers
 	OpenAI             *api.OpenAIHandlers
 	Realtime           *api.RealtimeHandlers
 	Doubao             *api.DoubaoHandlers
@@ -226,6 +227,19 @@ func SetupRoutes(server *Server, handlers Handlers, client *ent.Client, services
 		openAPIGroup.POST("/webhook/echo", handlers.System.WebhookEcho)
 	}
 
+	// Self usage requires a real API key even when API authentication is disabled.
+	// This route is separate from the service-account-only management OpenAPI.
+	usageGroup := server.Group(
+		"/",
+		middleware.WithIPBlocklist(services.SystemService),
+		middleware.WithStrictAPIKeyConfig(services.AuthService, &middleware.APIKeyConfig{
+			Headers:       []string{"Authorization"},
+			RequireBearer: true,
+		}),
+		middleware.WithTimeout(server.Config.RequestTimeout),
+	)
+	usageGroup.GET("/v1/usage", handlers.APIKey.Usage)
+
 	registerCodexRoutes(server, handlers, services)
 
 	serverPluginMiddleware := middleware.WithServerPluginMiddleware(services.PluginManager)
@@ -270,6 +284,8 @@ func SetupRoutes(server *Server, handlers Handlers, client *ent.Client, services
 		openaiGroup.POST("/images/edits", handlers.OpenAI.CreateImageEdit)
 		openaiGroup.POST("/videos", handlers.OpenAI.CreateVideo)
 		openaiGroup.GET("/videos/:id", handlers.OpenAI.GetVideo)
+		openaiGroup.GET("/videos/:id/content", handlers.OpenAI.GetVideoContent)
+		openaiGroup.HEAD("/videos/:id/content", handlers.OpenAI.GetVideoContent)
 		openaiGroup.DELETE("/videos/:id", handlers.OpenAI.DeleteVideo)
 		openaiGroup.POST("/audio/speech", handlers.OpenAI.CreateSpeech)
 		openaiGroup.POST("/audio/transcriptions", handlers.OpenAI.CreateTranscription)
@@ -313,6 +329,9 @@ func SetupRoutes(server *Server, handlers Handlers, client *ent.Client, services
 
 	{
 		registerGeminiRoutes := func(group *gin.RouterGroup) {
+			group.POST("/interactions", handlers.Gemini.Interactions)
+			group.GET("/interactions/:id", handlers.Gemini.GetInteraction)
+			group.DELETE("/interactions/:id", handlers.Gemini.DeleteInteraction)
 			group.POST("/models/*action", handlers.Gemini.GenerateContent)
 			group.GET("/models", handlers.Gemini.ListModels)
 		}

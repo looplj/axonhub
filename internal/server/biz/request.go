@@ -33,6 +33,7 @@ import (
 	"github.com/looplj/axonhub/internal/pkg/xjson"
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
+	"github.com/looplj/axonhub/llm/requestmedia"
 )
 
 // RequestService handles request and request execution operations.
@@ -102,6 +103,18 @@ func (s *RequestService) shouldUseExternalStorage(_ context.Context, ds *ent.Dat
 
 // _InvalidRequestBodyJSON returns a JSON object indicating invalid text.
 var _InvalidRequestBodyJSON = objects.JSONRawMessage(`{"message":"invalid text"}`)
+
+func requestBodyForStorage(ctx context.Context, body objects.JSONRawMessage, policy *StoragePolicy) objects.JSONRawMessage {
+	if !policy.DiscardBase64Media {
+		return body
+	}
+	filtered, valid := requestmedia.Discard(body)
+	if !valid {
+		log.Warn(ctx, "Invalid request JSON, storing diagnostic instead of unfiltered body")
+		return _InvalidRequestBodyJSON
+	}
+	return filtered
+}
 
 // jsonNulEscape is the JSON escape of U+0000. PostgreSQL jsonb rejects it
 // (SQLSTATE 22P05), which would otherwise lose the whole payload.
@@ -377,6 +390,50 @@ func GenerateExecutionRequestDirKey(projectID, requestID, executionID int) strin
 	return fmt.Sprintf("/%d/requests/%d/executions/%d", projectID, requestID, executionID)
 }
 
+// runChunkedTransaction runs a chunked body save in a transaction. When the
+// caller does not already own a transaction, the transaction context is
+// detached from client cancellation: pgx can report the canceled request
+// context after PostgreSQL has already committed, leaving a permanent
+// processing row and orphaned chunks. The detached context keeps request
+// values and adds a bounded timeout. An outer transaction keeps the caller's
+// context so its rollback semantics stay intact.
+func (s *RequestService) runChunkedTransaction(ctx context.Context, create func(context.Context) error) (bool, error) {
+	txCtx := ctx
+	detached := !s.hasOuterTransaction(ctx)
+	if detached {
+		// A caller that is already gone must not start a transaction. Earlier
+		// reads (notably the storage policy) fall back to defaults when the
+		// context is canceled, so detaching here could persist a body the
+		// configured policy forbids.
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+
+		var cancel context.CancelFunc
+		txCtx, cancel = xcontext.DetachWithTimeout(ctx, 10*time.Second)
+		defer cancel()
+	}
+
+	if err := s.RunInTransaction(txCtx, create); err != nil {
+		return false, err
+	}
+
+	return detached, nil
+}
+
+// hasOuterTransaction matches AbstractService.RunInTransaction's reuse checks:
+// either an ent.Tx is attached to the context or the context client is already
+// transactional.
+func (s *RequestService) hasOuterTransaction(ctx context.Context) bool {
+	if ent.TxFromContext(ctx) != nil {
+		return true
+	}
+
+	_, ok := s.entFromContext(ctx).Driver().(dialect.Tx)
+
+	return ok
+}
+
 // CreateRequest creates a new request record.
 func (s *RequestService) CreateRequest(
 	ctx context.Context,
@@ -390,13 +447,9 @@ func (s *RequestService) CreateRequest(
 	// e.g: test channel.
 	projectID, _ := contexts.GetProjectID(ctx)
 
-	// Decide whether to store the original request body
-	storeRequestBody := true
-	if policy, err := s.SystemService.StoragePolicy(ctx); err == nil {
-		storeRequestBody = policy.StoreRequestBody
-	} else {
-		log.Warn(ctx, "Failed to get storage policy, defaulting to store request body", log.Cause(err))
-	}
+	// Decide whether to store the original request body.
+	policy := s.SystemService.StoragePolicyOrDefault(ctx)
+	storeRequestBody := policy.StoreRequestBody
 
 	var (
 		requestBodyBytes    objects.JSONRawMessage = []byte("{}")
@@ -415,6 +468,7 @@ func (s *RequestService) CreateRequest(
 
 			requestBodyBytes = b
 		}
+		requestBodyBytes = requestBodyForStorage(ctx, requestBodyBytes, policy)
 
 		if httpRequest != nil && len(httpRequest.Headers) > 0 {
 			requestHeadersBytes, _ = xjson.Marshal(httpclient.MaskSensitiveHeaders(httpRequest.Headers))
@@ -435,9 +489,9 @@ func (s *RequestService) CreateRequest(
 	useExternalStorage := storeRequestBody && s.shouldUseExternalStorage(ctx, dataStorage)
 	var chunked *ChunkedRequestBody
 	if projectID > 0 && storeRequestBody && !useExternalStorage && json.Valid(requestBodyBytes) {
-		// CDC chunks are archived raw, so they keep the legacy NUL-only cleanup;
+		// Lossless CDC archives keep the legacy NUL-only cleanup;
 		// replacing surrogates here would drift from the hot session on restore.
-		chunked = PrepareChunkedRequestBody(stripJSONNul(requestBodyBytes))
+		chunked = s.SystemService.PrepareChunkedRequestBody(stripJSONNul(requestBodyBytes), policy)
 	}
 	var req *ent.Request
 	var traceID int
@@ -514,9 +568,9 @@ func (s *RequestService) CreateRequest(
 		return nil
 	}
 	if chunked != nil {
-		_, existingTransaction := s.entFromContext(ctx).Driver().(dialect.Tx)
-		err = s.RunInTransaction(ctx, create)
-		if err == nil && !existingTransaction {
+		var unwrap bool
+		unwrap, err = s.runChunkedTransaction(ctx, create)
+		if err == nil && unwrap {
 			req.Unwrap()
 		}
 	} else {
@@ -569,13 +623,10 @@ func (s *RequestService) CreateRequestExecution(
 	format llm.APIFormat,
 	passThroughApplied bool,
 ) (*ent.RequestExecution, error) {
-	// Decide whether to store the channel request body
-	storeRequestBody := true
-	if policy, err := s.SystemService.StoragePolicy(ctx); err == nil {
-		storeRequestBody = policy.StoreRequestBody
-	} else {
-		log.Warn(ctx, "Failed to get storage policy, defaulting to store request body", log.Cause(err))
-	}
+	// Decide whether to store the channel request body.
+
+	policy := s.SystemService.StoragePolicyOrDefault(ctx)
+	storeRequestBody := policy.StoreRequestBody
 
 	var (
 		requestBodyBytes    objects.JSONRawMessage = []byte("{}")
@@ -594,6 +645,7 @@ func (s *RequestService) CreateRequestExecution(
 
 			requestBodyBytes = b
 		}
+		requestBodyBytes = requestBodyForStorage(ctx, requestBodyBytes, policy)
 
 		if len(channelRequest.Headers) > 0 {
 			requestHeadersBytes, _ = xjson.Marshal(httpclient.MaskSensitiveHeaders(channelRequest.Headers))
@@ -627,7 +679,7 @@ func (s *RequestService) CreateRequestExecution(
 	var chunked *ChunkedRequestBody
 	if request.ProjectID > 0 && storeRequestBody && !useExternalStorage && json.Valid(requestBodyBytes) {
 		// Same reason as CreateRequest: the archive keeps legacy NUL-only cleanup.
-		chunked = PrepareChunkedRequestBody(stripJSONNul(requestBodyBytes))
+		chunked = s.SystemService.PrepareChunkedRequestBody(stripJSONNul(requestBodyBytes), policy)
 	}
 	var execution *ent.RequestExecution
 	create := func(ctx context.Context) error {
@@ -705,9 +757,9 @@ func (s *RequestService) CreateRequestExecution(
 	}
 	var err error
 	if chunked != nil {
-		_, existingTransaction := s.entFromContext(ctx).Driver().(dialect.Tx)
-		err = s.RunInTransaction(ctx, create)
-		if err == nil && !existingTransaction {
+		var unwrap bool
+		unwrap, err = s.runChunkedTransaction(ctx, create)
+		if err == nil && unwrap {
 			execution.Unwrap()
 		}
 	} else {

@@ -99,6 +99,7 @@ server:
   sse_keep_alive:
     enabled: true
     interval: 30s
+    before_first_token: true
 `)
 
 	cfg, _, err := loadConfig(configFile)
@@ -110,6 +111,9 @@ server:
 	}
 	if cfg.APIServer.SSEKeepAlive.Interval != 30*time.Second {
 		t.Fatalf("SSE keep-alive interval = %s, want 30s", cfg.APIServer.SSEKeepAlive.Interval)
+	}
+	if !cfg.APIServer.SSEKeepAlive.BeforeFirstToken {
+		t.Fatal("SSE keep-alive before_first_token should be enabled")
 	}
 }
 
@@ -125,6 +129,30 @@ func TestSSEKeepAliveDefaultsToDisabled(t *testing.T) {
 	}
 	if cfg.APIServer.SSEKeepAlive.Interval != 15*time.Second {
 		t.Fatalf("SSE keep-alive interval = %s, want 15s", cfg.APIServer.SSEKeepAlive.Interval)
+	}
+	if cfg.APIServer.SSEKeepAlive.BeforeFirstToken {
+		t.Fatal("SSE keep-alive before_first_token should default to disabled")
+	}
+}
+
+func TestRequestBodyZstdWritePolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name, yaml, env string
+		want            bool
+	}{
+		{name: "default off"},
+		{name: "YAML enables", yaml: "request_body_zstd: true\n", want: true},
+		{name: "YAML disables", yaml: "request_body_zstd: false\n"},
+		{name: "environment disables YAML", yaml: "request_body_zstd: true\n", env: "false"},
+		{name: "environment enables", env: "true", want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AXONHUB_REQUEST_BODY_ZSTD", tc.env)
+			cfg, _, err := loadConfig(writeTestConfig(t, tc.yaml))
+			if err != nil || cfg.RequestBodyZstd != tc.want {
+				t.Fatalf("request_body_zstd = %v, want %v (err=%v)", cfg.RequestBodyZstd, tc.want, err)
+			}
+		})
 	}
 }
 

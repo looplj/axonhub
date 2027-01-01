@@ -396,6 +396,10 @@ type Channel implements Node {
   baseURL: String
   name: String!
   status: ChannelStatus!
+  """
+  Operator pause for routing. Does not disable the channel or stop quota collection.
+  """
+  routingPaused: Boolean!
   supportedModels: [String!]!
   manualModels: [String!]
   autoSyncSupportedModels: Boolean!
@@ -1255,6 +1259,8 @@ enum ChannelType @goModel(model: "github.com/looplj/axonhub/internal/ent/channel
   openai_responses
   atlascloud
   cline
+  mistral_studio
+  mistral_vibe
   codex
   vercel
   anthropic
@@ -1326,6 +1332,9 @@ enum ChannelType @goModel(model: "github.com/looplj/axonhub/internal/ent/channel
   commandcode_anthropic
   typesafe
   cloudflare
+  opencode
+  opencode_responses
+  opencode_anthropic
 }
 """
 ChannelWhereInput is used for filtering Channel objects.
@@ -1416,6 +1425,11 @@ input ChannelWhereInput {
   statusNEQ: ChannelStatus
   statusIn: [ChannelStatus!]
   statusNotIn: [ChannelStatus!]
+  """
+  routing_paused field predicates
+  """
+  routingPaused: Boolean
+  routingPausedNEQ: Boolean
   """
   auto_sync_supported_models field predicates
   """
@@ -3779,6 +3793,7 @@ enum ProviderQuotaStatusProviderType @goModel(model: "github.com/looplj/axonhub/
   commandcode
   deepseek
   ollama
+  mistral
 }
 """
 ProviderQuotaStatusStatus is enum for the field status

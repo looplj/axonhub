@@ -28,18 +28,6 @@ func TestMemoryCounterWindowsAreIndependent(t *testing.T) {
 	require.Equal(t, int64(0), counters.get(now.Add(12*time.Second), "acme.guard", "failover:1:gpt-5", 10))
 }
 
-func TestWriteLimiterPerMinute(t *testing.T) {
-	limiter := newPluginWriteLimiter()
-	now := time.Date(2026, 11, 6, 3, 0, 0, 0, time.UTC)
-	for range maxWritesPerMinute {
-		require.True(t, limiter.allow(now, "acme.guard"))
-	}
-	require.False(t, limiter.allow(now, "acme.guard"))
-	require.True(t, limiter.allow(now, "acme.other"))
-	require.True(t, limiter.allow(now.Add(time.Minute), "acme.guard"))
-	require.Len(t, limiter.calls["acme.guard"], 1)
-}
-
 func BenchmarkMemoryCounterLongWindow(b *testing.B) {
 	for _, keys := range []int{1, 1000} {
 		b.Run(fmt.Sprint(keys), func(b *testing.B) {

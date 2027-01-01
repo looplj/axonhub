@@ -192,3 +192,28 @@ func (s *openAIInboundErrorStream) Err() error {
 }
 
 func (s *openAIInboundErrorStream) Close() error { return nil }
+
+func TestInboundTransformer_SkipsChunkWithoutChoicesOrUsage(t *testing.T) {
+	stream, err := NewInboundTransformer().TransformStream(t.Context(), streams.SliceStream([]*llm.Response{
+		{ID: "resp_1", Object: "chat.completion.chunk", Model: "gpt-test"},
+		{ID: "resp_1", Object: "chat.completion.chunk", Model: "gpt-test", Choices: []llm.Choice{}},
+		openAIInboundTextChunk("hello"),
+		openAIInboundUsageChunk(),
+		llm.DoneResponse,
+	}))
+	require.NoError(t, err)
+
+	events := collectOpenAIInboundEvents(t, stream)
+	require.NoError(t, stream.Err())
+	require.Len(t, events, 3)
+
+	var text Response
+	require.NoError(t, json.Unmarshal(events[0].Data, &text))
+	require.Len(t, text.Choices, 1)
+
+	var usage Response
+	require.NoError(t, json.Unmarshal(events[1].Data, &usage))
+	require.Empty(t, usage.Choices)
+	require.NotNil(t, usage.Usage)
+	require.Equal(t, "[DONE]", string(events[2].Data))
+}

@@ -160,6 +160,9 @@ func classifyAcceptedTerminalEvent(event *httpclient.StreamEvent) streamTerminal
 	eventType := event.Type
 	jsonEventType := gjson.GetBytes(event.Data, "type").String()
 	responseStatus := gjson.GetBytes(event.Data, "response.status").String()
+	if eventType == "interaction.completed" || gjson.GetBytes(event.Data, "event_type").String() == "interaction.completed" {
+		responseStatus = gjson.GetBytes(event.Data, "interaction.status").String()
+	}
 
 	// Standalone errors can arrive before response.created and have no response status.
 	if eventType == "error" || jsonEventType == "error" {
@@ -305,6 +308,11 @@ func (ts *InboundPersistentStream) Close() error {
 	ts.closed = true
 	ts.closeMu.Unlock()
 	defer close(ts.closeDone)
+	if ts.lifecycle != nil {
+		// Return channel admission only after downstream delivery, stream cleanup,
+		// and final request persistence have completed.
+		defer ts.lifecycle.ReleaseAdmission()
+	}
 
 	// The lifecycle finalizes the upstream attempt before the chain is closed:
 	// closing the chain may cancel the attempt's transport before its tail is read.

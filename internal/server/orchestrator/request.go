@@ -203,7 +203,7 @@ func (m *persistRequestMiddleware) OnInboundRawResponse(ctx context.Context, htt
 			persistCtx,
 			state.Request,
 			request.StatusProcessing,
-			llmResp.ID,
+			biz.VideoTaskExternalID(state.Request.Format, llmResp.ID),
 			httpResp.Body,
 			metrics,
 			responseHeaders,

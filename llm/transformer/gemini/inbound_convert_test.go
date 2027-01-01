@@ -191,6 +191,31 @@ func TestConvertGeminiToLLMRequest_Basic(t *testing.T) {
 			},
 		},
 		{
+			name: "request with thinking budget zero disables reasoning",
+			input: &GenerateContentRequest{
+				Contents: []*Content{
+					{
+						Role: "user",
+						Parts: []*Part{
+							{Text: "Quick question"},
+						},
+					},
+				},
+				GenerationConfig: &GenerationConfig{
+					ThinkingConfig: &ThinkingConfig{
+						ThinkingBudget: lo.ToPtr(int64(0)),
+					},
+				},
+			},
+			validate: func(t *testing.T, result *llm.Request) {
+				t.Helper()
+				// thinkingBudget 0 turns thinking off; "low" would still enable it upstream.
+				require.Equal(t, llm.ReasoningEffortNone, result.ReasoningEffort)
+				require.NotNil(t, result.ReasoningBudget)
+				require.Equal(t, int64(0), lo.FromPtr(result.ReasoningBudget))
+			},
+		},
+		{
 			name: "request with thinking config high budget",
 			input: &GenerateContentRequest{
 				Contents: []*Content{
@@ -232,7 +257,13 @@ func TestConvertGeminiToLLMRequest_Basic(t *testing.T) {
 			},
 			validate: func(t *testing.T, result *llm.Request) {
 				t.Helper()
-				require.Equal(t, "medium", result.ReasoningEffort)
+				// Summaries alone do not select an effort.
+				require.Empty(t, result.ReasoningEffort)
+				require.Nil(t, result.ReasoningBudget)
+
+				var extra geminioai.ExtraBody
+				require.NoError(t, json.Unmarshal(result.ExtraBody, &extra))
+				require.True(t, extra.Google.ThinkingConfig.IncludeThoughts)
 			},
 		},
 		{
@@ -3148,4 +3179,41 @@ func TestCopilotReasoningOpaqueUsesThoughtSignatureAsCarrier(t *testing.T) {
 	}, nil)
 	require.NoError(t, err)
 	require.Equal(t, geminiSignature, lo.FromPtr(realSignature.ReasoningSignature))
+}
+
+func TestConvertGeminiToLLMRequest_ToolSchemaQuotedIntegers(t *testing.T) {
+	// int64 keywords arrive as strings in proto3 JSON.
+	schema := json.RawMessage(`{
+		"type": "OBJECT",
+		"minProperties": "1",
+		"properties": {
+			"steps": {
+				"type": "ARRAY",
+				"minItems": "1",
+				"maxItems": "20",
+				"items": {"anyOf": [{"type": "STRING", "minLength": "1", "maxLength": "200"}]}
+			},
+			"minItems": {"type": "STRING", "default": "3"}
+		}
+	}`)
+	expected := `{
+		"type": "object",
+		"minProperties": 1,
+		"properties": {
+			"steps": {
+				"type": "array",
+				"minItems": 1,
+				"maxItems": 20,
+				"items": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 200}]}
+			},
+			"minItems": {"type": "string", "default": "3"}
+		}
+	}`
+
+	result, err := convertGeminiToLLMRequest(&GenerateContentRequest{
+		Tools: []*Tool{{FunctionDeclarations: []*FunctionDeclaration{{Name: "update_steps", Parameters: schema}}}},
+	})
+	require.NoError(t, err)
+	require.Len(t, result.Tools, 1)
+	require.JSONEq(t, expected, string(result.Tools[0].Function.Parameters))
 }

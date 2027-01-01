@@ -55,6 +55,20 @@ func (_c *RequestBodyChunkCreate) SetNillableCreatedAt(v *time.Time) *RequestBod
 	return _c
 }
 
+// SetEncoding sets the "encoding" field.
+func (_c *RequestBodyChunkCreate) SetEncoding(v int16) *RequestBodyChunkCreate {
+	_c.mutation.SetEncoding(v)
+	return _c
+}
+
+// SetNillableEncoding sets the "encoding" field if the given value is not nil.
+func (_c *RequestBodyChunkCreate) SetNillableEncoding(v *int16) *RequestBodyChunkCreate {
+	if v != nil {
+		_c.SetEncoding(*v)
+	}
+	return _c
+}
+
 // AddReferenceIDs adds the "references" edge to the RequestBodyChunkRef entity by IDs.
 func (_c *RequestBodyChunkCreate) AddReferenceIDs(ids ...int) *RequestBodyChunkCreate {
 	_c.mutation.AddReferenceIDs(ids...)
@@ -114,6 +128,10 @@ func (_c *RequestBodyChunkCreate) defaults() error {
 		v := requestbodychunk.DefaultCreatedAt()
 		_c.mutation.SetCreatedAt(v)
 	}
+	if _, ok := _c.mutation.Encoding(); !ok {
+		v := requestbodychunk.DefaultEncoding
+		_c.mutation.SetEncoding(v)
+	}
 	return nil
 }
 
@@ -132,6 +150,9 @@ func (_c *RequestBodyChunkCreate) check() error {
 	}
 	if _, ok := _c.mutation.Data(); !ok {
 		return &ValidationError{Name: "data", err: errors.New(`ent: missing required field "RequestBodyChunk.data"`)}
+	}
+	if _, ok := _c.mutation.Encoding(); !ok {
+		return &ValidationError{Name: "encoding", err: errors.New(`ent: missing required field "RequestBodyChunk.encoding"`)}
 	}
 	return nil
 }
@@ -175,6 +196,10 @@ func (_c *RequestBodyChunkCreate) createSpec() (*RequestBodyChunk, *sqlgraph.Cre
 	if value, ok := _c.mutation.CreatedAt(); ok {
 		_spec.SetField(requestbodychunk.FieldCreatedAt, field.TypeTime, value)
 		_node.CreatedAt = value
+	}
+	if value, ok := _c.mutation.Encoding(); ok {
+		_spec.SetField(requestbodychunk.FieldEncoding, field.TypeInt16, value)
+		_node.Encoding = value
 	}
 	if nodes := _c.mutation.ReferencesIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{
@@ -266,6 +291,9 @@ func (u *RequestBodyChunkUpsertOne) UpdateNewValues() *RequestBodyChunkUpsertOne
 		}
 		if _, exists := u.create.mutation.CreatedAt(); exists {
 			s.SetIgnore(requestbodychunk.FieldCreatedAt)
+		}
+		if _, exists := u.create.mutation.Encoding(); exists {
+			s.SetIgnore(requestbodychunk.FieldEncoding)
 		}
 	}))
 	return u
@@ -485,6 +513,9 @@ func (u *RequestBodyChunkUpsertBulk) UpdateNewValues() *RequestBodyChunkUpsertBu
 			}
 			if _, exists := b.mutation.CreatedAt(); exists {
 				s.SetIgnore(requestbodychunk.FieldCreatedAt)
+			}
+			if _, exists := b.mutation.Encoding(); exists {
+				s.SetIgnore(requestbodychunk.FieldEncoding)
 			}
 		}
 	}))

@@ -105,6 +105,10 @@ func (t *OutboundTransformer) buildImageGenerateRequest(chatReq *llm.Request, ap
 		}
 	}
 
+	if img.User != "" {
+		reqBody["user"] = img.User
+	}
+
 	if img.N != nil {
 		reqBody["n"] = *img.N
 	}
@@ -461,6 +465,14 @@ func (t *OutboundTransformer) buildImageVariationRequest(chatReq *llm.Request, a
 
 	// Extract variation parameters from Image field
 	if img := chatReq.Image; img != nil {
+		if img.User != "" {
+			if err := writer.WriteField("user", img.User); err != nil {
+				return nil, fmt.Errorf("failed to write user field: %w", err)
+			}
+
+			jsonBody["user"] = img.User
+		}
+
 		if img.N != nil {
 			if err := writer.WriteField("n", fmt.Sprintf("%d", *img.N)); err != nil {
 				return nil, fmt.Errorf("failed to write n field: %w", err)

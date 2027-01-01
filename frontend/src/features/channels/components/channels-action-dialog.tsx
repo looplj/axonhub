@@ -108,6 +108,7 @@ import { mergeChannelSettingsForUpdate } from '../utils/merge';
 import { isValidModelPattern, matchesModelPattern } from '../utils/pattern';
 import { ApiKeyStrategyFields, type APIKeyStrategyValue } from './channel-api-key-strategy';
 import { ChannelModelAliases } from './channel-model-preview';
+import { buildFetchModelsProxy } from './channels-fetch-models-proxy';
 import { ProxyType } from './channels-proxy-dialog';
 import { CopilotDeviceFlow } from './copilot-device-flow';
 import { ManualModelBadge } from './manual-model-badge';
@@ -729,10 +730,11 @@ export function ChannelsActionDialog({
 
   // Memoized proxy config for OAuth exchange
   const proxyConfig: ProxyConfig | undefined = useMemo(() => {
-    if (proxyType === ProxyType.URL && proxyUrl) {
+    const trimmedProxyUrl = proxyUrl.trim();
+    if (proxyType === ProxyType.URL && trimmedProxyUrl) {
       return {
         type: proxyType,
-        url: proxyUrl,
+        url: trimmedProxyUrl,
         ...(proxyUsername && { username: proxyUsername }),
         ...(proxyPassword && { password: proxyPassword }),
       };
@@ -2079,6 +2081,11 @@ export function ChannelsActionDialog({
       return;
     }
 
+    if (!isEdit && proxyType === ProxyType.URL && !proxyUrl.trim()) {
+      toast.error(t('channels.dialogs.proxy.fields.url.required'));
+      return;
+    }
+
     const generation = ++catalogGeneration.current;
     try {
       // For OAuth-based providers (like Copilot), prefer oauthApiKey first
@@ -2102,9 +2109,7 @@ export function ChannelsActionDialog({
         channelType,
         baseURL,
         apiKey: sameSavedClaudeOAuth ? undefined : firstApiKey || undefined,
-        proxy: claudeOAuth
-          ? { type: proxyType, ...proxyConfig, disableConnectionReuse: currentRow?.settings?.proxy?.disableConnectionReuse ?? undefined }
-          : undefined,
+        proxy: buildFetchModelsProxy({ isEdit, proxyType, proxyConfig }),
         projectID: selectedVertexCredential?.projectID.trim() || undefined,
         region: selectedVertexCredential?.region.trim() || undefined,
         channelID: includeChannelID ? currentRow?.id : undefined,
@@ -2150,7 +2155,7 @@ export function ChannelsActionDialog({
     } catch (_error) {
       // Error is already handled by the mutation
     }
-  }, [fetchModels, form, isEdit, currentRow, authMode, selectedApiFormat, realtimeHost, keepSavedClaudeOAuth, proxyConfig, proxyType]);
+  }, [fetchModels, form, isEdit, currentRow, authMode, selectedApiFormat, realtimeHost, keepSavedClaudeOAuth, proxyConfig, proxyType, proxyUrl]);
 
   const handleSyncNow = useCallback(async () => {
     if (!currentRow) return [];
@@ -2486,7 +2491,7 @@ export function ChannelsActionDialog({
               className={`flex min-h-0 flex-1 flex-col overflow-hidden py-1 transition-all duration-300 ${showFetchedModelsPanel || showSupportedModelsPanel || showApiKeysPanel ? 'pr-2' : 'pr-0'}`}
             >
               <Form {...form}>
-                <form id='channel-form' onSubmit={form.handleSubmit(onSubmit)} className='flex min-h-0 flex-1 flex-col space-y-6 p-0.5'>
+                <form id='channel-form' noValidate onSubmit={form.handleSubmit(onSubmit)} className='flex min-h-0 flex-1 flex-col space-y-6 p-0.5'>
                   {/* Provider Selection - Left Side */}
                   <div className='flex min-h-0 flex-1 flex-col gap-4 overflow-hidden md:flex-row md:gap-6'>
                     <div className='flex max-h-48 min-h-0 w-full flex-shrink-0 flex-col md:max-h-none md:w-60'>
@@ -3009,14 +3014,20 @@ export function ChannelsActionDialog({
                                     data-testid='channel-base-url-select'
                                   />
                                 ) : (
+                                  // Use type='url' (ignored by Bitwarden's field collector) and autoComplete='off'
+                                  // so password managers do not treat Base URL as a login or password field.
                                   <Input
                                     {...field}
+                                    type='url'
                                     value={isRealtimeProtocol(selectedApiFormat)
                                       ? getChannelBaseURLInputValue(selectedApiFormat, field.value, realtimeHost)
                                       : field.value ?? ''}
                                     onChange={isRealtimeProtocol(selectedApiFormat) ? (event) => setRealtimeHost(event.target.value) : field.onChange}
                                     placeholder={isRealtimeProtocol(selectedApiFormat) ? '' : baseURLPlaceholder}
                                     autoComplete='off'
+                                    data-bwignore='true'
+                                    data-1p-ignore='true'
+                                    data-lpignore='true'
                                     data-form-type='other'
                                     aria-invalid={!isRealtimeProtocol(selectedApiFormat) && !!fieldState.error}
                                     data-testid='channel-base-url-input'
@@ -3383,7 +3394,10 @@ export function ChannelsActionDialog({
                                             readOnly={!showApiKey}
                                             placeholder={t('channels.dialogs.fields.apiKey.editPlaceholder')}
                                             className='min-h-[80px] resize-y pr-10 font-mono text-sm md:col-span-6'
-                                            autoComplete='new-password'
+                                            autoComplete='off'
+                                            data-bwignore='true'
+                                            data-1p-ignore='true'
+                                            data-lpignore='true'
                                             data-form-type='other'
                                             spellCheck={false}
                                             aria-invalid={!!fieldState.error}
@@ -3453,7 +3467,10 @@ export function ChannelsActionDialog({
                                         onBlur={() => field.onBlur()}
                                         placeholder={t('channels.dialogs.fields.apiKey.placeholder')}
                                         className='min-h-[80px] resize-y font-mono text-sm md:col-span-6'
-                                        autoComplete='new-password'
+                                        autoComplete='off'
+                                        data-bwignore='true'
+                                        data-1p-ignore='true'
+                                        data-lpignore='true'
                                         data-form-type='other'
                                         spellCheck={false}
                                         aria-invalid={!!fieldState.error}
@@ -3489,7 +3506,10 @@ export function ChannelsActionDialog({
                                 <Input
                                   type='password'
                                   placeholder={t('channels.dialogs.fields.managementApiKey.placeholder')}
-                                  autoComplete='new-password'
+                                  autoComplete='off'
+                                  data-bwignore='true'
+                                  data-1p-ignore='true'
+                                  data-lpignore='true'
                                   data-form-type='other'
                                   spellCheck={false}
                                   {...field}
@@ -3519,7 +3539,10 @@ export function ChannelsActionDialog({
                                     onChange={field.onChange}
                                     onBlur={field.onBlur}
                                     placeholder={t('channels.dialogs.fields.commandCodeQuota.authCookie.placeholder')}
-                                    autoComplete='new-password'
+                                    autoComplete='off'
+                                    data-bwignore='true'
+                                    data-1p-ignore='true'
+                                    data-lpignore='true'
                                     data-form-type='other'
                                     spellCheck={false}
                                     aria-invalid={!!fieldState.error}
@@ -3563,7 +3586,10 @@ export function ChannelsActionDialog({
                                     onChange={field.onChange}
                                     onBlur={field.onBlur}
                                     placeholder={t('channels.dialogs.fields.ollamaQuota.authCookie.placeholder')}
-                                    autoComplete='new-password'
+                                    autoComplete='off'
+                                    data-bwignore='true'
+                                    data-1p-ignore='true'
+                                    data-lpignore='true'
                                     data-form-type='other'
                                     spellCheck={false}
                                     aria-invalid={!!fieldState.error}

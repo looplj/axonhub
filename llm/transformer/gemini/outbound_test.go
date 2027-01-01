@@ -216,6 +216,24 @@ func TestOutboundTransformer_buildFullRequestURL(t *testing.T) {
 			expected: "https://custom.api.com/v1beta/models/gemini-pro:generateContent",
 		},
 		{
+			name: "version marker preserves the version already in the base URL",
+			config: Config{
+				BaseURL:    "https://custom.api.com/v3/#",
+				APIVersion: "v1beta",
+			},
+			request:  &llm.Request{Model: "gemini-pro"},
+			expected: "https://custom.api.com/v3/models/gemini-pro:generateContent",
+		},
+		{
+			name: "custom endpoint still replaces the model action with a version marker",
+			config: Config{
+				BaseURL:      "https://custom.api.com/api#",
+				EndpointPath: "/fixed/path",
+			},
+			request:  &llm.Request{Model: "gemini-pro", Stream: lo.ToPtr(true)},
+			expected: "https://custom.api.com/api/fixed/path",
+		},
+		{
 			name: "request with nil stream (should default to non-streaming)",
 			config: Config{
 				BaseURL:    "https://generativelanguage.googleapis.com",
@@ -249,6 +267,60 @@ func TestOutboundTransformer_buildFullRequestURL(t *testing.T) {
 			transformer := &OutboundTransformer{config: tt.config}
 			result := transformer.buildFullRequestURLWithContext(context.Background(), tt.request)
 			require.Equal(t, tt.expected, result)
+		})
+	}
+}
+
+func TestOutboundTransformer_TransformRequestWithoutVersionSegment(t *testing.T) {
+	const baseURL = "https://ark.example.com/api/google"
+	outbound, err := NewOutboundTransformerWithConfig(Config{BaseURL: baseURL + "#"})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name    string
+		request *llm.Request
+		path    string
+	}{
+		{
+			name: "non-streaming",
+			request: &llm.Request{
+				Model:    "ep-neon",
+				Messages: []llm.Message{{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("hi")}}},
+			},
+			path: "/models/ep-neon:generateContent",
+		},
+		{
+			name: "streaming",
+			request: &llm.Request{
+				Model:    "ep-carbon",
+				Stream:   lo.ToPtr(true),
+				Messages: []llm.Message{{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("hi")}}},
+			},
+			path: "/models/ep-carbon:streamGenerateContent?alt=sse",
+		},
+		{
+			name: "image",
+			request: &llm.Request{
+				Model:       "image-model",
+				RequestType: llm.RequestTypeImage,
+				Image:       &llm.ImageRequest{Prompt: "draw a cat"},
+			},
+			path: "/models/image-model:generateContent",
+		},
+		{
+			name: "embedding",
+			request: &llm.Request{
+				Model:       "embedding-model",
+				RequestType: llm.RequestTypeEmbedding,
+				Embedding:   &llm.EmbeddingRequest{Input: llm.EmbeddingInput{String: "hi"}},
+			},
+			path: "/models/embedding-model:embedContent",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request, err := outbound.TransformRequest(t.Context(), tc.request)
+			require.NoError(t, err)
+			require.Equal(t, baseURL+tc.path, request.URL)
 		})
 	}
 }
@@ -395,7 +467,7 @@ func TestTransformRequestWithExtraBody(t *testing.T) {
 				}`),
 			},
 			expectError: false,
-			description: "Should convert string thinking budget to thinking level",
+			description: "Should convert a string effort to a numeric budget on Gemini 2.5",
 		},
 		{
 			name: "request with extra body and reasoning effort (extra body should take priority)",
@@ -479,7 +551,7 @@ func TestTransformRequestWithExtraBody(t *testing.T) {
 
 					// Verify thinking config values based on the test case
 					// After optimization: only ThinkingBudget OR ThinkingLevel should be set, not both
-					// Integer budgets are preserved as ThinkingBudget, string budgets convert to ThinkingLevel
+					// Both integer budgets and string efforts must use ThinkingBudget on Gemini 2.5.
 					if strings.Contains(string(tt.request.ExtraBody), "8192") {
 						require.NotNil(t, geminiReq.GenerationConfig.ThinkingConfig.ThinkingBudget)
 						require.Equal(t, int64(8192), *geminiReq.GenerationConfig.ThinkingConfig.ThinkingBudget)
@@ -491,9 +563,8 @@ func TestTransformRequestWithExtraBody(t *testing.T) {
 						require.Empty(t, geminiReq.GenerationConfig.ThinkingConfig.ThinkingLevel)
 						require.True(t, geminiReq.GenerationConfig.ThinkingConfig.IncludeThoughts)
 					} else if strings.Contains(string(tt.request.ExtraBody), `"thinking_budget": "low"`) {
-						// String budget should convert to ThinkingLevel
-						require.Equal(t, "low", geminiReq.GenerationConfig.ThinkingConfig.ThinkingLevel)
-						require.Nil(t, geminiReq.GenerationConfig.ThinkingConfig.ThinkingBudget)
+						require.Empty(t, geminiReq.GenerationConfig.ThinkingConfig.ThinkingLevel)
+						require.Equal(t, lo.ToPtr(int64(1024)), geminiReq.GenerationConfig.ThinkingConfig.ThinkingBudget)
 						require.True(t, geminiReq.GenerationConfig.ThinkingConfig.IncludeThoughts)
 					}
 				}
@@ -533,9 +604,43 @@ func TestReasoningEffortFallback(t *testing.T) {
 	require.NotNil(t, geminiReq.GenerationConfig)
 	require.NotNil(t, geminiReq.GenerationConfig.ThinkingConfig)
 	require.True(t, geminiReq.GenerationConfig.ThinkingConfig.IncludeThoughts)
-	// Should use ThinkingLevel for standard "medium" reasoning effort
-	require.Equal(t, "medium", geminiReq.GenerationConfig.ThinkingConfig.ThinkingLevel)
-	require.Nil(t, geminiReq.GenerationConfig.ThinkingConfig.ThinkingBudget)
+	// Gemini 2.5 represents medium effort as an 8192-token budget.
+	require.Empty(t, geminiReq.GenerationConfig.ThinkingConfig.ThinkingLevel)
+	require.Equal(t, lo.ToPtr(int64(8192)), geminiReq.GenerationConfig.ThinkingConfig.ThinkingBudget)
+}
+
+func TestReasoningBudgetOverridesAreBoundedAndBudgetOnly(t *testing.T) {
+	outbound, err := NewOutboundTransformerWithConfig(Config{
+		ReasoningEffortToBudget: map[string]int64{"medium": 35000, "minimal": 64, "other": 8192},
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		model  string
+		effort string
+		want   *ThinkingConfig
+	}{
+		{"gemini-2.5-pro", "medium", &ThinkingConfig{IncludeThoughts: true, ThinkingBudget: lo.ToPtr(int64(32768))}},
+		{"gemini-2.5-pro", "minimal", &ThinkingConfig{IncludeThoughts: true, ThinkingBudget: lo.ToPtr(int64(128))}},
+		{"gemini-2.5-pro", "other", nil},
+		{"gemini-4-carbon", "medium", &ThinkingConfig{IncludeThoughts: true, ThinkingLevel: "medium"}},
+	} {
+		t.Run(tc.model+"/"+tc.effort, func(t *testing.T) {
+			request, err := outbound.TransformRequest(t.Context(), &llm.Request{
+				Model: tc.model, ReasoningEffort: tc.effort,
+				Messages: []llm.Message{{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("Hello")}}},
+			})
+			require.NoError(t, err)
+			var body GenerateContentRequest
+			require.NoError(t, json.Unmarshal(request.Body, &body))
+			if tc.want == nil {
+				require.Nil(t, body.GenerationConfig)
+				return
+			}
+			require.NotNil(t, body.GenerationConfig)
+			require.Equal(t, tc.want, body.GenerationConfig.ThinkingConfig)
+		})
+	}
 }
 
 func TestOutboundTransformer_TransformResponse_MultipleFunctionCalls(t *testing.T) {

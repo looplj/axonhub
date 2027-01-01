@@ -17,10 +17,16 @@ import { AutoCompleteSelect } from '@/components/auto-complete-select';
 import { ModelPriceEditor } from '@/components/model-price-editor';
 import { PriceScheduleEditor } from '@/components/price-schedule-editor';
 import { useProvidersData } from '@/features/models/data/providers';
-import { type ProviderModel, type ProvidersData } from '@/features/models/data/providers.schema';
+import { type ProviderModel } from '@/features/models/data/providers.schema';
 import { useGeneralSettings } from '@/features/system/data/system';
 import { useChannels } from '../context/channels-context';
 import { useChannelModelPrices, useSaveChannelModelPrices } from '../data/channels';
+import { isValidDefaultExchangeRate, resolveDefaultExchangeRate } from '../utils/default-exchange-rate';
+import {
+  findProviderModelById,
+  resolveDefaultProviderIdFromChannelType,
+  shouldBlockUnmatchedInlineModelSwitch,
+} from '../utils/provider-model';
 import {
   PricingMode,
   PriceItemCode,
@@ -47,20 +53,14 @@ const priceItemCodes = [
 const pricingModes = ['flat_fee', 'usage_per_unit', 'usage_tiered', 'usage_volume'] as const;
 const promptWriteCacheVariantCodes = ['five_min', 'one_hour'] as const;
 
-// Original USD-to-CNY fallback for prices from the model library.
-const FALLBACK_EXCHANGE_RATE = 7.14;
 const EXCHANGE_RATE_STORAGE_KEY = 'channels-model-price-default-exchange-rate';
 
-function isValidDefaultExchangeRate(rate: unknown): rate is number {
-  return typeof rate === 'number' && Number.isFinite(rate) && rate > 0;
-}
-
-function readDefaultExchangeRate(): number {
+function readDefaultExchangeRate(currencyCode?: string): number | null {
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(EXCHANGE_RATE_STORAGE_KEY) ?? 'null');
-    return isValidDefaultExchangeRate(stored) ? stored : FALLBACK_EXCHANGE_RATE;
+    return resolveDefaultExchangeRate(stored, currencyCode);
   } catch {
-    return FALLBACK_EXCHANGE_RATE;
+    return resolveDefaultExchangeRate(null, currencyCode);
   }
 }
 
@@ -453,31 +453,10 @@ function mapSaveInputsToFormData(inputs: SaveChannelModelPriceInput[]): PriceFor
   };
 }
 
-function normalizeProviderKeyFromChannelType(type?: string | null) {
-  if (!type) return '';
-  const first = type.split('_')[0] || '';
-  return first;
-}
-
 function getProviderModelLabel(model: ProviderModel) {
   const name = model.display_name || model.name || '';
   if (!name || name === model.id) return model.id;
   return `${name} (${model.id})`;
-}
-
-function findProviderModelById(providersData: ProvidersData, modelId: string, providerId?: string) {
-  const provider = providerId ? providersData.providers[providerId] : undefined;
-  if (provider?.models?.length) {
-    const found = provider.models.find((m) => m.id === modelId);
-    if (found) return { providerId, model: found };
-  }
-
-  for (const [pid, p] of Object.entries(providersData.providers)) {
-    const found = (p.models || []).find((m) => m.id === modelId);
-    if (found) return { providerId: pid, model: found };
-  }
-
-  return null;
 }
 
 function buildItemsFromProviderModel(
@@ -577,7 +556,8 @@ const PriceCard = memo(function PriceCard({
   defaultTimezone?: string;
   portalContainer?: HTMLElement | null;
   onAddItem: (priceIndex: number) => void;
-  onModelSelected: (priceIndex: number, modelId: string) => void;
+  /** Returns false when the selection must not be committed. */
+  onModelSelected: (priceIndex: number, modelId: string) => boolean;
   onDuplicatePrice: (priceIndex: number) => void;
   onRemoveItem: (priceIndex: number, itemIndex: number) => void;
   onRemovePrice: (priceIndex: number) => void;
@@ -631,8 +611,8 @@ const PriceCard = memo(function PriceCard({
                 <FormItem>
                   <Select
                     onValueChange={(value) => {
-                      field.onChange(value);
-                      onModelSelected(priceIndex, value);
+                      // Keeping the old model avoids saving its prices under the new one.
+                      if (onModelSelected(priceIndex, value)) field.onChange(value);
                     }}
                     value={field.value}
                   >
@@ -762,11 +742,15 @@ export function ChannelsModelPriceDialog() {
     [providersData]
   );
 
-  const defaultProviderId = useMemo(() => normalizeProviderKeyFromChannelType(currentRow?.type), [currentRow?.type]);
+  const defaultProviderId = useMemo(
+    () => resolveDefaultProviderIdFromChannelType(currentRow?.type, providersData),
+    [currentRow?.type, providersData]
+  );
   const [selectedProviderId, setSelectedProviderId] = useState<string>('');
   const [selectedModelId, setSelectedModelId] = useState<string>('');
   const [multiplier, setMultiplier] = useState<number>(1);
-  const [exchangeRate, setExchangeRate] = useState<number>(FALLBACK_EXCHANGE_RATE);
+  // null until a rate is known: users without read_settings never learn the system currency.
+  const [exchangeRate, setExchangeRate] = useState<number | null>(() => readDefaultExchangeRate(settings?.currencyCode));
 
   useEffect(() => {
     if (!isOpen || !providersData) return;
@@ -776,12 +760,24 @@ export function ChannelsModelPriceDialog() {
     setMultiplier(1);
   }, [defaultProviderId, isOpen, providersData]);
 
-  // Read once per open so a late catalog response preserves the user's current input.
+  // Reset once per open so a late catalog response preserves the user's current input.
+  // The system currency may load after the dialog opens; follow it until the user edits the rate.
+  const exchangeRateEdited = useRef(false);
+  const wasOpen = useRef(false);
+  const currencyCode = settings?.currencyCode;
   useEffect(() => {
-    if (isOpen) {
-      setExchangeRate(readDefaultExchangeRate());
+    if (!isOpen) {
+      wasOpen.current = false;
+      return;
     }
-  }, [isOpen]);
+    if (!wasOpen.current) {
+      wasOpen.current = true;
+      exchangeRateEdited.current = false;
+    }
+    if (!exchangeRateEdited.current) {
+      setExchangeRate(readDefaultExchangeRate(currencyCode));
+    }
+  }, [isOpen, currencyCode]);
 
   function saveDefaultExchangeRate() {
     try {
@@ -1063,28 +1059,38 @@ export function ChannelsModelPriceDialog() {
 
   const removePrice = useCallback((index: number) => remove(index), [remove]);
 
+  const requireExchangeRate = useCallback(() => {
+    if (exchangeRate === null) {
+      toast.error(t('price.apply.exchangeRateRequired'));
+    }
+    return exchangeRate;
+  }, [exchangeRate, t]);
+
   const applyProviderModelToIndex = useCallback(
-    (priceIndex: number, providerModel: ProviderModel) => {
+    (priceIndex: number, providerModel: ProviderModel, rate: number) => {
       const currentItems = getValues(`prices.${priceIndex}.price.items`) || [];
-      const merged = mergeItemsWithProviderCost(currentItems, providerModel, multiplier, exchangeRate);
+      const merged = mergeItemsWithProviderCost(currentItems, providerModel, multiplier, rate);
       setValue(`prices.${priceIndex}.price.items`, merged, { shouldDirty: true, shouldValidate: true });
     },
-    [getValues, setValue, multiplier, exchangeRate]
+    [getValues, setValue, multiplier]
   );
 
   const applyProviderModelById = useCallback(
-    (modelId: string, providerId?: string) => {
+    (modelId: string) => {
       if (!providersData) return;
-      const found = findProviderModelById(providersData, modelId, providerId);
+      const found = findProviderModelById(providersData, modelId, selectedProviderId);
       if (!found) {
         toast.error(t('price.apply.notFound', { modelId }));
         return;
       }
 
+      const rate = requireExchangeRate();
+      if (rate === null) return;
+
       const prices = getValues('prices') || [];
       const existingIndex = prices.findIndex((p) => p?.modelId === modelId);
       if (existingIndex >= 0) {
-        applyProviderModelToIndex(existingIndex, found.model);
+        applyProviderModelToIndex(existingIndex, found.model, rate);
         toast.success(t('price.apply.applied', { modelId }));
         return;
       }
@@ -1093,23 +1099,33 @@ export function ChannelsModelPriceDialog() {
       pendingScrollToNewCardRef.current = true;
       append({
         modelId,
-        price: { items: buildItemsFromProviderModel(found.model, multiplier, exchangeRate) },
+        price: { items: buildItemsFromProviderModel(found.model, multiplier, rate) },
       });
       toast.success(t('price.apply.added', { modelId }));
     },
-    [append, applyProviderModelToIndex, getValues, providersData, t, multiplier, exchangeRate]
+    [append, applyProviderModelToIndex, getValues, providersData, selectedProviderId, t, multiplier, requireExchangeRate]
   );
 
   const onModelSelected = useCallback(
     (priceIndex: number, modelId: string) => {
-      if (!modelId || !providersData) return;
-      const preferredProviderId = defaultProviderId && providersData.providers[defaultProviderId] ? defaultProviderId : selectedProviderId;
-      const found = findProviderModelById(providersData, modelId, preferredProviderId);
-      if (!found) return;
-      applyProviderModelToIndex(priceIndex, found.model);
+      if (!modelId || !providersData) return true;
+      const currentModelId = getValues(`prices.${priceIndex}.modelId`);
+      const found = findProviderModelById(providersData, modelId, selectedProviderId);
+      if (!found) {
+        // Empty cards (new or duplicated) keep manually entered / copied prices;
+        // an existing model must not silently carry its price over to a model the
+        // selected provider does not list.
+        if (!shouldBlockUnmatchedInlineModelSwitch(currentModelId)) return true;
+        toast.error(t('price.apply.modelNotInProvider', { modelId }));
+        return false;
+      }
+      const rate = requireExchangeRate();
+      if (rate === null) return false;
+      applyProviderModelToIndex(priceIndex, found.model, rate);
       toast.success(t('price.apply.applied', { modelId }));
+      return true;
     },
-    [applyProviderModelToIndex, defaultProviderId, providersData, selectedProviderId, t]
+    [applyProviderModelToIndex, getValues, providersData, requireExchangeRate, selectedProviderId, t]
   );
 
   const addItem = useCallback(
@@ -1235,7 +1251,7 @@ export function ChannelsModelPriceDialog() {
                       selectedValue={selectedModelId}
                       onSelectedValueChange={(value) => {
                         setSelectedModelId(value);
-                        if (value) applyProviderModelById(value, selectedProviderId);
+                        if (value) applyProviderModelById(value);
                       }}
                       items={providerModelOptions}
                       placeholder={t('price.apply.modelPlaceholder')}
@@ -1264,8 +1280,11 @@ export function ChannelsModelPriceDialog() {
                         id='channel-price-exchange-rate'
                         data-testid='price-exchange-rate'
                         type='number'
-                        value={exchangeRate}
-                        onChange={(e) => setExchangeRate(parseFloat(e.target.value) || 0)}
+                        value={exchangeRate ?? ''}
+                        onChange={(e) => {
+                          exchangeRateEdited.current = true;
+                          setExchangeRate(parseFloat(e.target.value) || 0);
+                        }}
                         className='h-8 md:w-20'
                         step='any'
                         min='0'
@@ -1288,7 +1307,12 @@ export function ChannelsModelPriceDialog() {
                       variant='outline'
                       onClick={() => {
                         if (!providersData) return;
-                        const providerId = selectedProviderId || defaultProviderId;
+                        if (!selectedProviderId) {
+                          toast.error(t('price.apply.providerRequired'));
+                          return;
+                        }
+                        const rate = requireExchangeRate();
+                        if (rate === null) return;
                         const prices = getValues('prices') || [];
                         const existingModelIds = new Set(prices.map((p) => p?.modelId).filter(Boolean));
 
@@ -1297,21 +1321,21 @@ export function ChannelsModelPriceDialog() {
                         let missed = 0;
 
                         supportedModels.forEach((modelId) => {
-                          const found = findProviderModelById(providersData, modelId, providerId);
+                          const found = findProviderModelById(providersData, modelId, selectedProviderId);
                           if (!found) {
                             missed += 1;
                             return;
                           }
                           const existingIndex = prices.findIndex((p) => p?.modelId === modelId);
                           if (existingIndex >= 0) {
-                            applyProviderModelToIndex(existingIndex, found.model);
+                            applyProviderModelToIndex(existingIndex, found.model, rate);
                             applied += 1;
                             return;
                           }
                           if (existingModelIds.has(modelId)) return;
                           append({
                             modelId,
-                            price: { items: buildItemsFromProviderModel(found.model, multiplier, exchangeRate) },
+                            price: { items: buildItemsFromProviderModel(found.model, multiplier, rate) },
                           });
                           added += 1;
                         });

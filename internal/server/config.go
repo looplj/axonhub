@@ -131,6 +131,9 @@ type Config struct {
 type SSEKeepAlive struct {
 	Enabled  bool          `conf:"enabled" yaml:"enabled" json:"enabled"`
 	Interval time.Duration `conf:"interval" yaml:"interval" json:"interval"`
+	// BeforeFirstToken starts heartbeats while the request still waits for the
+	// first upstream token. Default: false.
+	BeforeFirstToken bool `conf:"before_first_token" yaml:"before_first_token" json:"before_first_token"`
 }
 
 // Dashboard holds configuration for the dashboard cache settings.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 
 	"github.com/tidwall/gjson"
 
@@ -69,13 +70,8 @@ func prepareResponsesAttemptBodyWithRequest(ctx context.Context, p *PersistentOu
 		if _, ok := shared.GetSessionScope(ctx); !ok {
 			return nil, shared.ResponsesRecoveryError()
 		}
-		if lane := shared.GetResponsesLane(ctx); lane != nil {
-			record := lane.Record()
-			if record.ID == c.previous {
-				c.owner = &record
-			}
-		} else if c.store != nil {
-			c.owner = loadResponsesContinuationOwner(ctx, c)
+		if err := c.loadOwner(ctx); err != nil {
+			return nil, err
 		}
 		if c.owner != nil && c.owner.Snapshot != nil {
 			size := rawResponseSessionValuesSize(c.owner.Snapshot.Input) + rawResponseSessionValuesSize(c.owner.Snapshot.Output) + len(payload["input"])
@@ -132,26 +128,29 @@ func prepareResponsesAttemptBodyWithRequest(ctx context.Context, p *PersistentOu
 	return body, nil
 }
 
-func loadResponsesContinuationOwner(ctx context.Context, c *responsesContinuation) *shared.ResponsesRecord {
+func (c *responsesContinuation) loadOwner(ctx context.Context) error {
+	if c.owner != nil {
+		return nil
+	}
 	if lane := shared.GetResponsesLane(ctx); lane != nil {
 		record := lane.Record()
 		if record.ID == c.previous {
-			return &record
+			c.owner = &record
 		}
 		return nil
 	}
 	if c.store == nil {
 		return nil
 	}
-	record := c.store.lookupOrLoad(ctx, c.previous)
-	if record == nil {
-		return nil
+	record, err := c.store.lookupOrLoad(ctx, c.previous)
+	if err != nil || record == nil {
+		return err
 	}
-	owner := &shared.ResponsesRecord{ID: c.previous, Origin: record.origin}
+	c.owner = &shared.ResponsesRecord{ID: c.previous, Origin: record.origin}
 	if record.complete {
-		owner.Snapshot = &shared.ResponsesSnapshot{Input: record.input, Output: record.output}
+		c.owner.Snapshot = &shared.ResponsesSnapshot{Input: record.input, Output: record.output}
 	}
-	return owner
+	return nil
 }
 
 func selectResponsesContinuationCandidate(ctx context.Context, p *PersistentOutboundTransformer, request *llm.Request) error {
@@ -159,8 +158,8 @@ func selectResponsesContinuationCandidate(ctx context.Context, p *PersistentOutb
 	if c == nil || c.previous == "" {
 		return nil
 	}
-	if c.owner == nil {
-		c.owner = loadResponsesContinuationOwner(ctx, c)
+	if err := c.loadOwner(ctx); err != nil {
+		return err
 	}
 	if c.owner == nil || c.owner.Snapshot != nil {
 		return nil
@@ -270,9 +269,73 @@ func prepareResponsesAttempt(ctx context.Context, p *PersistentOutboundTransform
 		historyMessages = historyRequest.Messages
 	}
 	cloned := *request
-	cloned.Messages = append(append([]llm.Message(nil), historyMessages...), request.Messages...)
+	if llm.APIFormat(origin.Format) == llm.APIFormatOpenAIChatCompletion {
+		cloned.Messages = chatContinuationMessages(historyMessages, request.Messages)
+	} else {
+		cloned.Messages = slices.Concat(historyMessages, request.Messages)
+	}
 	cloned.ProviderExtensions = parsed.ProviderExtensions
 	return &cloned, nil
+}
+
+// The history and current input were decoded separately. A tool result in
+// the current turn can therefore belong to an earlier assistant message.
+// Move the processed message itself so prompt protection and other edits survive.
+func chatContinuationMessages(history, current []llm.Message) []llm.Message {
+	// Parallel calls share an insertion point after any already paired results.
+	type callGroup struct{ last int }
+	pending := make(map[string]*callGroup)
+	for i := range history {
+		msg := &history[i]
+		if len(msg.ToolCalls) > 0 {
+			group := &callGroup{last: i}
+			for _, call := range msg.ToolCalls {
+				if call.ID != "" {
+					pending[call.ID] = group
+				}
+			}
+		}
+		if msg.Role == "tool" && msg.ToolCallID != nil {
+			if group := pending[*msg.ToolCallID]; group != nil {
+				group.last = i
+				delete(pending, *msg.ToolCallID)
+			}
+		}
+	}
+	if len(pending) == 0 {
+		return slices.Concat(history, current)
+	}
+
+	after := make(map[int][]int)
+	moved := make([]bool, len(current))
+	for i := range current {
+		msg := &current[i]
+		for _, call := range msg.ToolCalls {
+			// A call in the current turn owns its own result even if an ID is reused.
+			delete(pending, call.ID)
+		}
+		if msg.Role == "tool" && msg.ToolCallID != nil {
+			if group := pending[*msg.ToolCallID]; group != nil {
+				after[group.last] = append(after[group.last], i)
+				moved[i] = true
+				delete(pending, *msg.ToolCallID)
+			}
+		}
+	}
+
+	joined := make([]llm.Message, 0, len(history)+len(current))
+	for i := range history {
+		joined = append(joined, history[i])
+		for _, j := range after[i] {
+			joined = append(joined, current[j])
+		}
+	}
+	for i := range current {
+		if !moved[i] {
+			joined = append(joined, current[i])
+		}
+	}
+	return joined
 }
 
 func effectiveResponsesRequestBody(state *PersistenceState) []byte {

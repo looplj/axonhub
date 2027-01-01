@@ -61,7 +61,11 @@ func newChunkTestClientWithForeignKeys(t *testing.T, foreignKeys bool) (*ent.Cli
 
 func saveChunkTestRequest(t *testing.T, client *ent.Client, ctx context.Context, projectID int, body []byte) *ent.Request {
 	t.Helper()
-	plan := PrepareChunkedRequestBody(body)
+	return saveChunkPlan(t, client, ctx, projectID, PrepareChunkedRequestBody(body))
+}
+
+func saveChunkPlan(t *testing.T, client *ent.Client, ctx context.Context, projectID int, plan *ChunkedRequestBody) *ent.Request {
+	t.Helper()
 	require.NotNil(t, plan)
 	var owner *ent.Request
 	service := AbstractService{db: client}
@@ -80,6 +84,9 @@ func saveChunkTestRequest(t *testing.T, client *ent.Client, ctx context.Context,
 }
 
 func TestPrepareChunkedRequestBodyPreservesBytesAndLocalChanges(t *testing.T) {
+	require.Nil(t, PrepareChunkedRequestBody(nil))
+	above := bytes.Repeat([]byte{'x'}, requestBodyChunkThreshold+1)
+	require.Equal(t, above, bytes.Join(PrepareChunkedRequestBody(above).chunks, nil))
 	require.Nil(t, PrepareChunkedRequestBody([]byte(`{"message":"small"}`)))
 	require.Nil(t, PrepareChunkedRequestBody(bytes.Repeat([]byte{' '}, requestBodyChunkThreshold-1)))
 	boundary := bytes.Repeat([]byte{' '}, requestBodyChunkThreshold)
@@ -240,6 +247,81 @@ func TestChunkedRequestBodySaveAvoidsOwnerAndPayloadReadback(t *testing.T) {
 	loaded, err = LoadChunkedRequestBody(ctx, client, projectID, owner.ID, 0, owner.RequestBody)
 	require.ErrorContains(t, err, "missing or corrupt")
 	require.Nil(t, loaded)
+}
+
+func TestChunkedRequestBodyRollingUpgrade(t *testing.T) {
+	client, ctx, projectID := newChunkTestClient(t)
+	legacy := bytes.Repeat([]byte{'a'}, requestBodyChunkMax)
+	first := saveChunkTestRequest(t, client, ctx, projectID, legacy)
+	other := bytes.Repeat([]byte{'b'}, requestBodyChunkMax)
+	body := bytes.Join([][]byte{legacy, other, other, []byte("尾")}, nil)
+	plan := PrepareChunkedRequestBody(body)
+	plan.compress = true
+	mixed := saveChunkPlan(t, client, ctx, projectID, plan)
+	stopped := saveChunkTestRequest(t, client, ctx, projectID, body)
+	require.Equal(t, 3, client.RequestBodyChunk.Query().CountX(ctx))
+	require.Equal(t, int16(0), client.RequestBodyChunk.Query().Where(requestbodychunk.HashEQ(requestBodyHash(legacy))).OnlyX(ctx).Encoding)
+	compressed := client.RequestBodyChunk.Query().Where(requestbodychunk.HashEQ(requestBodyHash(other))).OnlyX(ctx)
+	require.Equal(t, int16(1), compressed.Encoding)
+	require.Less(t, len(compressed.Data), len(other))
+	for _, owner := range []*ent.Request{first, mixed, stopped} {
+		loaded, err := LoadChunkedRequestBody(ctx, client, projectID, owner.ID, 0, owner.RequestBody)
+		require.NoError(t, err)
+		if owner == first {
+			require.Equal(t, legacy, []byte(loaded))
+		} else {
+			require.Equal(t, body, []byte(loaded))
+		}
+	}
+	for _, encoding := range []int16{2, 0, 1} {
+		err := client.RequestBodyChunk.UpdateOneID(compressed.ID).Modify(func(u *entsql.UpdateBuilder) {
+			u.Set(requestbodychunk.FieldEncoding, encoding)
+			if encoding == 1 {
+				u.Set(requestbodychunk.FieldData, compressed.Data[:len(compressed.Data)-1])
+			}
+		}).Exec(ctx)
+		require.NoError(t, err)
+		loaded, err := LoadChunkedRequestBody(ctx, client, projectID, mixed.ID, 0, mixed.RequestBody)
+		require.Error(t, err)
+		require.Nil(t, loaded)
+	}
+}
+
+func TestChunkedRequestBodySplitUTF8(t *testing.T) {
+	client, ctx, projectID := newChunkTestClient(t)
+	body := append(bytes.Repeat([]byte{'x'}, requestBodyChunkMax-1), []byte("汉字")...)
+	plan := PrepareChunkedRequestBody(body)
+	plan.compress = true
+	require.Len(t, plan.chunks[0], requestBodyChunkMax)
+	owner := saveChunkPlan(t, client, ctx, projectID, plan)
+	got, err := LoadChunkedRequestBody(ctx, client, projectID, owner.ID, 0, owner.RequestBody)
+	require.NoError(t, err)
+	require.Equal(t, body, []byte(got))
+	var manifest requestBodyManifest
+	require.NoError(t, json.Unmarshal(owner.RequestBody, &manifest))
+	for _, size := range []int{len(body) - 1, int(^uint(0) >> 1)} {
+		manifest.Size = size
+		invalid, err := json.Marshal(manifest)
+		require.NoError(t, err)
+		got, err = LoadChunkedRequestBody(ctx, client, projectID, owner.ID, 0, invalid)
+		require.Error(t, err)
+		require.Nil(t, got)
+	}
+}
+
+func TestChunkedRequestBodyAcrossBatches(t *testing.T) {
+	client, ctx, projectID := newChunkTestClient(t)
+	body := make([]byte, 0, 2*requestBodyChunkBatchSize*requestBodyChunkMax)
+	for i := range requestBodyChunkBatchSize + 1 {
+		body = append(body, bytes.Repeat([]byte{byte(i)}, requestBodyChunkMax)...)
+	}
+	plan := PrepareChunkedRequestBody(body)
+	plan.compress = true
+	owner := saveChunkPlan(t, client, ctx, projectID, plan)
+	require.Greater(t, client.RequestBodyChunk.Query().CountX(ctx), requestBodyChunkBatchSize)
+	loaded, err := LoadChunkedRequestBody(ctx, client, projectID, owner.ID, 0, owner.RequestBody)
+	require.NoError(t, err)
+	require.Equal(t, body, []byte(loaded))
 }
 
 func TestChunkedRequestBodyDetectsMissingAndCorruptBlocks(t *testing.T) {

@@ -9,7 +9,7 @@ func supportsAdaptiveThinking(config *Config) bool {
 
 	//nolint:exhaustive // Checked.
 	switch config.Type {
-	case PlatformDirect, PlatformClaudeCode, PlatformBedrock, PlatformVertex, PlatformCommandCode:
+	case PlatformDirect, PlatformClaudeCode, PlatformBedrock, PlatformVertex, PlatformCommandCode, PlatformOpenCode:
 		return true
 	default:
 		return false
@@ -26,7 +26,7 @@ func supportsOutputConfig(config *Config) bool {
 
 	//nolint:exhaustive // Checked.
 	switch config.Type {
-	case PlatformDirect, PlatformClaudeCode, PlatformBedrock, PlatformVertex, PlatformDeepSeek, PlatformCommandCode:
+	case PlatformDirect, PlatformClaudeCode, PlatformBedrock, PlatformVertex, PlatformDeepSeek, PlatformCommandCode, PlatformOpenCode:
 		return true
 	default:
 		return false

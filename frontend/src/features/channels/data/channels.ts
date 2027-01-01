@@ -139,6 +139,8 @@ const CREATE_CHANNEL_MUTATION = `
           forceArrayStop
           replaceDeveloperRoleWithSystem
           reasoningEffortMapping { from to }
+          maxImages
+          imagePruneBatchSize
         }
         passThroughUserAgent
         preferResponsesWebSocket
@@ -252,6 +254,8 @@ const DUPLICATE_CHANNEL_MUTATION = `
           forceArrayStop
           replaceDeveloperRoleWithSystem
           reasoningEffortMapping { from to }
+          maxImages
+          imagePruneBatchSize
         }
         passThroughUserAgent
         preferResponsesWebSocket
@@ -365,6 +369,8 @@ const BULK_CREATE_CHANNELS_MUTATION = `
           forceArrayStop
           replaceDeveloperRoleWithSystem
           reasoningEffortMapping { from to }
+          maxImages
+          imagePruneBatchSize
         }
         passThroughUserAgent
         preferResponsesWebSocket
@@ -477,6 +483,8 @@ const CHANNEL_FIELDS_FRAGMENT = `
           forceArrayStop
           replaceDeveloperRoleWithSystem
           reasoningEffortMapping { from to }
+          maxImages
+          imagePruneBatchSize
         }
         passThroughUserAgent
         preferResponsesWebSocket
@@ -729,6 +737,8 @@ const BULK_IMPORT_CHANNELS_MUTATION = `
             forceArrayStop
             replaceDeveloperRoleWithSystem
             reasoningEffortMapping { from to }
+            maxImages
+            imagePruneBatchSize
           }
           passThroughUserAgent
           preferResponsesWebSocket
@@ -983,6 +993,8 @@ const BULK_UPDATE_CHANNEL_ORDERING_MUTATION = `
             forceArrayStop
             replaceDeveloperRoleWithSystem
             reasoningEffortMapping { from to }
+            maxImages
+            imagePruneBatchSize
           }
           passThroughUserAgent
           preferResponsesWebSocket
@@ -1315,6 +1327,8 @@ const CHANNEL_QUERY_FULL_NODE_SELECTION = `
               forceArrayStop
               replaceDeveloperRoleWithSystem
               reasoningEffortMapping { from to }
+              maxImages
+              imagePruneBatchSize
             }
             passThroughUserAgent
             preferResponsesWebSocket

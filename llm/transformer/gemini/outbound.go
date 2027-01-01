@@ -26,7 +26,8 @@ const (
 
 // Config holds all configuration for the Gemini outbound transformer.
 type Config struct {
-	// BaseURL is the base URL for the Gemini API.
+	// BaseURL is the base URL for the Gemini API. A trailing "#" skips the
+	// version segment for the standard Gemini API.
 	BaseURL string `json:"base_url,omitempty"`
 
 	// BaseURLProvider can select a request-specific base URL after the API key
@@ -50,7 +51,7 @@ type Config struct {
 	// PlatformType distinguishes different platform configurations (e.g., "vertex").
 	PlatformType string `json:"platform_type,omitempty"`
 
-	// ReasoningEffortToBudget maps reasoning effort levels to thinking budget tokens.
+	// ReasoningEffortToBudget overrides the numeric budgets for minimal, low, medium and high on Gemini 2.5 text models.
 	ReasoningEffortToBudget map[string]int64 `json:"reasoning_effort_to_budget,omitempty"`
 }
 
@@ -166,7 +167,7 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 	}
 
 	// Convert to Gemini request format with config
-	geminiReq := convertLLMToGeminiRequestWithConfig(llmReq, &t.config)
+	geminiReq := convertLLMToGeminiRequestWithConfig(ctx, llmReq, &t.config)
 
 	// System and developer messages become systemInstruction, so a request made
 	// up only of them leaves contents empty. Gemini requires at least one
@@ -237,47 +238,43 @@ func (t *OutboundTransformer) resolveBaseURL(ctx context.Context) string {
 }
 
 func (t *OutboundTransformer) buildFullRequestURLWithContext(ctx context.Context, llmReq *llm.Request) string {
-	baseURL := t.resolveBaseURL(ctx)
-
-	if t.config.EndpointPath != "" {
-		return strings.TrimSuffix(baseURL, "/") + t.config.EndpointPath
-	}
-
-	// Determine endpoint based on streaming
-	var action string
+	action := "generateContent"
 	if llmReq.Stream != nil && *llmReq.Stream {
-		// Use SSE for streaming.
 		action = "streamGenerateContent?alt=sse"
-	} else {
-		action = "generateContent"
 	}
 
 	version := t.config.APIVersion
-	if version == "" {
-		version = DefaultAPIVersion
-
-		if llmReq.RawRequest != nil && llmReq.RawRequest.RawRequest != nil {
-			requestVersion := llmReq.RawRequest.RawRequest.PathValue("gemini-api-version")
-			if requestVersion != "" {
-				version = requestVersion
-			}
-		}
+	if version == "" && llmReq.RawRequest != nil && llmReq.RawRequest.RawRequest != nil {
+		version = llmReq.RawRequest.RawRequest.PathValue("gemini-api-version")
 	}
 
-	// For Vertex AI platform, use different URL format:
-	// https://${API_ENDPOINT}/v1/publishers/google/models/${MODEL_ID}:${ACTION}?key=${API_KEY}
-	// If base URL starts with Cloudflare gateway, don't add /v1 prefix
+	return t.buildModelActionURL(ctx, version, llmReq.Model, action)
+}
+
+func (t *OutboundTransformer) buildModelActionURL(ctx context.Context, version, model, action string) string {
+	baseURL := t.resolveBaseURL(ctx)
+	if t.config.EndpointPath != "" {
+		return transformer.NormalizeBaseURL(baseURL, "") + t.config.EndpointPath
+	}
+
+	path := "/models/" + model + ":" + action
 	if t.config.PlatformType == PlatformVertex {
 		baseURL := strings.TrimSuffix(baseURL, "/")
-		if strings.Contains(baseURL, "/v1/") {
-			return fmt.Sprintf("%s/publishers/google/models/%s:%s", baseURL, llmReq.Model, action)
+		if !strings.Contains(baseURL, "/v1/") {
+			baseURL += "/v1"
 		}
 
-		return fmt.Sprintf("%s/v1/publishers/google/models/%s:%s", baseURL, llmReq.Model, action)
+		return baseURL + "/publishers/google" + path
+	}
+	if strings.HasSuffix(baseURL, "#") {
+		return transformer.NormalizeBaseURL(baseURL, "") + path
 	}
 
-	// Format: /base_url/{version}/models/{model}:generateContent
-	return fmt.Sprintf("%s/%s/models/%s:%s", baseURL, version, llmReq.Model, action)
+	if version == "" {
+		version = DefaultAPIVersion
+	}
+
+	return baseURL + "/" + version + path
 }
 
 // TransformResponse transforms the Gemini HTTP response to unified response format.

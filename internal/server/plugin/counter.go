@@ -16,8 +16,6 @@ import (
 const (
 	onEventExport       = "onEvent"
 	onEventTimeout      = 10 * time.Second
-	maxWritesPerCall    = 10
-	maxWritesPerMinute  = 60
 	counterWindowMin    = 1
 	counterWindowMax    = 24 * 60 * 60
 	counterWideAfter    = 60
@@ -225,43 +223,4 @@ func (m *Manager) closeRedis() {
 	if client != nil {
 		_ = client.Close()
 	}
-}
-
-// pluginWriteLimiter is the per-plugin sliding window of host write calls.
-type pluginWriteLimiter struct {
-	mu    sync.Mutex
-	calls map[string][]time.Time
-}
-
-func newPluginWriteLimiter() *pluginWriteLimiter {
-	return &pluginWriteLimiter{calls: map[string][]time.Time{}}
-}
-
-func (l *pluginWriteLimiter) allow(now time.Time, pluginID string) bool {
-	if l == nil {
-		return false
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	cutoff := now.Add(-time.Minute)
-	recent := l.calls[pluginID]
-	kept := recent[:0]
-	for _, at := range recent {
-		if at.After(cutoff) {
-			kept = append(kept, at)
-		}
-	}
-	if len(kept) >= maxWritesPerMinute {
-		l.calls[pluginID] = kept
-		return false
-	}
-	l.calls[pluginID] = append(kept, now)
-	return true
-}
-
-func (m *Manager) allowWrite(pluginID string) bool {
-	if m == nil || m.writes == nil {
-		return false
-	}
-	return m.writes.allow(m.now(), pluginID)
 }

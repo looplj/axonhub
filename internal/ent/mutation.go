@@ -2122,6 +2122,7 @@ type ChannelMutation struct {
 	base_url                     *string
 	name                         *string
 	status                       *channel.Status
+	routing_paused               *bool
 	credentials                  *objects.ChannelCredentials
 	disabled_api_keys            *[]objects.DisabledAPIKey
 	appenddisabled_api_keys      []objects.DisabledAPIKey
@@ -2548,6 +2549,42 @@ func (m *ChannelMutation) OldStatus(ctx context.Context) (v channel.Status, err 
 // ResetStatus resets all changes to the "status" field.
 func (m *ChannelMutation) ResetStatus() {
 	m.status = nil
+}
+
+// SetRoutingPaused sets the "routing_paused" field.
+func (m *ChannelMutation) SetRoutingPaused(b bool) {
+	m.routing_paused = &b
+}
+
+// RoutingPaused returns the value of the "routing_paused" field in the mutation.
+func (m *ChannelMutation) RoutingPaused() (r bool, exists bool) {
+	v := m.routing_paused
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRoutingPaused returns the old "routing_paused" field's value of the Channel entity.
+// If the Channel object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ChannelMutation) OldRoutingPaused(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRoutingPaused is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRoutingPaused requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRoutingPaused: %w", err)
+	}
+	return oldValue.RoutingPaused, nil
+}
+
+// ResetRoutingPaused resets all changes to the "routing_paused" field.
+func (m *ChannelMutation) ResetRoutingPaused() {
+	m.routing_paused = nil
 }
 
 // SetCredentials sets the "credentials" field.
@@ -3711,7 +3748,7 @@ func (m *ChannelMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ChannelMutation) Fields() []string {
-	fields := make([]string, 0, 23)
+	fields := make([]string, 0, 24)
 	if m.created_at != nil {
 		fields = append(fields, channel.FieldCreatedAt)
 	}
@@ -3732,6 +3769,9 @@ func (m *ChannelMutation) Fields() []string {
 	}
 	if m.status != nil {
 		fields = append(fields, channel.FieldStatus)
+	}
+	if m.routing_paused != nil {
+		fields = append(fields, channel.FieldRoutingPaused)
 	}
 	if m.credentials != nil {
 		fields = append(fields, channel.FieldCredentials)
@@ -3803,6 +3843,8 @@ func (m *ChannelMutation) Field(name string) (ent.Value, bool) {
 		return m.Name()
 	case channel.FieldStatus:
 		return m.Status()
+	case channel.FieldRoutingPaused:
+		return m.RoutingPaused()
 	case channel.FieldCredentials:
 		return m.Credentials()
 	case channel.FieldDisabledAPIKeys:
@@ -3858,6 +3900,8 @@ func (m *ChannelMutation) OldField(ctx context.Context, name string) (ent.Value,
 		return m.OldName(ctx)
 	case channel.FieldStatus:
 		return m.OldStatus(ctx)
+	case channel.FieldRoutingPaused:
+		return m.OldRoutingPaused(ctx)
 	case channel.FieldCredentials:
 		return m.OldCredentials(ctx)
 	case channel.FieldDisabledAPIKeys:
@@ -3947,6 +3991,13 @@ func (m *ChannelMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetStatus(v)
+		return nil
+	case channel.FieldRoutingPaused:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRoutingPaused(v)
 		return nil
 	case channel.FieldCredentials:
 		v, ok := value.(objects.ChannelCredentials)
@@ -4231,6 +4282,9 @@ func (m *ChannelMutation) ResetField(name string) error {
 		return nil
 	case channel.FieldStatus:
 		m.ResetStatus()
+		return nil
+	case channel.FieldRoutingPaused:
+		m.ResetRoutingPaused()
 		return nil
 	case channel.FieldCredentials:
 		m.ResetCredentials()
@@ -24206,6 +24260,8 @@ type RequestBodyChunkMutation struct {
 	hash              *string
 	data              *[]byte
 	created_at        *time.Time
+	encoding          *int16
+	addencoding       *int16
 	clearedFields     map[string]struct{}
 	references        map[int]struct{}
 	removedreferences map[int]struct{}
@@ -24477,6 +24533,62 @@ func (m *RequestBodyChunkMutation) ResetCreatedAt() {
 	m.created_at = nil
 }
 
+// SetEncoding sets the "encoding" field.
+func (m *RequestBodyChunkMutation) SetEncoding(i int16) {
+	m.encoding = &i
+	m.addencoding = nil
+}
+
+// Encoding returns the value of the "encoding" field in the mutation.
+func (m *RequestBodyChunkMutation) Encoding() (r int16, exists bool) {
+	v := m.encoding
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldEncoding returns the old "encoding" field's value of the RequestBodyChunk entity.
+// If the RequestBodyChunk object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestBodyChunkMutation) OldEncoding(ctx context.Context) (v int16, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldEncoding is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldEncoding requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldEncoding: %w", err)
+	}
+	return oldValue.Encoding, nil
+}
+
+// AddEncoding adds i to the "encoding" field.
+func (m *RequestBodyChunkMutation) AddEncoding(i int16) {
+	if m.addencoding != nil {
+		*m.addencoding += i
+	} else {
+		m.addencoding = &i
+	}
+}
+
+// AddedEncoding returns the value that was added to the "encoding" field in this mutation.
+func (m *RequestBodyChunkMutation) AddedEncoding() (r int16, exists bool) {
+	v := m.addencoding
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetEncoding resets all changes to the "encoding" field.
+func (m *RequestBodyChunkMutation) ResetEncoding() {
+	m.encoding = nil
+	m.addencoding = nil
+}
+
 // AddReferenceIDs adds the "references" edge to the RequestBodyChunkRef entity by ids.
 func (m *RequestBodyChunkMutation) AddReferenceIDs(ids ...int) {
 	if m.references == nil {
@@ -24565,7 +24677,7 @@ func (m *RequestBodyChunkMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *RequestBodyChunkMutation) Fields() []string {
-	fields := make([]string, 0, 4)
+	fields := make([]string, 0, 5)
 	if m.project_id != nil {
 		fields = append(fields, requestbodychunk.FieldProjectID)
 	}
@@ -24577,6 +24689,9 @@ func (m *RequestBodyChunkMutation) Fields() []string {
 	}
 	if m.created_at != nil {
 		fields = append(fields, requestbodychunk.FieldCreatedAt)
+	}
+	if m.encoding != nil {
+		fields = append(fields, requestbodychunk.FieldEncoding)
 	}
 	return fields
 }
@@ -24594,6 +24709,8 @@ func (m *RequestBodyChunkMutation) Field(name string) (ent.Value, bool) {
 		return m.Data()
 	case requestbodychunk.FieldCreatedAt:
 		return m.CreatedAt()
+	case requestbodychunk.FieldEncoding:
+		return m.Encoding()
 	}
 	return nil, false
 }
@@ -24611,6 +24728,8 @@ func (m *RequestBodyChunkMutation) OldField(ctx context.Context, name string) (e
 		return m.OldData(ctx)
 	case requestbodychunk.FieldCreatedAt:
 		return m.OldCreatedAt(ctx)
+	case requestbodychunk.FieldEncoding:
+		return m.OldEncoding(ctx)
 	}
 	return nil, fmt.Errorf("unknown RequestBodyChunk field %s", name)
 }
@@ -24648,6 +24767,13 @@ func (m *RequestBodyChunkMutation) SetField(name string, value ent.Value) error 
 		}
 		m.SetCreatedAt(v)
 		return nil
+	case requestbodychunk.FieldEncoding:
+		v, ok := value.(int16)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetEncoding(v)
+		return nil
 	}
 	return fmt.Errorf("unknown RequestBodyChunk field %s", name)
 }
@@ -24659,6 +24785,9 @@ func (m *RequestBodyChunkMutation) AddedFields() []string {
 	if m.addproject_id != nil {
 		fields = append(fields, requestbodychunk.FieldProjectID)
 	}
+	if m.addencoding != nil {
+		fields = append(fields, requestbodychunk.FieldEncoding)
+	}
 	return fields
 }
 
@@ -24669,6 +24798,8 @@ func (m *RequestBodyChunkMutation) AddedField(name string) (ent.Value, bool) {
 	switch name {
 	case requestbodychunk.FieldProjectID:
 		return m.AddedProjectID()
+	case requestbodychunk.FieldEncoding:
+		return m.AddedEncoding()
 	}
 	return nil, false
 }
@@ -24684,6 +24815,13 @@ func (m *RequestBodyChunkMutation) AddField(name string, value ent.Value) error 
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddProjectID(v)
+		return nil
+	case requestbodychunk.FieldEncoding:
+		v, ok := value.(int16)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddEncoding(v)
 		return nil
 	}
 	return fmt.Errorf("unknown RequestBodyChunk numeric field %s", name)
@@ -24723,6 +24861,9 @@ func (m *RequestBodyChunkMutation) ResetField(name string) error {
 		return nil
 	case requestbodychunk.FieldCreatedAt:
 		m.ResetCreatedAt()
+		return nil
+	case requestbodychunk.FieldEncoding:
+		m.ResetEncoding()
 		return nil
 	}
 	return fmt.Errorf("unknown RequestBodyChunk field %s", name)

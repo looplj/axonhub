@@ -336,12 +336,6 @@ func (h *hostCall) enter(write bool) error {
 }
 
 func (h *hostCall) beginWrite() error {
-	if h.writes >= maxWritesPerCall {
-		return h.fail(hostRateLimited, "plugin write limit reached")
-	}
-	if h.manager == nil || !h.manager.allowWrite(h.pluginID) {
-		return h.fail(hostRateLimited, "plugin write limit reached")
-	}
 	h.writes++
 	return nil
 }

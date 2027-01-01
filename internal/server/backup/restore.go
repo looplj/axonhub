@@ -74,8 +74,9 @@ func (svc *BackupService) Restore(ctx context.Context, data io.Reader, opts Rest
 	}()
 
 	txClient := tx.Client()
+	txCtx := ent.NewContext(ent.NewTxContext(ctx, tx), txClient)
 
-	if err := svc.restore(ctx, txClient, backupData, opts); err != nil {
+	if err := svc.restore(txCtx, txClient, backupData, opts); err != nil {
 		return err
 	}
 
@@ -1045,6 +1046,8 @@ func (svc *BackupService) restoreUsageRequests(
 		return nil, err
 	}
 
+	policy := svc.systemService.StoragePolicyOrDefault(ctx)
+
 	for _, reqData := range requestsData {
 		if reqData == nil {
 			continue
@@ -1092,7 +1095,16 @@ func (svc *BackupService) restoreUsageRequests(
 		}
 
 		requestBody := reqData.RequestBody
-		bodyPlan := biz.PrepareChunkedRequestBody(requestBody)
+		if padding := reqData.BodyPadding; padding != nil {
+			if strings.Trim(padding[0], " \r\n\t") != "" || strings.Trim(padding[1], " \r\n\t") != "" || len(requestBody) == 0 {
+				return nil, fmt.Errorf("invalid request body padding for request %d", oldID)
+			}
+			body := make([]byte, 0, len(padding[0])+len(requestBody)+len(padding[1]))
+			body = append(body, padding[0]...)
+			body = append(body, requestBody...)
+			requestBody = append(body, padding[1]...)
+		}
+		bodyPlan := svc.systemService.PrepareChunkedRequestBody(requestBody, policy)
 		if bodyPlan != nil {
 			requestBody = bodyPlan.Manifest
 		}

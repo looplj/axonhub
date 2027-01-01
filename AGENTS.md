@@ -59,7 +59,7 @@ AxonHub is an all-in-one AI development platform that serves as a unified API ga
 
 ## Technology Stack
 
-- **Backend**: Go 1.27.4 with Gin, Ent ORM, gqlgen, FX
+- **Backend**: Go 1.27.5 with Gin, Ent ORM, gqlgen, FX
 - **Frontend**: React 19 + TypeScript, TanStack Router/Query, Zustand, Tailwind CSS
 
 ## Backend Structure
