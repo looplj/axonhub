@@ -1,6 +1,7 @@
 package ollama
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -170,7 +171,7 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 				}
 
 				var args map[string]any
-				if err := json.Unmarshal([]byte(rawArgs), &args); err != nil {
+				if err := decodeJSONUseNumber([]byte(rawArgs), &args); err != nil {
 					return nil, fmt.Errorf("failed to parse tool call arguments for %s: %w", tc.Function.Name, err)
 				}
 
@@ -444,9 +445,20 @@ func buildFormat(rf *llm.ResponseFormat) json.RawMessage {
 	}
 }
 
+// decodeJSONUseNumber preserves numeric literals, such as large integer IDs,
+// in tool call arguments.
+func decodeJSONUseNumber(data []byte, v any) error {
+	if !json.Valid(data) {
+		return json.Unmarshal(data, v)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode(v)
+}
+
 func decodeChatResponse(data []byte) (*ChatResponse, error) {
 	var ollamaResp ChatResponse
-	if err := json.Unmarshal(data, &ollamaResp); err != nil {
+	if err := decodeJSONUseNumber(data, &ollamaResp); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal ollama response: %w", err)
 	}
 	if ollamaResp.Error != "" {
