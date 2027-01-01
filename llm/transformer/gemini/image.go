@@ -5,9 +5,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/samber/lo"
 
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
@@ -121,8 +124,10 @@ func buildImageConfig(img *llm.ImageRequest) *ImageConfig {
 
 	config := &ImageConfig{}
 
-	// Map size to aspectRatio if provided
-	if img.Size != "" {
+	// Prefer the explicit aspect ratio, otherwise derive it from size
+	if img.AspectRatio != "" {
+		config.AspectRatio = img.AspectRatio
+	} else if img.Size != "" {
 		config.AspectRatio = mapSizeToAspectRatio(img.Size)
 	}
 
@@ -134,31 +139,44 @@ func buildImageConfig(img *llm.ImageRequest) *ImageConfig {
 	return config
 }
 
-// mapSizeToAspectRatio maps OpenAI-style size (e.g., "1024x1024") to Gemini aspect ratio.
-func mapSizeToAspectRatio(size string) string {
-	switch size {
-	case "1024x1024", "512x512", "256x256":
-		return "1:1"
-	case "1792x1024":
-		return "16:9"
-	case "1024x1792":
-		return "9:16"
-	case "1536x1024":
-		return "3:2"
-	case "1024x1536":
-		return "2:3"
-	case "1024x768":
-		return "4:3"
-	case "768x1024":
-		return "3:4"
-	default:
-		// Check if it's already an aspect ratio format
-		if strings.Contains(size, ":") {
-			return size
-		}
+type aspectRatio struct {
+	name  string
+	value float64
+}
 
+// supportedAspectRatios are the aspect ratios commonly supported by Gemini image models.
+var supportedAspectRatios = []aspectRatio{
+	{"1:1", 1},
+	{"2:3", 2.0 / 3},
+	{"3:2", 3.0 / 2},
+	{"3:4", 3.0 / 4},
+	{"4:3", 4.0 / 3},
+	{"4:5", 4.0 / 5},
+	{"5:4", 5.0 / 4},
+	{"9:16", 9.0 / 16},
+	{"16:9", 16.0 / 9},
+	{"21:9", 21.0 / 9},
+}
+
+// mapSizeToAspectRatio maps OpenAI-style size (e.g., "1792x1024") to the closest aspect ratio Gemini supports.
+func mapSizeToAspectRatio(size string) string {
+	// Check if it's already an aspect ratio format
+	if strings.Contains(size, ":") {
+		return size
+	}
+
+	var width, height int
+	if _, err := fmt.Sscanf(size, "%dx%d", &width, &height); err != nil || width <= 0 || height <= 0 {
 		return "1:1" // default
 	}
+
+	// Compare on a log scale so that wide and tall sizes are treated the same way.
+	ratio := float64(width) / float64(height)
+	closest := lo.MinBy(supportedAspectRatios, func(a, b aspectRatio) bool {
+		return math.Abs(math.Log(ratio/a.value)) < math.Abs(math.Log(ratio/b.value))
+	})
+
+	return closest.name
 }
 
 // mapSizeToImageSize maps OpenAI-style size to Gemini imageSize ("1K", "2K", "4K").

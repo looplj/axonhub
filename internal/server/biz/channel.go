@@ -1449,6 +1449,21 @@ func (svc *ChannelService) UpdateChannelStatus(ctx context.Context, id int, stat
 	return channel, nil
 }
 
+// SetChannelManuallyRemoved pauses or resumes routing without changing channel settings or status.
+func (svc *ChannelService) SetChannelManuallyRemoved(ctx context.Context, id int, removed bool) (*ent.Channel, error) {
+	updated, err := svc.entFromContext(ctx).Channel.UpdateOneID(id).
+		Where(channel.DeletedAtEQ(0)).
+		SetRoutingPaused(removed).
+		Save(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to update channel routing pause: %w", err)
+	}
+
+	svc.reloadChannelsAfterCommit(ctx)
+
+	return updated, nil
+}
+
 // For test, disable async reload.
 var asyncReloadDisabled = false
 

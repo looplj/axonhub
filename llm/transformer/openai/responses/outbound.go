@@ -256,9 +256,11 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 			tools = append(tools, tool)
 		case "function":
 			tool := convertFunctionToTool(item)
-			// Anthropic defaults to non-strict tools, but Responses may normalize
+			// Anthropic and Chat Completions default to non-strict tools, but Responses may normalize
 			// an omitted strict flag by making every property required.
-			if llmReq.APIFormat == llm.APIFormatAnthropicMessage && tool.Strict == nil {
+			// Gemini may need the same default; verify its tool calling modes first.
+			if tool.Strict == nil && (llmReq.APIFormat == llm.APIFormatAnthropicMessage ||
+				llmReq.APIFormat == llm.APIFormatOpenAIChatCompletion) {
 				tool.Strict = lo.ToPtr(false)
 			}
 			if namespace := item.Function.Namespace; namespace != "" {

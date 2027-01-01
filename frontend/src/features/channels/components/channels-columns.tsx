@@ -179,7 +179,7 @@ const ActionCell = memo(({ row }: { row: Row<Channel> }) => {
 
   return (
     <div className='flex items-center justify-center gap-1'>
-      <Button size='sm' variant='outline' className='h-8 w-8 p-0' onClick={handleEdit}>
+      <Button size='sm' variant='outline' className='h-8 w-8 p-0' onClick={handleEdit} data-testid='channel-edit-button'>
         <IconEdit className='h-3 w-3' />
       </Button>
       <Button size='sm' variant='outline' className='h-8 px-3' onClick={handleDefaultTest} disabled={testChannel.isPending}>
