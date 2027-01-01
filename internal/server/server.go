@@ -146,8 +146,9 @@ func Run(opts ...fx.Option) {
 			fx.Provide(func(cfg Config) realtime.Config { return cfg.Realtime }),
 			fx.Provide(func(cfg Config) api.SSEKeepAliveConfig {
 				return api.SSEKeepAliveConfig{
-					Enabled:  cfg.SSEKeepAlive.Enabled,
-					Interval: cfg.SSEKeepAlive.Interval,
+					Enabled:          cfg.SSEKeepAlive.Enabled,
+					Interval:         cfg.SSEKeepAlive.Interval,
+					BeforeFirstToken: cfg.SSEKeepAlive.BeforeFirstToken,
 				}
 			}),
 			fx.Invoke(func(cfg log.Config) {

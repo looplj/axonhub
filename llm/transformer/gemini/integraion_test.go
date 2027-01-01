@@ -11,10 +11,16 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/internal/pkg/xtest"
+	"github.com/looplj/axonhub/llm/transformer"
+	"github.com/looplj/axonhub/llm/transformer/anthropic"
+	"github.com/looplj/axonhub/llm/transformer/ollama"
+	"github.com/looplj/axonhub/llm/transformer/openai"
+	"github.com/looplj/axonhub/llm/transformer/openai/responses"
 )
 
 func TestGeminiTransformers_Integration(t *testing.T) {
@@ -875,4 +881,86 @@ func TestGeminiInboundTransformRequest_SnakeCaseGoogleSearchTool(t *testing.T) {
 	require.Equal(t, llm.ToolTypeGoogleSearch, chatReq.Tools[0].Type)
 	require.NotNil(t, chatReq.Tools[0].Google)
 	require.NotNil(t, chatReq.Tools[0].Google.Search)
+}
+
+// Gemini CLI declares its tools with parametersJsonSchema, so the schema must
+// also reach channels that use another API format.
+func TestTransformRequest_ToolJSONSchemaReachesOtherProviders(t *testing.T) {
+	var geminiReq GenerateContentRequest
+
+	require.NoError(t, xtest.LoadTestData(t, "gemini-tools-jsonschema.request.json", &geminiReq))
+
+	body, err := json.Marshal(geminiReq)
+	require.NoError(t, err)
+
+	tests := []struct {
+		name        string
+		newOutbound func() (transformer.Outbound, error)
+		schemaPath  string
+	}{
+		{
+			name: "openai chat completions",
+			newOutbound: func() (transformer.Outbound, error) {
+				return openai.NewOutboundTransformer("https://example.com/v1", "test-api-key")
+			},
+			schemaPath: "function.parameters",
+		},
+		{
+			name: "openai responses",
+			newOutbound: func() (transformer.Outbound, error) {
+				return responses.NewOutboundTransformer("https://example.com/v1", "test-api-key")
+			},
+			schemaPath: "parameters",
+		},
+		{
+			name: "anthropic messages",
+			newOutbound: func() (transformer.Outbound, error) {
+				return anthropic.NewOutboundTransformer("https://example.com", "test-api-key")
+			},
+			schemaPath: "input_schema",
+		},
+		{
+			name: "ollama chat",
+			newOutbound: func() (transformer.Outbound, error) {
+				return ollama.NewOutboundTransformerWithConfig(&ollama.Config{BaseURL: "https://example.com"})
+			},
+			schemaPath: "function.parameters",
+		},
+		{
+			name: "gemini",
+			newOutbound: func() (transformer.Outbound, error) {
+				return NewOutboundTransformer("https://example.com", "test-api-key")
+			},
+			schemaPath: "parametersJsonSchema",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			outbound, err := tt.newOutbound()
+			require.NoError(t, err)
+
+			chatReq, err := NewInboundTransformer().TransformRequest(t.Context(), &httpclient.Request{
+				Path:    "/v1beta/models/test-model:generateContent",
+				Headers: http.Header{"Content-Type": []string{"application/json"}},
+				Body:    body,
+			})
+			require.NoError(t, err)
+
+			upstreamReq, err := outbound.TransformRequest(t.Context(), chatReq)
+			require.NoError(t, err)
+
+			tools := gjson.GetBytes(upstreamReq.Body, "tools")
+			if tt.name == "gemini" {
+				tools = tools.Get("0.functionDeclarations")
+			}
+
+			declarations := geminiReq.Tools[0].FunctionDeclarations
+			require.Len(t, tools.Array(), len(declarations))
+
+			for i, tool := range tools.Array() {
+				require.JSONEq(t, string(declarations[i].ParametersJsonSchema), tool.Get(tt.schemaPath).Raw)
+			}
+		})
+	}
 }

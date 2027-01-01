@@ -159,7 +159,7 @@ export function ChannelsTable({
         onTypeFilterChange(newTypeFilter);
       }
 
-      if (JSON.stringify(newStatusFilter.sort()) !== JSON.stringify(statusFilter.sort())) {
+      if (JSON.stringify([...newStatusFilter].sort()) !== JSON.stringify([...statusFilter].sort())) {
         onStatusFilterChange(newStatusFilter);
       }
 

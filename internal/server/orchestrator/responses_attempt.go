@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 
 	"github.com/tidwall/gjson"
 
@@ -268,9 +269,73 @@ func prepareResponsesAttempt(ctx context.Context, p *PersistentOutboundTransform
 		historyMessages = historyRequest.Messages
 	}
 	cloned := *request
-	cloned.Messages = append(append([]llm.Message(nil), historyMessages...), request.Messages...)
+	if llm.APIFormat(origin.Format) == llm.APIFormatOpenAIChatCompletion {
+		cloned.Messages = chatContinuationMessages(historyMessages, request.Messages)
+	} else {
+		cloned.Messages = slices.Concat(historyMessages, request.Messages)
+	}
 	cloned.ProviderExtensions = parsed.ProviderExtensions
 	return &cloned, nil
+}
+
+// The history and current input were decoded separately. A tool result in
+// the current turn can therefore belong to an earlier assistant message.
+// Move the processed message itself so prompt protection and other edits survive.
+func chatContinuationMessages(history, current []llm.Message) []llm.Message {
+	// Parallel calls share an insertion point after any already paired results.
+	type callGroup struct{ last int }
+	pending := make(map[string]*callGroup)
+	for i := range history {
+		msg := &history[i]
+		if len(msg.ToolCalls) > 0 {
+			group := &callGroup{last: i}
+			for _, call := range msg.ToolCalls {
+				if call.ID != "" {
+					pending[call.ID] = group
+				}
+			}
+		}
+		if msg.Role == "tool" && msg.ToolCallID != nil {
+			if group := pending[*msg.ToolCallID]; group != nil {
+				group.last = i
+				delete(pending, *msg.ToolCallID)
+			}
+		}
+	}
+	if len(pending) == 0 {
+		return slices.Concat(history, current)
+	}
+
+	after := make(map[int][]int)
+	moved := make([]bool, len(current))
+	for i := range current {
+		msg := &current[i]
+		for _, call := range msg.ToolCalls {
+			// A call in the current turn owns its own result even if an ID is reused.
+			delete(pending, call.ID)
+		}
+		if msg.Role == "tool" && msg.ToolCallID != nil {
+			if group := pending[*msg.ToolCallID]; group != nil {
+				after[group.last] = append(after[group.last], i)
+				moved[i] = true
+				delete(pending, *msg.ToolCallID)
+			}
+		}
+	}
+
+	joined := make([]llm.Message, 0, len(history)+len(current))
+	for i := range history {
+		joined = append(joined, history[i])
+		for _, j := range after[i] {
+			joined = append(joined, current[j])
+		}
+	}
+	for i := range current {
+		if !moved[i] {
+			joined = append(joined, current[i])
+		}
+	}
+	return joined
 }
 
 func effectiveResponsesRequestBody(state *PersistenceState) []byte {

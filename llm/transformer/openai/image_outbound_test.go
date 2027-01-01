@@ -131,6 +131,7 @@ func TestBuildImageGenerateRequest_WithParameters(t *testing.T) {
 		APIFormat:  llm.APIFormatOpenAIImageGeneration,
 		Image: &llm.ImageRequest{
 			Prompt:       "A futuristic city",
+			User:         "end-user",
 			OutputFormat: "png",
 			Size:         "1024x1024",
 			Quality:      "high",
@@ -147,6 +148,7 @@ func TestBuildImageGenerateRequest_WithParameters(t *testing.T) {
 	err = json.Unmarshal(httpReq.Body, &body)
 	require.NoError(t, err)
 	assert.Equal(t, "A futuristic city", body["prompt"])
+	assert.Equal(t, "end-user", body["user"])
 	assert.Equal(t, "gpt-image-1", body["model"])
 	assert.Equal(t, "png", body["output_format"])
 	assert.Equal(t, "1024x1024", body["size"])
@@ -200,6 +202,7 @@ func TestBuildImageGenerateRequest_OmitsProviderControlsWhenUnset(t *testing.T) 
 
 	err = json.Unmarshal(httpReq.Body, &body)
 	require.NoError(t, err)
+	assert.NotContains(t, body, "user")
 	assert.NotContains(t, body, "watermark")
 	assert.NotContains(t, body, "prompt_extend")
 }
@@ -530,6 +533,7 @@ func TestBuildImageVariationRequest_ForwardsExplicitResponseFormat(t *testing.T)
 		Image: &llm.ImageRequest{
 			Images:         [][]byte{imageData},
 			ResponseFormat: "b64_json",
+			User:           "end-user",
 		},
 	}
 
@@ -539,12 +543,14 @@ func TestBuildImageVariationRequest_ForwardsExplicitResponseFormat(t *testing.T)
 	var body map[string]any
 	require.NoError(t, json.Unmarshal(httpReq.JSONBody, &body))
 	assert.Equal(t, "b64_json", body["response_format"])
+	assert.Equal(t, "end-user", body["user"])
 
 	reader := multipart.NewReader(bytes.NewReader(httpReq.Body), strings.TrimPrefix(httpReq.Headers.Get("Content-Type"), "multipart/form-data; boundary="))
 	form, err := reader.ReadForm(1024)
 	require.NoError(t, err)
 	defer form.RemoveAll()
 	assert.Equal(t, []string{"b64_json"}, form.Value["response_format"])
+	assert.Equal(t, []string{"end-user"}, form.Value["user"])
 }
 
 func TestBuildImageVariationRequest_OmitsResponseFormatWhenUnset(t *testing.T) {
@@ -573,12 +579,14 @@ func TestBuildImageVariationRequest_OmitsResponseFormatWhenUnset(t *testing.T) {
 			var body map[string]any
 			require.NoError(t, json.Unmarshal(httpReq.JSONBody, &body))
 			assert.NotContains(t, body, "response_format")
+			assert.NotContains(t, body, "user")
 
 			reader := multipart.NewReader(bytes.NewReader(httpReq.Body), strings.TrimPrefix(httpReq.Headers.Get("Content-Type"), "multipart/form-data; boundary="))
 			form, err := reader.ReadForm(1024)
 			require.NoError(t, err)
 			defer form.RemoveAll()
 			assert.NotContains(t, form.Value, "response_format")
+			assert.NotContains(t, form.Value, "user")
 		})
 	}
 }
