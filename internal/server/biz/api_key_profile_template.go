@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"strings"
 
 	"github.com/samber/lo"
 	"go.uber.org/fx"
@@ -409,16 +410,17 @@ func (s *APIKeyProfileTemplateService) detachLinkedProfiles(ctx context.Context,
 func resolveProfileNameConflict(existingProfiles []objects.APIKeyProfile, newName string) string {
 	nameSet := make(map[string]bool, len(existingProfiles))
 	for _, p := range existingProfiles {
-		nameSet[p.Name] = true
+		nameSet[strings.ToLower(strings.TrimSpace(p.Name))] = true
 	}
 
-	if !nameSet[newName] {
+	newName = strings.TrimSpace(newName)
+	if !nameSet[strings.ToLower(newName)] {
 		return newName
 	}
 
 	for i := 1; ; i++ {
 		candidate := fmt.Sprintf("%s (%d)", newName, i)
-		if !nameSet[candidate] {
+		if !nameSet[strings.ToLower(candidate)] {
 			return candidate
 		}
 	}
