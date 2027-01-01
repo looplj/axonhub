@@ -479,6 +479,8 @@ func TestUpstreamModelPersistence_ConflictsSurviveTermination(t *testing.T) {
 }
 
 func TestCommandCodeCompatibilityDistinguishesExplicitBudgetOverrides(t *testing.T) {
+	t.Parallel()
+
 	const defaultBudget = int64(15000)
 	setBudget := objects.OverrideOperation{Op: objects.OverrideOpSet, Path: "thinking.budget_tokens", Value: "15000"}
 	for _, tc := range []struct {
