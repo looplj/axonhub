@@ -3,6 +3,8 @@ package gemini
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -125,8 +127,12 @@ func convertGeminiToLLMRequest(geminiReq *GenerateContentRequest) (*llm.Request,
 	}
 
 	// Convert contents to messages
-	for i, content := range geminiReq.Contents {
-		converted, err := convertGeminiContentToLLMMessages(content, geminiReq.Contents[:i])
+	if generatedIDs := resolveFunctionCallIDs(geminiReq.Contents); len(generatedIDs) > 0 {
+		chatReq.TransformerMetadata = map[string]any{transformerMetadataKeyGeneratedFunctionCallIDs: generatedIDs}
+	}
+
+	for _, content := range geminiReq.Contents {
+		converted, err := convertGeminiContentToLLMMessages(content)
 		if err != nil {
 			return nil, err
 		}
@@ -241,7 +247,7 @@ func convertGeminiToLLMRequest(geminiReq *GenerateContentRequest) (*llm.Request,
 	return chatReq, nil
 }
 
-func convertGeminiContentToLLMMessages(content *Content, previousContents []*Content) ([]llm.Message, error) {
+func convertGeminiContentToLLMMessages(content *Content) ([]llm.Message, error) {
 	if content == nil {
 		return nil, nil
 	}
@@ -254,7 +260,7 @@ func convertGeminiContentToLLMMessages(content *Content, previousContents []*Con
 		}
 	}
 	if !hasFunctionResponse || len(content.Parts) == 1 {
-		msg, err := convertGeminiContentToLLMMessage(content, previousContents)
+		msg, err := convertGeminiContentToLLMMessage(content)
 		if err != nil || msg == nil {
 			return nil, err
 		}
@@ -267,7 +273,7 @@ func convertGeminiContentToLLMMessages(content *Content, previousContents []*Con
 		if len(regularParts) == 0 {
 			return nil
 		}
-		msg, err := convertGeminiContentToLLMMessage(&Content{Role: content.Role, Parts: regularParts}, previousContents)
+		msg, err := convertGeminiContentToLLMMessage(&Content{Role: content.Role, Parts: regularParts})
 		if err != nil {
 			return err
 		}
@@ -289,7 +295,7 @@ func convertGeminiContentToLLMMessages(content *Content, previousContents []*Con
 		if err := flushRegularParts(); err != nil {
 			return nil, err
 		}
-		msg, err := convertGeminiContentToLLMMessage(&Content{Role: content.Role, Parts: []*Part{part}}, previousContents)
+		msg, err := convertGeminiContentToLLMMessage(&Content{Role: content.Role, Parts: []*Part{part}})
 		if err != nil {
 			return nil, err
 		}
@@ -351,7 +357,7 @@ func convertGeminiThinkingConfigToGeminiOpenAIExtraBody(thinkingConfig *Thinking
 }
 
 // convertGeminiContentToLLMMessage converts a Gemini Content to an LLM Message.
-func convertGeminiContentToLLMMessage(content *Content, previousContents []*Content) (*llm.Message, error) {
+func convertGeminiContentToLLMMessage(content *Content) (*llm.Message, error) {
 	if content == nil || len(content.Parts) == 0 {
 		return nil, nil
 	}
@@ -487,15 +493,9 @@ func convertGeminiContentToLLMMessage(content *Content, previousContents []*Cont
 			// Function response is a separate message in unified format
 			responseJSON, _ := json.Marshal(part.FunctionResponse.Response)
 
-			// If FunctionResponse ID is empty, find the matching function call ID from previous contents
-			functionResponseID := part.FunctionResponse.ID
-			if functionResponseID == "" {
-				functionResponseID = findMatchingFunctionCallID(part.FunctionResponse.Name, previousContents)
-			}
-
 			return &llm.Message{
 				Role:         "tool",
-				ToolCallID:   lo.ToPtr(functionResponseID),
+				ToolCallID:   lo.ToPtr(part.FunctionResponse.ID),
 				ToolCallName: lo.ToPtr(part.FunctionResponse.Name),
 				Content: llm.MessageContent{
 					Content: lo.ToPtr(string(responseJSON)),
@@ -728,26 +728,108 @@ func convertLLMChoiceToGeminiCandidate(choice *llm.Choice, isStream bool) *Candi
 	return candidate
 }
 
-// findMatchingFunctionCallID searches backwards through previous contents to find the last
-// function call with the given function name and returns its ID.
-func findMatchingFunctionCallID(functionName string, previousContents []*Content) string {
-	// Search from the end to the beginning to find the most recent matching function call
-	for i := len(previousContents) - 1; i >= 0; i-- {
-		content := previousContents[i]
+// transformerMetadataKeyGeneratedFunctionCallIDs lists the IDs that resolveFunctionCallIDs
+// made up for this request, so that the Gemini outbound can leave them out again.
+const transformerMetadataKeyGeneratedFunctionCallIDs = "gemini_generated_function_call_ids"
+
+// resolveFunctionCallIDs fills in the IDs that the client left out. They are optional
+// in Gemini, but the other API formats pair tool calls and results only by ID.
+// Like Gemini, it matches a response by ID, or else by name to the first unanswered call.
+// Generated IDs depend on the position of the call, so they stay the same when the
+// client resends its history. They never equal an ID that the client sent.
+// It returns the generated IDs.
+func resolveFunctionCallIDs(contents []*Content) []string {
+	type openCall struct {
+		id, name string
+		turn     int
+	}
+
+	var (
+		openCalls    []openCall
+		generatedIDs []string
+	)
+
+	clientIDs := make(map[string]bool)
+
+	for _, content := range contents {
 		if content == nil {
 			continue
 		}
 
-		// Look through all parts in this content in reverse order to find the most recent function call
-		for j := len(content.Parts) - 1; j >= 0; j-- {
-			part := content.Parts[j]
-			if part.FunctionCall != nil && part.FunctionCall.Name == functionName && part.FunctionCall.ID != "" {
-				return part.FunctionCall.ID
+		for _, part := range content.Parts {
+			if part != nil && part.FunctionCall != nil {
+				clientIDs[part.FunctionCall.ID] = true
+			}
+
+			if part != nil && part.FunctionResponse != nil {
+				clientIDs[part.FunctionResponse.ID] = true
 			}
 		}
 	}
 
-	return ""
+	latestIDs := make(map[string]string)
+	turn := 0
+
+	for i, content := range contents {
+		if content == nil {
+			continue
+		}
+
+		// Clients may split the parallel calls of one turn over several model contents.
+		if content.Role != "model" {
+			turn++
+		}
+
+		// Take the calls answered by ID first, so the rest can be matched in order.
+		for _, part := range content.Parts {
+			if part != nil && part.FunctionResponse != nil && part.FunctionResponse.ID != "" {
+				openCalls = lo.Reject(openCalls, func(call openCall, _ int) bool {
+					return call.id == part.FunctionResponse.ID
+				})
+			}
+		}
+
+		for j, part := range content.Parts {
+			switch {
+			case part == nil:
+				continue
+			case part.FunctionCall != nil:
+				call := part.FunctionCall
+				if call.ID == "" {
+					call.ID = fmt.Sprintf("gemini_call_%d_%d", i, j)
+					for clientIDs[call.ID] {
+						call.ID += "_"
+					}
+
+					generatedIDs = append(generatedIDs, call.ID)
+				}
+
+				openCalls = append(openCalls, openCall{id: call.ID, name: call.Name, turn: turn})
+				latestIDs[call.Name] = call.ID
+			case part.FunctionResponse != nil && part.FunctionResponse.ID == "":
+				response := part.FunctionResponse
+
+				// Prefer the latest turn: earlier calls may have been left without a response.
+				match := -1
+				for k, call := range openCalls {
+					if call.name == response.Name && (match < 0 || call.turn > openCalls[match].turn) {
+						match = k
+					}
+				}
+
+				if match < 0 {
+					// All calls are answered: treat it as a further response to the latest one.
+					response.ID = latestIDs[response.Name]
+					continue
+				}
+
+				response.ID = openCalls[match].id
+				openCalls = slices.Delete(openCalls, match, match+1)
+			}
+		}
+	}
+
+	return generatedIDs
 }
 
 // unquoteSchemaIntegers rewrites quoted integer keywords as numbers. Gemini's

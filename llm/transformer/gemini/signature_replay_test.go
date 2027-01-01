@@ -80,7 +80,7 @@ func TestCopilotTailSignatureGeminiReplay(t *testing.T) {
 		"aggregated": response.Candidates[0].Content,
 	} {
 		t.Run(name, func(t *testing.T) {
-			message, err := convertGeminiContentToLLMMessage(content, nil)
+			message, err := convertGeminiContentToLLMMessage(content)
 			require.NoError(t, err)
 			require.NotNil(t, message.ReasoningSignature)
 			require.Equal(t, "V+l5Rhje", *message.ReasoningSignature)
