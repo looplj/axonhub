@@ -102,6 +102,8 @@ func quotaCheckerFixture(checker string) (QuotaData, error) {
 		return NewCharmHyperQuotaChecker(nil).parseResponse([]byte(`{"balance":75}`))
 	case "commandcode":
 		return parseCommandCodeCredits([]byte(`{"windowLimits":{"five_hour":{"usage_percent":25,"cap_usd":10,"resetAt":"2099-01-01T05:00:00Z"},"weekly":{"usage_percent":50,"cap_usd":20,"resetAt":"2099-01-08T00:00:00Z"}}}`), nil)
+	case "dl_new":
+		return NewDLNewQuotaChecker(nil).parseResponse([]byte(`{"weekStart":"2100-01-01T00:00:00Z","resetsAt":"2100-02-01T00:00:00Z","models":[{"model":"model-a","countedLimit":1000,"countedUsed":310},{"model":"model-b","countedLimit":2000,"countedUsed":1700}],"plan":"max","plansEnforced":true}`))
 	case "mistral":
 		client := httpclient.NewHttpClientWithClient(&http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			var body string

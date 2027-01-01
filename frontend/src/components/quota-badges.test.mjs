@@ -177,6 +177,7 @@ const modeHelperNames = [
   'mostRestrictiveRoutingMode',
   'buildEffectiveModeByChannel',
   'groupQuotaChannels',
+  'isDLNewChannel',
   'getQuotaSortLabelKey',
   'resolveActiveQuotaCategory',
   'sortQuotaChannels',
@@ -653,10 +654,12 @@ test('openai-compatible provider categories resolve localized provider names', (
   assert.equal(getChannelCategory({ type: 'openai', providerType: 'charm_hyper' }, t).label, 'Hyper');
   assert.equal(getChannelCategory({ type: 'openai_responses', providerType: 'neuralwatt' }, t).label, 'NeuralWatt');
   assert.equal(getChannelCategory({ type: 'openai', providerType: 'apertis' }, t).label, 'Apertis');
+  assert.equal(getChannelCategory({ type: 'openai', providerType: 'dl_new' }, t).label, 'dl.new');
   // Same pillar for zh-CN so both locales keep the provider nouns.
   const zhSystem = JSON.parse(read('locales/zh-CN/system.json'));
   const tZh = (key) => (key in zhSystem ? zhSystem[key] : key);
   assert.equal(getChannelCategory({ type: 'openai', providerType: 'charm_hyper' }, tZh).label, 'Hyper');
+  assert.equal(getChannelCategory({ type: 'openai', providerType: 'dl_new' }, tZh).label, 'dl.new');
   // Unknown providerTypes degrade to the raw slug instead of crashing or
   // returning the i18n key itself.
   assert.equal(getChannelCategory({ type: 'openai', providerType: 'future_provider' }, t).label, 'future_provider');
@@ -840,6 +843,7 @@ const syntheticHelperNames = [
   'isOllamaType',
   'isMinimaxType',
   'isZenmuxType',
+  'isDLNewChannel',
   'getClineUsagePercent',
   'getApertisPercentage',
   'getChannelPercentage',
@@ -1141,6 +1145,129 @@ test('Synthetic badge percentage prefers the plan pool and falls back to the leg
 
   const planOnlyChannel = syntheticChannel({ planWeeklyLimit: { percentRemaining: 30, nextRegenAt: WEEK_AHEAD } });
   assert.equal(badgePercent(planOnlyChannel), 70, 'plan-only shape must drive the percentage');
+});
+
+test('dl.new keeps independent balances even when channels use the same API variant', () => {
+  const channels = [
+    { id: 'first', type: 'openai', providerType: 'dl_new', quotaStatus: { quotaData: { plan: 'basic' } } },
+    { id: 'second', type: 'openai', providerType: 'dl_new', quotaStatus: { quotaData: { plan: 'pro' } } },
+    { id: 'third', type: 'openai_responses', providerType: 'dl_new', quotaStatus: { quotaData: { plan: 'team' } } },
+    { id: 'shared', type: 'openai', providerType: 'apertis', quotaStatus: { quotaData: {} } },
+    { id: 'alias', type: 'openai_responses', providerType: 'apertis', quotaStatus: { quotaData: {} } },
+  ];
+  assert.deepEqual(
+    groupQuotaChannels(channels).map(({ id, quotaStatus }) => [id, quotaStatus.quotaData.plan]),
+    [['first', 'basic'], ['second', 'pro'], ['third', 'team'], ['shared', undefined]]
+  );
+});
+
+test('dl.new partial model rows preserve counts and drive the visible percentage', async () => {
+  const dlNewChannel = (quotaData) => ({
+    type: 'openai',
+    providerType: 'dl_new',
+    quotaStatus: { quotaData, limits: [], apiKeyQuotas: [] },
+  });
+  assert.equal(
+    badgePercent(
+      dlNewChannel({
+        models: [
+          { percent: 100 },
+          { model: 'model-a', percent: 31, counted_used: 310 },
+          { model: 'model-b', percent: 85, counted_tokens_per_week: 2000 },
+          { model: 'model-c', percent: 0, counted_used: 0, counted_tokens_per_week: 500 },
+        ],
+      })
+    ),
+    85,
+    'unnamed rows cannot drive the battery, while a named zero percent remains valid'
+  );
+  assert.equal(badgePercent(dlNewChannel({ models: [{ percent: 100 }, { model: 'outside-plan', counted_used: 42 }] })), undefined);
+  assert.equal(badgePercent(dlNewChannel({})), undefined);
+  assert.equal(badgePercent(dlNewChannel({ models: [{ model: 'unused', percent: 0 }] })), 0);
+
+  const startMarker = '{isDLNewChannel(channel) && (';
+  const start = badgesSource.indexOf(startMarker);
+  const end = badgesSource.indexOf('{isZenmuxType(channel.type) && (', start);
+  assert.ok(start !== -1 && end > start, 'dl.new popover branch must remain before ZenMux');
+  const branchExpr = badgesSource.slice(start, end).trim().slice(1, -1);
+  const loadDLNewPopover = async (localeTable) => {
+    const dlNewRenderModule = [
+      'const table = ' + JSON.stringify(localeTable) + ';',
+      'function t(key, params) {',
+      '  let out = table[key] ?? key;',
+      '  for (const [name, value] of Object.entries(params || {})) out = out.split(`{{${name}}}`).join(String(value));',
+      '  return out;',
+      '}',
+      ...syntheticFuncNodes
+        .filter((node) => ['isOpenaiType', 'isDLNewChannel'].includes(node.name.text))
+        .map((node) => node.getText(badgesAst)),
+      ...syntheticConstNodes
+        .filter((node) => /formatTokenCount|formatTimeToReset|getDurationPercent/.test(node.getText(badgesAst)))
+        .map((node) => node.getText(badgesAst)),
+      ...badgesAst.statements
+        .filter((node) => ts.isFunctionDeclaration(node) && ['getDurationPercent', 'formatTokenCount'].includes(node.name?.text))
+        .map((node) => node.getText(badgesAst)),
+      'function UsageTimeBar({ usagePercent, durationPercent, tooltip }) {',
+      '  return <div data-fill={usagePercent} data-duration={durationPercent}>{tooltip}</div>;',
+      '}',
+      'function Badge({ children }) { return children; }',
+      'export default function DLNewPopover({ channel }) {',
+      '  return ' + branchExpr + ';',
+      '}',
+    ].join('\n');
+    const { outputText } = ts.transpileModule(dlNewRenderModule, {
+      compilerOptions: { jsx: ts.JsxEmit.React, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2023 },
+    });
+    const { default: DLNewPopover } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`);
+    return DLNewPopover;
+  };
+  const zhSystem = JSON.parse(read('locales/zh-CN/system.json'));
+  const DLNewPopover = await loadDLNewPopover(enSystem);
+  const DLNewPopoverZh = await loadDLNewPopover(zhSystem);
+  const renderDLNewPopover = (Component) => {
+    const realNow = Date.now;
+    Date.now = () => REFERENCE_NOW;
+    try {
+      return renderToStaticMarkup(
+        React.createElement(Component, {
+          channel: dlNewChannel({
+            plan: 'pro',
+            week: { start: new Date(REFERENCE_NOW - DAY / 2).toISOString(), resets_at: WEEK_AHEAD },
+            models: [
+              { percent: 100 },
+              { model: 'model-a', percent: 31, counted_used: 310 },
+              { model: 'model-b', state: 'warning', percent: 85, counted_tokens_per_week: 2000 },
+              { model: 'model-c', state: 'ok', percent: 0, counted_used: 0, counted_tokens_per_week: 500 },
+              { model: 'model-d', counted_used: 42 },
+              { model: 'model-e', state: 'used_up', percent: 144, counted_used: 184_400_000, counted_tokens_per_week: 128_200_000 },
+            ],
+          }),
+        })
+      );
+    } finally {
+      Date.now = realNow;
+    }
+  };
+  const html = renderDLNewPopover(DLNewPopover);
+  const htmlZh = renderDLNewPopover(DLNewPopoverZh);
+  assert.doesNotMatch(html, /0 \/ 310|310 \/ 0|0 \/ 2\.0K|2\.0K \/ 0/);
+  assert.doesNotMatch(html, />OK<|quota\.label\.dlnew\.state\.ok/);
+  assert.match(html, />Warning</);
+  assert.match(html, />Used up</);
+  assert.match(html, /310 used/);
+  assert.match(html, /2\.0K limit/);
+  assert.match(html, /0 \/ 500/);
+  assert.match(html, /144% used/, 'usage above 100% stays visible');
+  assert.match(html, /184\.4M \/ 128\.2M/);
+  assert.match(html, /42 used/);
+  assert.equal((html.match(/>N\/A</g) || []).length, 1, 'a row without a percentage shows one unavailable marker');
+  assert.match(html, /Resets in 6d 0h/);
+  assert.equal((html.match(/Resets in/g) || []).length, 1, 'the weekly reset countdown must not repeat its prefix');
+  assert.doesNotMatch(html, /Resets in:/);
+  assert.match(htmlZh, /已用 310/);
+  assert.match(htmlZh, /上限 2\.0K/);
+  assert.match(html, /data-fill="0"/, 'a real zero percent must render a bar');
+  assert.doesNotMatch(html, />100</, 'the unnamed 100 percent row must not render');
 });
 
 // --- Period quota rows: provider-reported vs log-derived source (production sources) ---
