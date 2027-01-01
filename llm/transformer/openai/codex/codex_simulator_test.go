@@ -265,6 +265,33 @@ func TestCodexOutbound_SessionIDPrecedence(t *testing.T) {
 		assert.Empty(t, finalReq.Header.Get("Session_id"))
 	})
 
+	t.Run("prompt cache session wins over per-request context session", func(t *testing.T) {
+		ctx := shared.WithPromptCacheSessionID(shared.WithSessionID(context.Background(), "context-session"), "responses-stable")
+		sim := newCodexSimulator(t)
+		req := newCodexChatCompletionRequest(t)
+
+		finalReq, err := sim.Simulate(ctx, req)
+		require.NoError(t, err)
+
+		assert.Equal(t, "responses-stable", finalReq.Header.Get("Session-Id"))
+		assert.Equal(t, "responses-stable", finalReq.Header.Get("Thread-Id"))
+		var turnMetadata TurnMetadata
+		require.NoError(t, json.Unmarshal([]byte(finalReq.Header.Get("X-Codex-Turn-Metadata")), &turnMetadata))
+		assert.Equal(t, "responses-stable", turnMetadata.SessionID)
+	})
+
+	t.Run("inbound Session-Id header wins over prompt cache session", func(t *testing.T) {
+		ctx := shared.WithPromptCacheSessionID(context.Background(), "responses-stable")
+		sim := newCodexSimulator(t)
+		req := newCodexChatCompletionRequest(t)
+		req.Header.Set("Session-Id", "hyphen-session")
+
+		finalReq, err := sim.Simulate(ctx, req)
+		require.NoError(t, err)
+
+		assert.Equal(t, "hyphen-session", finalReq.Header.Get("Session-Id"))
+	})
+
 	t.Run("invalid X-Codex-Turn-Metadata falls back to context session", func(t *testing.T) {
 		ctx := shared.WithSessionID(context.Background(), "context-session")
 		sim := newCodexSimulator(t)
