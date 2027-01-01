@@ -20,7 +20,7 @@ import (
 func setupInvitationService(t *testing.T) (*InvitationService, *ent.Client, context.Context) {
 	t.Helper()
 
-	client := enttest.NewEntClient(t, "sqlite3", "file:invitation?mode=memory&_fk=1")
+	client := enttest.NewEntClient(t, "sqlite3", "file:invitation?mode=memory&cache=shared&_fk=1")
 	ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
 	service := &InvitationService{
 		AbstractService:     &AbstractService{db: client},
@@ -155,6 +155,33 @@ func TestInvitationService_RejectsDeletedInvitationRole(t *testing.T) {
 	require.ErrorContains(t, err, "invitation role is no longer available")
 }
 
+func TestInvitationService_ExpiringInvitationRoundTrip(t *testing.T) {
+	service, client, setup := setupInvitationService(t)
+	defer client.Close()
+	project := client.Project.Create().SetName("expiring").SaveX(setup)
+	role := createInvitationRole(t, client, setup, project.ID)
+	owner := client.User.Create().SetEmail("owner@example.com").SetPassword("password").SetIsOwner(true).SaveX(setup)
+	ctx := ent.NewContext(context.Background(), client)
+	manager := contexts.WithUser(authz.NewUserContext(ctx, owner.ID), owner)
+	hour := 1
+	created, err := service.CreateInvitation(manager, project.ID, role.ID, &hour, 1)
+	require.NoError(t, err)
+	info, err := service.GetInvitation(ctx, created.Token)
+	require.NoError(t, err)
+	require.NotNil(t, info.ExpiresAt)
+	require.True(t, info.ExpiresAt.Equal(*created.Info.ExpiresAt))
+	require.Equal(t, time.UTC, created.Info.ExpiresAt.Location())
+	_, err = service.RegisterInvitation(ctx, created.Token, "new@example.com", "password", "New", "Member")
+	require.NoError(t, err)
+
+	// Older installations stored local wall time. This link is still valid for an hour.
+	legacyExpiry := time.Now().In(time.FixedZone("EST", -5*60*60)).Add(time.Hour)
+	client.Invitation.Create().SetProjectID(project.ID).SetRoleID(role.ID).
+		SetTokenHash(hashInvitationToken("legacy")).SetExpiresAt(legacyExpiry).SaveX(setup)
+	_, err = service.RegisterInvitation(ctx, "legacy", "legacy@example.com", "password", "Legacy", "Member")
+	require.NoError(t, err)
+}
+
 func TestInvitationService_ExpiredInvitation(t *testing.T) {
 	service, client, ctx := setupInvitationService(t)
 	defer client.Close()
@@ -170,7 +197,7 @@ func TestInvitationService_ExpiredInvitation(t *testing.T) {
 
 	invitation, err := client.Invitation.Query().Only(ctx)
 	require.NoError(t, err)
-	require.NoError(t, client.Invitation.UpdateOneID(invitation.ID).SetExpiresAt(time.Now().Add(-time.Hour)).Exec(ctx))
+	require.NoError(t, client.Invitation.UpdateOneID(invitation.ID).SetExpiresAt(time.Now().UTC().Add(-time.Hour)).Exec(ctx))
 
 	_, err = service.GetInvitation(ctx, created.Token)
 	require.Error(t, err)
@@ -186,4 +213,66 @@ func TestGenerateInvitationToken(t *testing.T) {
 	bytes, err := base64.RawURLEncoding.DecodeString(token)
 	require.NoError(t, err)
 	require.Len(t, bytes, 6)
+}
+
+func TestInvitationService_LimitedInvitation(t *testing.T) {
+	service, client, setup := setupInvitationService(t)
+	defer client.Close()
+
+	project := client.Project.Create().SetName("team").SaveX(setup)
+	projectRole := createInvitationRole(t, client, setup, project.ID)
+	member := client.User.Create().SetEmail("manager@example.com").SetPassword("password").SaveX(setup)
+	client.UserProject.Create().SetUserID(member.ID).SetProjectID(project.ID).SetScopes([]string{"write_users", "write_requests"}).SaveX(setup)
+	member = client.User.Query().Where(user.IDEQ(member.ID)).WithProjectUsers().WithRoles().OnlyX(setup)
+	ctx := ent.NewContext(context.Background(), client)
+	manager := contexts.WithUser(authz.NewUserContext(ctx, member.ID), member)
+
+	_, err := service.CreateInvitation(manager, project.ID, projectRole.ID, nil, -1)
+	require.Error(t, err)
+	neverExpires := 0
+	created, err := service.CreateInvitation(manager, project.ID, projectRole.ID, &neverExpires, 2)
+	require.NoError(t, err)
+	require.Equal(t, 2, created.Info.RemainingUses)
+
+	first, err := service.RegisterInvitation(ctx, created.Token, "first@example.com", "password", "First", "Member")
+	require.NoError(t, err)
+	require.False(t, first.IsOwner)
+	require.Len(t, first.Edges.ProjectUsers, 1)
+	require.Equal(t, project.ID, first.Edges.ProjectUsers[0].ProjectID)
+	require.False(t, first.Edges.ProjectUsers[0].IsOwner)
+	require.Len(t, first.Edges.Roles, 1)
+	require.Equal(t, projectRole.ID, first.Edges.Roles[0].ID)
+
+	_, err = service.RegisterInvitation(ctx, created.Token, first.Email, "password", "First", "Member")
+	require.ErrorContains(t, err, "already exists")
+	info, err := service.GetInvitation(ctx, created.Token)
+	require.NoError(t, err)
+	require.Equal(t, 1, info.RemainingUses)
+
+	secondClient, err := ent.Open("sqlite3", "file:invitation?mode=memory&cache=shared&_fk=1")
+	require.NoError(t, err)
+	defer secondClient.Close()
+	secondService := NewInvitationService(InvitationServiceParams{Ent: secondClient})
+	secondCtx := ent.NewContext(t.Context(), secondClient)
+	// Let the second connection commit while the first transaction is still
+	// reading. No writes occur before the hook, so both see the same last use.
+	require.NoError(t, client.Driver().Exec(ctx, "PRAGMA read_uncommitted = 1", []any{}, nil))
+	var winner *ent.User
+	client.Invitation.Use(func(next ent.Mutator) ent.Mutator {
+		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+			var claimErr error
+			winner, claimErr = secondService.RegisterInvitation(secondCtx, created.Token, "second@example.com", "password", "Team", "Member")
+			if claimErr != nil {
+				return nil, claimErr
+			}
+			return next.Mutate(ctx, m)
+		})
+	})
+	_, err = service.RegisterInvitation(ctx, created.Token, "third@example.com", "password", "Team", "Member")
+	require.ErrorContains(t, err, "invitation is no longer valid")
+	require.NotNil(t, winner)
+	require.False(t, client.User.Query().Where(user.EmailEQ("third@example.com")).ExistX(setup))
+	_, err = service.GetInvitation(ctx, created.Token)
+	require.ErrorContains(t, err, "no longer valid")
+	require.Equal(t, 2, client.Invitation.Query().OnlyX(setup).UsedCount)
 }

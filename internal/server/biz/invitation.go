@@ -19,6 +19,8 @@ import (
 	"github.com/looplj/axonhub/internal/ent/project"
 	"github.com/looplj/axonhub/internal/ent/role"
 	"github.com/looplj/axonhub/internal/ent/user"
+	"github.com/looplj/axonhub/internal/pkg/xerrors"
+	"github.com/looplj/axonhub/internal/pkg/xtime"
 	"github.com/looplj/axonhub/internal/scopes"
 )
 
@@ -70,8 +72,8 @@ func (s *InvitationService) CreateInvitation(ctx context.Context, projectID, rol
 		return nil, fmt.Errorf("project role is required")
 	}
 
-	if maxUses != 0 && maxUses != 1 {
-		return nil, fmt.Errorf("max uses must be 1 or 0")
+	if maxUses < 0 {
+		return nil, fmt.Errorf("max uses cannot be negative")
 	}
 
 	expiresAt, err := invitationExpiry(expiresInHours)
@@ -120,6 +122,24 @@ func (s *InvitationService) CreateInvitation(ctx context.Context, projectID, rol
 		Token: token,
 		Info:  invitationInfo(created, projectRow.Name),
 	}, nil
+}
+
+// RevokeInvitation invalidates a project invitation without affecting registered members.
+func (s *InvitationService) RevokeInvitation(ctx context.Context, projectID int, token string) error {
+	if err := s.canInvite(ctx, projectID); err != nil {
+		return xerrors.ForbiddenError(err.Error())
+	}
+
+	_, err := authz.RunAsHost(ctx, s.entFromContext(ctx), "invitation-revoke", func(ctx context.Context) (int, error) {
+		return s.entFromContext(ctx).Invitation.Delete().Where(
+			invitation.ProjectIDEQ(projectID),
+			invitation.TokenHashEQ(hashInvitationToken(token)),
+		).Exec(ctx)
+	})
+	if err != nil {
+		return fmt.Errorf("failed to revoke invitation: %w", err)
+	}
+	return nil
 }
 
 // GetInvitation returns valid invitation metadata for a token.
@@ -183,41 +203,26 @@ func (s *InvitationService) RegisterInvitation(ctx context.Context, token, email
 				return fmt.Errorf("a user with this email already exists")
 			}
 
-			now := time.Now()
-			expiryPredicate := invitation.Or(
-				invitation.ExpiresAtIsNil(),
-				invitation.ExpiresAtGT(now),
+			now := xtime.UTCNow()
+			if invitationRow.ExpiresAt != nil {
+				// SQLite compares timestamp text. Match the zone of invitations stored before UTC normalization.
+				now = now.In(invitationRow.ExpiresAt.Location())
+			}
+			// Recheck revocation and expiry when claiming a use, after the initial lookup.
+			claim := client.Invitation.Update().Where(
+				invitation.IDEQ(invitationRow.ID),
+				invitation.DeletedAtEQ(0),
+				invitation.Or(invitation.ExpiresAtIsNil(), invitation.ExpiresAtGT(now)),
 			)
-
 			if invitationRow.MaxUses > 0 {
-				updated, err := client.Invitation.Update().
-					Where(
-						invitation.IDEQ(invitationRow.ID),
-						invitation.UsedCountLT(invitationRow.MaxUses),
-						expiryPredicate,
-					).
-					AddUsedCount(1).
-					Save(ctx)
-				if err != nil {
-					return fmt.Errorf("failed to use invitation: %w", err)
-				}
-				if updated != 1 {
-					return fmt.Errorf("invitation is no longer valid")
-				}
-			} else {
-				updated, err := client.Invitation.Update().
-					Where(
-						invitation.IDEQ(invitationRow.ID),
-						expiryPredicate,
-					).
-					AddUsedCount(1).
-					Save(ctx)
-				if err != nil {
-					return fmt.Errorf("failed to use invitation: %w", err)
-				}
-				if updated != 1 {
-					return fmt.Errorf("invitation is no longer valid")
-				}
+				claim.Where(invitation.UsedCountLT(invitationRow.MaxUses))
+			}
+			updated, err := claim.AddUsedCount(1).Save(ctx)
+			if err != nil {
+				return fmt.Errorf("failed to use invitation: %w", err)
+			}
+			if updated != 1 {
+				return fmt.Errorf("invitation is no longer valid")
 			}
 
 			hashedPassword, err := HashPassword(password)
@@ -273,7 +278,7 @@ func (s *InvitationService) canInvite(ctx context.Context, projectID int) error 
 
 func invitationExpiry(hours *int) (*time.Time, error) {
 	if hours == nil {
-		expiresAt := time.Now().Add(defaultInvitationLifetime)
+		expiresAt := xtime.UTCNow().Add(defaultInvitationLifetime)
 		return &expiresAt, nil
 	}
 	if *hours < 0 {
@@ -285,7 +290,7 @@ func invitationExpiry(hours *int) (*time.Time, error) {
 	if *hours > 100000 {
 		return nil, fmt.Errorf("expiration hours exceed maximum limit")
 	}
-	expiresAt := time.Now().Add(time.Duration(*hours) * time.Hour)
+	expiresAt := xtime.UTCNow().Add(time.Duration(*hours) * time.Hour)
 	return &expiresAt, nil
 }
 

@@ -137,6 +137,7 @@ func SetupRoutes(server *Server, handlers Handlers, client *ent.Client, services
 		)
 		adminGroup.POST("/realtime/reconcile", middleware.WithTimeout(server.Config.RequestTimeout), handlers.Realtime.ReconcileAudit)
 		adminGroup.POST("/invitations", handlers.Invitation.Create)
+		adminGroup.POST("/invitations/revoke", handlers.Invitation.Revoke)
 
 		adminGroup.POST("/codex/oauth/start", handlers.Codex.StartOAuth)
 		adminGroup.POST("/codex/oauth/exchange", handlers.Codex.Exchange)
