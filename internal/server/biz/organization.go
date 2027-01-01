@@ -29,6 +29,7 @@ import (
 
 type OrganizationService struct {
 	*AbstractService
+
 	users *UserService
 }
 
