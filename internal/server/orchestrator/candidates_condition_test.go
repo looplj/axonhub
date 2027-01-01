@@ -166,6 +166,16 @@ func TestMatchesAssociationWhen_ContentFeatures(t *testing.T) {
 	require.False(t, matchesAssociationWhen(0, false, "", "", requestContentFeatures{}, nil, now, when))
 }
 
+func TestGeminiDecisionsAssociationInput(t *testing.T) {
+	const body = `{"input":[{"type":"image","data":"ignore"},{"type":"video","uri":"v"},{"type":"document","uri":"d"},{"type":"audio","uri":"a"},{"type":"text","text":"input"}],"questions":{"q":{"instructions":[{"type":"text","text":"instructions"}],"criteria":["rubric"]}}}`
+	req := &llm.Request{APIFormat: llm.APIFormatGeminiDecisions, Decisions: &llm.DecisionsRequest{Body: []byte(body)}}
+	require.True(t, detectRequestContentFeatures(req).hasAll())
+	require.EqualValues(t, estimateTokens("input")+estimateTokens("instructions")+estimateTokens("rubric"), estimatePromptTokens(req))
+	require.Equal(t, body, string(req.Decisions.Body))
+	req.Decisions.Body = []byte(`{"input":{"type":"image","uri":"u"}}`)
+	require.Equal(t, requestContentFeatures{hasImage: true}, detectRequestContentFeatures(req))
+}
+
 func TestDetectRequestContentFeatures(t *testing.T) {
 	req := &llm.Request{
 		Messages: []llm.Message{

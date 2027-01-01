@@ -89,7 +89,7 @@ func applyDecisionsPromptProtectionRules(req *llm.Request, rules []*ent.PromptPr
 			continue
 		}
 		matched := false
-		for _, field := range decisionsPromptFields(body) {
+		for _, field := range decisionsPromptFields(body, req.APIFormat) {
 			if !promptProtectionRuleAppliesToRole(rule.Settings.Scopes, field.role) || !MatchPromptProtectionRule(rule.Pattern, field.text) {
 				continue
 			}
@@ -112,13 +112,59 @@ func applyDecisionsPromptProtectionRules(req *llm.Request, rules []*ent.PromptPr
 	return PromptProtectionResult{Request: req, MatchedRules: matchedRules}
 }
 
+// GeminiDecisionsText returns the same model-visible text used for prompt protection.
+func GeminiDecisionsText(body []byte) []string {
+	fields := decisionsPromptFields(body, llm.APIFormatGeminiDecisions)
+	texts := make([]string, len(fields))
+	for i, field := range fields {
+		texts[i] = field.text
+	}
+	return texts
+}
+
 type decisionsPromptField struct {
 	path string
 	role string
 	text string
 }
 
-func decisionsPromptFields(body []byte) []decisionsPromptField {
+func decisionsPromptFields(body []byte, format llm.APIFormat) []decisionsPromptField {
+	if format == llm.APIFormatGeminiDecisions {
+		var fields []decisionsPromptField
+		add := func(path string, value gjson.Result) {
+			if value.Type == gjson.String {
+				fields = append(fields, decisionsPromptField{path: path, role: "user", text: value.String()})
+				return
+			}
+			for i, block := range value.Array() {
+				if block.Get("type").String() == "text" {
+					p := path
+					if value.IsArray() {
+						p += fmt.Sprintf(".%d", i)
+					}
+					fields = append(fields, decisionsPromptField{path: p + ".text", role: "user", text: block.Get("text").String()})
+				}
+			}
+		}
+		add("input", gjson.GetBytes(body, "input"))
+		gjson.GetBytes(body, "questions").ForEach(func(id, q gjson.Result) bool {
+			base := "questions." + gjson.Escape(id.String())
+			add(base+".instructions", q.Get("instructions"))
+			criteria := q.Get("criteria")
+			if criteria.IsArray() {
+				for i, rubric := range criteria.Array() {
+					add(fmt.Sprintf("%s.criteria.%d", base, i), rubric)
+				}
+			} else if criteria.IsObject() {
+				criteria.ForEach(func(key, description gjson.Result) bool {
+					add(base+".criteria."+gjson.Escape(key.String()), description)
+					return true
+				})
+			}
+			return true
+		})
+		return fields
+	}
 	if gjson.GetBytes(body, "input").Type == gjson.String {
 		return []decisionsPromptField{{path: "input", role: "user", text: gjson.GetBytes(body, "input").String()}}
 	}

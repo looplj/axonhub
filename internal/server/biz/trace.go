@@ -667,7 +667,7 @@ func requestToSegment(ctx context.Context, req *ent.Request) (*Segment, error) {
 			requestSpans = append(requestSpans, extractSpansFromModerationRequestBody(req.RequestBody, fmt.Sprintf("request-%d", req.ID))...)
 		} else if isAlphaSearchFormat(apiFormat) {
 			// Alpha search is an opaque provider payload; it is not message-shaped.
-		} else if apiFormat == llm.APIFormatOpenAIDecisions {
+		} else if apiFormat == llm.APIFormatOpenAIDecisions || apiFormat == llm.APIFormatGeminiDecisions {
 			requestSpans = append(requestSpans, extractSpansFromDecisionsRequestBody(req.RequestBody, fmt.Sprintf("request-%d", req.ID))...)
 		} else {
 			httpReq := &httpclient.Request{
@@ -753,7 +753,14 @@ func requestToSegment(ctx context.Context, req *ent.Request) (*Segment, error) {
 				}
 
 				segment.Metadata = extractMetadataFromResponse(unifiedResp)
-				if len(unifiedResp.Choices) > 0 && unifiedResp.Choices[0].Message != nil {
+				if apiFormat == llm.APIFormatGeminiDecisions && unifiedResp.Decisions != nil {
+					answers, _ := json.Marshal(unifiedResp.Decisions.GeminiAnswers)
+					now := time.Now()
+					responseSpans = append(responseSpans, Span{
+						ID: fmt.Sprintf("response-%d-answers", req.ID), Type: "text", StartTime: now, EndTime: now,
+						Value: &SpanValue{Text: &SpanText{Text: string(answers)}},
+					})
+				} else if len(unifiedResp.Choices) > 0 && unifiedResp.Choices[0].Message != nil {
 					responseSpans = append(responseSpans, extractSpansFromMessage(unifiedResp.Choices[0].Message, fmt.Sprintf("response-%d", req.ID))...)
 				}
 			}
@@ -768,8 +775,7 @@ func requestToSegment(ctx context.Context, req *ent.Request) (*Segment, error) {
 
 func extractSpansFromDecisionsRequestBody(body []byte, idPrefix string) []Span {
 	var wire struct {
-		Input     json.RawMessage   `json:"input"`
-		Questions []json.RawMessage `json:"questions"`
+		Input json.RawMessage `json:"input"`
 	}
 	if json.Unmarshal(body, &wire) != nil {
 		return nil
@@ -781,39 +787,47 @@ func extractSpansFromDecisionsRequestBody(body []byte, idPrefix string) []Span {
 			spans = append(spans, decisionsUserQuerySpan(idPrefix, text))
 		}
 	} else {
-		var items []struct {
-			Role    string            `json:"role"`
+		type inputBlock struct {
 			Type    string            `json:"type"`
 			Text    string            `json:"text"`
 			Content []json.RawMessage `json:"content"`
 		}
-		if json.Unmarshal(wire.Input, &items) == nil {
-			for _, item := range items {
-				for _, raw := range item.Content {
-					var part struct {
-						Type     string `json:"type"`
-						Text     string `json:"text"`
-						ImageURL string `json:"image_url"`
-					}
-					if json.Unmarshal(raw, &part) != nil {
-						continue
-					}
-					switch part.Type {
-					case "input_text":
-						if part.Text != "" {
-							spans = append(spans, decisionsUserQuerySpan(idPrefix, part.Text))
-						}
-					case "input_image":
-						spans = append(spans, decisionsImageSpan(idPrefix))
-					}
+		var items []inputBlock
+		if len(wire.Input) > 0 && wire.Input[0] == '{' {
+			items = make([]inputBlock, 1)
+			if json.Unmarshal(wire.Input, &items[0]) != nil {
+				return nil
+			}
+		} else if json.Unmarshal(wire.Input, &items) != nil {
+			return nil
+		}
+		for _, item := range items {
+			if item.Type == "image" {
+				spans = append(spans, decisionsImageSpan(idPrefix))
+			}
+			for _, raw := range item.Content {
+				var part struct {
+					Type     string `json:"type"`
+					Text     string `json:"text"`
+					ImageURL string `json:"image_url"`
 				}
-				if item.Text != "" {
-					spans = append(spans, decisionsUserQuerySpan(idPrefix, item.Text))
+				if json.Unmarshal(raw, &part) != nil {
+					continue
 				}
+				switch part.Type {
+				case "input_text":
+					if part.Text != "" {
+						spans = append(spans, decisionsUserQuerySpan(idPrefix, part.Text))
+					}
+				case "input_image":
+					spans = append(spans, decisionsImageSpan(idPrefix))
+				}
+			}
+			if item.Text != "" {
+				spans = append(spans, decisionsUserQuerySpan(idPrefix, item.Text))
 			}
 		}
 	}
-	_ = wire.Questions
 	return spans
 }
 
@@ -1671,6 +1685,8 @@ func getOutboundTransformer(format llm.APIFormat) (transformer.Outbound, error) 
 		return interactions.NewOutboundTransformerWithConfig(interactions.Config{
 			BaseURL: "https://generativelanguage.googleapis.com", APIKeyProvider: auth.NewStaticKeyProvider("dummy"),
 		})
+	case llm.APIFormatGeminiDecisions:
+		return gemini.NewDecisionsOutbound("", "", auth.NewStaticKeyProvider("dummy")), nil
 	case llm.APIFormatOpenAIDecisions:
 		return decisions.NewOutboundTransformer("https://api.openai.com/v1", "dummy")
 	default:

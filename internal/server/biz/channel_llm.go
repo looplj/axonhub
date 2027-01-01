@@ -262,6 +262,7 @@ func (svc *ChannelService) buildChannelWithOutbounds(c *ent.Channel, apiKeyOverr
 		}
 
 		if ((c.Type != channel.TypeXai && c.Type != channel.TypeOpencode) || ep.APIFormat == ch.Outbound.APIFormat().String()) &&
+			ep.APIFormat != llm.APIFormatGeminiDecisions.String() &&
 			(c.Type != channel.TypeMistralStudio || !isResponsesEndpoint(ep.APIFormat)) &&
 			(c.Type != channel.TypeCodex || !isNativeImageFormat(ep.APIFormat)) &&
 			(c.Type != channel.TypeCodex || !isResponsesEndpoint(ep.APIFormat) || ep.APIFormat == ch.Outbound.APIFormat().String()) {
@@ -729,6 +730,13 @@ func (svc *ChannelService) buildNonDefaultEndpointOutbound(
 				EndpointPath:                 ep.Path,
 				OmitImplicitBudgetWithEffort: isBailianChannelType(c.Type),
 			})
+		})
+	case llm.APIFormatGeminiDecisions.String():
+		if c.Type != channel.TypeGemini {
+			return nil, errors.New("Gemini Decisions requires a Gemini Developer API channel")
+		}
+		return withAPIKey(func(provider auth.APIKeyProvider) (transformer.Outbound, error) {
+			return gemini.NewDecisionsOutbound(baseURL, ep.Path, provider), nil
 		})
 	case llm.APIFormatGeminiInteractions.String():
 		if c.Type == channel.TypeGeminiVertex {

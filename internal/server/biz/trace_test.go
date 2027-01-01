@@ -458,6 +458,19 @@ func TestTraceService_ImageGenerationTrace(t *testing.T) {
 	require.Equal(t, int64(46), *traceRoot.Metadata.TotalTokens)
 }
 
+func TestGeminiDecisionsTrace(t *testing.T) {
+	segment, err := requestToSegment(t.Context(), &ent.Request{
+		Format:       llm.APIFormatGeminiDecisions.String(),
+		RequestBody:  []byte(`{"input":{"type":"text","text":"fact"},"questions":{"q0":{"type":"noul","instructions":"Is this true?"}}}`),
+		ResponseBody: []byte(`{"answers":{"q0":{"noul":0.93}},"usage":{"total_input_tokens":42,"total_output_tokens":0,"total_tokens":42}}`),
+	})
+	require.NoError(t, err)
+	require.Equal(t, "fact", *segment.FirstUserQuery())
+	require.JSONEq(t, `{"q0":{"noul":0.93}}`, *segment.FirstText())
+	require.EqualValues(t, 42, *segment.Metadata.InputTokens)
+	require.EqualValues(t, 42, *segment.Metadata.TotalTokens)
+}
+
 func TestDecisionsTraceRedactsInlineImages(t *testing.T) {
 	requestSpans := extractSpansFromDecisionsRequestBody([]byte(`{"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"choose a department"},{"type":"input_image","image_url":"data:image/png;base64,secret"}]}],"questions":[{"type":"choice","name":"department"},{"type":"ranking","name":"priority"}]}`), "request-1")
 	require.NotEmpty(t, requestSpans)

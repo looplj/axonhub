@@ -35,7 +35,11 @@ func TestGeminiChannel_BuildChannelWithOutbounds(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, built)
 	require.NotNil(t, built.Outbound)
-	require.Len(t, built.Outbounds, 2)
+	require.Len(t, built.Outbounds, 3)
+
+	decisions, err := BuildOutboundByAPIFormat(built, llm.APIFormatGeminiDecisions.String())
+	require.NoError(t, err)
+	require.Equal(t, llm.APIFormatGeminiDecisions, decisions.APIFormat())
 
 	require.Equal(t, llm.APIFormatGeminiContents, built.Outbound.APIFormat())
 

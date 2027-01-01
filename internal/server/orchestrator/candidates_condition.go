@@ -6,6 +6,7 @@ import (
 	"unicode"
 
 	"github.com/samber/lo"
+	"github.com/tidwall/gjson"
 
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/objects"
@@ -201,6 +202,22 @@ func detectRequestContentFeatures(req *llm.Request) requestContentFeatures {
 		return features
 	}
 
+	if req.APIFormat == llm.APIFormatGeminiDecisions && req.Decisions != nil {
+		for _, block := range gjson.GetBytes(req.Decisions.Body, "input").Array() {
+			switch block.Get("type").String() {
+			case "image":
+				features.hasImage = true
+			case "video":
+				features.hasVideo = true
+			case "audio":
+				features.hasAudio = true
+			case "document":
+				features.hasDocument = true
+			}
+		}
+		return features
+	}
+
 	for _, message := range req.Messages {
 		for _, part := range message.Content.MultipleContent {
 			switch {
@@ -233,6 +250,12 @@ func estimatePromptTokens(req *llm.Request) int64 {
 	}
 
 	total := 0
+	if req.APIFormat == llm.APIFormatGeminiDecisions && req.Decisions != nil {
+		for _, text := range biz.GeminiDecisionsText(req.Decisions.Body) {
+			total += estimateTokens(text)
+		}
+		return int64(total)
+	}
 	for _, message := range req.Messages {
 		total += estimateTokens(message.Role)
 		total += estimateTokensPtr(message.Name)

@@ -27,6 +27,8 @@ const (
 	RequestTypeSystemOne RequestType = "systemone"
 	// RequestTypeDecisions represents an OpenAI Decisions request.
 	RequestTypeDecisions RequestType = "decisions"
+	// Gemini uses keyed questions and answers, not OpenAI Decisions arrays.
+	RequestTypeGeminiDecisions RequestType = "gemini_decisions"
 )
 
 // AllRequestTypes returns all declared RequestType values. The caller owns the returned slice.
@@ -46,6 +48,7 @@ func AllRequestTypes() []RequestType {
 		RequestTypeAlphaSearch,
 		RequestTypeSystemOne,
 		RequestTypeDecisions,
+		RequestTypeGeminiDecisions,
 		RequestTypeRealtime,
 	}
 }
@@ -80,6 +83,7 @@ const (
 	APIFormatOpenAIAlphaSearch   APIFormat = "openai/alpha_search"
 	APIFormatGeminiContents      APIFormat = "gemini/contents"
 	APIFormatGeminiInteractions  APIFormat = "gemini/interactions"
+	APIFormatGeminiDecisions     APIFormat = "gemini/decisions"
 	APIFormatAnthropicMessage    APIFormat = "anthropic/messages"
 	APIFormatAiSDKText           APIFormat = "aisdk/text"
 	APIFormatAiSDKDataStream     APIFormat = "aisdk/datastream"
@@ -125,6 +129,7 @@ func AllAPIFormats() []APIFormat {
 		APIFormatOpenAIAlphaSearch,
 		APIFormatGeminiContents,
 		APIFormatGeminiInteractions,
+		APIFormatGeminiDecisions,
 		APIFormatAnthropicMessage,
 		APIFormatAiSDKText,
 		APIFormatAiSDKDataStream,

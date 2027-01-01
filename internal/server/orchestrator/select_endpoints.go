@@ -9,6 +9,7 @@ import (
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/server/biz"
 	"github.com/looplj/axonhub/llm"
+	"github.com/looplj/axonhub/llm/transformer/decisionbridge"
 	openairt "github.com/looplj/axonhub/llm/transformer/openai/realtime"
 )
 
@@ -104,6 +105,16 @@ func selectAPIFormat(
 			}
 		}
 
+		// Translation requires a compatible payload, not just a model match.
+		switch req.RequestType {
+		case llm.RequestTypeGeminiDecisions, llm.RequestTypeSystemOne, llm.RequestTypeDecisions:
+			for _, ep := range endpoints {
+				if decisionbridge.CanConvert(req, llm.APIFormat(ep.APIFormat)) {
+					return ep.APIFormat
+				}
+			}
+		}
+
 		if requiresExplicitEndpoint(req.RequestType) {
 			return ""
 		}
@@ -140,6 +151,7 @@ func requiresExplicitEndpoint(requestType llm.RequestType) bool {
 	return requestType == llm.RequestTypeRealtime ||
 		requestType == llm.RequestTypeAlphaSearch ||
 		requestType == llm.RequestTypeDecisions ||
+		requestType == llm.RequestTypeGeminiDecisions ||
 		requestType == llm.RequestTypeSystemOne
 }
 

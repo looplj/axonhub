@@ -170,11 +170,12 @@ func TestDefaultEndpointsForChannelType_UseLLMAPIFormatValues(t *testing.T) {
 			expected: []string{llm.APIFormatJinaRerank.String(), llm.APIFormatJinaEmbedding.String()},
 		},
 		{
-			name: "gemini exposes contents and embeddings",
+			name: "gemini exposes contents, embeddings and decisions",
 			typ:  channel.TypeGemini,
 			expected: []string{
 				llm.APIFormatGeminiContents.String(),
 				llm.APIFormatGeminiEmbedding.String(),
+				llm.APIFormatGeminiDecisions.String(),
 			},
 		},
 		{

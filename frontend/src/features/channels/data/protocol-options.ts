@@ -97,6 +97,7 @@ export function getConfigurableApiFormatsForChannelType(
   const filtered = configurableFormats
     .filter((format) => supportsSystemOne || format !== 'typesafe/systemone')
     .filter((format) => supportsDecisions || format !== 'openai/decisions')
+    .filter((format) => channelType === 'gemini' || format !== 'gemini/decisions')
     .filter((format) => channelType !== 'codex' || !isResponsesFamilyFormat(format))
     .filter((format) => format !== QWEN_REALTIME_API_FORMAT && format !== 'openai/realtime-ws' && format !== 'openai/realtime');
   if (['zenmux', 'zenmux_responses', 'zenmux_anthropic', 'zenmux_gemini', 'zenmux_video'].includes(channelType)) {
