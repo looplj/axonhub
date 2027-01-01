@@ -83,6 +83,7 @@ func normalizePolicy(p BillingPolicy) (BillingPolicy, error) {
 	}
 	return p, nil
 }
+
 func (s *OrganizationService) BillingPolicy(ctx context.Context, id int) (BillingPolicy, error) {
 	if _, err := s.admin(ctx, id); err != nil {
 		return BillingPolicy{}, err
@@ -100,7 +101,8 @@ func (s *OrganizationService) BillingPolicy(ctx context.Context, id int) (Billin
 	}
 	return normalizePolicy(p)
 }
-func decodeBillingPolicy(raw map[string]interface{}, out *BillingPolicy) error {
+
+func decodeBillingPolicy(raw map[string]any, out *BillingPolicy) error {
 	// Ent scans untyped JSON numbers as float64. Read older objects directly.
 	if encoded, ok := raw["policyV1"].(string); ok {
 		return json.Unmarshal([]byte(encoded), out)
@@ -111,6 +113,7 @@ func decodeBillingPolicy(raw map[string]interface{}, out *BillingPolicy) error {
 	}
 	return json.Unmarshal(b, out)
 }
+
 func (s *OrganizationService) SetBillingPolicy(ctx context.Context, id int, p BillingPolicy) error {
 	if _, err := s.owner(ctx); err != nil {
 		return err
@@ -137,12 +140,13 @@ func (s *OrganizationService) SetBillingPolicy(ctx context.Context, id int, p Bi
 		return runErr
 	})
 }
-func mapBillingPolicy(p BillingPolicy) (map[string]interface{}, error) {
+
+func mapBillingPolicy(p BillingPolicy) (map[string]any, error) {
 	b, err := json.Marshal(p)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]interface{}{"policyV1": string(b)}, nil
+	return map[string]any{"policyV1": string(b)}, nil
 }
 
 func (s *OrganizationService) Reserve(ctx context.Context, in ReservationInput) (ReservationResult, error) {
@@ -267,9 +271,11 @@ func (s *OrganizationService) reserveForUser(ctx context.Context, in Reservation
 	}
 	return out, err
 }
+
 func (s *OrganizationService) Settle(ctx context.Context, reservationID string, amount int64) error {
 	return s.finishReservation(ctx, reservationID, amount, organizationreservation.StatusSettled)
 }
+
 func (s *OrganizationService) Release(ctx context.Context, reservationID string) error {
 	return s.finishReservation(ctx, reservationID, 0, organizationreservation.StatusReleased)
 }
@@ -298,9 +304,10 @@ func (s *OrganizationService) FinishForUser(ctx context.Context, reservationID s
 	}
 	return s.Settle(ctx, reservationID, amount)
 }
+
 func (s *OrganizationService) finishReservation(ctx context.Context, id string, amount int64, status organizationreservation.Status) error {
 	var err error
-	for attempt := 0; attempt < 3; attempt++ {
+	for range 3 {
 		err = s.finishReservationOnce(ctx, id, amount, status)
 		if err == nil {
 			return nil

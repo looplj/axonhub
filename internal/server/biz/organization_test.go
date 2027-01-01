@@ -265,7 +265,7 @@ func TestOrganizationPolicyPrecision(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, policy, got)
 	var legacy BillingPolicy
-	require.NoError(t, decodeBillingPolicy(map[string]interface{}{"tariffs": map[string]interface{}{"model": float64(10)}}, &legacy))
+	require.NoError(t, decodeBillingPolicy(map[string]any{"tariffs": map[string]any{"model": float64(10)}}, &legacy))
 	require.Equal(t, int64(10), legacy.Tariffs["model"])
 }
 
