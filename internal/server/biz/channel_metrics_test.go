@@ -818,6 +818,16 @@ func TestParseDBTime(t *testing.T) {
 		wantErr bool
 	}{
 		{
+			name:  "numeric zone with fractional hour offset",
+			value: "2026-04-18 07:41:37.123 +0530 +0530",
+			want:  time.Date(2026, 4, 18, 2, 11, 37, 123000000, time.UTC),
+		},
+		{
+			name:  "negative numeric zone",
+			value: "2026-04-18 07:41:37 -0400 -0400",
+			want:  time.Date(2026, 4, 18, 11, 41, 37, 0, time.UTC),
+		},
+		{
 			name:  "current driver String() format",
 			value: now.Format("2006-01-02 15:04:05.999999999 -0700 MST"),
 			want:  now,
