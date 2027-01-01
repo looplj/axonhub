@@ -3,7 +3,6 @@ package jina
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 
@@ -11,6 +10,7 @@ import (
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/streams"
 	"github.com/looplj/axonhub/llm/transformer"
+	"github.com/looplj/axonhub/llm/transformer/openai"
 )
 
 // RerankInboundTransformer implements the inbound transformer for Jina Rerank API.
@@ -138,44 +138,12 @@ func (t *RerankInboundTransformer) TransformResponse(
 }
 
 // TransformError transforms unified error response to HTTP error response.
+// Jina errors use the OpenAI error envelope, so share its status code mapping.
 func (t *RerankInboundTransformer) TransformError(
 	ctx context.Context,
 	err error,
 ) *httpclient.Error {
-	if err == nil {
-		return &httpclient.Error{
-			StatusCode: http.StatusInternalServerError,
-			Body:       []byte(`{"error":{"message":"Internal server error","type":"api_error"}}`),
-		}
-	}
-
-	// Try to extract ResponseError if possible
-	var respErr *llm.ResponseError
-	if errors.As(err, &respErr) {
-		// Build error response body
-		errorBody := map[string]any{
-			"error": respErr.Detail,
-		}
-
-		body, marshalErr := json.Marshal(errorBody)
-		if marshalErr != nil {
-			return &httpclient.Error{
-				StatusCode: http.StatusInternalServerError,
-				Body:       []byte(`{"error":{"message":"Failed to marshal error","type":"api_error"}}`),
-			}
-		}
-
-		return &httpclient.Error{
-			StatusCode: respErr.StatusCode,
-			Body:       body,
-		}
-	}
-
-	// Generic error handling
-	return &httpclient.Error{
-		StatusCode: http.StatusInternalServerError,
-		Body:       []byte(`{"error":{"message":"Internal server error","type":"api_error"}}`),
-	}
+	return openai.NewInboundTransformer().TransformError(ctx, err)
 }
 
 // TransformStream - Rerank doesn't support streaming.
