@@ -208,6 +208,59 @@ func TestQuotaRoutingGate_ignoreQuota_keeps_exhausted_channel(t *testing.T) {
 	require.Zero(t, gate.DroppedCount())
 }
 
+func TestSelectCandidates_excludesPausedChannelsWithoutQuotaProvider(t *testing.T) {
+	paused := quotaRoutingCandidate(1, "")
+	paused.Channel.RoutingPaused = true
+	active := quotaRoutingCandidate(2, "")
+	inbound := &PersistentInboundTransformer{state: &PersistenceState{
+		CandidateSelector: &staticChannelSelector{candidates: []*ChannelModelsCandidate{paused, active}},
+		APIKey:            &ent.APIKey{},
+		Settings:          &RequestSettings{QuotaRouting: biz.QuotaRoutingSettings{DefaultMode: objects.QuotaRoutingModeRemoveOnExhausted}},
+	}}
+
+	_, err := selectCandidates(inbound, nil).OnInboundLlmRequest(context.Background(), &llm.Request{Model: "model"})
+
+	require.NoError(t, err)
+	require.Equal(t, []int{2}, quotaRoutingIDs(inbound.state.ChannelModelsCandidates))
+}
+
+func TestSelectCandidates_ignoreQuotaStillExcludesPausedChannels(t *testing.T) {
+	paused := quotaRoutingCandidate(1, objects.QuotaRoutingModeIgnoreQuota)
+	paused.Channel.RoutingPaused = true
+	active := quotaRoutingCandidate(2, objects.QuotaRoutingModeIgnoreQuota)
+	provider := &mockQuotaStatusProvider{statuses: map[int]*biz.QuotaChannelStatus{
+		1: quotaExhaustedStatus(),
+		2: quotaExhaustedStatus(),
+	}}
+	inbound := &PersistentInboundTransformer{state: &PersistenceState{
+		CandidateSelector: &staticChannelSelector{candidates: []*ChannelModelsCandidate{paused, active}},
+		APIKey:            &ent.APIKey{},
+		Settings:          &RequestSettings{QuotaRouting: biz.QuotaRoutingSettings{DefaultMode: objects.QuotaRoutingModeRemoveOnExhausted}},
+	}}
+
+	_, err := selectCandidates(inbound, provider).OnInboundLlmRequest(context.Background(), &llm.Request{Model: "model"})
+
+	require.NoError(t, err)
+	require.Equal(t, []int{2}, quotaRoutingIDs(inbound.state.ChannelModelsCandidates))
+}
+
+func TestSelectCandidates_pausedOnlyCandidateDoesNotReportQuotaExhausted(t *testing.T) {
+	paused := quotaRoutingCandidate(1, "")
+	paused.Channel.RoutingPaused = true
+	inbound := &PersistentInboundTransformer{state: &PersistenceState{
+		CandidateSelector: &staticChannelSelector{candidates: []*ChannelModelsCandidate{paused}},
+		APIKey:            &ent.APIKey{},
+		Settings:          &RequestSettings{QuotaRouting: biz.QuotaRoutingSettings{DefaultMode: objects.QuotaRoutingModeRemoveOnExhausted}},
+	}}
+	provider := &mockQuotaStatusProvider{statuses: map[int]*biz.QuotaChannelStatus{1: quotaRoutingStatus(providerquotastatus.StatusAvailable)}}
+
+	_, err := selectCandidates(inbound, provider).OnInboundLlmRequest(context.Background(), &llm.Request{Model: "model"})
+
+	require.ErrorIs(t, err, biz.ErrInvalidModel)
+	var quotaErr *QuotaExhaustedError
+	require.False(t, errors.As(err, &quotaErr))
+}
+
 func TestQuotaRoutingGate_unknown_channel_mode_fails_closed(t *testing.T) {
 	// Given
 	gate := NewQuotaRoutingGate(&mockQuotaStatusProvider{statuses: map[int]*biz.QuotaChannelStatus{

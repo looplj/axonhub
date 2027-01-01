@@ -99,6 +99,7 @@ server:
   sse_keep_alive:
     enabled: true
     interval: 30s
+    before_first_token: true
 `)
 
 	cfg, _, err := loadConfig(configFile)
@@ -110,6 +111,9 @@ server:
 	}
 	if cfg.APIServer.SSEKeepAlive.Interval != 30*time.Second {
 		t.Fatalf("SSE keep-alive interval = %s, want 30s", cfg.APIServer.SSEKeepAlive.Interval)
+	}
+	if !cfg.APIServer.SSEKeepAlive.BeforeFirstToken {
+		t.Fatal("SSE keep-alive before_first_token should be enabled")
 	}
 }
 
@@ -125,6 +129,9 @@ func TestSSEKeepAliveDefaultsToDisabled(t *testing.T) {
 	}
 	if cfg.APIServer.SSEKeepAlive.Interval != 15*time.Second {
 		t.Fatalf("SSE keep-alive interval = %s, want 15s", cfg.APIServer.SSEKeepAlive.Interval)
+	}
+	if cfg.APIServer.SSEKeepAlive.BeforeFirstToken {
+		t.Fatal("SSE keep-alive before_first_token should default to disabled")
 	}
 }
 

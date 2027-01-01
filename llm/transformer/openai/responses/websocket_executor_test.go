@@ -2505,6 +2505,64 @@ func TestWebSocketExecutorCloseClosesIdleConnections(t *testing.T) {
 	require.False(t, executor.cleanupScheduled)
 }
 
+func TestWebSocketExecutorCloseAtLeaseRelease(t *testing.T) {
+	for _, order := range []string{"release-first", "close-first"} {
+		t.Run(order, func(t *testing.T) {
+			peerDone := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, err := websocket.Accept(w, r, nil)
+				if !assertCoderPeer(t, err) {
+					return
+				}
+				defer conn.CloseNow()
+				_, _, _ = conn.Read(r.Context())
+				close(peerDone)
+			}))
+			defer server.Close()
+
+			executor := NewWebSocketExecutor(nil)
+			defer executor.Close()
+			ctx, cancel := context.WithTimeout(webSocketTestContext(), 5*time.Second)
+			defer cancel()
+			lease, err := executor.acquire(ctx, &httpclient.Request{}, "ws"+strings.TrimPrefix(server.URL, "http"), http.Header{
+				webSocketSessionHeader: []string{"close-at-release"},
+			})
+			require.NoError(t, err)
+			require.NotNil(t, lease.pooled)
+			defer lease.pooled.close()
+
+			switch order {
+			case "release-first":
+				// Close can run as soon as the pool returns control to the lease.
+				// The caller must not have to clear inFlight after that point.
+				executor.releasePooled(lease.pooled, false)
+				require.NoError(t, executor.Close())
+			case "close-first":
+				require.NoError(t, executor.Close())
+				require.NoError(t, lease.conn.Ping(ctx), "an active lease must remain usable")
+				lease.release(false)
+			}
+
+			executor.mu.Lock()
+			remaining := len(executor.pool)
+			executor.mu.Unlock()
+			require.Zero(t, remaining, "a closed pool must drop its last returned connection")
+			require.True(t, lease.pooled.isClosed())
+			require.Empty(t, lease.pooled.inFlight)
+			select {
+			case <-lease.receiver.done:
+			case <-ctx.Done():
+				t.Fatal("upstream reader did not stop after shutdown and release")
+			}
+			select {
+			case <-peerDone:
+			case <-ctx.Done():
+				t.Fatal("upstream connection remained open after shutdown and release")
+			}
+		})
+	}
+}
+
 func TestNormalizeWebSocketEventFlattensNestedError(t *testing.T) {
 	raw := []byte(`{"type":"error","status":400,"error":{"type":"invalid_request_error","message":"bad request","param":"model","code":"bad_model"}}`)
 

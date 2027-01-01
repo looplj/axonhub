@@ -402,6 +402,14 @@ func TestMapSizeToAspectRatio(t *testing.T) {
 		{"1024x1536", "2:3"},
 		{"1024x768", "4:3"},
 		{"768x1024", "3:4"},
+		{"2048x1152", "16:9"},
+		{"1152x2048", "9:16"},
+		{"4096x3072", "4:3"},
+		{"3072x4096", "3:4"},
+		{"1280x720", "16:9"},
+		{"720x1280", "9:16"},
+		{"1024x1280", "4:5"},
+		{"2560x1080", "21:9"},
 		{"16:9", "16:9"},
 		{"unknown", "1:1"},
 	}
@@ -435,6 +443,35 @@ func TestMapSizeToAspectRatio(t *testing.T) {
 
 			aspectRatio := imageConfig["aspectRatio"].(string)
 			require.Equal(t, tt.expected, aspectRatio)
+		})
+	}
+}
+
+func TestTransformRequest_ImageAspectRatio(t *testing.T) {
+	transformer, err := gemini.NewOutboundTransformer("https://generativelanguage.googleapis.com", "test-api-key")
+	require.NoError(t, err)
+
+	for _, size := range []string{"", "1024x1024"} {
+		t.Run("size="+size, func(t *testing.T) {
+			req, err := transformer.TransformRequest(context.Background(), &llm.Request{
+				Model:       "gemini-2.5-flash-image",
+				RequestType: llm.RequestTypeImage,
+				Image: &llm.ImageRequest{
+					Prompt:      "test",
+					Size:        size,
+					AspectRatio: "21:9",
+				},
+			})
+			require.NoError(t, err)
+
+			var body struct {
+				GenerationConfig struct {
+					ImageConfig gemini.ImageConfig `json:"imageConfig"`
+				} `json:"generationConfig"`
+			}
+
+			require.NoError(t, json.Unmarshal(req.Body, &body))
+			require.Equal(t, "21:9", body.GenerationConfig.ImageConfig.AspectRatio)
 		})
 	}
 }

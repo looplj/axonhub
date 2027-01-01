@@ -371,6 +371,13 @@ type Message struct {
 
 	// user, assistant, system, tool, developer
 	Role string `json:"role,omitempty"`
+
+	// ResponsesPhase preserves the phase of an OpenAI Responses assistant input item.
+	ResponsesPhase *string `json:"-"`
+
+	// ResponsesOrder is set only on messages reordered for Chat tool adjacency.
+	ResponsesOrder *ResponsesMessageOrder `json:"-"`
+
 	// Content of the message.
 	// string or []ContentPart, be careful about the omitzero tag, it required.
 	// Some framework may depended on the behavior, we should not response the field if not present.
@@ -438,6 +445,18 @@ type Message struct {
 	// should emit them in place; others (OpenAI Chat Completions, plain text
 	// UIs) can safely drop the field.
 	InlineToolResults []InlineToolResult `json:"inline_tool_results,omitempty"`
+}
+
+// ResponsesMessageOrder records positions, never the original message contents.
+type ResponsesMessageOrder struct {
+	Group        *ResponsesMessageGroup
+	GroupedIndex int
+}
+
+// ResponsesMessageGroup describes one contiguous run affected by result
+// hoisting. InputOrder indexes the Chat messages in original Responses order.
+type ResponsesMessageGroup struct {
+	InputOrder []int
 }
 
 // ReasoningItem is an ordered, provider-neutral reasoning item.
