@@ -33,6 +33,8 @@ const (
 	FieldName = "name"
 	// FieldStatus holds the string denoting the status field in the database.
 	FieldStatus = "status"
+	// FieldRoutingPaused holds the string denoting the routing_paused field in the database.
+	FieldRoutingPaused = "routing_paused"
 	// FieldCredentials holds the string denoting the credentials field in the database.
 	FieldCredentials = "credentials"
 	// FieldDisabledAPIKeys holds the string denoting the disabled_api_keys field in the database.
@@ -133,6 +135,7 @@ var Columns = []string{
 	FieldBaseURL,
 	FieldName,
 	FieldStatus,
+	FieldRoutingPaused,
 	FieldCredentials,
 	FieldDisabledAPIKeys,
 	FieldSupportedModels,
@@ -178,6 +181,8 @@ var (
 	UpdateDefaultUpdatedAt func() time.Time
 	// DefaultDeletedAt holds the default value on creation for the "deleted_at" field.
 	DefaultDeletedAt int
+	// DefaultRoutingPaused holds the default value on creation for the "routing_paused" field.
+	DefaultRoutingPaused bool
 	// DefaultDisabledAPIKeys holds the default value on creation for the "disabled_api_keys" field.
 	DefaultDisabledAPIKeys []objects.DisabledAPIKey
 	// DefaultManualModels holds the default value on creation for the "manual_models" field.
@@ -367,6 +372,11 @@ func ByName(opts ...sql.OrderTermOption) OrderOption {
 // ByStatus orders the results by the status field.
 func ByStatus(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldStatus, opts...).ToFunc()
+}
+
+// ByRoutingPaused orders the results by the routing_paused field.
+func ByRoutingPaused(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldRoutingPaused, opts...).ToFunc()
 }
 
 // ByAutoSyncSupportedModels orders the results by the auto_sync_supported_models field.

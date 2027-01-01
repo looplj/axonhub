@@ -21,12 +21,12 @@ import {
   useChannelProbeData,
   type ChannelListColumnVisibility,
 } from './data/channels';
-import { getProvider } from './data/config_channels';
+import { CHANNEL_TYPE_TO_PROVIDER } from './data/config_channels';
 import { filterChannelTypesByProvider } from './data/channel-tabs';
-import type { ChannelType } from './data/schema';
 import { useQuotaRoutingSettings } from '@/features/system/data/system';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '@/stores/authStore';
+import { DEFAULT_STATUSES } from '@/lib/archive-visibility';
 
 const ChannelsDialogs = lazy(() => import('./components/channels-dialogs').then((m) => ({ default: m.ChannelsDialogs })));
 
@@ -94,7 +94,8 @@ function ChannelsContent() {
   }, [showTypeTabs, selectedTypeTab, resetCursor]);
 
   // Fetch channel types for tabs
-  const { data: channelTypeCounts = [] } = useChannelTypes(statusFilter.length > 0 ? statusFilter : ['enabled', 'disabled']);
+  const resolvedStatusFilter = useMemo(() => (statusFilter.length > 0 ? statusFilter : [...DEFAULT_STATUSES]), [statusFilter]);
+  const { data: channelTypeCounts = [] } = useChannelTypes(resolvedStatusFilter);
 
   // Fetch error channels count independently
   const { data: errorCount = 0 } = useErrorChannelsCount();
@@ -102,10 +103,10 @@ function ChannelsContent() {
   // Debounce the name filter to avoid excessive API calls
   const debouncedNameFilter = useDebounce(nameFilter, 300);
 
-  // Get types for the selected tab using the provider identity mapping
-  const tabFilteredTypes = useMemo(() => {
-    return filterChannelTypesByProvider(channelTypeCounts, selectedTypeTab, (type) => getProvider(type as ChannelType));
-  }, [selectedTypeTab, channelTypeCounts]);
+  const tabFilteredTypes = useMemo(
+    () => filterChannelTypesByProvider(selectedTypeTab, CHANNEL_TYPE_TO_PROVIDER),
+    [selectedTypeTab]
+  );
 
   // Build where clause with filters using useMemo
   const whereClause = useMemo(() => {
@@ -122,17 +123,12 @@ function ChannelsContent() {
     if (combinedTypeFilter.length > 0) {
       where.typeIn = Array.from(new Set(combinedTypeFilter)); // Remove duplicates
     }
-    if (statusFilter.length > 0) {
-      where.statusIn = statusFilter;
-    } else {
-      // By default, exclude archived channels when no status filter is applied
-      where.statusIn = ['enabled', 'disabled'];
-    }
+    where.statusIn = resolvedStatusFilter;
     if (showErrorOnly) {
       where.errorMessageNotNil = true;
     }
     return Object.keys(where).length > 0 ? where : undefined;
-  }, [debouncedNameFilter, tabFilteredTypes, statusFilter, showErrorOnly]);
+  }, [debouncedNameFilter, tabFilteredTypes, typeFilter, resolvedStatusFilter, showErrorOnly]);
 
   const currentOrderBy = useMemo(() => {
     if (sorting.length === 0) {
