@@ -126,6 +126,20 @@ func (_u *ChannelUpdate) SetNillableStatus(v *channel.Status) *ChannelUpdate {
 	return _u
 }
 
+// SetRoutingPaused sets the "routing_paused" field.
+func (_u *ChannelUpdate) SetRoutingPaused(v bool) *ChannelUpdate {
+	_u.mutation.SetRoutingPaused(v)
+	return _u
+}
+
+// SetNillableRoutingPaused sets the "routing_paused" field if the given value is not nil.
+func (_u *ChannelUpdate) SetNillableRoutingPaused(v *bool) *ChannelUpdate {
+	if v != nil {
+		_u.SetRoutingPaused(*v)
+	}
+	return _u
+}
+
 // SetCredentials sets the "credentials" field.
 func (_u *ChannelUpdate) SetCredentials(v objects.ChannelCredentials) *ChannelUpdate {
 	_u.mutation.SetCredentials(v)
@@ -714,6 +728,9 @@ func (_u *ChannelUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if value, ok := _u.mutation.Status(); ok {
 		_spec.SetField(channel.FieldStatus, field.TypeEnum, value)
 	}
+	if value, ok := _u.mutation.RoutingPaused(); ok {
+		_spec.SetField(channel.FieldRoutingPaused, field.TypeBool, value)
+	}
 	if value, ok := _u.mutation.Credentials(); ok {
 		_spec.SetField(channel.FieldCredentials, field.TypeJSON, value)
 	}
@@ -1184,6 +1201,20 @@ func (_u *ChannelUpdateOne) SetStatus(v channel.Status) *ChannelUpdateOne {
 func (_u *ChannelUpdateOne) SetNillableStatus(v *channel.Status) *ChannelUpdateOne {
 	if v != nil {
 		_u.SetStatus(*v)
+	}
+	return _u
+}
+
+// SetRoutingPaused sets the "routing_paused" field.
+func (_u *ChannelUpdateOne) SetRoutingPaused(v bool) *ChannelUpdateOne {
+	_u.mutation.SetRoutingPaused(v)
+	return _u
+}
+
+// SetNillableRoutingPaused sets the "routing_paused" field if the given value is not nil.
+func (_u *ChannelUpdateOne) SetNillableRoutingPaused(v *bool) *ChannelUpdateOne {
+	if v != nil {
+		_u.SetRoutingPaused(*v)
 	}
 	return _u
 }
@@ -1805,6 +1836,9 @@ func (_u *ChannelUpdateOne) sqlSave(ctx context.Context) (_node *Channel, err er
 	}
 	if value, ok := _u.mutation.Status(); ok {
 		_spec.SetField(channel.FieldStatus, field.TypeEnum, value)
+	}
+	if value, ok := _u.mutation.RoutingPaused(); ok {
+		_spec.SetField(channel.FieldRoutingPaused, field.TypeBool, value)
 	}
 	if value, ok := _u.mutation.Credentials(); ok {
 		_spec.SetField(channel.FieldCredentials, field.TypeJSON, value)

@@ -13,191 +13,191 @@ test.describe('Admin Channels Management', () => {
     // Wait for the channels table to be visible (indicates page is loaded)
     const channelsTable = page.locator('[data-testid="channels-table"]')
     await channelsTable.waitFor({ state: 'visible', timeout: 15000 })
+    const skipOnboarding = page.getByRole('button', { name: /Skip Tour|跳过导览/i })
+    if (await skipOnboarding.isVisible().catch(() => false)) {
+      await skipOnboarding.click()
+      await expect(skipOnboarding).not.toBeVisible()
+    }
   })
 
   test('can create, edit, and archive a channel', async ({ page }) => {
-    const uniqueSuffix = Date.now().toString().slice(-6)
-    const name = `pw-test-Channel ${uniqueSuffix}`
-    const baseURL = `https://api.test-${uniqueSuffix}.example.com`
-
-    // Step 1: Create a new channel
-    // Wait for the add button to appear (requires write_channels permission)
-    const createButton = page.getByTestId('add-channel-button')
-    await expect(createButton).toBeVisible({ timeout: 10000 })
-    await createButton.click()
-
-    const createDialog = page.getByRole('dialog')
-    await expect(createDialog).toBeVisible()
-    await expect(createDialog).toContainText(/创建|Create/i)
-
-    // Fill in channel details
-    await createDialog.getByTestId('channel-name-input').fill(name)
-
-    // Select provider (OpenAI) - use data-testid for reliable selection
-    const openaiProviderRadio = createDialog.getByTestId('provider-openai')
-    await openaiProviderRadio.click()
-
-    // Fill in base URL
-    await createDialog.getByTestId('channel-base-url-input').fill(baseURL)
-
-    // Fill in API Key
-    const apiKeyInput = createDialog.getByTestId('channel-api-key-input')
-    await apiKeyInput.fill('  sk-test-key-' + uniqueSuffix + '  ')
-    await createDialog.getByTestId('channel-name-input').click()
-    await expect(createDialog.getByTestId('channel-name-input')).toBeFocused()
-
-    // Add at least one supported model (required to enable Create button)
-    // Wait for Quick Add Models section to appear and click on gpt-4o badge
-    const modelBadge = createDialog.getByTestId('quick-model-gpt-4o')
-    await expect(modelBadge).toBeVisible({ timeout: 5000 })
-    await modelBadge.click()
-    // Wait for selection state to update
-    await page.waitForTimeout(300)
-
-    // Click "Add Selected" button to add the selected models
-    const addSelectedButton = createDialog.getByTestId('add-selected-models-button')
-    await expect(addSelectedButton).toBeEnabled({ timeout: 5000 })
-    await addSelectedButton.click()
-    await page.waitForTimeout(500)
-
-    // Select Default Test Model (required field)
-    const defaultTestModelSelect = createDialog.getByTestId('default-test-model-select')
-    if ((await defaultTestModelSelect.count()) > 0) {
-      await defaultTestModelSelect.click()
-      // Select the first available option (gpt-4o)
-      const firstOption = page.getByRole('option').first()
-      await firstOption.click()
-      await page.waitForTimeout(300)
-    }
-
-    // Submit the form
-    await Promise.all([
-      waitForGraphQLOperation(page, 'CreateChannel'),
-      createDialog.getByTestId('channel-submit-button').click(),
-    ])
-
-    // Wait for dialog to close
-    await expect(createDialog).not.toBeVisible({ timeout: 10000 })
-
-    // Verify channel appears in the table
-    await page.waitForTimeout(1000)
-    const channelsTable = page.locator('[data-testid="channels-table"]')
-
-    // New channels are created with 'disabled' status by default.
-    // If an active status filter excludes disabled channels (e.g. "Enabled" is pre-selected),
-    // clear the filter so the new channel is visible.
-    const statusBtn = page
-      .locator('button')
-      .filter({ hasText: /Status|状态/i })
-      .and(page.locator('[aria-haspopup="dialog"]'))
-      .first()
-    const statusBtnText = await statusBtn.textContent()
-    if (statusBtnText && /Enabled|启用/i.test(statusBtnText) && !/Disabled|禁用/i.test(statusBtnText)) {
-      await statusBtn.click()
-      await page.waitForTimeout(500)
-      const disabledOpt = page
-        .getByRole('option', { name: /Disabled|禁用/i })
-        .or(page.locator('[role="option"]').filter({ hasText: /Disabled|禁用/i }))
-      if ((await disabledOpt.count()) > 0) {
-        await disabledOpt.first().click()
-        await page.waitForTimeout(500)
-      }
-      await page.keyboard.press('Escape')
-      await page.waitForTimeout(500)
-    }
-
-    const channelRow = channelsTable.locator('tbody tr').filter({ hasText: name })
-    await expect(channelRow).toBeVisible()
-    const statusSwitch = channelRow.locator('[data-testid="channel-status-switch"]')
-    await expect(statusSwitch).toBeVisible()
-    await expect(statusSwitch).not.toBeChecked()
-
-    // Step 2: Edit the channel (click the dedicated edit button in the actions cell)
-    const editButton = channelRow.locator('td:last-child button').first()
-    await editButton.click()
-
-    const editDialog = page.getByRole('dialog', { name: /编辑|Edit Channel/i })
-    await expect(editDialog).toBeVisible()
-    await expect(editDialog).toContainText(/编辑|Edit Channel/i)
-
-    // Update the name
+    test.setTimeout(120000)
+    const suffix = uniqueSuffix()
+    const provider = 'fireworks'
+    const name = `pw-test-Fireworks ${suffix}`
+    const baseURL = `https://api.test-${suffix}.example.com`
     const updatedName = `${name} - Updated`
-    const nameInput = editDialog.getByTestId('channel-name-input')
-    await nameInput.clear()
-    await nameInput.fill(updatedName)
+    const controlName = `pw-test-Control ${suffix}`
 
-    await Promise.all([
-      waitForGraphQLOperation(page, 'UpdateChannel'),
-      editDialog.getByRole('button', { name: /Edit|编辑|保存|Save|更新|Update/i }).click(),
-    ])
+    // Use a provider dedicated to this test so archiving removes its last visible channel.
+    const ids: string[] = []
+    try {
+      const created = await seedChannel(page, {
+        type: provider,
+        name,
+        baseURL,
+        credentials: { apiKey: `sk-test-key-${suffix}` },
+        supportedModels: ['accounts/fireworks/models/glm-5'],
+        defaultTestModel: 'accounts/fireworks/models/glm-5',
+      })
+      ids.push(created.id)
+      expect(created.name).toBe(name)
+      const control = await seedChannel(page, {
+        type: 'groq',
+        name: controlName,
+        baseURL: `https://control.test-${suffix}.example.com`,
+        credentials: { apiKey: `gsk-test-key-${suffix}` },
+        supportedModels: ['openai/gpt-oss-120b'],
+        defaultTestModel: 'openai/gpt-oss-120b',
+      })
+      ids.push(control.id)
 
-    // Wait for dialog to close
-    await expect(editDialog).not.toBeVisible({ timeout: 10000 })
+      // Verify channels appear in the table
+      await page.reload()
+      const channelsTable = page.locator('[data-testid="channels-table"]')
+      await channelsTable.waitFor({ state: 'visible', timeout: 15000 })
+      const channelRow = channelsTable.locator('tbody tr').filter({ hasText: name })
+      const controlRow = channelsTable.locator('tbody tr').filter({ hasText: controlName })
+      const providerTab = page.getByTestId(`channel-type-tab-${provider}`)
+      const allTab = page.getByTestId('channel-type-tab-all')
+      await expect(channelRow).toBeVisible()
+      await expect(controlRow).toBeVisible()
+      const statusSwitch = channelRow.locator('[data-testid="channel-status-switch"]')
+      await expect(statusSwitch).toBeVisible()
+      await expect(statusSwitch).not.toBeChecked()
 
-    // Wait for table to update
-    await page.waitForTimeout(1000)
+      // Edit the channel through its dedicated edit action
+      await channelRow.getByTestId('channel-edit-button').click()
 
-    // Re-locate the channel row with updated name
-    const updatedChannelRow = channelsTable.locator('tbody tr').filter({ hasText: updatedName })
-    await expect(updatedChannelRow).toBeVisible()
-    await expect(updatedChannelRow).toContainText(updatedName)
+      const editDialog = page.getByRole('dialog', { name: /编辑|Edit Channel/i })
+      await expect(editDialog).toBeVisible()
+      await expect(editDialog).toContainText(/编辑|Edit Channel/i)
 
-    // Step 3: Archive the channel
-    const archiveActionsTrigger = updatedChannelRow.locator('[data-testid="row-actions"]')
-    await archiveActionsTrigger.click()
-    const archiveMenu = page.getByRole('menu')
-    await expect(archiveMenu).toBeVisible()
-    await archiveMenu.getByRole('menuitem', { name: /归档|Archive/i }).click()
+      // Update the name
+      const nameInput = editDialog.getByTestId('channel-name-input')
+      await nameInput.clear()
+      await nameInput.fill(updatedName)
 
-    const archiveDialog = page.getByRole('alertdialog').or(page.getByRole('dialog'))
-    await expect(archiveDialog).toBeVisible()
-    await expect(archiveDialog).toContainText(/归档|Archive/i)
+      await Promise.all([
+        waitForGraphQLOperation(page, 'UpdateChannel'),
+        editDialog.getByRole('button', { name: /Edit|编辑|保存|Save|更新|Update/i }).click(),
+      ])
 
-    // Wait for dialog to stabilize
-    await page.waitForTimeout(500)
+      // Wait for dialog to close
+      await expect(editDialog).not.toBeVisible({ timeout: 10000 })
 
-    // Click the confirm button - it's the last button (first is Cancel)
-    const archiveButton = archiveDialog.getByRole('button', { name: /归档|Archive/i }).last()
-    await Promise.all([waitForGraphQLOperation(page, 'UpdateChannelStatus'), archiveButton.click()])
+      // Wait for table to update
+      await page.waitForTimeout(1000)
 
-    // Wait for dialog to close before proceeding
-    await expect(archiveDialog).not.toBeVisible({ timeout: 10000 })
+      // Re-locate the channel row with updated name
+      const updatedChannelRow = channelsTable.locator('tbody tr').filter({ hasText: updatedName })
+      await expect(updatedChannelRow).toBeVisible()
+      await expect(updatedChannelRow).toContainText(updatedName)
 
-    // Wait for table to update (archived channels are hidden by default)
-    await page.waitForTimeout(1000)
+      const expectSelectedCount = async (count: number) => {
+        await expect(providerTab).toHaveAttribute('aria-pressed', 'true')
+        await expect(providerTab.locator(':scope > span')).toHaveText(String(count))
+        await expect(controlRow).toHaveCount(0)
+      }
+      const confirmStatus = async (button: Locator, status: 'archived' | 'enabled', statusIn: string[]) => {
+        const counts = await captureGraphQL(page, 'CountChannelsByType', async () => {
+          const mutation = await captureGraphQL(page, 'UpdateChannelStatus', () => button.click())
+          expect(mutation.variables).toMatchObject({ id: created.id, status })
+        })
+        expect(counts.variables.input.statusIn).toEqual(statusIn)
+      }
 
-    // Archived channels are excluded from the default view, so we need to apply the status filter
-    // Click on Status filter button (in the toolbar, not the table header)
-    // The filter uses a Popover, not a DropdownMenu
-    const statusFilterButton = page
-      .locator('button')
-      .filter({ hasText: /Status|状态/i })
-      .and(page.locator('[aria-haspopup="dialog"]'))
-      .first()
-    await statusFilterButton.click()
+      await providerTab.click()
+      await expectSelectedCount(1)
+      const archiveActionsTrigger = updatedChannelRow.locator('[data-testid="row-actions"]')
+      await archiveActionsTrigger.click()
+      const archiveMenu = page.getByRole('menu')
+      await expect(archiveMenu).toBeVisible()
+      await archiveMenu.getByRole('menuitem', { name: /归档|Archive/i }).click()
 
-    // Wait for popover to open
-    await page.waitForTimeout(500)
+      const archiveDialog = page.getByRole('alertdialog').or(page.getByRole('dialog'))
+      await expect(archiveDialog).toBeVisible()
+      await expect(archiveDialog).toContainText(/归档|Archive/i)
 
-    // Select Archived filter - it's a CommandItem, not a menuitemcheckbox
-    // Use a more flexible selector
-    const archivedFilter = page
-      .getByRole('option', { name: /Archived|已归档/i })
-      .or(page.locator('[role="option"]').filter({ hasText: /Archived|已归档/i }))
-    await expect(archivedFilter).toBeVisible({ timeout: 5000 })
-    await archivedFilter.click()
+      await confirmStatus(archiveDialog.getByRole('button', { name: /归档|Archive/i }).last(), 'archived', ['enabled', 'disabled'])
+      await expect(archiveDialog).not.toBeVisible()
+      await expect(updatedChannelRow).toHaveCount(0)
+      await expectSelectedCount(0)
 
-    // Wait for filter to apply
-    await page.waitForTimeout(1000)
+      const defaultQuery = await captureGraphQL(page, 'QueryChannels', async () => {
+        await page.reload()
+        await channelsTable.waitFor({ state: 'visible', timeout: 15000 })
+      })
+      expect(defaultQuery.variables.input.where.statusIn).toEqual(['enabled', 'disabled'])
+      await expect(channelsTable.locator('tbody tr').filter({ hasText: updatedName })).toHaveCount(0)
+      await expect(controlRow).toBeVisible()
+      await expect(allTab).toHaveAttribute('aria-pressed', 'true')
 
-    // Now verify the archived channel appears - switch should be disabled for archived channels
-    const archivedChannelRow = channelsTable.locator('tbody tr').filter({ hasText: updatedName })
-    await expect(archivedChannelRow).toBeVisible()
-    const archivedSwitch = archivedChannelRow.locator('[data-testid="channel-status-switch"]')
-    await expect(archivedSwitch).toBeDisabled()
+      // Archived channels are excluded from the default view, so we need to apply the status filter
+      // Click on Status filter button (in the toolbar, not the table header)
+      // The filter uses a Popover, not a DropdownMenu
+      const statusFilterButton = page
+        .locator('button')
+        .filter({ hasText: /Status|状态/i })
+        .and(page.locator('[aria-haspopup="dialog"]'))
+        .first()
+      await statusFilterButton.click()
+      // Enabled and Disabled are checked by default; adding Archived shows all three.
+      const archivedFilter = page
+        .getByRole('option', { name: /Archived|已归档/i })
+        .or(page.locator('[role="option"]').filter({ hasText: /Archived|已归档/i }))
+      await expect(archivedFilter).toBeVisible({ timeout: 5000 })
+      const allStatusesQuery = captureGraphQL(page, 'QueryChannels', () => archivedFilter.click())
+      expect((await allStatusesQuery).variables.input.where.statusIn).toEqual(['enabled', 'disabled', 'archived'])
+      await page.keyboard.press('Escape')
 
-    // Archived channels have their switch disabled — no Enable action in the menu.
-    // The test verifies archive was successful (switch disabled) above.
+      await providerTab.click()
+      await expectSelectedCount(1)
+      await statusFilterButton.click()
+      const clearedQuery = captureGraphQL(page, 'QueryChannels', () =>
+        page.getByRole('option', { name: /Clear filters|清除筛选/i }).click(),
+      )
+      expect((await clearedQuery).variables.input.where.statusIn).toEqual(['enabled', 'disabled'])
+      await expectSelectedCount(0)
+      // Adding Archived to the defaults shows all three; deselecting the
+      // other two leaves Archived only.
+      await archivedFilter.click()
+      await page.getByRole('option', { name: /^(Enabled|启用)/i }).first().click()
+      const archivedOnlyQuery = captureGraphQL(page, 'QueryChannels', () =>
+        page.getByRole('option', { name: /^(Disabled|禁用)/i }).first().click(),
+      )
+      expect((await archivedOnlyQuery).variables.input.where.statusIn).toEqual(['archived'])
+      await page.keyboard.press('Escape')
+      await expectSelectedCount(1)
+
+      // Now verify the archived channel appears - switch should be disabled for archived channels
+      const archivedChannelRow = channelsTable.locator('tbody tr').filter({ hasText: updatedName })
+      await expect(archivedChannelRow).toBeVisible()
+      const archivedSwitch = archivedChannelRow.locator('[data-testid="channel-status-switch"]')
+      await expect(archivedSwitch).toBeDisabled()
+      await archivedChannelRow.locator('td').first().getByRole('button').click()
+      await expect(channelsTable).toContainText(baseURL)
+      await archivedChannelRow.getByTestId('row-actions').click()
+      const restoreMenuItem = page.getByRole('menuitem', { name: /Restore|恢复/i })
+      await expect(restoreMenuItem).toBeVisible()
+
+      await restoreMenuItem.click()
+      const restoreDialog = page.getByRole('alertdialog').or(page.getByRole('dialog'))
+      await expect(restoreDialog).toBeVisible()
+      await confirmStatus(restoreDialog.getByRole('button', { name: /Restore|恢复/i }).last(), 'enabled', ['archived'])
+      await expect(restoreDialog).not.toBeVisible()
+      await expect(archivedChannelRow).toHaveCount(0)
+      await expectSelectedCount(0)
+
+      const resetQuery = captureGraphQL(page, 'QueryChannels', () =>
+        page.getByRole('button', { name: /Reset|重置/i }).click(),
+      )
+      expect((await resetQuery).variables.input.where.statusIn).toEqual(['enabled', 'disabled'])
+      await expect(channelsTable.locator('tbody tr').filter({ hasText: updatedName })).toHaveCount(1)
+      await expectSelectedCount(1)
+    } finally {
+      if (ids.length) await adminGraphQL(page, 'mutation ($ids: [ID!]!) { bulkDeleteChannels(ids: $ids) }', { ids })
+    }
   })
 
   test('preserves a third-party Codex base URL when creating a channel', async ({ page }) => {
@@ -1692,7 +1692,7 @@ async function showChannel(page: Page, name: string) {
 }
 
 async function openEditDialog(page: Page, row: Locator) {
-  await row.locator('td:last-child button').first().click()
+  await row.getByTestId('channel-edit-button').click()
   const dialog = page.getByRole('dialog', { name: /编辑|Edit Channel/i })
   await expect(dialog).toBeVisible()
   return dialog
