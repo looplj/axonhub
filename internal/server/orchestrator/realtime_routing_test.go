@@ -51,6 +51,18 @@ func TestRealtimeCandidateSelectionAppliesConfiguredLoadBalancer(t *testing.T) {
 	require.Equal(t, 2, candidates[0].Channel.ID)
 }
 
+func TestRealtimeCandidateSelectionExcludesPausedChannelsWithoutQuotaProvider(t *testing.T) {
+	paused := &ChannelModelsCandidate{Channel: &biz.Channel{Channel: &ent.Channel{ID: 1, RoutingPaused: true}}}
+	active := &ChannelModelsCandidate{Channel: &biz.Channel{Channel: &ent.Channel{ID: 2}}}
+	service := &RealtimeService{Selector: &staticChannelSelector{candidates: []*ChannelModelsCandidate{paused, active}}}
+
+	candidates, _, err := service.selectCandidates(context.Background(), &ent.APIKey{}, "voice", func(*ChannelModelsCandidate) bool { return true })
+
+	require.NoError(t, err)
+	require.Len(t, candidates, 1)
+	require.Equal(t, 2, candidates[0].Channel.ID)
+}
+
 func TestRealtimeCircuitBreakerRecordsUpstreamFailuresAndSuccesses(t *testing.T) {
 	ctx := context.Background()
 	breaker := biz.NewModelCircuitBreaker()

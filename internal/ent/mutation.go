@@ -2122,6 +2122,7 @@ type ChannelMutation struct {
 	base_url                     *string
 	name                         *string
 	status                       *channel.Status
+	routing_paused               *bool
 	credentials                  *objects.ChannelCredentials
 	disabled_api_keys            *[]objects.DisabledAPIKey
 	appenddisabled_api_keys      []objects.DisabledAPIKey
@@ -2548,6 +2549,42 @@ func (m *ChannelMutation) OldStatus(ctx context.Context) (v channel.Status, err 
 // ResetStatus resets all changes to the "status" field.
 func (m *ChannelMutation) ResetStatus() {
 	m.status = nil
+}
+
+// SetRoutingPaused sets the "routing_paused" field.
+func (m *ChannelMutation) SetRoutingPaused(b bool) {
+	m.routing_paused = &b
+}
+
+// RoutingPaused returns the value of the "routing_paused" field in the mutation.
+func (m *ChannelMutation) RoutingPaused() (r bool, exists bool) {
+	v := m.routing_paused
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRoutingPaused returns the old "routing_paused" field's value of the Channel entity.
+// If the Channel object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ChannelMutation) OldRoutingPaused(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRoutingPaused is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRoutingPaused requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRoutingPaused: %w", err)
+	}
+	return oldValue.RoutingPaused, nil
+}
+
+// ResetRoutingPaused resets all changes to the "routing_paused" field.
+func (m *ChannelMutation) ResetRoutingPaused() {
+	m.routing_paused = nil
 }
 
 // SetCredentials sets the "credentials" field.
@@ -3711,7 +3748,7 @@ func (m *ChannelMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ChannelMutation) Fields() []string {
-	fields := make([]string, 0, 23)
+	fields := make([]string, 0, 24)
 	if m.created_at != nil {
 		fields = append(fields, channel.FieldCreatedAt)
 	}
@@ -3732,6 +3769,9 @@ func (m *ChannelMutation) Fields() []string {
 	}
 	if m.status != nil {
 		fields = append(fields, channel.FieldStatus)
+	}
+	if m.routing_paused != nil {
+		fields = append(fields, channel.FieldRoutingPaused)
 	}
 	if m.credentials != nil {
 		fields = append(fields, channel.FieldCredentials)
@@ -3803,6 +3843,8 @@ func (m *ChannelMutation) Field(name string) (ent.Value, bool) {
 		return m.Name()
 	case channel.FieldStatus:
 		return m.Status()
+	case channel.FieldRoutingPaused:
+		return m.RoutingPaused()
 	case channel.FieldCredentials:
 		return m.Credentials()
 	case channel.FieldDisabledAPIKeys:
@@ -3858,6 +3900,8 @@ func (m *ChannelMutation) OldField(ctx context.Context, name string) (ent.Value,
 		return m.OldName(ctx)
 	case channel.FieldStatus:
 		return m.OldStatus(ctx)
+	case channel.FieldRoutingPaused:
+		return m.OldRoutingPaused(ctx)
 	case channel.FieldCredentials:
 		return m.OldCredentials(ctx)
 	case channel.FieldDisabledAPIKeys:
@@ -3947,6 +3991,13 @@ func (m *ChannelMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetStatus(v)
+		return nil
+	case channel.FieldRoutingPaused:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRoutingPaused(v)
 		return nil
 	case channel.FieldCredentials:
 		v, ok := value.(objects.ChannelCredentials)
@@ -4231,6 +4282,9 @@ func (m *ChannelMutation) ResetField(name string) error {
 		return nil
 	case channel.FieldStatus:
 		m.ResetStatus()
+		return nil
+	case channel.FieldRoutingPaused:
+		m.ResetRoutingPaused()
 		return nil
 	case channel.FieldCredentials:
 		m.ResetCredentials()

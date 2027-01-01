@@ -758,6 +758,7 @@ var pluginMutationFieldSnapshot = []string{
 	"saveChannelModelPrices",
 	"saveOwnPluginTaskPlan",
 	"saveProxyPreset",
+	"setChannelManuallyRemoved",
 	"setPluginKV",
 	"syncChannelModels",
 	"testChannel",

@@ -678,6 +678,17 @@ func convertGeminiCandidateToLLMChoiceWithState(candidate *Candidate, isStream b
 			reasoningContent string
 		)
 
+		appendTextParts := func() {
+			for _, text := range textParts {
+				contentParts = append(contentParts, llm.MessageContentPart{
+					Type: "text",
+					Text: lo.ToPtr(text),
+				})
+			}
+
+			textParts = textParts[:0]
+		}
+
 		for _, part := range candidate.Content.Parts {
 			if msg.ReasoningSignature == nil && part.ThoughtSignature != "" {
 				msg.ReasoningSignature = shared.EncodeGeminiThoughtSignature(&part.ThoughtSignature)
@@ -692,6 +703,8 @@ func convertGeminiCandidateToLLMChoiceWithState(candidate *Candidate, isStream b
 				}
 
 			case part.InlineData != nil:
+				appendTextParts()
+
 				// Convert inline data based on MIME type
 				dataURL := xurl.BuildDataURL(part.InlineData.MIMEType, part.InlineData.Data, true)
 
@@ -715,7 +728,10 @@ func convertGeminiCandidateToLLMChoiceWithState(candidate *Candidate, isStream b
 				}
 
 			case part.FunctionCall != nil:
-				argsJSON, _ := json.Marshal(part.FunctionCall.Args)
+				argsJSON := []byte("{}")
+				if part.FunctionCall.Args != nil {
+					argsJSON, _ = json.Marshal(part.FunctionCall.Args)
+				}
 				tc := llm.ToolCall{
 					Index: nextToolCallIndex,
 					ID:    part.FunctionCall.ID,
@@ -736,15 +752,8 @@ func convertGeminiCandidateToLLMChoiceWithState(candidate *Candidate, isStream b
 			}
 		}
 
-		// Set content - prefer multipart if we have images
 		if len(contentParts) > 0 {
-			// Add text parts to content parts
-			for _, text := range textParts {
-				contentParts = append([]llm.MessageContentPart{{
-					Type: "text",
-					Text: lo.ToPtr(text),
-				}}, contentParts...)
-			}
+			appendTextParts()
 
 			msg.Content = llm.MessageContent{
 				MultipleContent: contentParts,
