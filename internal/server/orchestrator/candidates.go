@@ -640,6 +640,42 @@ func (s *DefaultSelector) getLatestChannelUpdateTime(channels []*biz.Channel) ti
 	return latest
 }
 
+// RoutingPausedSelector removes paused channels from new routing candidates.
+type RoutingPausedSelector struct {
+	wrapped CandidateSelector
+}
+
+// WithRoutingPausedSelector excludes paused channels before later routing policy
+// can select, pin, or retain them as fallback candidates.
+func WithRoutingPausedSelector(wrapped CandidateSelector) *RoutingPausedSelector {
+	return &RoutingPausedSelector{wrapped: wrapped}
+}
+
+func (s *RoutingPausedSelector) Select(ctx context.Context, req *llm.Request) ([]*ChannelModelsCandidate, error) {
+	candidates, err := s.wrapped.Select(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+
+	for index, candidate := range candidates {
+		if !candidate.Channel.RoutingPaused {
+			continue
+		}
+
+		filtered := make([]*ChannelModelsCandidate, 0, len(candidates)-1)
+		filtered = append(filtered, candidates[:index]...)
+		for _, candidate := range candidates[index+1:] {
+			if !candidate.Channel.RoutingPaused {
+				filtered = append(filtered, candidate)
+			}
+		}
+
+		return filtered, nil
+	}
+
+	return candidates, nil
+}
+
 // SelectedChannelsSelector is a decorator that filters candidates by allowed channel IDs.
 type SelectedChannelsSelector struct {
 	wrapped           CandidateSelector

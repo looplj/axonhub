@@ -483,6 +483,7 @@ func TestAggregateStreamChunks_WithTextAndInlineData(t *testing.T) {
 										Data:     "generated_image_data",
 									},
 								},
+								{Text: "That is the final illustration."},
 							},
 						},
 						FinishReason: "STOP",
@@ -503,7 +504,7 @@ func TestAggregateStreamChunks_WithTextAndInlineData(t *testing.T) {
 
 		require.Len(t, resp.Candidates, 1)
 		require.NotNil(t, resp.Candidates[0].Content)
-		require.Len(t, resp.Candidates[0].Content.Parts, 2)
+		require.Len(t, resp.Candidates[0].Content.Parts, 3)
 
 		// Verify text part
 		require.Equal(t, "Here is the generated image:", resp.Candidates[0].Content.Parts[0].Text)
@@ -512,6 +513,7 @@ func TestAggregateStreamChunks_WithTextAndInlineData(t *testing.T) {
 		require.NotNil(t, resp.Candidates[0].Content.Parts[1].InlineData)
 		require.Equal(t, "image/png", resp.Candidates[0].Content.Parts[1].InlineData.MIMEType)
 		require.Equal(t, "generated_image_data", resp.Candidates[0].Content.Parts[1].InlineData.Data)
+		require.Equal(t, "That is the final illustration.", resp.Candidates[0].Content.Parts[2].Text)
 	})
 }
 

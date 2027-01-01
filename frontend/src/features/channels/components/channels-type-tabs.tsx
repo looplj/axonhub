@@ -5,7 +5,7 @@ import { useHorizontalScroll } from '@/hooks/use-horizontal-scroll';
 import type { ChannelTypeCount } from '../data/channels';
 import { CHANNEL_CONFIGS, getProvider } from '../data/config_channels';
 import type { ChannelType } from '../data/schema';
-import { groupChannelTypesByProvider } from '../data/channel-tabs';
+import { selectVisibleChannelTypeGroups } from '../data/channel-tabs';
 
 interface ChannelsTypeTabsProps {
   typeCounts: ChannelTypeCount[];
@@ -18,19 +18,17 @@ export const ChannelsTypeTabs = memo(function ChannelsTypeTabs({ typeCounts, sel
   const { t } = useTranslation();
   const scrollRef = useHorizontalScroll<HTMLDivElement>();
 
-  // Group types by provider identity and get top 8
-  const groupedTypes = useMemo(() => {
-    return groupChannelTypesByProvider(typeCounts, (type) => getProvider(type as ChannelType)).slice(0, 8);
-  }, [typeCounts]);
+  const groupedTypes = useMemo(
+    () => selectVisibleChannelTypeGroups(typeCounts, selectedTab, (type) => getProvider(type as ChannelType)),
+    [typeCounts, selectedTab]
+  );
 
   // Calculate total count for "all" tab
   const totalCount = useMemo(() => {
     return typeCounts.reduce((sum, { count }) => sum + count, 0);
   }, [typeCounts]);
 
-  if (typeCounts.length === 0) {
-    return null;
-  }
+  if (groupedTypes.length === 0) return null;
 
   // Get icon for a provider
   const getIcon = (provider: string) => {
@@ -46,6 +44,8 @@ export const ChannelsTypeTabs = memo(function ChannelsTypeTabs({ typeCounts, sel
       >
         {/* All tab */}
         <button
+          data-testid='channel-type-tab-all'
+          aria-pressed={selectedTab === 'all'}
           onClick={() => onTabChange('all')}
           className={cn(
             'flex shrink-0 items-center gap-2 rounded-full px-4 py-1.5 text-sm font-medium whitespace-nowrap transition-all',
@@ -71,6 +71,8 @@ export const ChannelsTypeTabs = memo(function ChannelsTypeTabs({ typeCounts, sel
           return (
             <button
               key={provider}
+              data-testid={`channel-type-tab-${provider}`}
+              aria-pressed={selectedTab === provider}
               onClick={() => onTabChange(provider)}
               className={cn(
                 'flex shrink-0 items-center gap-2 rounded-full px-4 py-1.5 text-sm font-medium whitespace-nowrap transition-all',

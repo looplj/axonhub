@@ -22,6 +22,7 @@ import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { ArchiveStatusFilter } from '@/components/archive-status-filter';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { TableSkeleton } from '@/components/ui/table-skeleton';
 import { PermissionGuard } from '@/components/permission-guard';
@@ -49,9 +50,11 @@ interface ModelsTableProps {
   loading?: boolean;
   totalCount?: number;
   nameFilter: string;
+  statusFilter: string[];
   sorting: SortingState;
   onSortingChange: (updater: SortingState | ((prev: SortingState) => SortingState)) => void;
   onNameFilterChange: (filter: string) => void;
+  onStatusFilterChange: (filters: string[]) => void;
   canWrite?: boolean;
 }
 
@@ -61,9 +64,11 @@ export function ModelsTable({
   loading,
   totalCount,
   nameFilter,
+  statusFilter,
   sorting,
   onSortingChange,
   onNameFilterChange,
+  onStatusFilterChange,
   canWrite = true,
 }: ModelsTableProps) {
   const { t } = useTranslation();
@@ -82,8 +87,11 @@ export function ModelsTable({
     if (nameFilter) {
       newColumnFilters.push({ id: 'name', value: nameFilter });
     }
+    if (statusFilter.length > 0) {
+      newColumnFilters.push({ id: 'status', value: statusFilter });
+    }
     setColumnFilters(newColumnFilters);
-  }, [nameFilter]);
+  }, [nameFilter, statusFilter]);
 
   const handleColumnFiltersChange = (updater: ColumnFiltersState | ((prev: ColumnFiltersState) => ColumnFiltersState)) => {
     const newFilters = typeof updater === 'function' ? updater(columnFilters) : updater;
@@ -91,9 +99,14 @@ export function ModelsTable({
 
     const nameFilterValue = newFilters.find((filter) => filter.id === 'name')?.value as string;
     const newNameFilter = nameFilterValue || '';
-
     if (newNameFilter !== nameFilter) {
       onNameFilterChange(newNameFilter);
+    }
+
+    const statusFilterValue = newFilters.find((filter) => filter.id === 'status')?.value;
+    const newStatusFilter = Array.isArray(statusFilterValue) ? statusFilterValue.filter((value): value is string => typeof value === 'string') : [];
+    if (JSON.stringify([...newStatusFilter].sort()) !== JSON.stringify([...statusFilter].sort())) {
+      onStatusFilterChange(newStatusFilter);
     }
   };
 
@@ -168,6 +181,8 @@ export function ModelsTable({
 
   const selectedCount = filteredSelectedRows.length;
 
+  const statusColumn = table.getColumn('status');
+
   useEffect(() => {
     const resetFn = () => {
       setRowSelection({});
@@ -200,32 +215,31 @@ export function ModelsTable({
 
   return (
     <div className='flex flex-1 flex-col overflow-hidden'>
-      <div className='mb-4 flex items-center justify-between'>
-        <div className='flex flex-1 items-center space-x-2'>
+      <div className='flex flex-wrap items-center justify-between gap-x-4 gap-y-2'>
+        <div className='flex min-w-0 flex-auto items-center gap-2 sm:flex-initial'>
           <Input
             placeholder={t('models.filters.filterByName')}
             value={(table.getColumn('name')?.getFilterValue() as string) ?? ''}
             onChange={(event) => table.getColumn('name')?.setFilterValue(event.target.value)}
-            className='h-8 w-[150px] lg:w-[250px]'
+            className='h-8 min-w-0 flex-1 sm:w-[180px] sm:flex-none lg:w-[250px]'
           />
+          {statusColumn && <ArchiveStatusFilter column={statusColumn} />}
         </div>
-        <div className='flex items-center gap-2'>
-          {!loading && data.length > 0 && (
-            <>
-              <span className='text-muted-foreground text-sm'>
-                {t('models.groupedView.summary', { groups: groupedRows.size, models: totalCount ?? data.length })}
-              </span>
-              <Button variant='outline' size='sm' className='h-8' onClick={toggleAllGroups}>
-                {allGroupsCollapsed ? (
-                  <IconChevronsDown className='mr-1 h-4 w-4' />
-                ) : (
-                  <IconChevronsUp className='mr-1 h-4 w-4' />
-                )}
-                {allGroupsCollapsed ? t('models.groupedView.expandAll') : t('models.groupedView.collapseAll')}
-              </Button>
-            </>
-          )}
-        </div>
+        {!loading && data.length > 0 && (
+          <div className='flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto'>
+            <span className='text-muted-foreground text-sm tabular-nums'>
+              {t('models.groupedView.summary', { groups: groupedRows.size, models: totalCount ?? data.length })}
+            </span>
+            <Button variant='outline' size='sm' className='h-8' onClick={toggleAllGroups}>
+              {allGroupsCollapsed ? (
+                <IconChevronsDown className='mr-1 h-4 w-4' />
+              ) : (
+                <IconChevronsUp className='mr-1 h-4 w-4' />
+              )}
+              {allGroupsCollapsed ? t('models.groupedView.expandAll') : t('models.groupedView.collapseAll')}
+            </Button>
+          </div>
+        )}
       </div>
 
       <div className='shadow-soft relative mt-4 flex-1 overflow-auto rounded-2xl border border-[var(--table-border)]'>

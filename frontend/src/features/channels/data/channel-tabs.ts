@@ -38,14 +38,24 @@ export function groupChannelTypesByProvider(
     .sort((a, b) => b.totalCount - a.totalCount || a.provider.localeCompare(b.provider));
 }
 
-export function filterChannelTypesByProvider(
-  typeCounts: readonly ChannelTypeCountLike[],
-  provider: string,
-  resolveProvider: ProviderResolver
-): string[] {
-  if (provider === 'all') {
-    return [];
-  }
+// Counts describe the current status filter, not which types belong to the selected provider.
+export function filterChannelTypesByProvider(provider: string, providers: Readonly<Record<string, string>>): string[] {
+  if (provider === 'all') return [];
+  const types = Object.keys(providers).filter((type) => providers[type] === provider);
+  // A type returned by a newer server has its own tab until the client knows its provider.
+  return types.length ? types : [provider];
+}
 
-  return typeCounts.filter(({ type }) => (resolveProvider(type) || type) === provider).map(({ type }) => type);
+export function selectVisibleChannelTypeGroups(
+  typeCounts: readonly ChannelTypeCountLike[],
+  selectedTab: string,
+  resolveProvider: ProviderResolver
+): ChannelTypeGroup[] {
+  const groups = groupChannelTypesByProvider(typeCounts, resolveProvider);
+  const visible = groups.slice(0, 8);
+  if (selectedTab !== 'all' && !visible.some((group) => group.provider === selectedTab)) {
+    const selected = groups.find((group) => group.provider === selectedTab);
+    visible.push(selected ?? { provider: selectedTab, types: [], totalCount: 0 });
+  }
+  return visible;
 }
