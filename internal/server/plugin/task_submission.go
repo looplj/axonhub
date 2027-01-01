@@ -27,8 +27,10 @@ import (
 	"github.com/looplj/axonhub/internal/pkg/xerrors"
 )
 
-const maxTaskInputBytes = 16 << 10
-const maxQueuedTaskRuns = 20
+const (
+	maxTaskInputBytes = 16 << 10
+	maxQueuedTaskRuns = 20
+)
 
 type TaskSubmitter struct {
 	UserID    int

@@ -569,7 +569,7 @@ func (fx *pluginEndpointFixture) post(path, token, query string, variables map[s
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	if len(projectID) != 0 {
-		req.Header.Set("X-Project-ID", fmt.Sprintf("gid://axonhub/Project/%d", projectID[0]))
+		req.Header.Set("X-Project-Id", fmt.Sprintf("gid://axonhub/Project/%d", projectID[0]))
 	}
 	recorder := httptest.NewRecorder()
 	fx.engine.ServeHTTP(recorder, req)
