@@ -21,9 +21,8 @@ import {
   useChannelProbeData,
   type ChannelListColumnVisibility,
 } from './data/channels';
-import { getProvider } from './data/config_channels';
+import { CHANNEL_TYPE_TO_PROVIDER } from './data/config_channels';
 import { filterChannelTypesByProvider } from './data/channel-tabs';
-import type { ChannelType } from './data/schema';
 import { useQuotaRoutingSettings } from '@/features/system/data/system';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '@/stores/authStore';
@@ -104,10 +103,10 @@ function ChannelsContent() {
   // Debounce the name filter to avoid excessive API calls
   const debouncedNameFilter = useDebounce(nameFilter, 300);
 
-  // Get types for the selected tab using the provider identity mapping
-  const tabFilteredTypes = useMemo(() => {
-    return filterChannelTypesByProvider(channelTypeCounts, selectedTypeTab, (type) => getProvider(type as ChannelType));
-  }, [selectedTypeTab, channelTypeCounts]);
+  const tabFilteredTypes = useMemo(
+    () => filterChannelTypesByProvider(selectedTypeTab, CHANNEL_TYPE_TO_PROVIDER),
+    [selectedTypeTab]
+  );
 
   // Build where clause with filters using useMemo
   const whereClause = useMemo(() => {
@@ -129,7 +128,7 @@ function ChannelsContent() {
       where.errorMessageNotNil = true;
     }
     return Object.keys(where).length > 0 ? where : undefined;
-  }, [debouncedNameFilter, tabFilteredTypes, statusFilter, showErrorOnly]);
+  }, [debouncedNameFilter, tabFilteredTypes, typeFilter, resolvedStatusFilter, showErrorOnly]);
 
   const currentOrderBy = useMemo(() => {
     if (sorting.length === 0) {
