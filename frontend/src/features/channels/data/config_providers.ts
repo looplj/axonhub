@@ -49,6 +49,7 @@ import { AtlasCloudIcon } from '../components/atlas-cloud-icon';
 import { CommandCodeIcon } from '../components/commandcode-icon';
 import { EvolinkIcon } from '../components/evolink-icon';
 import { FennoIcon } from '../components/fenno-icon';
+import { QuickSilverProIcon } from '../components/quicksilverpro-icon';
 import { TypeSafeIcon } from '../components/typesafe-icon';
 import { NanoGPTIcon } from '../components/nanogpt-icon';
 import { CHANNEL_CONFIGS } from './config_channels';
@@ -317,6 +318,12 @@ export const PROVIDER_CONFIGS: Record<string, ProviderConfig> = {
     icon: EvolinkIcon,
     color: 'bg-indigo-100 text-indigo-800 border-indigo-200',
     channelTypes: ['evolink', 'evolink_anthropic'],
+  },
+  quicksilverpro: {
+    provider: 'quicksilverpro',
+    icon: QuickSilverProIcon,
+    color: 'bg-slate-100 text-slate-800 border-slate-200',
+    channelTypes: ['quicksilverpro', 'quicksilverpro_anthropic'],
   },
   cline: {
     provider: 'cline',
