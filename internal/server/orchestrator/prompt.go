@@ -2,7 +2,9 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -74,7 +76,7 @@ func injectPrompts(inbound *PersistentInboundTransformer) pipeline.Middleware {
 			log.Int("matching_count", len(matchingPrompts)),
 		)
 
-		if llmRequest.APIFormat == llm.APIFormatOpenAIDecisions {
+		if llmRequest.Decisions != nil {
 			if err := injectDecisionsPrompts(llmRequest, matchingPrompts); err != nil {
 				return nil, fmt.Errorf("inject decisions prompts: %w", err)
 			}
@@ -105,6 +107,34 @@ func injectDecisionsPrompts(request *llm.Request, prompts []*ent.Prompt) error {
 			}
 		}
 		updated, err := sjson.SetBytes(body, "input", text)
+		if err != nil {
+			return err
+		}
+		request.Decisions.Body = updated
+		return nil
+	}
+
+	if request.APIFormat == llm.APIFormatGeminiDecisions {
+		var before, after []any
+		for _, prompt := range prompts {
+			if prompt == nil || !promptScopeMatches(prompt.Role, "user") {
+				continue
+			}
+			block := map[string]string{"type": "text", "text": prompt.Content}
+			if prompt.Settings.Action.Type == objects.PromptActionTypeAppend {
+				after = append(after, block)
+			} else {
+				before = append(before, block)
+			}
+		}
+		if len(before)+len(after) == 0 {
+			return nil
+		}
+		slices.Reverse(before)
+		for _, block := range input.Array() {
+			before = append(before, json.RawMessage(block.Raw))
+		}
+		updated, err := sjson.SetBytes(body, "input", append(before, after...))
 		if err != nil {
 			return err
 		}

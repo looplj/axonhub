@@ -31,6 +31,19 @@ import (
 	"github.com/looplj/axonhub/llm/httpclient"
 )
 
+func geminiIntegrationHandlers(client *ent.Client, openai *OpenAIHandlers) *GeminiHandlers {
+	o := openai.ChatCompletionHandlers.ChatCompletionOrchestrator
+	return NewGeminiHandlers(GeminiHandlersParams{
+		ChannelService: o.ChannelService, ModelService: openai.ModelService, VideoService: openai.VideoService,
+		DefaultSelector: orchestrator.NewDefaultSelector(o.ChannelService, openai.ModelService, o.SystemService),
+		RequestService:  o.RequestService, SystemService: o.SystemService, UsageLogService: o.UsageLogService,
+		PromptService: biz.NewPromptService(biz.PromptServiceParams{Ent: client}), QuotaService: o.QuotaService,
+		PromptProtectionRuleService: o.PromptProtecter.(*biz.PromptProtectionRuleService),
+		HttpClient:                  httpclient.NewHttpClient(), LiveStreamRegistry: o.LiveStreamRegistry,
+		ChannelLimiterManager: orchestrator.NewChannelLimiterManager(),
+	})
+}
+
 func interactionsIntegrationRouter(t *testing.T, upstream string, nativeUpstream bool) *gin.Engine {
 	t.Helper()
 	client, openai, project := newResponsesIntegrationFixture(t, upstream, func(c *ent.ChannelCreate) {
@@ -44,15 +57,7 @@ func interactionsIntegrationRouter(t *testing.T, upstream string, nativeUpstream
 	o := openai.ChatCompletionHandlers.ChatCompletionOrchestrator
 	video := biz.NewVideoService(o.ChannelService, o.RequestService)
 	openai.VideoService = video
-	gemini := NewGeminiHandlers(GeminiHandlersParams{
-		ChannelService: o.ChannelService, ModelService: openai.ModelService, VideoService: video,
-		DefaultSelector: orchestrator.NewDefaultSelector(o.ChannelService, openai.ModelService, o.SystemService),
-		RequestService:  o.RequestService, SystemService: o.SystemService, UsageLogService: o.UsageLogService,
-		PromptService: biz.NewPromptService(biz.PromptServiceParams{Ent: client}), QuotaService: o.QuotaService,
-		PromptProtectionRuleService: o.PromptProtecter.(*biz.PromptProtectionRuleService),
-		HttpClient:                  httpclient.NewHttpClient(), LiveStreamRegistry: o.LiveStreamRegistry,
-		ChannelLimiterManager: orchestrator.NewChannelLimiterManager(),
-	})
+	gemini := geminiIntegrationHandlers(client, openai)
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		ctx := authz.WithTestBypass(ent.NewContext(c.Request.Context(), client))

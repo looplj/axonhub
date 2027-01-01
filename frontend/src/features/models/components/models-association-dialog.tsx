@@ -55,6 +55,7 @@ const requestFormatConditionOptions = [
   'anthropic/messages',
   'gemini/contents',
   'gemini/interactions',
+  'gemini/decisions',
   'gemini/embeddings',
   'aisdk/text',
   'aisdk/datastream',

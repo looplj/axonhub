@@ -40,6 +40,10 @@ func CapableAPIFormats(requestType RequestType) map[string]struct{} {
 		return map[string]struct{}{
 			APIFormatOpenAIAlphaSearch.String(): {},
 		}
+	case RequestTypeGeminiDecisions:
+		return map[string]struct{}{
+			APIFormatGeminiDecisions.String(): {},
+		}
 	case RequestTypeDecisions:
 		return map[string]struct{}{
 			APIFormatOpenAIDecisions.String(): {},

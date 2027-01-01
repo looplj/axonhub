@@ -28,6 +28,7 @@ import (
 	protocol "github.com/looplj/axonhub/llm/realtime"
 	"github.com/looplj/axonhub/llm/streams"
 	"github.com/looplj/axonhub/llm/transformer"
+	"github.com/looplj/axonhub/llm/transformer/gemini"
 	"github.com/looplj/axonhub/llm/transformer/openai"
 	"github.com/looplj/axonhub/llm/transformer/openai/decisions"
 	openairt "github.com/looplj/axonhub/llm/transformer/openai/realtime"
@@ -164,6 +165,10 @@ func channelTestAPIFormat(channel *biz.Channel, model string) llm.APIFormat {
 		}
 
 		for _, endpoint := range endpoints {
+			if endpoint.APIFormat == llm.APIFormatGeminiDecisions.String() &&
+				(strings.HasPrefix(entry.ActualModel, "gemini-decision-") || strings.HasPrefix(model, "gemini-decision-")) {
+				return llm.APIFormatGeminiDecisions
+			}
 			if endpoint.APIFormat == llm.APIFormatOpenAIDecisions.String() {
 				return llm.APIFormatOpenAIDecisions
 			}
@@ -256,6 +261,19 @@ func usesResponsesWebSocket(channel *biz.Channel) bool {
 }
 
 func (processor *TestChannelOrchestrator) buildChannelTestInput(ctx context.Context, model string, useStream bool, systemPrompt, userPrompt string, responsesWebSocket bool, apiFormat llm.APIFormat) (transformer.Inbound, []byte, error) {
+	if apiFormat == llm.APIFormatGeminiDecisions {
+		if useStream {
+			return nil, nil, fmt.Errorf("Gemini Decisions does not support streaming")
+		}
+		body, err := json.Marshal(map[string]any{
+			"model": model,
+			"input": systemPrompt + "\n\n" + userPrompt,
+			"questions": map[string]any{"connection": map[string]string{
+				"type": "noul", "instructions": "Does the input contain a test prompt?",
+			}},
+		})
+		return gemini.DecisionsInbound{}, body, err
+	}
 	if apiFormat == llm.APIFormatTypeSafeSystemOne {
 		if useStream {
 			return nil, nil, fmt.Errorf("systemone does not support streaming")
@@ -328,6 +346,13 @@ func channelTestResponseMessage(body []byte, apiFormat llm.APIFormat) (*string, 
 		}
 
 		return nil, fmt.Errorf("Empty embedding vector in response")
+	}
+	if apiFormat == llm.APIFormatGeminiDecisions {
+		answer := gjson.GetBytes(body, "answers.connection.noul")
+		if answer.Type != gjson.Number {
+			return nil, fmt.Errorf("no connection probability in Gemini Decisions response")
+		}
+		return lo.ToPtr(answer.Raw), nil
 	}
 	if apiFormat == llm.APIFormatTypeSafeSystemOne {
 		response, err := xjson.To[llm.SystemOneResponse](body)
