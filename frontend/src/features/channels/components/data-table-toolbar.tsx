@@ -6,6 +6,7 @@ import { useQueryModels } from '@/gql/models';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { ArchiveStatusFilter } from '@/components/archive-status-filter';
 import { DataTableFacetedFilter } from '@/components/data-table-faceted-filter';
 import { useHorizontalScroll } from '@/hooks/use-horizontal-scroll';
 import { useAllChannelTags } from '../data/channels';
@@ -78,23 +79,7 @@ export function DataTableToolbar<TData>({
     [t]
   );
 
-  const channelStatuses = useMemo(
-    () => [
-      {
-        value: 'enabled',
-        label: t('channels.status.enabled'),
-      },
-      {
-        value: 'disabled',
-        label: t('channels.status.disabled'),
-      },
-      {
-        value: 'archived',
-        label: t('channels.status.archived'),
-      },
-    ],
-    [t]
-  );
+  const statusColumn = table.getColumn('status');
 
   return (
     <div ref={scrollRef} className='flex flex-wrap items-center gap-2 md:gap-4'>
@@ -115,9 +100,7 @@ export function DataTableToolbar<TData>({
         )}
         {t('channels.filters.providerToggle')}
       </Button>
-      {table.getColumn('status') && (
-        <DataTableFacetedFilter column={table.getColumn('status')} title={t('channels.filters.status')} options={channelStatuses} />
-      )}
+      {statusColumn && <ArchiveStatusFilter column={statusColumn} />}
       {table.getColumn('tags') && tagOptions?.length > 0 && (
         <DataTableFacetedFilter column={table.getColumn('tags')} title={t('channels.filters.tags')} options={tagOptions} singleSelect />
       )}

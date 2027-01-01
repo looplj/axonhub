@@ -161,16 +161,19 @@ func convertToLLMRequest(anthropicReq *MessageRequest) (*llm.Request, error) {
 					}
 				case "tool_result":
 					hasToolResult = true
+
+					// The content of a tool_result is optional, so keep the tool message even
+					// when it is omitted. Dropping it would leave the tool call unanswered.
+					toolMsg := llm.Message{
+						Role:            "tool",
+						MessageIndex:    lo.ToPtr(msgIndex),
+						ToolCallID:      block.ToolUseID,
+						CacheControl:    convertToLLMCacheControl(block.CacheControl),
+						ToolCallIsError: block.IsError,
+					}
+
 					// TODO: support other result types
 					if block.Content != nil {
-						toolMsg := llm.Message{
-							Role:            "tool",
-							MessageIndex:    lo.ToPtr(msgIndex),
-							ToolCallID:      block.ToolUseID,
-							CacheControl:    convertToLLMCacheControl(block.CacheControl),
-							ToolCallIsError: block.IsError,
-						}
-
 						if block.Content.Content != nil {
 							toolMsg.Content = llm.MessageContent{
 								Content: block.Content.Content,
@@ -198,16 +201,18 @@ func convertToLLMRequest(anthropicReq *MessageRequest) (*llm.Request, error) {
 								toolMsg.Content = llm.MessageContent{
 									MultipleContent: toolContentParts,
 								}
-							} else {
-								// Ensure tool message content is not null for downstream conversions.
-								toolMsg.Content = llm.MessageContent{
-									Content: lo.ToPtr(""),
-								}
 							}
 						}
-
-						messages = append(messages, toolMsg)
 					}
+
+					// Ensure tool message content is not null for downstream conversions.
+					if toolMsg.Content.Content == nil && len(toolMsg.Content.MultipleContent) == 0 {
+						toolMsg.Content = llm.MessageContent{
+							Content: lo.ToPtr(""),
+						}
+					}
+
+					messages = append(messages, toolMsg)
 				case "tool_use":
 					tc := llm.ToolCall{
 						ID:   block.ID,

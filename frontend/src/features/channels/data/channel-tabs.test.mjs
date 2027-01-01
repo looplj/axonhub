@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
-import { filterChannelTypesByProvider, groupChannelTypesByProvider } from './channel-tabs.ts';
+import {
+  filterChannelTypesByProvider,
+  groupChannelTypesByProvider,
+  selectVisibleChannelTypeGroups,
+} from './channel-tabs.ts';
 
 function readProviderMap() {
   const source = readFileSync(new URL('./config_channels.ts', import.meta.url), 'utf8');
@@ -61,23 +65,25 @@ test('OpenCode Console and OpenCode Go stay in separate provider groups and filt
     ]
   );
 
-  const opencodeTypes = filterChannelTypesByProvider(typeCounts, 'opencode', resolveProvider).sort();
-  assert.deepEqual(opencodeTypes, ['opencode', 'opencode_anthropic', 'opencode_responses']);
-  assert.ok(!opencodeTypes.some((type) => type.startsWith('opencode_go')), 'OpenCode Console tab must not include OpenCode Go channels');
-
-  assert.deepEqual(
-    filterChannelTypesByProvider(typeCounts, 'opencode_go', resolveProvider).sort(),
-    ['opencode_go', 'opencode_go_anthropic']
-  );
-  assert.deepEqual(filterChannelTypesByProvider(typeCounts, 'all', resolveProvider), []);
+  assert.deepEqual(filterChannelTypesByProvider('opencode', providerMap).sort(), ['opencode', 'opencode_anthropic', 'opencode_responses']);
+  assert.deepEqual(filterChannelTypesByProvider('opencode_go', providerMap).sort(), ['opencode_go', 'opencode_go_anthropic']);
+  assert.deepEqual(filterChannelTypesByProvider('all', providerMap), []);
 });
 
-test('tabs and channel filtering use the provider identity mapping instead of string prefixes', () => {
-  const tabs = readFileSync(new URL('../components/channels-type-tabs.tsx', import.meta.url), 'utf8');
-  const index = readFileSync(new URL('../index.tsx', import.meta.url), 'utf8');
+test('a selected provider stays visible at zero without including other providers', () => {
+  const remaining = [{ type: 'opencode_go', count: 2 }];
+  assert.deepEqual(
+    selectVisibleChannelTypeGroups(remaining, 'opencode', resolveProvider).map(({ provider, totalCount }) => [provider, totalCount]),
+    [['opencode_go', 2], ['opencode', 0]]
+  );
+  assert.deepEqual(selectVisibleChannelTypeGroups([], 'opencode', resolveProvider).map((group) => group.provider), ['opencode']);
+  assert.deepEqual(filterChannelTypesByProvider('new_server_type', providerMap), ['new_server_type']);
+});
 
-  assert.match(tabs, /groupChannelTypesByProvider\(typeCounts, \(type\) => getProvider\(type as ChannelType\)\)/);
-  assert.doesNotMatch(tabs, /type\.split\('_'\)|startsWith\(/);
-  assert.match(index, /filterChannelTypesByProvider\(channelTypeCounts, selectedTypeTab, \(type\) => getProvider\(type as ChannelType\)\)/);
-  assert.doesNotMatch(index, /startsWith\(selectedTypeTab\)/);
+test('a selected provider below the top eight keeps its grouped count', () => {
+  const crowded = [...Array.from({ length: 8 }, (_, i) => ({ type: 'provider_' + i, count: 10 })), ...typeCounts];
+  const visible = selectVisibleChannelTypeGroups(crowded, 'opencode', resolveProvider);
+  assert.equal(visible.at(-1).provider, 'opencode');
+  assert.equal(visible.at(-1).totalCount, 4);
+  assert.deepEqual(visible.slice(0, -1), selectVisibleChannelTypeGroups(crowded, 'all', resolveProvider));
 });
