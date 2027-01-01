@@ -72,8 +72,41 @@ func TestStreamPolicySelector_Select(t *testing.T) {
 			wantModels: []string{"require"},
 		},
 		{
-			name:      "forbid stream, want stream - filter out",
+			name:      "forbid stream, want stream - fallback kept for supported chat request",
 			reqStream: lo.ToPtr(true),
+			candidates: []*ChannelModelsCandidate{
+				newCandidate("forbid", objects.CapabilityPolicyForbid),
+			},
+			wantCount:  1,
+			wantModels: []string{"forbid"},
+		},
+		{
+			name:      "forbid-only fallback stays available for streaming gemini contents request",
+			reqStream: lo.ToPtr(true),
+			reqType:   llm.RequestTypeChat,
+			apiFormat: llm.APIFormatGeminiContents,
+			candidates: []*ChannelModelsCandidate{
+				newCandidate("forbid", objects.CapabilityPolicyForbid),
+			},
+			wantCount:  1,
+			wantModels: []string{"forbid"},
+		},
+		{
+			name:      "forbid-only fallback is filtered for streaming websocket request",
+			reqStream: lo.ToPtr(true),
+			reqType:   llm.RequestTypeChat,
+			apiFormat: llm.APIFormatOpenAIResponseWebSocket,
+			candidates: []*ChannelModelsCandidate{
+				newCandidate("forbid", objects.CapabilityPolicyForbid),
+			},
+			wantCount:  0,
+			wantModels: []string{},
+		},
+		{
+			name:      "forbid-only fallback is filtered for streaming AI SDK text request",
+			reqStream: lo.ToPtr(true),
+			reqType:   llm.RequestTypeChat,
+			apiFormat: llm.APIFormatAiSDKText,
 			candidates: []*ChannelModelsCandidate{
 				newCandidate("forbid", objects.CapabilityPolicyForbid),
 			},

@@ -589,6 +589,22 @@ func shouldForceStreamingForCandidate(candidate *ChannelModelsCandidate, req *ll
 	return supportsAutoAggregateRequest(req)
 }
 
+func shouldForceNonStreamingForCandidate(candidate *ChannelModelsCandidate, req *llm.Request) bool {
+	if candidate == nil || candidate.Channel == nil || req == nil {
+		return false
+	}
+
+	if req.Stream == nil || !*req.Stream {
+		return false
+	}
+
+	if candidate.Channel.Policies.Stream != objects.CapabilityPolicyForbid {
+		return false
+	}
+
+	return supportsAutoStreamRequest(req)
+}
+
 func selectOutboundForCandidate(candidate *ChannelModelsCandidate) transformer.Outbound {
 	if candidate == nil || candidate.Channel == nil || candidate.Channel.RealtimeOnly() {
 		return nil
@@ -655,7 +671,11 @@ func (p *PersistentOutboundTransformer) TransformError(ctx context.Context, rawE
 	return p.wrapped.TransformError(ctx, rawErr)
 }
 
-func (p *PersistentOutboundTransformer) TransformRequest(ctx context.Context, llmRequest *llm.Request) (*httpclient.Request, error) {
+func (p *PersistentOutboundTransformer) TransformRequest(ctx context.Context, request *llm.Request) (*httpclient.Request, error) {
+	// The pipeline owns `request` and reads its stream mode after this call to decide
+	// whether to auto-aggregate or auto-stream. Keep a reference to `request` so local
+	// clones from transform options or middlewares never hide stream mode updates.
+	llmRequest := request
 	hasAdditionalTools := containsAdditionalToolsInputItems(llmRequest)
 
 	// Candidates should already be selected by inbound transformer
@@ -748,6 +768,14 @@ func (p *PersistentOutboundTransformer) TransformRequest(ctx context.Context, ll
 			}
 			p.state.LlmRequest.StreamOptions.IncludeUsage = true
 		}
+	} else if shouldForceNonStreamingForCandidate(candidate, llmRequest) {
+		streamPtr := lo.ToPtr(false)
+		llmRequest.Stream = streamPtr
+		llmRequest.StreamOptions = nil
+		if p.state != nil && p.state.LlmRequest != nil {
+			p.state.LlmRequest.Stream = streamPtr
+			p.state.LlmRequest.StreamOptions = nil
+		}
 	}
 
 	transformStarted := time.Now()
@@ -765,6 +793,12 @@ func (p *PersistentOutboundTransformer) TransformRequest(ctx context.Context, ll
 		}
 		return nil, err
 	}
+
+	// Mirror the effective stream contract back onto the pipeline-owned request
+	// in case transform options, middlewares, or the wrapped outbound transformer
+	// replaced `llmRequest` or updated its streaming flags.
+	request.Stream = llmRequest.Stream
+	request.StreamOptions = llmRequest.StreamOptions
 
 	// Resolve the emitted protocol once for raw middleware, plugin matching,
 	// pass-through, and persistence. Transformers may omit the request field.
