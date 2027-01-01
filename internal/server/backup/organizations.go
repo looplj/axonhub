@@ -43,7 +43,7 @@ type BackupOrganization struct {
 	Archived      bool                         `json:"archived"`
 	Balance       *int64                       `json:"balance,omitempty"`
 	Members       map[int]OrganizationIdentity `json:"billing_members,omitempty"`
-	BillingPolicy map[string]interface{}       `json:"billing_policy,omitempty"`
+	BillingPolicy map[string]any               `json:"billing_policy,omitempty"`
 	CreatedAt     time.Time                    `json:"created_at"`
 	UpdatedAt     time.Time                    `json:"updated_at"`
 }
@@ -60,7 +60,7 @@ func (svc *BackupService) requireBackupOwner(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	return checkBackupOwner(ctx, tx.Client())
 }
 
@@ -98,7 +98,7 @@ func (svc *BackupService) streamProjectSnapshot(ctx context.Context, o *objWrite
 	if err != nil {
 		return fmt.Errorf("start project backup snapshot: %w", err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	db := tx.Client()
 	_, err = authz.RunAsHost(ctx, db, "backup-project-organizations", func(host context.Context) (struct{}, error) {
 		if err := streamProjects(host, db, o); err != nil {
@@ -149,8 +149,15 @@ func streamOrganizations(ctx context.Context, db *ent.Client, o *objWriter) erro
 			if err != nil {
 				return nil, false, err
 			}
-			data, err := json.Marshal(BackupOrganization{Members: members,
-				ID: org.ID, Name: org.Name, Archived: org.Archived, Balance: &org.Balance, BillingPolicy: org.BillingPolicy, CreatedAt: org.CreatedAt, UpdatedAt: org.UpdatedAt,
+			data, err := json.Marshal(BackupOrganization{
+				ID:            org.ID,
+				Name:          org.Name,
+				Archived:      org.Archived,
+				Balance:       &org.Balance,
+				BillingPolicy: org.BillingPolicy,
+				Members:       members,
+				CreatedAt:     org.CreatedAt,
+				UpdatedAt:     org.UpdatedAt,
 			})
 			return data, true, err
 		},

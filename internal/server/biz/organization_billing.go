@@ -88,6 +88,7 @@ func normalizePolicy(p BillingPolicy) (BillingPolicy, error) {
 	}
 	return p, nil
 }
+
 func (s *OrganizationService) BillingPolicy(ctx context.Context, id int) (BillingPolicy, error) {
 	if _, err := s.admin(ctx, id); err != nil {
 		return BillingPolicy{}, err
@@ -105,13 +106,15 @@ func (s *OrganizationService) BillingPolicy(ctx context.Context, id int) (Billin
 	}
 	return normalizePolicy(p)
 }
-func decodeBillingPolicy(raw map[string]interface{}, out *BillingPolicy) error {
+
+func decodeBillingPolicy(raw map[string]any, out *BillingPolicy) error {
 	b, err := json.Marshal(raw)
 	if err != nil {
 		return err
 	}
 	return json.Unmarshal(b, out)
 }
+
 func (s *OrganizationService) SetBillingPolicy(ctx context.Context, id int, p BillingPolicy) error {
 	p, err := normalizePolicy(p)
 	if err != nil {
@@ -138,12 +141,13 @@ func (s *OrganizationService) SetBillingPolicy(ctx context.Context, id int, p Bi
 		return runErr
 	})
 }
-func mapBillingPolicy(p BillingPolicy) (map[string]interface{}, error) {
+
+func mapBillingPolicy(p BillingPolicy) (map[string]any, error) {
 	b, err := json.Marshal(p)
 	if err != nil {
 		return nil, err
 	}
-	var raw map[string]interface{}
+	var raw map[string]any
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
 	err = dec.Decode(&raw)
@@ -350,7 +354,8 @@ func (s *OrganizationService) finishReservation(ctx context.Context, org int, id
 				return xerrors.ValidationError("missing successful execution")
 			}
 			amount = r.PriceSnapshot
-		} else if r.Status != organizationreservation.StatusPending && !(r.Status == organizationreservation.StatusStarted && r.ProviderEvidence != "" && r.Outcome == "unbilled") {
+		} else if r.Status != organizationreservation.StatusPending &&
+			(r.Status != organizationreservation.StatusStarted || r.ProviderEvidence == "" || r.Outcome != "unbilled") {
 			return xerrors.ValidationError("unsafe release")
 		}
 		if err := db.OrganizationReservation.UpdateOne(r).Where(organizationreservation.StatusEQ(r.Status)).SetStatus(target).SetSettledAmount(amount).Exec(host); err != nil {

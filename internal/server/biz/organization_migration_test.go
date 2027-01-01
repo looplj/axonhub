@@ -67,7 +67,7 @@ func TestOrganizationSnapshotUpgrade(t *testing.T) {
 		data, err := os.ReadFile(file)
 		require.NoError(t, err)
 		target := filepath.Join(dir, name)
-		require.NoError(t, os.WriteFile(target, data, 0600))
+		require.NoError(t, os.WriteFile(target, data, 0o600))
 		return target
 	}
 	before := copyFile("before.db")

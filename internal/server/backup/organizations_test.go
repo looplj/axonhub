@@ -93,15 +93,15 @@ func TestOrganizationBackupRestore(t *testing.T) {
 
 func TestOrganizationBackupPreservesBillingPolicy(t *testing.T) {
 	source, backup, setup, owner := organizationBackupDB(t)
-	source.Organization.Create().SetName("priced").SetBillingPolicy(map[string]interface{}{
-		"tariffs": map[string]interface{}{"input": 3}, "member_limit": 7,
+	source.Organization.Create().SetName("priced").SetBillingPolicy(map[string]any{
+		"tariffs": map[string]any{"input": 3}, "member_limit": 7,
 	}).SaveX(setup)
 	raw, err := backup.Backup(owner, BackupOptions{IncludeProjects: true})
 	require.NoError(t, err)
 	dest, restore, dstSetup, dstOwner := organizationBackupDB(t)
 	require.NoError(t, restore.Restore(dstOwner, bytes.NewReader(raw), RestoreOptions{IncludeProjects: true}))
 	policy := dest.Organization.Query().Where(organization.NameEQ("priced")).OnlyX(dstSetup).BillingPolicy
-	require.Equal(t, map[string]interface{}{"tariffs": map[string]interface{}{"input": float64(3)}, "member_limit": float64(7)}, policy)
+	require.Equal(t, map[string]any{"tariffs": map[string]any{"input": float64(3)}, "member_limit": float64(7)}, policy)
 }
 
 func TestOrganizationBackupRejectsSettlementWithoutDebit(t *testing.T) {

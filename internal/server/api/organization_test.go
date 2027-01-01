@@ -71,7 +71,7 @@ func TestOrganizationJWT(t *testing.T) {
 	t.Run("owner review pages", func(t *testing.T) {
 		digest := strings.Repeat("a", 64)
 		foreign := db.Organization.Create().SetName("foreign").SaveX(setup)
-		for i := 0; i < 102; i++ {
+		for i := range 102 {
 			org := id
 			if i == 1 {
 				org = foreign.ID

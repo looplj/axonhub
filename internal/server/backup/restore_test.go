@@ -854,7 +854,10 @@ func TestRestoreProjectCacheAfterCommit(t *testing.T) {
 		return svc.Restore(ctx, bytes.NewReader(data), RestoreOptions{IncludeProjects: true, ProjectConflictStrategy: ConflictStrategyOverwrite})
 	}
 	row := func(name string, status project.Status) *BackupProject {
-		return &BackupProject{Project: ent.Project{Name: name, Status: status}}
+		row := &BackupProject{}
+		row.Name = name
+		row.Status = status
+		return row
 	}
 
 	require.Equal(t, project.StatusActive, read(existing.ID))
