@@ -215,3 +215,49 @@ func TestOrganizationConcurrentDebits(t *testing.T) {
 	require.Equal(t, int64(2), f.db.Organization.GetX(f.setup, f.org).Balance)
 	require.Equal(t, 2, f.db.OrganizationEntry.Query().CountX(f.setup))
 }
+
+func TestOrganizationOwnerRetainsEmptyOrganization(t *testing.T) {
+	f := setupOrganizations(t)
+	projects := NewProjectService(ProjectServiceParams{Ent: f.db})
+	require.NoError(t, projects.DeleteProject(f.owner, f.first))
+	require.NoError(t, projects.DeleteProject(f.owner, f.second))
+	require.Error(t, f.service.SetArchived(f.admin, f.org, true))
+	require.NoError(t, f.service.SetArchived(f.owner, f.org, true))
+	list, err := f.service.List(f.owner)
+	require.NoError(t, err)
+	require.Len(t, list, 2)
+	require.Equal(t, f.org, list[0].ID)
+	require.Empty(t, list[0].ProjectIDs)
+	require.True(t, list[0].Archived)
+	require.NoError(t, f.service.SetArchived(f.owner, f.org, false))
+	_, err = f.service.admin(f.owner, f.org)
+	require.NoError(t, err)
+	list, err = f.service.List(f.admin)
+	require.NoError(t, err)
+	require.Empty(t, list)
+}
+
+func TestOrganizationWalletRemainsAfterProjectDeletion(t *testing.T) {
+	f := setupOrganizations(t)
+	_, err := f.service.RecordPayment(f.owner, f.org, UnitPayment{Reference: "credit", Kind: "credit", Amount: 25})
+	require.NoError(t, err)
+	_, err = f.service.Wallet(f.admin, f.org, 0)
+	require.NoError(t, err)
+
+	projects := NewProjectService(ProjectServiceParams{Ent: f.db})
+	require.NoError(t, projects.DeleteProject(f.owner, f.first))
+	require.NoError(t, projects.DeleteProject(f.owner, f.second))
+	_, err = f.service.Wallet(f.admin, f.org, 0)
+	require.Error(t, err)
+
+	wallet, err := f.service.Wallet(f.owner, f.org, 0)
+	require.NoError(t, err)
+	require.EqualValues(t, 25, wallet.Balance)
+	require.Len(t, wallet.Entries, 1)
+	require.Equal(t, "credit", wallet.Entries[0].Reference)
+	require.NoError(t, f.service.SetArchived(f.owner, f.org, true))
+	require.NoError(t, f.service.SetArchived(f.owner, f.org, false))
+	wallet, err = f.service.Wallet(f.owner, f.org, 0)
+	require.NoError(t, err)
+	require.EqualValues(t, 25, wallet.Balance)
+}

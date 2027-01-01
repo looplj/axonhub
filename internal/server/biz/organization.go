@@ -187,7 +187,14 @@ func (s *OrganizationService) access(ctx context.Context, u *ent.User, id int) (
 		for _, pid := range active {
 			live[pid] = true
 		}
-		orgs, err := db.Organization.Query().Where(organization.IDIn(groupIDs...)).Order(ent.Asc(organization.FieldID)).All(host)
+		// A wallet can outlive its last project. Only system owners may see unlinked organizations.
+		query := db.Organization.Query()
+		if !u.IsOwner {
+			query.Where(organization.IDIn(groupIDs...))
+		} else if id > 0 {
+			query.Where(organization.IDEQ(id))
+		}
+		orgs, err := query.Order(ent.Asc(organization.FieldID)).All(host)
 		if err != nil {
 			return nil, err
 		}
@@ -206,7 +213,7 @@ func (s *OrganizationService) access(ctx context.Context, u *ent.User, id int) (
 					a.ProjectIDs = append(a.ProjectIDs, pid)
 				}
 			}
-			if len(a.ProjectIDs) > 0 {
+			if u.IsOwner || len(a.ProjectIDs) > 0 {
 				out = append(out, a)
 			}
 		}
