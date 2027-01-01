@@ -10,6 +10,7 @@ import (
 
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/objects"
+	"github.com/looplj/axonhub/internal/pkg/xerrors"
 	"github.com/looplj/axonhub/internal/server/biz"
 )
 
@@ -87,6 +88,35 @@ func (h *InvitationHandlers) Create(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, invitationResponse(created.Token, created.Info))
+}
+
+// Revoke invalidates an invitation in the selected project.
+func (h *InvitationHandlers) Revoke(c *gin.Context) {
+	ctx := c.Request.Context()
+	projectID, ok := contexts.GetProjectID(ctx)
+	if !ok {
+		JSONError(c, http.StatusBadRequest, errors.New("X-Project-ID header is required"))
+		return
+	}
+
+	var req struct {
+		Token string `json:"token" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		JSONError(c, http.StatusBadRequest, errors.New("invalid invitation request"))
+		return
+	}
+
+	if err := h.InvitationService.RevokeInvitation(ctx, projectID, req.Token); err != nil {
+		if coded, ok := xerrors.IsCodedError(err); ok && coded.Code == xerrors.ErrCodeForbidden {
+			JSONError(c, http.StatusForbidden, err)
+			return
+		}
+		JSONError(c, http.StatusInternalServerError, errors.New("failed to revoke invitation"))
+		return
+	}
+
+	c.Status(http.StatusNoContent)
 }
 
 // Get handles public invitation metadata lookup.
