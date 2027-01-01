@@ -264,10 +264,7 @@ func TestInvitationService_LimitedInvitation(t *testing.T) {
 	var wg sync.WaitGroup
 	var results [2]error
 	for i, email := range []string{"second@example.com", "third@example.com"} {
-		i, email := i, email
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			defer func() {
 				if recovered := recover(); recovered != nil {
 					t.Errorf("claim panic: %v", recovered)
@@ -280,7 +277,7 @@ func TestInvitationService_LimitedInvitation(t *testing.T) {
 				registerCtx = authz.WithTestBypass(ent.NewContext(context.Background(), secondClient))
 			}
 			_, results[i] = registerService.RegisterInvitation(registerCtx, created.Token, email, "password", "Team", "Member")
-		}()
+		})
 	}
 	close(start)
 	// Both registrations use independent database connections and begin together.
