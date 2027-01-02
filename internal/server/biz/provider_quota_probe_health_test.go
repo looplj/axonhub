@@ -538,3 +538,78 @@ func TestQuotaRecoveryDueAtReadsQuotaDisabledKeys(t *testing.T) {
 	data.Status = "available"
 	require.Nil(t, quotaRecoveryDueAt(data, now))
 }
+
+func TestProviderQuotaService_ArmsRecoveryWakeAtProbeTime(t *testing.T) {
+	client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+	defer client.Close()
+
+	ctx := authz.WithTestBypass(ent.NewContext(t.Context(), client))
+	svc, _, requery := newTestQuotaWebhookHarness(t, client)
+	svc.checkInterval = 5 * time.Minute
+	defer svc.StopQuotaRecoveryWake()
+
+	t0 := time.Now().UTC().Truncate(time.Second)
+	resetAt := t0.Add(2 * time.Minute)
+
+	ch, err := client.Channel.Create().
+		SetName("Quota Auto Disabled").
+		SetType(channel.TypeOpencodeGo).
+		SetStatus(channel.StatusDisabled).
+		SetAutoDisabledAt(t0).
+		SetErrorMessage(fmt.Sprintf("%s (last error: 0)", allKeysDisabledErrorPrefix)).
+		SetDisabledAPIKeys([]objects.DisabledAPIKey{{
+			Key:           "key-1",
+			DisabledAt:    t0,
+			Reason:        quotaKeyDisabledReason,
+			QuotaDisabled: true,
+		}}).
+		SetCredentials(objects.ChannelCredentials{APIKey: "key-1"}).
+		SetSupportedModels([]string{"test-model"}).
+		SetDefaultTestModel("test-model").
+		Save(ctx)
+	require.NoError(t, err)
+
+	svc.saveQuotaStatus(ctx, requery(ch), "opencode_go", "", provider_quota.QuotaData{
+		Status:       "exhausted",
+		ProviderType: "opencode_go",
+		NextResetAt:  &resetAt,
+		Limits: []provider_quota.QuotaLimitStatus{{
+			Type:        provider_quota.QuotaLimitTypeToken,
+			Status:      "exhausted",
+			UsageRatio:  1,
+			Window:      provider_quota.QuotaWindow5h,
+			NextResetAt: &resetAt,
+		}},
+	}, t0, false)
+
+	probeAt := resetAt.Add(quotaRecoveryJitter(ch.ID, resetAt))
+
+	// The periodic task would next run at t0 + 5m; the wake-up is armed for
+	// the recovery probe time instead.
+	svc.armQuotaRecoveryWake(ctx, t0)
+	svc.recoveryWakeMu.Lock()
+	require.NotNil(t, svc.recoveryWake)
+	require.True(t, svc.recoveryWakeAt.Equal(probeAt), "wake at %s, want %s", svc.recoveryWakeAt, probeAt)
+	svc.recoveryWakeMu.Unlock()
+
+	// Once the probe time has passed, nothing is armed: the due probe belongs
+	// to the running check, and re-arming for it could loop.
+	svc.armQuotaRecoveryWake(ctx, probeAt)
+	svc.recoveryWakeMu.Lock()
+	require.Nil(t, svc.recoveryWake)
+	svc.recoveryWakeMu.Unlock()
+
+	// A channel already probed after its reset needs no wake-up.
+	loaded := requery(ch)
+	probed := probeAt
+	loaded.Edges.ProviderQuotaStatus.LastProbeAt = &probed
+	_, ok := nextQuotaRecoveryWakeAt([]*ent.Channel{loaded}, t0)
+	require.False(t, ok)
+
+	// After StopQuotaRecoveryWake no new wake-up is armed.
+	svc.StopQuotaRecoveryWake()
+	svc.armQuotaRecoveryWake(ctx, t0)
+	svc.recoveryWakeMu.Lock()
+	require.Nil(t, svc.recoveryWake)
+	svc.recoveryWakeMu.Unlock()
+}

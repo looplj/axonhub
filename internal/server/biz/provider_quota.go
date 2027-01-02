@@ -615,6 +615,13 @@ type ProviderQuotaService struct {
 
 	mu         sync.Mutex
 	quotaCache sync.Map
+
+	// recoveryWake runs an extra quota check at the next recovery probe time of
+	// a quota-disabled channel; see armQuotaRecoveryWake.
+	recoveryWakeMu      sync.Mutex
+	recoveryWake        *time.Timer
+	recoveryWakeAt      time.Time
+	recoveryWakeStopped bool
 }
 
 func NewProviderQuotaService(params ProviderQuotaServiceParams) *ProviderQuotaService {
@@ -1084,6 +1091,7 @@ func (svc *ProviderQuotaService) runQuotaCheckForce(ctx context.Context) {
 	defer svc.mu.Unlock()
 
 	svc.runQuotaCheck(ctx, true)
+	svc.armQuotaRecoveryWake(ctx, time.Now())
 }
 
 func (svc *ProviderQuotaService) runQuotaCheck(ctx context.Context, force bool) {
