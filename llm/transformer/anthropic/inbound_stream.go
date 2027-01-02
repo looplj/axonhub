@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/samber/lo"
@@ -77,6 +78,24 @@ type anthropicInboundStream struct {
 // generateSignature generates a random signature using base64(uuid).
 func generateSignature() string {
 	return base64.StdEncoding.EncodeToString([]byte(uuid.New().String()))
+}
+
+// isGeneratedPlaceholderSignature reports whether raw is a placeholder
+// signature synthesized by generateSignature (standard base64 of a canonical
+// 36-byte RFC 4122 UUID string).
+func isGeneratedPlaceholderSignature(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if len(s) != 48 {
+		return false
+	}
+
+	decoded, err := base64.StdEncoding.DecodeString(s)
+	if err != nil || len(decoded) != 36 {
+		return false
+	}
+
+	parsed, err := uuid.Parse(string(decoded))
+	return err == nil && parsed.String() == string(decoded)
 }
 
 func citationKey(citation TextCitation) string {

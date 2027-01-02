@@ -1715,3 +1715,262 @@ func TestOutboundConvert_RedactedThinkingToAnthropicCompatiblePlatformKeepsEncod
 	require.NotNil(t, anthropicReq.Messages[1].Content.MultipleContent[0].Signature)
 	require.Equal(t, encodedSignature, *anthropicReq.Messages[1].Content.MultipleContent[0].Signature)
 }
+
+func TestIsGeneratedPlaceholderSignature(t *testing.T) {
+	generated := generateSignature()
+	require.True(t, isGeneratedPlaceholderSignature(generated))
+
+	// Valid canonical UUID base64 (48 chars) should match.
+	require.True(t, isGeneratedPlaceholderSignature("ZTdjNWM0M2ItMjFiOC00OWFhLWE0MDctODBlYTNkNjViN2Nm"))
+
+	// Real Anthropic, OpenAI, empty, and non-UUID base64 strings must not match.
+	require.False(t, isGeneratedPlaceholderSignature(""))
+	require.False(t, isGeneratedPlaceholderSignature("SGVsbG8="))
+	require.False(t, isGeneratedPlaceholderSignature("gAAAAABpg2hk4yLqQUPBKlNLPwYE5lSfBmhv0"))
+	require.False(t, isGeneratedPlaceholderSignature("Eq0CCokBCBAYAipAmkim+S4ApjNpcVSh82hYj016e9aYlvNfdj8ZaVbASj64fkCHtgDxjvumIhTpVr6WsoYoGyBtZOuoFPg7JUV7vjIPY2xhdWRlLXNvbm5ldC01OABCCHRoaW5raW5nWiRjYTEwYTFhOS03ZWFmLTRiZDUtYWFkMy1iY2MyY2Q1MWQ1MDgSDETIROQHvz1/jQbeLxIMwjZzeFruDsqTqYxwGgy4ekwdZi3oeDEsWGsiMD3w0HGjBb28dNuTqZE1X2zCSndpSwOWYwRhbrXFV8RIg6jFiS+MSo6Gt0QUFWKh4CpD8q8wDmAKZYQ45z+1rFBwX7SWdXo02qQNUkGIwm1fTFf/GIRTRwIUTNdG35tcDHWh6pJ/if5LjcPdJTMiiw+bFgPTCBgB"))
+}
+
+func TestOutboundConvert_PlaceholderSignatureHandling(t *testing.T) {
+	const (
+		thinking          = "Draft order code CODE-123456 before calling lookup_price."
+		realAnthropicSig  = "Eq0CCokBCBAYAipAmkim+S4ApjNpcVSh82hYj016e9aYlvNfdj8ZaVbASj64fkCHtgDxjvumIhTpVr6WsoYoGyBtZOuoFPg7JUV7vjIPY2xhdWRlLXNvbm5ldC01OABCCHRoaW5raW5nWiRjYTEwYTFhOS03ZWFmLTRiZDUtYWFkMy1iY2MyY2Q1MWQ1MDgSDETIROQHvz1/jQbeLxIMwjZzeFruDsqTqYxwGgy4ekwdZi3oeDEsWGsiMD3w0HGjBb28dNuTqZE1X2zCSndpSwOWYwRhbrXFV8RIg6jFiS+MSo6Gt0QUFWKh4CpD8q8wDmAKZYQ45z+1rFBwX7SWdXo02qQNUkGIwm1fTFf/GIRTRwIUTNdG35tcDHWh6pJ/if5LjcPdJTMiiw+bFgPTCBgB"
+		foreignOpenAISig  = "gAAAAABpg2hk4yLqQUPBKlNLPwYE5lSfBmhv0"
+		placeholderSigStr = "ZTdjNWM0M2ItMjFiOC00OWFhLWE0MDctODBlYTNkNjViN2Nm"
+	)
+
+	buildReq := func(model string, sig *string, content string) *llm.Request {
+		return &llm.Request{
+			Model:     model,
+			MaxTokens: lo.ToPtr(int64(2048)),
+			Messages: []llm.Message{
+				{
+					Role:    "user",
+					Content: llm.MessageContent{Content: lo.ToPtr("Look up apple price.")},
+				},
+				{
+					Role: "assistant",
+					ReasoningItems: []llm.ReasoningItem{
+						{
+							Content:   content,
+							Signature: lo.FromPtr(sig),
+						},
+					},
+					ReasoningContent:   lo.ToPtr(content),
+					ReasoningSignature: sig,
+					ToolCalls: []llm.ToolCall{
+						{
+							ID:   "toolu_01",
+							Type: "function",
+							Function: llm.FunctionCall{
+								Name:      "lookup_price",
+								Arguments: `{"item":"apple"}`,
+							},
+						},
+					},
+				},
+				{
+					Role:       "tool",
+					ToolCallID: lo.ToPtr("toolu_01"),
+					Content:    llm.MessageContent{Content: lo.ToPtr(`{"item":"apple","price":12.5}`)},
+				},
+			},
+		}
+	}
+
+	tests := []struct {
+		name            string
+		model           string
+		config          *Config
+		sig             *string
+		thinking        string
+		expectThinking  bool
+		expectSignature *string
+	}{
+		{
+			name:            "PlatformDirect deepseek-lastest keeps thinking and strips gateway placeholder signature",
+			model:           "deepseek-lastest",
+			config:          &Config{Type: PlatformDirect},
+			sig:             lo.ToPtr(placeholderSigStr),
+			thinking:        thinking,
+			expectThinking:  true,
+			expectSignature: nil,
+		},
+		{
+			name:            "PlatformDirect qwen-lastest keeps thinking and strips gateway placeholder signature",
+			model:           "qwen-lastest",
+			config:          &Config{Type: PlatformDirect},
+			sig:             lo.ToPtr(placeholderSigStr),
+			thinking:        thinking,
+			expectThinking:  true,
+			expectSignature: nil,
+		},
+		{
+			name:            "PlatformDirect non-Claude keeps thinking and strips incompatible foreign signature",
+			model:           "glm-lastest",
+			config:          &Config{Type: PlatformDirect},
+			sig:             lo.ToPtr(foreignOpenAISig),
+			thinking:        thinking,
+			expectThinking:  true,
+			expectSignature: nil,
+		},
+		{
+			name:            "PlatformDirect non-Claude drops empty thinking when signature is stripped",
+			model:           "deepseek-lastest",
+			config:          &Config{Type: PlatformDirect},
+			sig:             lo.ToPtr(placeholderSigStr),
+			thinking:        "",
+			expectThinking:  false,
+			expectSignature: nil,
+		},
+		{
+			name:            "PlatformDirect official Claude drops gateway placeholder thinking block",
+			model:           "claude-sonnet-4-5-20250929",
+			config:          &Config{Type: PlatformDirect},
+			sig:             lo.ToPtr(placeholderSigStr),
+			thinking:        thinking,
+			expectThinking:  false,
+			expectSignature: nil,
+		},
+		{
+			name:            "PlatformDirect official Claude keeps real Anthropic signature",
+			model:           "claude-sonnet-4-5-20250929",
+			config:          &Config{Type: PlatformDirect},
+			sig:             lo.ToPtr(realAnthropicSig),
+			thinking:        thinking,
+			expectThinking:  true,
+			expectSignature: lo.ToPtr(realAnthropicSig),
+		},
+		{
+			name:            "PlatformVertex drops gateway placeholder thinking block",
+			model:           "claude-sonnet-4-5@20250929",
+			config:          &Config{Type: PlatformVertex},
+			sig:             lo.ToPtr(placeholderSigStr),
+			thinking:        thinking,
+			expectThinking:  false,
+			expectSignature: nil,
+		},
+		{
+			name:            "PlatformDeepSeek strips gateway placeholder signature and preserves thinking",
+			model:           "deepseek-reasoner",
+			config:          &Config{Type: PlatformDeepSeek},
+			sig:             lo.ToPtr(placeholderSigStr),
+			thinking:        thinking,
+			expectThinking:  true,
+			expectSignature: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := convertToAnthropicRequestWithConfig(buildReq(tt.model, tt.sig, tt.thinking), tt.config)
+			require.NotNil(t, req)
+			require.Len(t, req.Messages, 3)
+
+			assistantBlocks := req.Messages[1].Content.MultipleContent
+			var thinkingBlock *MessageContentBlock
+			for i := range assistantBlocks {
+				if assistantBlocks[i].Type == "thinking" {
+					thinkingBlock = &assistantBlocks[i]
+					break
+				}
+			}
+
+			if !tt.expectThinking {
+				require.Nil(t, thinkingBlock)
+				return
+			}
+
+			require.NotNil(t, thinkingBlock)
+			require.Equal(t, tt.thinking, lo.FromPtr(thinkingBlock.Thinking))
+			if tt.expectSignature == nil {
+				require.Nil(t, thinkingBlock.Signature)
+			} else {
+				require.NotNil(t, thinkingBlock.Signature)
+				require.Equal(t, *tt.expectSignature, *thinkingBlock.Signature)
+			}
+		})
+	}
+}
+
+func TestAnthropicStreamRoundTrip_PlaceholderSignaturePreservesThinking(t *testing.T) {
+	// Step 1: Inbound stream closes thinking block without upstream signature,
+	// emitting a gateway-generated placeholder signature_delta.
+	responses := []*llm.Response{
+		buildChunk("msg_rt_1", "deepseek-lastest", withUsage(10, 1)),
+		buildChunk("msg_rt_1", "deepseek-lastest", withReasoningContent("Draft code CODE-998877.")),
+		buildChunk("msg_rt_1", "deepseek-lastest", withTextContent("Calling tool.")),
+		buildChunk("msg_rt_1", "deepseek-lastest", withFinishReason("stop")),
+		buildChunk("msg_rt_1", "deepseek-lastest", withUsage(10, 20)),
+	}
+	events := collectStreamEvents(t, responses)
+
+	var issuedSig string
+	for _, ev := range events {
+		if ev.Delta != nil && ev.Delta.Type != nil && *ev.Delta.Type == "signature_delta" {
+			issuedSig = lo.FromPtr(ev.Delta.Signature)
+		}
+	}
+	require.NotEmpty(t, issuedSig)
+	require.True(t, isGeneratedPlaceholderSignature(issuedSig))
+
+	// Step 2: Client echoes the exact thinking block (with gateway-issued signature)
+	// back on the next turn to the same non-Claude model on PlatformDirect.
+	nextReqBody, err := json.Marshal(MessageRequest{
+		Model:     "deepseek-lastest",
+		MaxTokens: 1024,
+		Messages: []MessageParam{
+			{
+				Role:    "user",
+				Content: MessageContent{Content: lo.ToPtr("Look up price.")},
+			},
+			{
+				Role: "assistant",
+				Content: MessageContent{
+					MultipleContent: []MessageContentBlock{
+						{
+							Type:      "thinking",
+							Thinking:  lo.ToPtr("Draft code CODE-998877."),
+							Signature: lo.ToPtr(issuedSig),
+						},
+						{
+							Type:  "tool_use",
+							ID:    "toolu_rt_1",
+							Name:  lo.ToPtr("lookup_price"),
+							Input: json.RawMessage(`{"item":"apple"}`),
+						},
+					},
+				},
+			},
+			{
+				Role: "user",
+				Content: MessageContent{
+					MultipleContent: []MessageContentBlock{
+						{
+							Type:      "tool_result",
+							ToolUseID: lo.ToPtr("toolu_rt_1"),
+							Content:   &MessageContent{Content: lo.ToPtr(`{"price":12.5}`)},
+						},
+					},
+				},
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	llmReq, err := NewInboundTransformer().TransformRequest(t.Context(), &httpclient.Request{
+		Headers: http.Header{"Content-Type": []string{"application/json"}},
+		Body:    nextReqBody,
+	})
+	require.NoError(t, err)
+
+	outboundReq := convertToAnthropicRequestWithConfig(llmReq, &Config{Type: PlatformDirect})
+	require.NotNil(t, outboundReq)
+	require.Len(t, outboundReq.Messages, 3)
+
+	blocks := outboundReq.Messages[1].Content.MultipleContent
+	require.Len(t, blocks, 2)
+	require.Equal(t, "thinking", blocks[0].Type)
+	require.Equal(t, "Draft code CODE-998877.", lo.FromPtr(blocks[0].Thinking))
+	require.Nil(t, blocks[0].Signature)
+	require.Equal(t, "tool_use", blocks[1].Type)
+}
