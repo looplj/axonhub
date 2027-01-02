@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -8,13 +10,14 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/fx"
 
-	"github.com/looplj/axonhub/internal/contexts"
 	entprivacy "github.com/looplj/axonhub/internal/ent/privacy"
 	"github.com/looplj/axonhub/internal/server/biz"
 	"github.com/looplj/axonhub/internal/server/orchestrator"
 	"github.com/looplj/axonhub/internal/server/plugin"
 	"github.com/looplj/axonhub/internal/server/safeguards"
+	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
+	"github.com/looplj/axonhub/llm/streams"
 	"github.com/looplj/axonhub/llm/transformer/anthropic"
 )
 
@@ -74,8 +77,23 @@ func NewAnthropicHandlers(params AnthropicHandlersParams) *AnthropicHandlers {
 		ModelService:   params.ModelService,
 		SystemService:  params.SystemService,
 	}
+	handlers.ChatCompletionHandlers.StreamWriter = func(c *gin.Context, stream streams.Stream[*httpclient.StreamEvent]) {
+		writeAnthropicSSEStream(c, stream, handlers.ChatCompletionHandlers.sseKeepAlive, handlers.ChatCompletionHandlers.sseHeartbeatFormat)
+	}
 	handlers.ChatCompletionHandlers.reviewer = newSafeguardsClassifier(handlers.ChatCompletionHandlers.ChatCompletionOrchestrator)
 	return handlers
+}
+
+// writeAnthropicSSEStream renders mid-stream failures in the Anthropic event
+// envelope instead of the generic OpenAI error event.
+func writeAnthropicSSEStream(c *gin.Context, stream streams.Stream[*httpclient.StreamEvent], keepAlive SSEKeepAliveConfig, heartbeatFormat sseHeartbeatFormat) {
+	writeEncodedSSEStream(c, stream, encodeAnthropicStreamError, keepAlive, heartbeatFormat)
+}
+
+func encodeAnthropicStreamError(ctx context.Context, err error) (*httpclient.StreamEvent, error) {
+	httpErr := anthropic.NewInboundTransformer().TransformError(ctx, err)
+
+	return &httpclient.StreamEvent{Type: "error", Data: httpErr.Body}, nil
 }
 
 func (handlers *AnthropicHandlers) CreateMessage(c *gin.Context) {
@@ -96,23 +114,18 @@ func (handlers *AnthropicHandlers) ListModels(c *gin.Context) {
 
 	models, err := handlers.ModelService.ListEnabledModels(ctx)
 	if err != nil {
-		requestID, _ := contexts.GetRequestID(ctx)
 		status := http.StatusInternalServerError
-		errorType := "internal_server_error"
+		detailType := "api_error"
 		if errors.Is(err, entprivacy.Deny) {
 			status = http.StatusForbidden
-			errorType = "permission_error"
+			detailType = "permission_error"
 		}
 		_ = c.Error(err)
-		c.JSON(status, anthropic.AnthropicError{
+		httpErr := anthropic.NewInboundTransformer().TransformError(ctx, &llm.ResponseError{
 			StatusCode: status,
-			Type:       errorType,
-			RequestID:  requestID,
-			Error: anthropic.ErrorDetail{
-				Type:    errorType,
-				Message: err.Error(),
-			},
+			Detail:     llm.ErrorDetail{Message: err.Error(), Type: detailType},
 		})
+		c.JSON(status, json.RawMessage(httpErr.Body))
 
 		return
 	}
