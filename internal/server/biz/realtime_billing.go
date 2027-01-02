@@ -389,5 +389,10 @@ func clonePricing(pricing objects.Pricing) objects.Pricing {
 		cloned.UsageTiered = &tiered
 	}
 
+	if pricing.TierBasis != nil {
+		value := *pricing.TierBasis
+		cloned.TierBasis = &value
+	}
+
 	return cloned
 }

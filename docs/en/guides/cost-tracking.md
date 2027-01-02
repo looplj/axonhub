@@ -24,13 +24,29 @@ AxonHub tracks the following token types:
 
 ### Pricing Modes
 
-AxonHub supports three pricing modes:
+AxonHub supports four pricing modes:
 
 | Mode | Description | Use Case |
 |------|-------------|----------|
 | **Flat Fee** (`flat_fee`) | Fixed fee per request | Fixed cost scenarios |
 | **Usage Per Unit** (`usage_per_unit`) | Price per 1M tokens | Most models |
 | **Tiered** (`usage_tiered`) | Tiered pricing based on usage | Volume discount scenarios |
+| **Volume Tiered** (`usage_volume`) | The matched tier's price applies to all tokens of the item | Long-context pricing |
+
+#### Long-context pricing
+
+By default, a volume tier is chosen by the item's own tokens. Gemini 3.1 Pro and GPT-5.5 instead choose every rate by the length of the whole prompt. To match them, set **Tier chosen by** to **Whole input length, including cache** (`tierBasis: input_length`) on the input, output, and cache items, and give them the same **Up To** limit: 200,000 for Gemini 3.1 Pro, 272,000 for GPT-5.5.
+
+The input length includes cached and cache-write tokens. A prompt of exactly the limit still uses the lower tier.
+
+Example with Gemini 3.1 Pro rates per 1M tokens (input 2 / 4, cache read 0.20 / 0.40, output 12 / 18), for a 300,000-token prompt with 200,000 cached tokens and 10,000 output tokens:
+
+| Tier chosen by | Input | Cache read | Output | Total |
+|----------------|-------|------------|--------|-------|
+| This item's tokens | 0.20 | 0.04 | 0.12 | 0.36 |
+| Whole input length | 0.40 | 0.08 | 0.18 | 0.66 |
+
+Prices saved without this setting keep their cost, and existing usage logs are not recalculated.
 
 ### Cost Breakdown
 

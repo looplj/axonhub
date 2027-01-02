@@ -31,6 +31,8 @@ import {
   PricingMode,
   PriceItemCode,
   saveChannelModelPriceInputSchema,
+  tierBasisSchema,
+  toTierBasisInput,
   type ModelPrice,
   type SaveChannelModelPriceInput,
 } from '../data/schema';
@@ -82,6 +84,7 @@ const createPriceFormSchema = (t: (key: string) => string) =>
                     .nullable(),
                   flatFee: z.string().optional().nullable(),
                   usagePerUnit: z.string().optional().nullable(),
+                  tierBasis: tierBasisSchema.optional().nullable(),
                   usageTiered: z
                     .object({
                       tiers: z.array(
@@ -102,6 +105,7 @@ const createPriceFormSchema = (t: (key: string) => string) =>
                         mode: z.enum(pricingModes),
                         flatFee: z.string().optional().nullable(),
                         usagePerUnit: z.string().optional().nullable(),
+                        tierBasis: tierBasisSchema.optional().nullable(),
                         usageTiered: z
                           .object({
                             tiers: z.array(
@@ -155,6 +159,7 @@ const createPriceFormSchema = (t: (key: string) => string) =>
                             .nullable(),
                           flatFee: z.string().optional().nullable(),
                           usagePerUnit: z.string().optional().nullable(),
+                          tierBasis: tierBasisSchema.optional().nullable(),
                           usageTiered: z
                             .object({
                               tiers: z.array(
@@ -375,6 +380,7 @@ function mapPriceToForm(price: ModelPrice): PriceFormData['prices'][number]['pri
         mode: item.pricing.mode ?? '',
         flatFee: item.pricing.flatFee?.toString() || '',
         usagePerUnit: item.pricing.usagePerUnit?.toString() || '',
+        tierBasis: item.pricing.tierBasis,
         usageTiered: item.pricing.usageTiered
           ? {
               tiers: item.pricing.usageTiered.tiers.map((t) => ({
@@ -391,6 +397,7 @@ function mapPriceToForm(price: ModelPrice): PriceFormData['prices'][number]['pri
             mode: v.pricing.mode,
             flatFee: v.pricing.flatFee?.toString() || '',
             usagePerUnit: v.pricing.usagePerUnit?.toString() || '',
+            tierBasis: v.pricing.tierBasis,
             usageTiered: v.pricing.usageTiered
               ? {
                   tiers: v.pricing.usageTiered.tiers.map((t) => ({
@@ -419,6 +426,7 @@ function mapPriceToForm(price: ModelPrice): PriceFormData['prices'][number]['pri
                 mode: item.pricing.mode ?? '',
                 flatFee: item.pricing.flatFee?.toString() || '',
                 usagePerUnit: item.pricing.usagePerUnit?.toString() || '',
+                tierBasis: item.pricing.tierBasis,
                 usageTiered: item.pricing.usageTiered
                   ? {
                       tiers: item.pricing.usageTiered.tiers.map((t) => ({
@@ -966,6 +974,7 @@ export function ChannelsModelPriceDialog() {
                 mode: item.pricing.mode as PricingMode,
                 flatFee: trimPriceValue(item.pricing.flatFee),
                 usagePerUnit: trimPriceValue(item.pricing.usagePerUnit),
+                tierBasis: toTierBasisInput(item.pricing),
                 usageTiered: item.pricing.usageTiered
                   ? {
                       tiers: item.pricing.usageTiered.tiers.map((t) => ({
@@ -982,6 +991,7 @@ export function ChannelsModelPriceDialog() {
                     mode: v.pricing.mode as PricingMode,
                     flatFee: trimPriceValue(v.pricing.flatFee),
                     usagePerUnit: trimPriceValue(v.pricing.usagePerUnit),
+                    tierBasis: toTierBasisInput(v.pricing),
                     usageTiered: v.pricing.usageTiered
                       ? {
                           tiers: v.pricing.usageTiered.tiers.map((t) => ({
@@ -1013,6 +1023,7 @@ export function ChannelsModelPriceDialog() {
                         mode: item.pricing.mode as PricingMode,
                         flatFee: item.pricing.flatFee || null,
                         usagePerUnit: item.pricing.usagePerUnit || null,
+                        tierBasis: toTierBasisInput(item.pricing),
                         usageTiered: item.pricing.usageTiered
                           ? {
                               tiers: item.pricing.usageTiered.tiers.map((t) => ({

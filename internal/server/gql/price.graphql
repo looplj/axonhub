@@ -6,6 +6,12 @@ enum PricingMode {
   usage_volume
 }
 
+# Token count that selects the tier of a usage_volume price
+enum TierBasis {
+  item_tokens
+  input_length
+}
+
 enum PriceItemCode {
   prompt_tokens
   completion_tokens
@@ -73,6 +79,7 @@ type Pricing {
   flatFee: Decimal
   usagePerUnit: Decimal
   usageTiered: TieredPricing
+  tierBasis: TierBasis
 }
 
 type TieredPricing {
@@ -135,6 +142,7 @@ input PricingInput {
   flatFee: Decimal
   usagePerUnit: Decimal
   usageTiered: TieredPricingInput
+  tierBasis: TierBasis
 }
 
 input TieredPricingInput {

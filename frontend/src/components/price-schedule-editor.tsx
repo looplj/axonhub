@@ -14,6 +14,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Calendar } from '@/components/ui/calendar';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { AutoCompleteSelect } from '@/components/auto-complete-select';
+import { PriceTierBasisSelect } from '@/components/price-tier-basis-select';
 import { GMTTimeZoneOptions } from '@/features/system/data/timezones';
 import { Clock } from 'lucide-react';
 
@@ -51,6 +52,7 @@ type ScheduleFormValues = {
           mode?: PricingMode | null;
           flatFee?: string | null;
           usagePerUnit?: string | null;
+          tierBasis?: 'item_tokens' | 'input_length' | null;
           usageTiered?: {
             tiers: Array<{
               upTo?: number | null;
@@ -75,6 +77,7 @@ type ScheduleFormValues = {
               mode?: PricingMode | null;
               flatFee?: string | null;
               usagePerUnit?: string | null;
+              tierBasis?: 'item_tokens' | 'input_length' | null;
               usageTiered?: {
                 tiers: Array<{
                   upTo?: number | null;
@@ -1083,6 +1086,9 @@ const OverrideItemRow = memo(function OverrideItemRow({
               <IconPlus size={10} />
             </Button>
           </div>
+          {pricingMode === 'usage_volume' && (
+            <PriceTierBasisSelect control={control} name={asFieldPath(`${base}.pricing.tierBasis`)} />
+          )}
           {tierFields.map((field, tierIndex) => (
             <div key={field.id} className='flex items-center gap-1'>
               <FormField

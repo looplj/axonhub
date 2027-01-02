@@ -594,6 +594,15 @@ export type TestChannelAPIKeysPayload = z.infer<typeof testChannelAPIKeysPayload
 export const pricingModeSchema = z.enum(['flat_fee', 'usage_per_unit', 'usage_tiered', 'usage_volume']);
 export type PricingMode = z.infer<typeof pricingModeSchema>;
 
+export const tierBasisSchema = z.enum(['item_tokens', 'input_length']);
+export type TierBasis = z.infer<typeof tierBasisSchema>;
+
+// Only volume tiers can follow the input length. The default is sent as null so a price
+// left on it is stored exactly as before.
+export function toTierBasisInput(pricing: { mode?: string | null; tierBasis?: TierBasis | null }): TierBasis | null {
+  return pricing.mode === 'usage_volume' && pricing.tierBasis === 'input_length' ? 'input_length' : null;
+}
+
 export const priceItemCodeSchema = z.enum([
   'prompt_tokens',
   'completion_tokens',
@@ -635,6 +644,7 @@ const pricingShapeSchema = z.object({
   flatFee: z.union([z.string(), z.number()]).nullable().optional(),
   usagePerUnit: z.union([z.string(), z.number()]).nullable().optional(),
   usageTiered: tieredPricingSchema.nullable().optional(),
+  tierBasis: tierBasisSchema.nullable().optional(),
 });
 
 // Validates the fields of a known mode. An empty/absent mode is skipped here;
@@ -657,6 +667,7 @@ export const pricingSchema = z
     flatFee: z.union([z.string(), z.number()]).nullable().optional(),
     usagePerUnit: z.union([z.string(), z.number()]).nullable().optional(),
     usageTiered: tieredPricingSchema.nullable().optional(),
+    tierBasis: tierBasisSchema.nullable().optional(),
   })
   .superRefine((pricing, ctx) => validateKnownPricingMode(pricing, [], ctx));
 export type Pricing = z.infer<typeof pricingSchema>;

@@ -18,7 +18,9 @@ func unitsInMillionTokens(units int64) decimal.Decimal {
 	return decimal.NewFromInt(units).Div(decimal.NewFromInt(1_000_000))
 }
 
-func computeItemSubtotal(quantity int64, pricing objects.Pricing) (objects.CostItem, decimal.Decimal) {
+// computeItemSubtotal bills quantity tokens. inputLength is the whole prompt including cached and
+// cache-write tokens; it only selects the tier of volume prices that ask for it.
+func computeItemSubtotal(quantity, inputLength int64, pricing objects.Pricing) (objects.CostItem, decimal.Decimal) {
 	item := objects.CostItem{
 		Quantity: quantity,
 	}
@@ -95,8 +97,13 @@ func computeItemSubtotal(quantity int64, pricing objects.Pricing) (objects.CostI
 		if pricing.UsageTiered != nil {
 			matchedIdx := -1
 
+			tierTokens := quantity
+			if pricing.UsesInputLengthTier() {
+				tierTokens = inputLength
+			}
+
 			for i, tier := range pricing.UsageTiered.Tiers {
-				if tier.UpTo != nil && quantity <= *tier.UpTo {
+				if tier.UpTo != nil && tierTokens <= *tier.UpTo {
 					matchedIdx = i
 					break
 				}
@@ -218,7 +225,7 @@ func computeRealtimeUsageCost(usage *llm.Usage, priceItems []objects.ModelPriceI
 
 		item, sub := objects.CostItem{Quantity: quantity}, decimal.Zero
 		if quantity > 0 {
-			item, sub = computeItemSubtotal(quantity, it.Pricing)
+			item, sub = computeItemSubtotal(quantity, usage.PromptTokens, it.Pricing)
 		}
 		item.ItemCode = it.ItemCode
 		items = append(items, item)
@@ -282,7 +289,7 @@ func computeUsageCostWithItems(usage *llm.Usage, priceItems []objects.ModelPrice
 					// Process 5m variant if present
 					if usage.PromptTokensDetails.WriteCached5MinTokens > 0 {
 						pricing := it.FindPromptWriteCacheVariantPricing(objects.PromptWriteCacheVariantCode5Min)
-						item, sub := computeItemSubtotal(usage.PromptTokensDetails.WriteCached5MinTokens, pricing)
+						item, sub := computeItemSubtotal(usage.PromptTokensDetails.WriteCached5MinTokens, usage.PromptTokens, pricing)
 						item.ItemCode = it.ItemCode
 						item.PromptWriteCacheVariantCode = objects.PromptWriteCacheVariantCode5Min
 						items = append(items, item)
@@ -292,7 +299,7 @@ func computeUsageCostWithItems(usage *llm.Usage, priceItems []objects.ModelPrice
 					// Process 1h variant if present
 					if usage.PromptTokensDetails.WriteCached1HourTokens > 0 {
 						pricing := it.FindPromptWriteCacheVariantPricing(objects.PromptWriteCacheVariantCode1Hour)
-						item, sub := computeItemSubtotal(usage.PromptTokensDetails.WriteCached1HourTokens, pricing)
+						item, sub := computeItemSubtotal(usage.PromptTokensDetails.WriteCached1HourTokens, usage.PromptTokens, pricing)
 						item.ItemCode = it.ItemCode
 						item.PromptWriteCacheVariantCode = objects.PromptWriteCacheVariantCode1Hour
 						items = append(items, item)
@@ -310,7 +317,7 @@ func computeUsageCostWithItems(usage *llm.Usage, priceItems []objects.ModelPrice
 			quantity = 0
 		}
 
-		item, sub := computeItemSubtotal(quantity, it.Pricing)
+		item, sub := computeItemSubtotal(quantity, usage.PromptTokens, it.Pricing)
 		item.ItemCode = it.ItemCode
 		items = append(items, item)
 		total = total.Add(sub)

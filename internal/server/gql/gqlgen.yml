@@ -565,6 +565,9 @@ models:
   PricingMode:
     model:
       - github.com/looplj/axonhub/internal/objects.PricingMode
+  TierBasis:
+    model:
+      - github.com/looplj/axonhub/internal/objects.TierBasis
   PriceItemCode:
     model:
       - github.com/looplj/axonhub/internal/objects.PriceItemCode
