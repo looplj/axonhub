@@ -33,7 +33,6 @@ func RegisterOrganizationRoutes(group *gin.RouterGroup, service *biz.Organizatio
 			biz.OrganizationCreateOptions
 			Name       string `json:"name" binding:"required"`
 			ProjectIDs []int  `json:"projectIDs" binding:"required"`
-			biz.OrganizationCreateOptions
 		}
 		if !organizationBody(c, &in) {
 			return
