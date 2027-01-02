@@ -26,6 +26,8 @@ type PersistenceState struct {
 	// Settings is the system settings snapshot taken when the request started.
 	Settings *RequestSettings
 
+	routingError error
+
 	// Request state
 	ModelMapper *ModelMapper
 	// Proxy config, will be used to override channel's default proxy config.
