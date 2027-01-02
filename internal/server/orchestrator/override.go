@@ -13,6 +13,7 @@ import (
 	"strings"
 	"text/template"
 
+	"github.com/samber/lo"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
@@ -126,6 +127,7 @@ func renderTemplate(ctx context.Context, value string, renderCtx RenderContext) 
 
 // renderOverrideValue renders a template string using RenderContext derived from llm.Request.
 // It also attempts to parse the result as JSON if it looks like a structured value (object, array) or a number/boolean/null.
+// Objects and arrays are returned as raw JSON to keep their field order and large integers.
 func renderOverrideValue(ctx context.Context, value string, renderCtx RenderContext) any {
 	rendered := renderTemplate(ctx, value, renderCtx)
 
@@ -135,7 +137,11 @@ func renderOverrideValue(ctx context.Context, value string, renderCtx RenderCont
 	}
 
 	firstChar := trimmed[0]
-	if firstChar == '{' || firstChar == '[' || (firstChar >= '0' && firstChar <= '9') || firstChar == '-' ||
+	if firstChar == '{' || firstChar == '[' {
+		if json.Valid([]byte(trimmed)) {
+			return json.RawMessage(trimmed)
+		}
+	} else if (firstChar >= '0' && firstChar <= '9') || firstChar == '-' ||
 		trimmed == "true" || trimmed == "false" || trimmed == "null" {
 		var jsonVal any
 		if json.Unmarshal([]byte(trimmed), &jsonVal) == nil {
@@ -669,7 +675,7 @@ func applyBodyRename(body []byte, op objects.OverrideOperation) ([]byte, error) 
 		return body, err
 	}
 
-	return sjson.SetBytes(body, op.To, result.Value())
+	return sjson.SetBytes(body, op.To, rawFieldValue(result))
 }
 
 func applyBodyCopy(body []byte, op objects.OverrideOperation) ([]byte, error) {
@@ -678,7 +684,24 @@ func applyBodyCopy(body []byte, op objects.OverrideOperation) ([]byte, error) {
 		return body, nil
 	}
 
-	return sjson.SetBytes(body, op.To, result.Value())
+	return sjson.SetBytes(body, op.To, rawFieldValue(result))
+}
+
+// rawFieldValue returns a field as raw JSON. Decoding it into Go values would sort
+// object keys and round integers above 2^53.
+func rawFieldValue(result gjson.Result) any {
+	if result.Raw == "" {
+		// Computed results such as the `messages.#` count carry no raw JSON.
+		return result.Value()
+	}
+
+	return json.RawMessage(result.Raw)
+}
+
+func rawArrayItems(array gjson.Result) []any {
+	return lo.Map(array.Array(), func(item gjson.Result, _ int) any {
+		return json.RawMessage(item.Raw)
+	})
 }
 
 type arrayInsertMode int
@@ -715,12 +738,12 @@ func applyBodyArrayInsert(
 		splat = *op.Splat
 	}
 
-	var toInsert []any
+	toInsert := []any{rendered}
 
-	if arr, ok := rendered.([]any); ok && splat {
-		toInsert = arr
-	} else {
-		toInsert = []any{rendered}
+	if raw, ok := rendered.(json.RawMessage); ok && splat {
+		if array := gjson.ParseBytes(raw); array.IsArray() {
+			toInsert = rawArrayItems(array)
+		}
 	}
 
 	existing := gjson.GetBytes(body, op.Path)
@@ -734,10 +757,7 @@ func applyBodyArrayInsert(
 		return body, fmt.Errorf("path %q is not an array", op.Path)
 	}
 
-	var current []any
-	if err := json.Unmarshal([]byte(existing.Raw), &current); err != nil {
-		return body, fmt.Errorf("decode array at %q: %w", op.Path, err)
-	}
+	current := rawArrayItems(existing)
 
 	var pos int
 
