@@ -197,6 +197,34 @@ func TestOrganizationStaleOwnerSessionCannotMutate(t *testing.T) {
 	require.Equal(t, 2, f.db.Organization.Query().CountX(f.setup))
 }
 
+func TestOrganizationArchivedProjectDoesNotBlockActiveProjects(t *testing.T) {
+	f := setupOrganizations(t)
+	_, err := f.db.UserProject.Delete().Where(userproject.UserIDEQ(f.manager), userproject.ProjectIDEQ(f.second)).Exec(f.setup)
+	require.NoError(t, err)
+	_, err = f.service.Members(f.admin, f.org, 0)
+	require.Error(t, err)
+
+	f.db.Project.UpdateOneID(f.second).SetStatus(project.StatusArchived).ExecX(f.setup)
+	for _, ctx := range []context.Context{f.owner, f.admin} {
+		a, err := f.service.admin(ctx, f.org)
+		require.NoError(t, err)
+		require.Equal(t, []int{f.first}, a.ProjectIDs)
+		members, err := f.service.Members(ctx, f.org, 0)
+		require.NoError(t, err)
+		require.NotEmpty(t, members)
+		now := time.Now()
+		usage, err := f.service.Usage(ctx, f.org, now.Add(-time.Hour), now)
+		require.NoError(t, err)
+		require.Len(t, usage, 1)
+		require.Equal(t, f.first, usage[0].ProjectID)
+	}
+	_, err = f.service.Members(f.member, f.org, 0)
+	require.Error(t, err)
+	f.db.Project.UpdateOneID(f.second).SetStatus(project.StatusActive).ExecX(f.setup)
+	_, err = f.service.Members(f.admin, f.org, 0)
+	require.Error(t, err)
+}
+
 func TestOrganizationIsolation(t *testing.T) {
 	f := setupOrganizations(t)
 	s := f.service
