@@ -518,6 +518,11 @@ var (
 				Columns: []*schema.Column{OrganizationReservationsColumns[4], OrganizationReservationsColumns[3]},
 			},
 			{
+				Name:    "organization_reservations_by_reservation_id",
+				Unique:  false,
+				Columns: []*schema.Column{OrganizationReservationsColumns[3]},
+			},
+			{
 				Name:    "organization_reservations_by_member",
 				Unique:  false,
 				Columns: []*schema.Column{OrganizationReservationsColumns[4], OrganizationReservationsColumns[5], OrganizationReservationsColumns[18]},

@@ -42,6 +42,7 @@ func (OrganizationReservation) Fields() []ent.Field {
 func (OrganizationReservation) Indexes() []ent.Index {
 	return []ent.Index{
 		index.Fields("organization_id", "reservation_id").Unique().StorageKey("organization_reservations_by_id"),
+		index.Fields("reservation_id").StorageKey("organization_reservations_by_reservation_id"),
 		index.Fields("organization_id", "member_id", "status").StorageKey("organization_reservations_by_member"),
 	}
 }
