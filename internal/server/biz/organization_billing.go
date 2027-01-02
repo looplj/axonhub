@@ -51,6 +51,7 @@ type BillingPolicy struct {
 	MemberCountLimit  int                    `json:"memberCountLimit,omitempty"`
 	ModelGrants       []string               `json:"modelGrants"`
 	Tariffs           map[string]int64       `json:"tariffs"`
+	OperationTariffs  map[string]int64       `json:"operationTariffs,omitempty"`
 	TokenTariffs      map[string]TokenTariff `json:"tokenTariffs,omitempty"`
 	Groups            []AccessGroup          `json:"accessGroups"`
 	MemberLimits      []MemberLimit          `json:"memberLimits"`
@@ -60,6 +61,8 @@ type ReservationInput struct {
 	OrganizationID, ProjectID, UserID, APIKeyID int
 	ReservationID, Model, Operation, Principal  string
 }
+
+const operationQuotaScope = "operation_flat_v1"
 
 func normalizePolicy(p BillingPolicy) (BillingPolicy, error) {
 	if p.MemberCountLimit < 0 {
@@ -85,6 +88,11 @@ func normalizePolicy(p BillingPolicy) (BillingPolicy, error) {
 	for id, amount := range p.Tariffs {
 		if strings.TrimSpace(id) == "" || amount <= 0 || amount > 1<<53-1 {
 			return BillingPolicy{}, xerrors.ValidationError("tariffs must have positive exact unit amounts")
+		}
+	}
+	for operation, amount := range p.OperationTariffs {
+		if strings.TrimSpace(operation) == "" || strings.TrimSpace(operation) != operation || operation == "chat" || operation == "stream_chat" || amount <= 0 || amount > 1<<53-1 {
+			return BillingPolicy{}, xerrors.ValidationError("operation tariffs must have positive exact unit amounts")
 		}
 	}
 	for model, tariff := range p.TokenTariffs {
@@ -138,6 +146,28 @@ func decodeBillingPolicy(raw map[string]any, out *BillingPolicy) error {
 		return err
 	}
 	return json.Unmarshal(b, out)
+}
+
+// reservationTariff keeps legacy model tariffs as the default and applies a
+// flat operation tariff only to operations outside token-priced chat calls.
+func reservationTariff(p BillingPolicy, model, operation string) (int64, bool, bool, error) {
+	if operation != "chat" && operation != "stream_chat" {
+		if rate, ok := p.OperationTariffs[operation]; ok {
+			return rate, false, true, nil
+		}
+	}
+	rate := p.Tariffs[model]
+	if tariff, ok := p.TokenTariffs[model]; ok {
+		if operation != "chat" && operation != "stream_chat" {
+			return 0, false, false, xerrors.ValidationError("token tariff requires chat")
+		}
+		maximum, err := tariff.MaximumUnits()
+		if err != nil {
+			return 0, false, false, err
+		}
+		return maximum, true, false, nil
+	}
+	return rate, false, false, nil
 }
 
 func (s *OrganizationService) SetBillingPolicy(ctx context.Context, id int, p BillingPolicy) error {
@@ -320,17 +350,9 @@ func (s *OrganizationService) reserveForUser(ctx context.Context, in Reservation
 		if charged {
 			return xerrors.AlreadyExistsError("settled reservation")
 		}
-		rate := p.Tariffs[in.Model]
-		tokenPriced := false
-		if tariff, ok := p.TokenTariffs[in.Model]; ok {
-			if in.Operation != "chat" && in.Operation != "stream_chat" {
-				return xerrors.ValidationError("token tariff requires chat")
-			}
-			rate, err = tariff.MaximumUnits()
-			if err != nil {
-				return err
-			}
-			tokenPriced = true
+		rate, tokenPriced, operationPriced, err := reservationTariff(p, in.Model, in.Operation)
+		if err != nil {
+			return err
 		}
 		if rate <= 0 || rate > o.Balance-o.HeldBalance {
 			return xerrors.ValidationError("missing tariff or insufficient units")
@@ -344,6 +366,8 @@ func (s *OrganizationService) reserveForUser(ctx context.Context, in Reservation
 		}
 		if tokenPriced {
 			scope = tokenQuotaScope
+		} else if operationPriced {
+			scope = operationQuotaScope
 		}
 		if err := db.Organization.UpdateOneID(o.ID).AddHeldBalance(rate).Exec(host); err != nil {
 			return err
@@ -389,6 +413,11 @@ func (s *OrganizationService) StartReservation(ctx context.Context, in Reservati
 			if !ok || err != nil || maximum != r.Amount || r.PriceSnapshot != maximum ||
 				(in.Operation != "chat" && in.Operation != "stream_chat") {
 				return xerrors.ForbiddenError("token tariff unavailable")
+			}
+		} else if r.QuotaScope == operationQuotaScope {
+			operationRate, ok := current.OperationTariffs[in.Operation]
+			if !ok || in.Operation == "chat" || in.Operation == "stream_chat" || operationRate != r.Amount || r.PriceSnapshot != operationRate {
+				return xerrors.ForbiddenError("operation tariff unavailable")
 			}
 		} else if current.Tariffs[in.Model] <= 0 {
 			return xerrors.ForbiddenError("tariff removed")
