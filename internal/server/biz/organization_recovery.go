@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"strconv"
 	"strings"
 	"time"
 
@@ -86,10 +87,17 @@ func (s *OrganizationService) RecoverReservation(ctx context.Context, org int, i
 				}
 			}
 		case r.StatusStarted:
-			// Token-priced chat may finish after the dispatch deadline. Keep the
-			// hold started so a later verified usage record can settle it.
 			if row.QuotaScope == tokenQuotaScope && row.ProviderEvidence == "" {
-				return nil
+				// Keep a live request open after the admission deadline. A terminal
+				// request with no evidence is moved to review for manual recovery.
+				parts := strings.Split(row.ReservationID, ":")
+				if len(parts) >= 3 {
+					if requestID, parseErr := strconv.Atoi(parts[2]); parseErr == nil && requestID > 0 {
+						if req, getErr := db.Request.Get(host, requestID); getErr == nil && (req.Status == request.StatusProcessing || req.Status == request.StatusQueued) {
+							return nil
+						}
+					}
+				}
 			}
 			if row.ProviderEvidence != "" {
 				switch row.Outcome {
