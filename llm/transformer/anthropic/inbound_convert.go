@@ -159,6 +159,17 @@ func convertToLLMRequest(anthropicReq *MessageRequest) (*llm.Request, error) {
 						contentParts = append(contentParts, part)
 						hasContent = true
 					}
+				case "document":
+					parts, err := convertDocumentBlockToLLMParts(block)
+					if err != nil {
+						return nil, err
+					}
+
+					for i := range parts {
+						setAnthropicBlockIndex(&parts[i].TransformerMetadata, blockIdx)
+					}
+					contentParts = append(contentParts, parts...)
+					hasContent = true
 				case "tool_result":
 					hasToolResult = true
 
@@ -194,6 +205,13 @@ func convertToLLMRequest(anthropicReq *MessageRequest) (*llm.Request, error) {
 									if part, ok := convertImageSourceToLLMImageURLPart(contentBlock.Source, contentBlock.CacheControl); ok {
 										toolContentParts = append(toolContentParts, part)
 									}
+								case "document":
+									parts, err := convertDocumentBlockToLLMParts(contentBlock)
+									if err != nil {
+										return nil, err
+									}
+
+									toolContentParts = append(toolContentParts, parts...)
 								}
 							}
 
@@ -252,7 +270,7 @@ func convertToLLMRequest(anthropicReq *MessageRequest) (*llm.Request, error) {
 			}
 
 			// Check if it's a simple text-only message (single text block)
-			if len(contentParts) == 1 && contentParts[0].Type == "text" {
+			if len(contentParts) == 1 && contentParts[0].Type == "text" && !isDocumentPart(contentParts[0]) {
 				// Convert single text block to simple content format for compatibility
 				chatMsg.Content = llm.MessageContent{
 					Content: contentParts[0].Text,
