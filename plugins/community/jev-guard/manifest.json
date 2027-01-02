@@ -104,6 +104,13 @@
         "minimum": 0,
         "maximum": 50,
         "default": 0
+      },
+      "questionMode": {
+        "type": "string",
+        "title": "判断模式",
+        "enum": ["noul", "choice"],
+        "description": "noul 把每条分类当作一次独立的二元判断，每条分类各调用一次。choice 用一次调用同时给出所有分类的概率，分类多时能显著减少往返次数。",
+        "default": "noul"
       }
     },
     "required": [
