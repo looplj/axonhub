@@ -1014,12 +1014,12 @@ func (s *RequestService) UpdateRequestFinalized(
 	}
 
 	s.recordChatRequestMetrics(saveCtx, req, status, metrics)
-	if err := s.finishOperation(saveCtx, req, status, externalId, responseBody != nil); err != nil {
-		return err
-	}
-
+	finishErr := s.finishOperation(saveCtx, req, status, externalId, responseBody != nil)
 	if status == request.StatusFailed {
 		s.clearPreviousChannelForRequest(saveCtx, req)
+	}
+	if finishErr != nil {
+		return finishErr
 	}
 
 	return chunkErr
@@ -1693,12 +1693,12 @@ func (s *RequestService) UpdateRequestStatusFromError(ctx context.Context, req *
 	}
 
 	s.recordChatRequestMetrics(saveCtx, req, status, nil)
-	if err := s.finishOperation(saveCtx, req, status, "", false); err != nil {
-		return err
-	}
-
+	finishErr := s.finishOperation(saveCtx, req, status, "", false)
 	if status == request.StatusFailed {
 		s.clearPreviousChannelForRequest(saveCtx, req)
+	}
+	if finishErr != nil {
+		return finishErr
 	}
 
 	return chunkErr
