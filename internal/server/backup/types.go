@@ -15,6 +15,8 @@ type BackupData struct {
 	Timestamp          time.Time                  `json:"timestamp"`
 	SystemConfigs      []*BackupSystemConfig      `json:"system_configs,omitempty"`
 	Projects           []*BackupProject           `json:"projects,omitempty"`
+	Organizations      []BackupOrganization       `json:"organizations,omitempty"`
+	OrganizationLinks  []BackupOrganizationLink   `json:"organization_projects,omitempty"`
 	Channels           []*BackupChannel           `json:"channels"`
 	Models             []*BackupModel             `json:"models"`
 	ChannelModelPrices []*BackupChannelModelPrice `json:"channel_model_prices,omitempty"`

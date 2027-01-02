@@ -41,7 +41,7 @@ func setupBackupTest(t *testing.T) (*ent.Client, *BackupService, context.Context
 		Save(ctx)
 	require.NoError(t, err)
 
-	ctx = contexts.WithUser(ctx, user)
+	ctx = contexts.WithUser(authz.NewUserContext(ctx, user.ID), user)
 
 	return client, service, ctx
 }
