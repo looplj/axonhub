@@ -31,6 +31,7 @@ func RegisterOrganizationRoutes(group *gin.RouterGroup, service *biz.Organizatio
 	group.POST("", func(c *gin.Context) {
 		var in struct {
 			biz.OrganizationCreateOptions
+
 			Name       string `json:"name" binding:"required"`
 			ProjectIDs []int  `json:"projectIDs" binding:"required"`
 		}
