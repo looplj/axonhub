@@ -2072,6 +2072,91 @@ func TestPersistentOutboundTransformer_CanRetry_402_WithMultipleModels(t *testin
 	})
 }
 
+func TestPersistentOutboundTransformer_CanRetry_ExplicitClientErrors_WithMultipleModels(t *testing.T) {
+	channel := &biz.Channel{
+		Channel: &ent.Channel{
+			ID:   1,
+			Name: "test-channel",
+		},
+		Outbound: &mockTransformer{},
+	}
+
+	newOutbound := func() *PersistentOutboundTransformer {
+		return &PersistentOutboundTransformer{
+			wrapped: &mockTransformer{},
+			state: &PersistenceState{
+				CurrentCandidate: &ChannelModelsCandidate{
+					Channel: channel,
+					Models: []biz.ChannelModelEntry{
+						{RequestModel: "gpt-4", ActualModel: "gpt-4"},
+						{RequestModel: "gpt-4", ActualModel: "gpt-4-alternative"},
+					},
+				},
+				CurrentModelIndex: 0,
+			},
+		}
+	}
+
+	for _, code := range []string{
+		"context_length_exceeded",
+		" CONTEXT_LENGTH_EXCEEDED ",
+		"content_policy_violation",
+		"moderation_blocked",
+	} {
+		t.Run("skips same-channel model retry for "+code, func(t *testing.T) {
+			respErr := pipeline.WrapUpstreamError(&llm.ResponseError{
+				StatusCode: http.StatusBadRequest,
+				Detail: llm.ErrorDetail{
+					Code:    code,
+					Type:    "invalid_request_error",
+					Message: "client error",
+				},
+			})
+
+			require.False(t, newOutbound().CanRetry(respErr))
+		})
+	}
+
+	for _, tc := range []struct {
+		name       string
+		statusCode int
+		code       string
+		errType    string
+	}{
+		{
+			name:       "model_not_found still tries next mapped model",
+			statusCode: http.StatusNotFound,
+			code:       "model_not_found",
+			errType:    "invalid_request_error",
+		},
+		{
+			name:       "invalid_api_key still follows existing behavior",
+			statusCode: http.StatusUnauthorized,
+			code:       "invalid_api_key",
+			errType:    "authentication_error",
+		},
+		{
+			name:       "generic 400 still tries next mapped model",
+			statusCode: http.StatusBadRequest,
+			code:       "",
+			errType:    "invalid_request_error",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			respErr := pipeline.WrapUpstreamError(&llm.ResponseError{
+				StatusCode: tc.statusCode,
+				Detail: llm.ErrorDetail{
+					Code:    tc.code,
+					Type:    tc.errType,
+					Message: "upstream error",
+				},
+			})
+
+			require.True(t, newOutbound().CanRetry(respErr))
+		})
+	}
+}
+
 // A transport failure after content was delivered must keep the latency metrics that
 // were already captured and persist a classified error, so operators can tell "stalled
 // before the first byte" from "cut after N tokens" and the status code is not lost.

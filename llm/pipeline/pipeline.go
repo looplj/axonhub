@@ -338,6 +338,9 @@ func (p *pipeline) Process(ctx context.Context, request *httpclient.Request) (*R
 		if errors.Is(lastErr, ErrPreCommitBufferExceeded) || errors.Is(lastErr, httpclient.ErrStreamEventTooLarge) {
 			return nil, lastErr
 		}
+		if IsNonFailoverClientError(lastErr) {
+			return nil, lastErr
+		}
 
 		// Stop retrying if the context is canceled or the deadline is exceeded.
 		if ctx.Err() != nil {
