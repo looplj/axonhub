@@ -94,7 +94,7 @@ func (s *OrganizationService) RecoverReservation(ctx context.Context, org int, i
 				parts := strings.Split(row.ReservationID, ":")
 				if len(parts) >= 3 {
 					if requestID, parseErr := strconv.Atoi(parts[2]); parseErr == nil && requestID > 0 {
-						if req, getErr := db.Request.Get(host, requestID); getErr == nil && (req.Status == request.StatusProcessing || req.Status == request.StatusQueued) {
+						if req, getErr := db.Request.Get(host, requestID); getErr == nil && (req.Status == request.StatusProcessing) {
 							return nil
 						}
 					}
