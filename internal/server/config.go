@@ -106,6 +106,14 @@ type Config struct {
 	// Zero disables the stream idle deadline.
 	LLMStreamIdleTimeout time.Duration `conf:"llm_stream_idle_timeout" yaml:"llm_stream_idle_timeout" json:"llm_stream_idle_timeout"`
 
+	// PluginFetchTimeout is the total duration limit for plugin UI outbound fetch calls.
+	// Zero disables the total fetch deadline.
+	PluginFetchTimeout time.Duration `conf:"plugin_fetch_timeout" yaml:"plugin_fetch_timeout" json:"plugin_fetch_timeout"`
+
+	// PluginTaskTimeout is the execution duration limit for plugin onTask background tasks.
+	// Zero disables the task execution deadline.
+	PluginTaskTimeout time.Duration `conf:"plugin_task_timeout" yaml:"plugin_task_timeout" json:"plugin_task_timeout"`
+
 	Realtime realtime.Config `conf:"realtime" yaml:"realtime" json:"realtime"`
 
 	Safeguards safeguards.Config `conf:"safeguards" yaml:"safeguards" json:"safeguards"`
@@ -174,7 +182,7 @@ type IPAccessControl struct {
 	RedirectURL string   `conf:"redirect_url" yaml:"redirect_url" json:"redirect_url"`
 }
 
-// Unlimited LLM routes clear this deadline and bound individual downstream writes.
+// Unlimited LLM and plugin fetch routes clear this deadline and bound individual downstream writes.
 func (c Config) writeTimeout() time.Duration {
-	return max(c.RequestTimeout, c.LLMRequestTimeout, c.LLMStreamRequestTimeout)
+	return max(c.RequestTimeout, c.LLMRequestTimeout, c.LLMStreamRequestTimeout, c.PluginFetchTimeout)
 }

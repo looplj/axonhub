@@ -9,6 +9,8 @@ package plugin
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/pluginschedule"
 	"github.com/looplj/axonhub/internal/objects"
+	"github.com/looplj/axonhub/internal/pkg/xcache"
 )
 
 func TestPluginDynamicSQLFullGrant(t *testing.T) {
@@ -213,4 +216,139 @@ func TestPluginTaskRunSurvivesUpgrade(t *testing.T) {
 
 	require.NoError(t, manager.Disable(ctx, installed.ID))
 	require.ErrorIs(t, runCtx.Err(), context.Canceled)
+}
+
+func TestPluginTaskTimeoutConfigurable(t *testing.T) {
+	ctx := pluginCtx()
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(120 * time.Millisecond):
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("slow-ok"))
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(upstream.Close)
+
+	targetURL := upstream.URL + "/slow"
+	makePackage := func(id string) []byte {
+		return uiZip(t, func(_ *testing.T, manifest map[string]any) {
+			manifest["id"] = id
+			manifest["network"] = []string{targetURL}
+			manifest["tasks"] = map[string]objects.PluginTaskSpec{
+				"slow": {Schedule: objects.PluginScheduleSpec{Cron: "* * * * *"}},
+			}
+		}, map[string]string{
+			"plugin.js": `export async function onTask(ctx) {
+  const res = await ctx.fetch(` + `"` + targetURL + `"` + `);
+  ctx.kv.set("body", res.body);
+}`,
+			"ui/page.html": "<html></html>",
+		})
+	}
+
+	t.Run("custom short timeout times out slow task", func(t *testing.T) {
+		client := newPluginDB(t)
+		manager, err := newManager(ManagerParams{
+			Client:   client,
+			Cache:    xcache.Config{Mode: xcache.ModeMemory},
+			Timeouts: &TimeoutConfig{FetchTimeout: DefaultFetchTimeout, TaskTimeout: 40 * time.Millisecond},
+		}, managerConfig{refreshInterval: time.Hour, debounce: time.Hour})
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, manager.Stop(context.Background())) })
+		manager.SetOutboundTransport(upstream.Client().Transport)
+
+		installed := installUI(t, manager, makePackage("acme.slow-short"))
+		require.NoError(t, manager.Enable(ctx, installed.ID, nil, []string{targetURL}))
+
+		run, err := manager.RunTask(ctx, installed.ID, "slow")
+		require.NoError(t, err)
+		require.Equal(t, "timed_out", run.Status)
+		require.Equal(t, scheduleLease, manager.taskLease())
+	})
+
+	t.Run("zero task timeout disables deadline", func(t *testing.T) {
+		client := newPluginDB(t)
+		manager, err := newManager(ManagerParams{
+			Client:   client,
+			Cache:    xcache.Config{Mode: xcache.ModeMemory},
+			Timeouts: &TimeoutConfig{FetchTimeout: DefaultFetchTimeout, TaskTimeout: 0},
+		}, managerConfig{refreshInterval: time.Hour, debounce: time.Hour})
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, manager.Stop(context.Background())) })
+		manager.SetOutboundTransport(upstream.Client().Transport)
+
+		installed := installUI(t, manager, makePackage("acme.slow-unlimited"))
+		require.NoError(t, manager.Enable(ctx, installed.ID, nil, []string{targetURL}))
+
+		run, err := manager.RunTask(ctx, installed.ID, "slow")
+		require.NoError(t, err)
+		require.Equal(t, "succeeded", run.Status)
+		entry, err := manager.KVGet(ctx, installed.PluginID, installed.ID, "default", "body")
+		require.NoError(t, err)
+		require.NotNil(t, entry)
+		require.Equal(t, "slow-ok", entry.Value)
+		require.Equal(t, time.Hour, manager.taskLease())
+	})
+
+	t.Run("manual run is not cut short by the request deadline", func(t *testing.T) {
+		client := newPluginDB(t)
+		manager, err := newManager(ManagerParams{
+			Client:   client,
+			Cache:    xcache.Config{Mode: xcache.ModeMemory},
+			Timeouts: &TimeoutConfig{FetchTimeout: DefaultFetchTimeout, TaskTimeout: 0},
+		}, managerConfig{refreshInterval: time.Hour, debounce: time.Hour})
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, manager.Stop(context.Background())) })
+		manager.SetOutboundTransport(upstream.Client().Transport)
+
+		installed := installUI(t, manager, makePackage("acme.slow-manual"))
+		require.NoError(t, manager.Enable(ctx, installed.ID, nil, []string{targetURL}))
+
+		// The admin request gives up long before the 120ms upstream answers.
+		requestCtx, requestCancel := context.WithTimeout(ctx, 20*time.Millisecond)
+		defer requestCancel()
+		run, err := manager.RunTask(requestCtx, installed.ID, "slow")
+		require.NoError(t, err)
+		require.Equal(t, "succeeded", run.Status)
+	})
+
+	t.Run("run that lost its lease is canceled", func(t *testing.T) {
+		client := newPluginDB(t)
+		manager, err := newManager(ManagerParams{
+			Client:   client,
+			Cache:    xcache.Config{Mode: xcache.ModeMemory},
+			Timeouts: &TimeoutConfig{FetchTimeout: DefaultFetchTimeout, TaskTimeout: 0},
+		}, managerConfig{refreshInterval: time.Hour, debounce: time.Hour})
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, manager.Stop(context.Background())) })
+		manager.SetOutboundTransport(upstream.Client().Transport)
+		manager.leaseRenewInterval = 10 * time.Millisecond
+
+		installed := installUI(t, manager, makePackage("acme.slow-lease"))
+		require.NoError(t, manager.Enable(ctx, installed.ID, nil, []string{targetURL}))
+
+		// Another instance takes the schedule over while the task runs.
+		go func() {
+			time.Sleep(30 * time.Millisecond)
+			_, _ = client.PluginSchedule.Update().Where(pluginschedule.InstallationIDEQ(installed.ID)).
+				SetActiveRunID(999_999).Save(ctx)
+		}()
+		run, err := manager.RunTask(ctx, installed.ID, "slow")
+		require.NoError(t, err)
+		require.Equal(t, "canceled", run.Status)
+	})
+
+	t.Run("extended task timeout scales lease", func(t *testing.T) {
+		client := newPluginDB(t)
+		manager, err := newManager(ManagerParams{
+			Client:   client,
+			Cache:    xcache.Config{Mode: xcache.ModeMemory},
+			Timeouts: &TimeoutConfig{FetchTimeout: 5 * time.Minute, TaskTimeout: 3 * time.Minute},
+		}, managerConfig{refreshInterval: time.Hour, debounce: time.Hour})
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, manager.Stop(context.Background())) })
+		require.Equal(t, 3*time.Minute+30*time.Second, manager.taskLease())
+		require.Equal(t, 300_000, manager.FetchTimeoutMs())
+	})
 }

@@ -21,8 +21,8 @@ import (
 const (
 	// PluginGraphqlTimeout is the budget for POST /admin/plugins/:pluginId/graphql.
 	PluginGraphqlTimeout = 10 * time.Second
-	// PluginFetchTimeout is the budget for POST /admin/plugins/:pluginId/fetch.
-	PluginFetchTimeout = 15 * time.Second
+	// PluginFetchTimeout is the default budget for POST /admin/plugins/:pluginId/fetch.
+	PluginFetchTimeout = plugin.DefaultFetchTimeout
 
 	pluginGraphqlComplexityLimit  = 1000
 	pluginGraphqlMaxResponseBytes = 2 << 20

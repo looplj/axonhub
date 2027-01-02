@@ -20,6 +20,27 @@ func WithTimeout(ts time.Duration) gin.HandlerFunc {
 	}
 }
 
+// WithOptionalTimeout applies a request timeout when ts > 0.
+// When ts <= 0, the total deadline is disabled and the server write deadline
+// is cleared while individual downstream writes remain bounded.
+func WithOptionalTimeout(ts time.Duration) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if ts > 0 {
+			ctx, cancel := context.WithTimeout(c.Request.Context(), ts)
+			defer cancel()
+
+			c.Request = c.Request.WithContext(ctx)
+			c.Next()
+			return
+		}
+		writer := &llmResponseWriter{ResponseWriter: c.Writer, timeout: llmWriteTimeout}
+		c.Writer = writer
+		writer.setDeadline(time.Time{})
+		defer func() { writer.setDeadline(time.Now().Add(writer.timeout)) }()
+		c.Next()
+	}
+}
+
 type llmTimeoutKey struct{}
 
 type llmTimeoutPolicy struct {

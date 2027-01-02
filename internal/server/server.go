@@ -144,6 +144,12 @@ func Run(opts ...fx.Option) {
 			fx.Provide(fx.Annotate(func(cfg Config) string { return cfg.PublicURL }, fx.ResultTags(`name:"public_url"`))),
 			fx.Provide(func(cfg Config) safeguards.Config { return cfg.Safeguards }),
 			fx.Provide(func(cfg Config) realtime.Config { return cfg.Realtime }),
+			fx.Provide(func(cfg Config) *plugin.TimeoutConfig {
+				return &plugin.TimeoutConfig{
+					FetchTimeout: cfg.PluginFetchTimeout,
+					TaskTimeout:  cfg.PluginTaskTimeout,
+				}
+			}),
 			fx.Provide(func(cfg Config) api.SSEKeepAliveConfig {
 				return api.SSEKeepAliveConfig{
 					Enabled:          cfg.SSEKeepAlive.Enabled,

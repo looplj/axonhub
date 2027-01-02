@@ -51,7 +51,19 @@ const (
 
 	defaultRefreshInterval = 30 * time.Second
 	defaultDebounce        = 500 * time.Millisecond
+
+	// DefaultFetchTimeout is the default budget for plugin UI outbound fetch calls.
+	DefaultFetchTimeout = 15 * time.Second
+	// DefaultTaskTimeout is the default execution budget for plugin onTask background tasks.
+	DefaultTaskTimeout = 30 * time.Second
 )
+
+// TimeoutConfig configures plugin fetch and background task timeouts.
+// A zero duration disables the corresponding timeout.
+type TimeoutConfig struct {
+	FetchTimeout time.Duration
+	TaskTimeout  time.Duration
+}
 
 var (
 	// ErrGenerationClosed is returned when a retired generation is acquired.
@@ -200,7 +212,17 @@ type Manager struct {
 	// Tests set it so a timeout case does not wait the full budget.
 	hookTimeout time.Duration
 
+	// fetchTimeout and taskTimeout are the configured plugin budgets. Zero disables the timeout.
+	fetchTimeout time.Duration
+	taskTimeout  time.Duration
+	// leaseRenewInterval overrides how often a running task renews its lease
+	// (half the lease when zero). Tests shorten it.
+	leaseRenewInterval time.Duration
+
 	scanningTasks atomic.Bool
+	// pendingTasks holds the schedule rows a scan dispatched that have not
+	// finished, so a later scan does not dispatch the same row again.
+	pendingTasks sync.Map
 	sqlSlots      chan struct{}
 	tableDDLSlot  chan struct{}
 	taskSlots     chan struct{}
@@ -234,6 +256,7 @@ type ManagerParams struct {
 	Bus      *events.Bus
 	Channels *biz.ChannelService
 	Webhooks *biz.WebhookNotifier
+	Timeouts *TimeoutConfig `optional:"true"`
 }
 
 // NewManager creates the process temp root, watcher, and cache, then loads metadata.
@@ -267,6 +290,16 @@ func newManager(params ManagerParams, cfg managerConfig) (*Manager, error) {
 	if cacheMode == "" {
 		cacheMode = xcache.ModeMemory
 	}
+	fetchTimeout := DefaultFetchTimeout
+	taskTimeout := DefaultTaskTimeout
+	if params.Timeouts != nil {
+		if params.Timeouts.FetchTimeout >= 0 {
+			fetchTimeout = params.Timeouts.FetchTimeout
+		}
+		if params.Timeouts.TaskTimeout >= 0 {
+			taskTimeout = params.Timeouts.TaskTimeout
+		}
+	}
 	manager := &Manager{
 		db:              params.Client,
 		tempRoot:        tempRoot,
@@ -278,6 +311,8 @@ func newManager(params ManagerParams, cfg managerConfig) (*Manager, error) {
 		execs:           map[int]*pluginExec{},
 		channels:        params.Channels,
 		webhooks:        params.Webhooks,
+		fetchTimeout:    fetchTimeout,
+		taskTimeout:     taskTimeout,
 		sqlSlots:        make(chan struct{}, pluginSQLConcurrency),
 		tableDDLSlot:    make(chan struct{}, 1),
 		taskSlots:       make(chan struct{}, scheduleWorkers),

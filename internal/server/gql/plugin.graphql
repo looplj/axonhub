@@ -200,6 +200,7 @@ type PluginUISession {
   token: String!
   config: Map!
   canWriteKV: Boolean!
+  fetchTimeoutMs: Int!
 }
 
 extend type Query {

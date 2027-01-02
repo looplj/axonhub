@@ -76,10 +76,7 @@ test('bridge replies match protocol, version, and the current session', () => {
   };
   assert.deepEqual(ui.matchPluginBridgeMessage(pageError, 's1'), { type: 'pageError', message: 'boom' });
   assert.equal(ui.matchPluginBridgeMessage(pageError, 'other'), null);
-  assert.equal(
-    ui.matchPluginBridgeMessage({ protocol: ui.PLUGIN_UI_PROTOCOL, version: 1, type: 'reply', sessionId: 's1' }, 's1'),
-    null
-  );
+  assert.equal(ui.matchPluginBridgeMessage({ protocol: ui.PLUGIN_UI_PROTOCOL, version: 1, type: 'reply', sessionId: 's1' }, 's1'), null);
 });
 
 test('theme resolution and plugin HTTP errors stay stable', () => {
@@ -139,6 +136,29 @@ test('plugin fetch calls keep outbound fields and accept a non-2xx result', () =
   });
   assert.equal(ui.pluginFetchResult({ status: 200, headers: { ok: 1 }, body: '' }), null);
   assert.equal(ui.pluginFetchResult({ status: 200, body: '' }), null);
+});
+
+test('plugin fetch timeout validation and resolution handle custom, per-call, and disabled limits', () => {
+  assert.deepEqual(
+    ui.pluginFetchCallParams({
+      url: 'https://example.com/v1/chat',
+      timeout: 45_000,
+    }),
+    {
+      url: 'https://example.com/v1/chat',
+      timeout: 45_000,
+    }
+  );
+  for (const invalid of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '1000', 2_147_483_648]) {
+    assert.equal(ui.pluginFetchCallParams({ url: 'https://example.com', timeout: invalid }), null);
+  }
+
+  assert.equal(ui.resolvePluginFetchTimeoutMs(undefined, undefined), 15_000);
+  assert.equal(ui.resolvePluginFetchTimeoutMs(60_000, undefined), 60_000);
+  assert.equal(ui.resolvePluginFetchTimeoutMs(60_000, 10_000), 10_000);
+  assert.equal(ui.resolvePluginFetchTimeoutMs(15_000, 60_000), 15_000);
+  assert.equal(ui.resolvePluginFetchTimeoutMs(0, undefined), null);
+  assert.equal(ui.resolvePluginFetchTimeoutMs(0, 30_000), 30_000);
 });
 
 test('computed style tokens keep the bridge whitelist and drop unsafe values', () => {

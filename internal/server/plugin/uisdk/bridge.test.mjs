@@ -121,19 +121,19 @@ function deliver(env, data, source = env.window.parent, eventOrigin = origin) {
   }));
 }
 
-function initMessage(sessionId = "sess-1") {
+function initMessage(sessionId = "sess-1", payloadOverrides = null) {
   return {
     protocol: "axonhub.plugin-ui",
     version: 1,
     type: "init",
     sessionId,
-    payload: initPayload,
+    payload: payloadOverrides ? { ...initPayload, ...payloadOverrides } : initPayload,
   };
 }
 
-async function handshake(env, sessionId = "sess-1") {
+async function handshake(env, sessionId = "sess-1", payloadOverrides = null) {
   const pending = env.window.axonhub.ready();
-  deliver(env, initMessage(sessionId));
+  deliver(env, initMessage(sessionId, payloadOverrides));
   return pending;
 }
 
@@ -624,3 +624,50 @@ test("page errors are reported for the current session without a token", async (
   await assert.rejects(env.window.axonhub.graphql('fragment F on Query { a } query A { ...F } query B { b }'),
     (error) => error.code === "INVALID_ARGUMENT");
  });
+
+test("fetch respects configured fetchTimeoutMs, disabled timeout, and per-call timeout", async () => {
+  const custom = setup();
+  await handshake(custom, "sess-1", { fetchTimeoutMs: 60000 });
+
+  const longCall = custom.window.axonhub.fetch("https://example.com/slow");
+  const longId = calls(custom).at(-1).data.id;
+  custom.advance(15001);
+  // Still pending after the default 15s because fetchTimeoutMs is 60s.
+  deliver(custom, reply(longId, { ok: true, result: { status: 200, headers: {}, body: "done" } }));
+  assert.equal((await longCall).body, "done");
+
+  const expiredCall = custom.window.axonhub.fetch("https://example.com/too-slow");
+  custom.advance(60000);
+  await assert.rejects(expiredCall, (error) => error.code === "TIMEOUT");
+
+  const clampedCall = custom.window.axonhub.fetch("https://example.com/clamped", { timeout: 5000 });
+  const clampedReq = calls(custom).at(-1).data;
+  assert.equal(clampedReq.params.timeout, 5000);
+  custom.advance(5000);
+  await assert.rejects(clampedCall, (error) => error.code === "TIMEOUT");
+
+  await assert.rejects(custom.window.axonhub.fetch("https://example.com/bad", { timeout: 0 }),
+    (error) => error.code === "INVALID_ARGUMENT");
+  await assert.rejects(custom.window.axonhub.fetch("https://example.com/bad", { timeout: -1 }),
+    (error) => error.code === "INVALID_ARGUMENT");
+  await assert.rejects(custom.window.axonhub.fetch("https://example.com/bad", { timeout: 1.5 }),
+    (error) => error.code === "INVALID_ARGUMENT");
+
+  const unlimited = setup();
+  await handshake(unlimited, "sess-1", { fetchTimeoutMs: 0 });
+  const noLimitCall = unlimited.window.axonhub.fetch("https://example.com/unlimited");
+  const noLimitId = calls(unlimited).at(-1).data.id;
+  unlimited.advance(600000);
+  deliver(unlimited, reply(noLimitId, { ok: true, result: { status: 200, headers: {}, body: "ok" } }));
+  assert.equal((await noLimitCall).body, "ok");
+
+  // Per-call timeout still applies when server fetchTimeoutMs is disabled.
+  const boundedCall = unlimited.window.axonhub.fetch("https://example.com/bounded", { timeout: 2000 });
+  unlimited.advance(2000);
+  await assert.rejects(boundedCall, (error) => error.code === "TIMEOUT");
+
+  // Non-fetch calls keep the 15s timeout even when fetchTimeoutMs is 0.
+  const gqlCall = unlimited.window.axonhub.graphql("{ ok }");
+  unlimited.advance(15000);
+  await assert.rejects(gqlCall, (error) => error.code === "TIMEOUT");
+});

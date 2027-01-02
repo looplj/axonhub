@@ -436,3 +436,46 @@ func TestServerBasePathConfig(t *testing.T) {
 		t.Fatal("invalid base_path was accepted")
 	}
 }
+
+func TestPluginTimeoutConfig(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		config      string
+		fetch, task time.Duration
+		invalid     bool
+	}{
+		{"defaults", "", 15 * time.Second, 30 * time.Second, false},
+		{"disabled", "server:\n  plugin_fetch_timeout: 0s\n  plugin_task_timeout: 0s\n", 0, 0, false},
+		{"custom", "server:\n  plugin_fetch_timeout: 5m\n  plugin_task_timeout: 10m\n", 5 * time.Minute, 10 * time.Minute, false},
+		{"negative fetch", "server:\n  plugin_fetch_timeout: -1s\n", 0, 0, true},
+		{"negative task", "server:\n  plugin_task_timeout: -1s\n", 0, 0, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, _, err := loadConfig(writeTestConfig(t, tt.config))
+			if tt.invalid {
+				if err == nil {
+					t.Fatal("expected invalid plugin timeout error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("loadConfig() error = %v", err)
+			}
+			if cfg.APIServer.PluginFetchTimeout != tt.fetch || cfg.APIServer.PluginTaskTimeout != tt.task {
+				t.Fatalf("plugin timeouts = (%s, %s), want (%s, %s)", cfg.APIServer.PluginFetchTimeout, cfg.APIServer.PluginTaskTimeout, tt.fetch, tt.task)
+			}
+		})
+	}
+}
+
+func TestPluginTimeoutConfigFromEnvironment(t *testing.T) {
+	t.Setenv("AXONHUB_SERVER_PLUGIN_FETCH_TIMEOUT", "0s")
+	t.Setenv("AXONHUB_SERVER_PLUGIN_TASK_TIMEOUT", "2m")
+	cfg, _, err := loadConfig(writeTestConfig(t, ""))
+	if err != nil {
+		t.Fatalf("loadConfig() error = %v", err)
+	}
+	if cfg.APIServer.PluginFetchTimeout != 0 || cfg.APIServer.PluginTaskTimeout != 2*time.Minute {
+		t.Fatalf("plugin timeouts = (%s, %s), want (0s, 2m)", cfg.APIServer.PluginFetchTimeout, cfg.APIServer.PluginTaskTimeout)
+	}
+}

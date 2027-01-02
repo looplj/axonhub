@@ -41,9 +41,10 @@ type UIEntries struct {
 
 // UISession is the iframe credential and the masked config for one entry.
 type UISession struct {
-	Token      string
-	Config     map[string]any
-	CanWriteKV bool
+	Token          string
+	Config         map[string]any
+	CanWriteKV     bool
+	FetchTimeoutMs int
 }
 
 // UIEntries lists contributions declared by active plugins in the current generation.

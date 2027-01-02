@@ -130,3 +130,35 @@ func TestSelectLLMTimeoutIncludesRequestPreparation(t *testing.T) {
 	})
 	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/", nil))
 }
+
+func TestWithOptionalTimeout(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	t.Run("positive sets deadline", func(t *testing.T) {
+		router := gin.New()
+		router.Use(WithOptionalTimeout(20 * time.Millisecond))
+		router.GET("/", func(c *gin.Context) {
+			_, hasDeadline := c.Request.Context().Deadline()
+			require.True(t, hasDeadline)
+			<-c.Request.Context().Done()
+			require.ErrorIs(t, c.Request.Context().Err(), context.DeadlineExceeded)
+		})
+		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	})
+
+	t.Run("zero disables deadline and preserves cancellation", func(t *testing.T) {
+		parent, cancelParent := context.WithCancel(context.Background())
+		defer cancelParent()
+		router := gin.New()
+		router.Use(WithOptionalTimeout(0))
+		router.GET("/", func(c *gin.Context) {
+			handlerCtx := c.Request.Context()
+			_, hasDeadline := handlerCtx.Deadline()
+			require.False(t, hasDeadline)
+			require.NoError(t, handlerCtx.Err())
+			cancelParent()
+			require.ErrorIs(t, handlerCtx.Err(), context.Canceled)
+		})
+		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil).WithContext(parent))
+	})
+}

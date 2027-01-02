@@ -39,6 +39,7 @@ const CREATE_PLUGIN_UI_SESSION_MUTATION = `
       token
       config
       canWriteKV
+      fetchTimeoutMs
     }
   }
 `;
@@ -79,6 +80,7 @@ export interface PluginUISession {
   token: string;
   config: Record<string, unknown>;
   canWriteKV: boolean;
+  fetchTimeoutMs: number;
 }
 
 export function usePluginUIEntries() {

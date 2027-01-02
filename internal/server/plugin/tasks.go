@@ -18,11 +18,12 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"math"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/samber/lo"
-	"golang.org/x/sync/errgroup"
 
 	entsql "entgo.io/ent/dialect/sql"
 
@@ -36,14 +37,56 @@ import (
 
 const (
 	scheduleTick      = 5 * time.Second
-	scheduleTimeout   = 30 * time.Second
+	scheduleTimeout   = DefaultTaskTimeout
 	scheduleLease     = time.Minute
+	unlimitedLease    = time.Hour
 	scheduleHistory   = 20
 	scheduleWorkers   = 4
 	taskSchedulerName = "plugin-tasks"
 	runStatusRunning  = "running"
 	runStatusUnknown  = "unknown"
 )
+
+// FetchTimeout returns the configured plugin UI fetch timeout. Zero means no timeout.
+func (m *Manager) FetchTimeout() time.Duration {
+	if m == nil {
+		return DefaultFetchTimeout
+	}
+	return m.fetchTimeout
+}
+
+// FetchTimeoutMs returns FetchTimeout in milliseconds, clamped to GraphQL Int range.
+// Zero means no timeout.
+func (m *Manager) FetchTimeoutMs() int {
+	timeout := m.FetchTimeout()
+	if timeout <= 0 {
+		return 0
+	}
+	ms := timeout.Milliseconds()
+	if ms <= 0 {
+		return 1
+	}
+	if ms > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int(ms)
+}
+
+// TaskTimeout returns the configured plugin onTask timeout. Zero means no timeout.
+func (m *Manager) TaskTimeout() time.Duration {
+	if m == nil {
+		return scheduleTimeout
+	}
+	return m.taskTimeout
+}
+
+func (m *Manager) taskLease() time.Duration {
+	timeout := m.TaskTimeout()
+	if timeout <= 0 {
+		return unlimitedLease
+	}
+	return max(scheduleLease, timeout+30*time.Second)
+}
 
 var errTaskBusy = errors.New("plugin task is already running")
 
@@ -214,7 +257,14 @@ func (m *Manager) scanTasks(ctx context.Context) {
 	if !m.scanningTasks.CompareAndSwap(false, true) {
 		return
 	}
-	defer m.scanningTasks.Store(false)
+	scanning := true
+	release := func() {
+		if scanning {
+			scanning = false
+			m.scanningTasks.Store(false)
+		}
+	}
+	defer release()
 	gen := m.Current()
 	if gen == nil {
 		return
@@ -243,15 +293,21 @@ func (m *Manager) scanTasks(ctx context.Context) {
 		log.Warn(ctx, "scan plugin tasks", log.Cause(err))
 		return
 	}
-	var workers errgroup.Group
-	workers.SetLimit(scheduleWorkers)
+	// Each due task runs on its own goroutine; executeTask holds one of the
+	// scheduleWorkers slots while it runs. The scan lets go of scanningTasks
+	// once it has dispatched, so a long task never holds up the next scan.
+	var workers sync.WaitGroup
 	for _, row := range rows {
 		loaded := gen.ByID(row.InstallationID)
 		spec, ok := loaded.Manifest.Tasks[row.Key]
 		if !ok || !scheduleMatches(spec.Schedule, row, slot) {
 			continue
 		}
-		workers.Go(func() error {
+		if _, pending := m.pendingTasks.LoadOrStore(row.ID, struct{}{}); pending {
+			continue
+		}
+		workers.Go(func() {
+			defer m.pendingTasks.Delete(row.ID)
 			defer func() {
 				if recovered := recover(); recovered != nil {
 					log.Error(ctx, "plugin task worker panicked", log.Any("panic", recovered), log.Stack("stack"))
@@ -260,10 +316,10 @@ func (m *Manager) scanTasks(ctx context.Context) {
 			if _, err := m.executeTask(ctx, row.InstallationID, row.Key, &slot); err != nil && !errors.Is(err, errTaskBusy) {
 				log.Warn(ctx, "run plugin task", log.String("key", row.Key), log.Int("installation_id", row.InstallationID), log.Cause(err))
 			}
-			return nil
 		})
 	}
-	_ = workers.Wait()
+	release()
+	workers.Wait()
 }
 
 func scheduleMatches(spec objects.PluginScheduleSpec, row *ent.PluginSchedule, slot time.Time) bool {
@@ -307,11 +363,26 @@ func (m *Manager) executeTask(ctx context.Context, installationID int, key strin
 	if err != nil || run == nil {
 		return run, err
 	}
-	runCtx, cancel := context.WithTimeout(ctx, scheduleTimeout)
+	// A manual run is started by an admin GraphQL request, whose deadline is
+	// far shorter than a configured task timeout, so it is not tied to it.
+	// Plugin disable and shutdown still cancel it through trackTask.
+	parent := ctx
+	if slot == nil {
+		parent = context.WithoutCancel(ctx)
+	}
+	var runCtx context.Context
+	var cancel context.CancelFunc
+	if timeout := m.TaskTimeout(); timeout > 0 {
+		runCtx, cancel = context.WithTimeout(parent, timeout)
+	} else {
+		runCtx, cancel = context.WithCancel(parent)
+	}
 	defer cancel()
 	if !m.trackTask(run.ID, pluginTaskRun{key: key, installation: installationID, cancel: cancel}) {
 		cancel()
 	}
+	renewed := m.renewTaskLease(runCtx, cancel, run)
+	defer renewed()
 	defer func() {
 		m.taskMu.Lock()
 		delete(m.taskRuns, run.ID)
@@ -355,6 +426,57 @@ func (m *Manager) executeTask(ctx context.Context, installationID int, key strin
 	return run, err
 }
 
+// renewTaskLease keeps the schedule's lease ahead of a running task, so a run
+// longer than the lease (any run with no task timeout) is not taken over by
+// another instance. If the lease cannot be renewed because another run holds
+// the schedule now, the task is canceled. The returned function stops the
+// renewal and waits for it.
+func (m *Manager) renewTaskLease(ctx context.Context, cancel context.CancelFunc, run *ent.PluginScheduleRun) func() {
+	lease := m.taskLease()
+	every := m.leaseRenewInterval
+	if every <= 0 {
+		every = lease / 2
+	}
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				log.Error(ctx, "plugin task lease renewal panicked", log.Any("panic", recovered), log.Stack("stack"))
+			}
+		}()
+		ticker := time.NewTicker(every)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+			renewCtx, renewCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			updated, err := m.client(renewCtx).PluginSchedule.Update().Where(
+				pluginschedule.IDEQ(run.ScheduleID), pluginschedule.ActiveRunIDEQ(run.ID),
+			).SetLeaseUntil(time.Now().UTC().Add(lease).Unix()).Save(renewCtx)
+			renewCancel()
+			switch {
+			case err != nil:
+				log.Warn(ctx, "renew plugin task lease", log.Int("run_id", run.ID), log.Cause(err))
+			case updated == 0:
+				log.Warn(ctx, "plugin task lost its lease; canceling", log.Int("run_id", run.ID))
+				cancel()
+				return
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		<-stopped
+	}
+}
+
 func (m *Manager) claimTask(ctx context.Context, installationID int, key string, slot *time.Time, now time.Time) (*ent.PluginScheduleRun, error) {
 	var run *ent.PluginScheduleRun
 	err := m.runInTx(ctx, func(ctx context.Context) error {
@@ -396,7 +518,7 @@ func (m *Manager) claimTask(ctx context.Context, installationID int, key string,
 			_, err := claim.Save(ctx)
 			return err
 		}
-		updated, err := claim.SetLeaseUntil(now.Add(scheduleLease).Unix()).Save(ctx)
+		updated, err := claim.SetLeaseUntil(now.Add(m.taskLease()).Unix()).Save(ctx)
 		if err != nil {
 			return err
 		}

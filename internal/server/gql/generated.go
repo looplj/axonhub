@@ -1516,9 +1516,10 @@ type ComplexityRoot struct {
 	}
 
 	PluginUISession struct {
-		CanWriteKV func(childComplexity int) int
-		Config     func(childComplexity int) int
-		Token      func(childComplexity int) int
+		CanWriteKV     func(childComplexity int) int
+		Config         func(childComplexity int) int
+		FetchTimeoutMs func(childComplexity int) int
+		Token          func(childComplexity int) int
 	}
 
 	PluginUpgradePreview struct {
@@ -9370,6 +9371,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.PluginUISession.Config(childComplexity), true
+	case "PluginUISession.fetchTimeoutMs":
+		if e.complexity.PluginUISession.FetchTimeoutMs == nil {
+			break
+		}
+
+		return e.complexity.PluginUISession.FetchTimeoutMs(childComplexity), true
 	case "PluginUISession.token":
 		if e.complexity.PluginUISession.Token == nil {
 			break
@@ -46313,6 +46320,8 @@ func (ec *executionContext) fieldContext_Mutation_createPluginUISession(ctx cont
 				return ec.fieldContext_PluginUISession_config(ctx, field)
 			case "canWriteKV":
 				return ec.fieldContext_PluginUISession_canWriteKV(ctx, field)
+			case "fetchTimeoutMs":
+				return ec.fieldContext_PluginUISession_fetchTimeoutMs(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type PluginUISession", field.Name)
 		},
@@ -50691,6 +50700,35 @@ func (ec *executionContext) fieldContext_PluginUISession_canWriteKV(_ context.Co
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PluginUISession_fetchTimeoutMs(ctx context.Context, field graphql.CollectedField, obj *plugin.UISession) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PluginUISession_fetchTimeoutMs,
+		func(ctx context.Context) (any, error) {
+			return obj.FetchTimeoutMs, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_PluginUISession_fetchTimeoutMs(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PluginUISession",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
 		},
 	}
 	return fc, nil
@@ -114972,6 +115010,11 @@ func (ec *executionContext) _PluginUISession(ctx context.Context, sel ast.Select
 			}
 		case "canWriteKV":
 			out.Values[i] = ec._PluginUISession_canWriteKV(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "fetchTimeoutMs":
+			out.Values[i] = ec._PluginUISession_fetchTimeoutMs(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
