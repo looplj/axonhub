@@ -50,6 +50,46 @@ func TestTransformRequestPreservesImageURLParts(t *testing.T) {
 	require.Equal(t, []string{"Zm9v"}, got.Messages[0].Images)
 }
 
+func TestTransformRequestMapsDeveloperRoleToSystem(t *testing.T) {
+	transformer, err := NewOutboundTransformerWithConfig(&Config{
+		BaseURL: "http://localhost:11434",
+	})
+	require.NoError(t, err)
+
+	text := func(role, content string) llm.Message {
+		return llm.Message{Role: role, Content: llm.MessageContent{Content: lo.ToPtr(content)}}
+	}
+
+	llmReq := &llm.Request{
+		Model: "llama3.2",
+		Messages: []llm.Message{
+			text("system", "You are helpful."),
+			text("developer", "Answer in French."),
+			text("user", "hi"),
+			text("assistant", "salut"),
+			text("developer", "Answer in German."),
+			text("user", "hello"),
+		},
+	}
+
+	req, err := transformer.TransformRequest(context.Background(), llmReq)
+	require.NoError(t, err)
+
+	var got ChatRequest
+	require.NoError(t, json.Unmarshal(req.Body, &got))
+	require.Equal(t, []ChatMessage{
+		{Role: "system", Content: "You are helpful."},
+		{Role: "system", Content: "Answer in French."},
+		{Role: "user", Content: "hi"},
+		{Role: "assistant", Content: "salut"},
+		{Role: "system", Content: "Answer in German."},
+		{Role: "user", Content: "hello"},
+	}, got.Messages)
+
+	// The unified request is reused on retries, so it has to stay as it was.
+	require.Equal(t, "developer", llmReq.Messages[1].Role)
+}
+
 func TestTransformRequestMapsOutputLimitToNumPredict(t *testing.T) {
 	transformer, err := NewOutboundTransformerWithConfig(&Config{
 		BaseURL: "http://localhost:11434",

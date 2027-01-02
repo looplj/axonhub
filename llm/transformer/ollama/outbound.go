@@ -148,8 +148,15 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 	}
 
 	for i, msg := range llmReq.Messages {
+		role := msg.Role
+		if role == "developer" {
+			// Ollama's chat API only knows system, user, assistant and tool. Most
+			// model templates skip any other role, and some models reject it.
+			role = "system"
+		}
+
 		chatMsg := ChatMessage{
-			Role:    msg.Role,
+			Role:    role,
 			Content: getContentString(msg.Content),
 			Images:  getImages(msg.Content),
 		}
