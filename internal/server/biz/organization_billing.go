@@ -449,13 +449,16 @@ func ReservationDebitReference(id string) string {
 
 // Settled usage is recorded once in the ledger. Only outstanding holds still
 // depend on reservation rows, which are local to the running instance.
-func accountUsage(ctx context.Context, db *ent.Client, in ReservationInput, allMembers bool, consume func(int, int64, time.Time, bool) error) error {
+func accountUsage(ctx context.Context, db *ent.Client, in ReservationInput, allMembers bool, since time.Time, consume func(int, int64, time.Time, bool) error) error {
 	const batch = 500
 	for cursor := 0; ; {
 		query := db.OrganizationEntry.Query().Where(organizationentry.OrganizationIDEQ(in.OrganizationID),
 			organizationentry.KindEQ(organizationentry.KindDebit), organizationentry.ReferenceHasPrefix("reservation:"), organizationentry.IDGT(cursor))
 		if !allMembers {
 			query.Where(organizationentry.ActorIDEQ(in.UserID))
+		}
+		if !since.IsZero() {
+			query.Where(organizationentry.CreatedAtGTE(since))
 		}
 		rows, err := query.Select(organizationentry.FieldID, organizationentry.FieldActorID, organizationentry.FieldAmount, organizationentry.FieldCreatedAt).Order(ent.Asc(organizationentry.FieldID)).Limit(batch).All(ctx)
 		if err != nil {
@@ -521,7 +524,17 @@ func checkQuotaAt(ctx context.Context, db *ent.Client, in ReservationInput, poli
 		return w.quota.Scope != QuotaUser
 	})
 	orgRemaining, memberRemaining := policy.OrganizationLimit, limit
-	if err := accountUsage(ctx, db, in, allMembers, func(memberID int, charge int64, at time.Time, hold bool) error {
+	var since time.Time
+	if policy.OrganizationLimit == 0 && limit == 0 && len(windows) > 0 {
+		earliest := windows[0].start
+		for _, window := range windows[1:] {
+			if window.start < earliest {
+				earliest = window.start
+			}
+		}
+		since = time.Unix(earliest, 0).UTC()
+	}
+	if err := accountUsage(ctx, db, in, allMembers, since, func(memberID int, charge int64, at time.Time, hold bool) error {
 		if charge < 0 {
 			return xerrors.ValidationError("invalid charge")
 		}
