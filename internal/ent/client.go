@@ -26,6 +26,10 @@ import (
 	"github.com/looplj/axonhub/internal/ent/invitation"
 	"github.com/looplj/axonhub/internal/ent/model"
 	"github.com/looplj/axonhub/internal/ent/oidcidentity"
+	"github.com/looplj/axonhub/internal/ent/organization"
+	"github.com/looplj/axonhub/internal/ent/organizationentry"
+	"github.com/looplj/axonhub/internal/ent/organizationproject"
+	"github.com/looplj/axonhub/internal/ent/organizationreservation"
 	"github.com/looplj/axonhub/internal/ent/plugin"
 	"github.com/looplj/axonhub/internal/ent/pluginschedule"
 	"github.com/looplj/axonhub/internal/ent/pluginschedulerun"
@@ -77,6 +81,14 @@ type Client struct {
 	Model *ModelClient
 	// OIDCIdentity is the client for interacting with the OIDCIdentity builders.
 	OIDCIdentity *OIDCIdentityClient
+	// Organization is the client for interacting with the Organization builders.
+	Organization *OrganizationClient
+	// OrganizationEntry is the client for interacting with the OrganizationEntry builders.
+	OrganizationEntry *OrganizationEntryClient
+	// OrganizationProject is the client for interacting with the OrganizationProject builders.
+	OrganizationProject *OrganizationProjectClient
+	// OrganizationReservation is the client for interacting with the OrganizationReservation builders.
+	OrganizationReservation *OrganizationReservationClient
 	// Plugin is the client for interacting with the Plugin builders.
 	Plugin *PluginClient
 	// PluginSchedule is the client for interacting with the PluginSchedule builders.
@@ -145,6 +157,10 @@ func (c *Client) init() {
 	c.Invitation = NewInvitationClient(c.config)
 	c.Model = NewModelClient(c.config)
 	c.OIDCIdentity = NewOIDCIdentityClient(c.config)
+	c.Organization = NewOrganizationClient(c.config)
+	c.OrganizationEntry = NewOrganizationEntryClient(c.config)
+	c.OrganizationProject = NewOrganizationProjectClient(c.config)
+	c.OrganizationReservation = NewOrganizationReservationClient(c.config)
 	c.Plugin = NewPluginClient(c.config)
 	c.PluginSchedule = NewPluginScheduleClient(c.config)
 	c.PluginScheduleRun = NewPluginScheduleRunClient(c.config)
@@ -270,6 +286,10 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		Invitation:               NewInvitationClient(cfg),
 		Model:                    NewModelClient(cfg),
 		OIDCIdentity:             NewOIDCIdentityClient(cfg),
+		Organization:             NewOrganizationClient(cfg),
+		OrganizationEntry:        NewOrganizationEntryClient(cfg),
+		OrganizationProject:      NewOrganizationProjectClient(cfg),
+		OrganizationReservation:  NewOrganizationReservationClient(cfg),
 		Plugin:                   NewPluginClient(cfg),
 		PluginSchedule:           NewPluginScheduleClient(cfg),
 		PluginScheduleRun:        NewPluginScheduleRunClient(cfg),
@@ -322,6 +342,10 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		Invitation:               NewInvitationClient(cfg),
 		Model:                    NewModelClient(cfg),
 		OIDCIdentity:             NewOIDCIdentityClient(cfg),
+		Organization:             NewOrganizationClient(cfg),
+		OrganizationEntry:        NewOrganizationEntryClient(cfg),
+		OrganizationProject:      NewOrganizationProjectClient(cfg),
+		OrganizationReservation:  NewOrganizationReservationClient(cfg),
 		Plugin:                   NewPluginClient(cfg),
 		PluginSchedule:           NewPluginScheduleClient(cfg),
 		PluginScheduleRun:        NewPluginScheduleRunClient(cfg),
@@ -375,12 +399,13 @@ func (c *Client) Use(hooks ...Hook) {
 	for _, n := range []interface{ Use(...Hook) }{
 		c.APIKey, c.APIKeyProfileTemplate, c.Channel, c.ChannelModelPrice,
 		c.ChannelModelPriceVersion, c.ChannelOverrideTemplate, c.ChannelProbe,
-		c.DataStorage, c.Invitation, c.Model, c.OIDCIdentity, c.Plugin,
-		c.PluginSchedule, c.PluginScheduleRun, c.PluginStorage, c.PluginTableOperation,
-		c.PluginTableStorage, c.Project, c.Prompt, c.PromptProtectionRule,
-		c.ProviderQuotaStatus, c.Request, c.RequestBodyChunk, c.RequestBodyChunkRef,
-		c.RequestExecution, c.Role, c.System, c.Thread, c.Trace, c.UsageLog, c.User,
-		c.UserProject, c.UserRole,
+		c.DataStorage, c.Invitation, c.Model, c.OIDCIdentity, c.Organization,
+		c.OrganizationEntry, c.OrganizationProject, c.OrganizationReservation,
+		c.Plugin, c.PluginSchedule, c.PluginScheduleRun, c.PluginStorage,
+		c.PluginTableOperation, c.PluginTableStorage, c.Project, c.Prompt,
+		c.PromptProtectionRule, c.ProviderQuotaStatus, c.Request, c.RequestBodyChunk,
+		c.RequestBodyChunkRef, c.RequestExecution, c.Role, c.System, c.Thread, c.Trace,
+		c.UsageLog, c.User, c.UserProject, c.UserRole,
 	} {
 		n.Use(hooks...)
 	}
@@ -392,12 +417,13 @@ func (c *Client) Intercept(interceptors ...Interceptor) {
 	for _, n := range []interface{ Intercept(...Interceptor) }{
 		c.APIKey, c.APIKeyProfileTemplate, c.Channel, c.ChannelModelPrice,
 		c.ChannelModelPriceVersion, c.ChannelOverrideTemplate, c.ChannelProbe,
-		c.DataStorage, c.Invitation, c.Model, c.OIDCIdentity, c.Plugin,
-		c.PluginSchedule, c.PluginScheduleRun, c.PluginStorage, c.PluginTableOperation,
-		c.PluginTableStorage, c.Project, c.Prompt, c.PromptProtectionRule,
-		c.ProviderQuotaStatus, c.Request, c.RequestBodyChunk, c.RequestBodyChunkRef,
-		c.RequestExecution, c.Role, c.System, c.Thread, c.Trace, c.UsageLog, c.User,
-		c.UserProject, c.UserRole,
+		c.DataStorage, c.Invitation, c.Model, c.OIDCIdentity, c.Organization,
+		c.OrganizationEntry, c.OrganizationProject, c.OrganizationReservation,
+		c.Plugin, c.PluginSchedule, c.PluginScheduleRun, c.PluginStorage,
+		c.PluginTableOperation, c.PluginTableStorage, c.Project, c.Prompt,
+		c.PromptProtectionRule, c.ProviderQuotaStatus, c.Request, c.RequestBodyChunk,
+		c.RequestBodyChunkRef, c.RequestExecution, c.Role, c.System, c.Thread, c.Trace,
+		c.UsageLog, c.User, c.UserProject, c.UserRole,
 	} {
 		n.Intercept(interceptors...)
 	}
@@ -428,6 +454,14 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.Model.mutate(ctx, m)
 	case *OIDCIdentityMutation:
 		return c.OIDCIdentity.mutate(ctx, m)
+	case *OrganizationMutation:
+		return c.Organization.mutate(ctx, m)
+	case *OrganizationEntryMutation:
+		return c.OrganizationEntry.mutate(ctx, m)
+	case *OrganizationProjectMutation:
+		return c.OrganizationProject.mutate(ctx, m)
+	case *OrganizationReservationMutation:
+		return c.OrganizationReservation.mutate(ctx, m)
 	case *PluginMutation:
 		return c.Plugin.mutate(ctx, m)
 	case *PluginScheduleMutation:
@@ -2260,6 +2294,542 @@ func (c *OIDCIdentityClient) mutate(ctx context.Context, m *OIDCIdentityMutation
 		return (&OIDCIdentityDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown OIDCIdentity mutation op: %q", m.Op())
+	}
+}
+
+// OrganizationClient is a client for the Organization schema.
+type OrganizationClient struct {
+	config
+}
+
+// NewOrganizationClient returns a client for the Organization from the given config.
+func NewOrganizationClient(c config) *OrganizationClient {
+	return &OrganizationClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `organization.Hooks(f(g(h())))`.
+func (c *OrganizationClient) Use(hooks ...Hook) {
+	c.hooks.Organization = append(c.hooks.Organization, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `organization.Intercept(f(g(h())))`.
+func (c *OrganizationClient) Intercept(interceptors ...Interceptor) {
+	c.inters.Organization = append(c.inters.Organization, interceptors...)
+}
+
+// Create returns a builder for creating a Organization entity.
+func (c *OrganizationClient) Create() *OrganizationCreate {
+	mutation := newOrganizationMutation(c.config, OpCreate)
+	return &OrganizationCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of Organization entities.
+func (c *OrganizationClient) CreateBulk(builders ...*OrganizationCreate) *OrganizationCreateBulk {
+	return &OrganizationCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *OrganizationClient) MapCreateBulk(slice any, setFunc func(*OrganizationCreate, int)) *OrganizationCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &OrganizationCreateBulk{err: fmt.Errorf("calling to OrganizationClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*OrganizationCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &OrganizationCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for Organization.
+func (c *OrganizationClient) Update() *OrganizationUpdate {
+	mutation := newOrganizationMutation(c.config, OpUpdate)
+	return &OrganizationUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *OrganizationClient) UpdateOne(_m *Organization) *OrganizationUpdateOne {
+	mutation := newOrganizationMutation(c.config, OpUpdateOne, withOrganization(_m))
+	return &OrganizationUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *OrganizationClient) UpdateOneID(id int) *OrganizationUpdateOne {
+	mutation := newOrganizationMutation(c.config, OpUpdateOne, withOrganizationID(id))
+	return &OrganizationUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for Organization.
+func (c *OrganizationClient) Delete() *OrganizationDelete {
+	mutation := newOrganizationMutation(c.config, OpDelete)
+	return &OrganizationDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *OrganizationClient) DeleteOne(_m *Organization) *OrganizationDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *OrganizationClient) DeleteOneID(id int) *OrganizationDeleteOne {
+	builder := c.Delete().Where(organization.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &OrganizationDeleteOne{builder}
+}
+
+// Query returns a query builder for Organization.
+func (c *OrganizationClient) Query() *OrganizationQuery {
+	return &OrganizationQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeOrganization},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a Organization entity by its id.
+func (c *OrganizationClient) Get(ctx context.Context, id int) (*Organization, error) {
+	return c.Query().Where(organization.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *OrganizationClient) GetX(ctx context.Context, id int) *Organization {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *OrganizationClient) Hooks() []Hook {
+	hooks := c.hooks.Organization
+	return append(hooks[:len(hooks):len(hooks)], organization.Hooks[:]...)
+}
+
+// Interceptors returns the client interceptors.
+func (c *OrganizationClient) Interceptors() []Interceptor {
+	return c.inters.Organization
+}
+
+func (c *OrganizationClient) mutate(ctx context.Context, m *OrganizationMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&OrganizationCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&OrganizationUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&OrganizationUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&OrganizationDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown Organization mutation op: %q", m.Op())
+	}
+}
+
+// OrganizationEntryClient is a client for the OrganizationEntry schema.
+type OrganizationEntryClient struct {
+	config
+}
+
+// NewOrganizationEntryClient returns a client for the OrganizationEntry from the given config.
+func NewOrganizationEntryClient(c config) *OrganizationEntryClient {
+	return &OrganizationEntryClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `organizationentry.Hooks(f(g(h())))`.
+func (c *OrganizationEntryClient) Use(hooks ...Hook) {
+	c.hooks.OrganizationEntry = append(c.hooks.OrganizationEntry, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `organizationentry.Intercept(f(g(h())))`.
+func (c *OrganizationEntryClient) Intercept(interceptors ...Interceptor) {
+	c.inters.OrganizationEntry = append(c.inters.OrganizationEntry, interceptors...)
+}
+
+// Create returns a builder for creating a OrganizationEntry entity.
+func (c *OrganizationEntryClient) Create() *OrganizationEntryCreate {
+	mutation := newOrganizationEntryMutation(c.config, OpCreate)
+	return &OrganizationEntryCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of OrganizationEntry entities.
+func (c *OrganizationEntryClient) CreateBulk(builders ...*OrganizationEntryCreate) *OrganizationEntryCreateBulk {
+	return &OrganizationEntryCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *OrganizationEntryClient) MapCreateBulk(slice any, setFunc func(*OrganizationEntryCreate, int)) *OrganizationEntryCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &OrganizationEntryCreateBulk{err: fmt.Errorf("calling to OrganizationEntryClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*OrganizationEntryCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &OrganizationEntryCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for OrganizationEntry.
+func (c *OrganizationEntryClient) Update() *OrganizationEntryUpdate {
+	mutation := newOrganizationEntryMutation(c.config, OpUpdate)
+	return &OrganizationEntryUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *OrganizationEntryClient) UpdateOne(_m *OrganizationEntry) *OrganizationEntryUpdateOne {
+	mutation := newOrganizationEntryMutation(c.config, OpUpdateOne, withOrganizationEntry(_m))
+	return &OrganizationEntryUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *OrganizationEntryClient) UpdateOneID(id int) *OrganizationEntryUpdateOne {
+	mutation := newOrganizationEntryMutation(c.config, OpUpdateOne, withOrganizationEntryID(id))
+	return &OrganizationEntryUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for OrganizationEntry.
+func (c *OrganizationEntryClient) Delete() *OrganizationEntryDelete {
+	mutation := newOrganizationEntryMutation(c.config, OpDelete)
+	return &OrganizationEntryDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *OrganizationEntryClient) DeleteOne(_m *OrganizationEntry) *OrganizationEntryDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *OrganizationEntryClient) DeleteOneID(id int) *OrganizationEntryDeleteOne {
+	builder := c.Delete().Where(organizationentry.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &OrganizationEntryDeleteOne{builder}
+}
+
+// Query returns a query builder for OrganizationEntry.
+func (c *OrganizationEntryClient) Query() *OrganizationEntryQuery {
+	return &OrganizationEntryQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeOrganizationEntry},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a OrganizationEntry entity by its id.
+func (c *OrganizationEntryClient) Get(ctx context.Context, id int) (*OrganizationEntry, error) {
+	return c.Query().Where(organizationentry.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *OrganizationEntryClient) GetX(ctx context.Context, id int) *OrganizationEntry {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *OrganizationEntryClient) Hooks() []Hook {
+	hooks := c.hooks.OrganizationEntry
+	return append(hooks[:len(hooks):len(hooks)], organizationentry.Hooks[:]...)
+}
+
+// Interceptors returns the client interceptors.
+func (c *OrganizationEntryClient) Interceptors() []Interceptor {
+	return c.inters.OrganizationEntry
+}
+
+func (c *OrganizationEntryClient) mutate(ctx context.Context, m *OrganizationEntryMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&OrganizationEntryCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&OrganizationEntryUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&OrganizationEntryUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&OrganizationEntryDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown OrganizationEntry mutation op: %q", m.Op())
+	}
+}
+
+// OrganizationProjectClient is a client for the OrganizationProject schema.
+type OrganizationProjectClient struct {
+	config
+}
+
+// NewOrganizationProjectClient returns a client for the OrganizationProject from the given config.
+func NewOrganizationProjectClient(c config) *OrganizationProjectClient {
+	return &OrganizationProjectClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `organizationproject.Hooks(f(g(h())))`.
+func (c *OrganizationProjectClient) Use(hooks ...Hook) {
+	c.hooks.OrganizationProject = append(c.hooks.OrganizationProject, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `organizationproject.Intercept(f(g(h())))`.
+func (c *OrganizationProjectClient) Intercept(interceptors ...Interceptor) {
+	c.inters.OrganizationProject = append(c.inters.OrganizationProject, interceptors...)
+}
+
+// Create returns a builder for creating a OrganizationProject entity.
+func (c *OrganizationProjectClient) Create() *OrganizationProjectCreate {
+	mutation := newOrganizationProjectMutation(c.config, OpCreate)
+	return &OrganizationProjectCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of OrganizationProject entities.
+func (c *OrganizationProjectClient) CreateBulk(builders ...*OrganizationProjectCreate) *OrganizationProjectCreateBulk {
+	return &OrganizationProjectCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *OrganizationProjectClient) MapCreateBulk(slice any, setFunc func(*OrganizationProjectCreate, int)) *OrganizationProjectCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &OrganizationProjectCreateBulk{err: fmt.Errorf("calling to OrganizationProjectClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*OrganizationProjectCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &OrganizationProjectCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for OrganizationProject.
+func (c *OrganizationProjectClient) Update() *OrganizationProjectUpdate {
+	mutation := newOrganizationProjectMutation(c.config, OpUpdate)
+	return &OrganizationProjectUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *OrganizationProjectClient) UpdateOne(_m *OrganizationProject) *OrganizationProjectUpdateOne {
+	mutation := newOrganizationProjectMutation(c.config, OpUpdateOne, withOrganizationProject(_m))
+	return &OrganizationProjectUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *OrganizationProjectClient) UpdateOneID(id int) *OrganizationProjectUpdateOne {
+	mutation := newOrganizationProjectMutation(c.config, OpUpdateOne, withOrganizationProjectID(id))
+	return &OrganizationProjectUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for OrganizationProject.
+func (c *OrganizationProjectClient) Delete() *OrganizationProjectDelete {
+	mutation := newOrganizationProjectMutation(c.config, OpDelete)
+	return &OrganizationProjectDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *OrganizationProjectClient) DeleteOne(_m *OrganizationProject) *OrganizationProjectDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *OrganizationProjectClient) DeleteOneID(id int) *OrganizationProjectDeleteOne {
+	builder := c.Delete().Where(organizationproject.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &OrganizationProjectDeleteOne{builder}
+}
+
+// Query returns a query builder for OrganizationProject.
+func (c *OrganizationProjectClient) Query() *OrganizationProjectQuery {
+	return &OrganizationProjectQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeOrganizationProject},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a OrganizationProject entity by its id.
+func (c *OrganizationProjectClient) Get(ctx context.Context, id int) (*OrganizationProject, error) {
+	return c.Query().Where(organizationproject.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *OrganizationProjectClient) GetX(ctx context.Context, id int) *OrganizationProject {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *OrganizationProjectClient) Hooks() []Hook {
+	hooks := c.hooks.OrganizationProject
+	return append(hooks[:len(hooks):len(hooks)], organizationproject.Hooks[:]...)
+}
+
+// Interceptors returns the client interceptors.
+func (c *OrganizationProjectClient) Interceptors() []Interceptor {
+	return c.inters.OrganizationProject
+}
+
+func (c *OrganizationProjectClient) mutate(ctx context.Context, m *OrganizationProjectMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&OrganizationProjectCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&OrganizationProjectUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&OrganizationProjectUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&OrganizationProjectDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown OrganizationProject mutation op: %q", m.Op())
+	}
+}
+
+// OrganizationReservationClient is a client for the OrganizationReservation schema.
+type OrganizationReservationClient struct {
+	config
+}
+
+// NewOrganizationReservationClient returns a client for the OrganizationReservation from the given config.
+func NewOrganizationReservationClient(c config) *OrganizationReservationClient {
+	return &OrganizationReservationClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `organizationreservation.Hooks(f(g(h())))`.
+func (c *OrganizationReservationClient) Use(hooks ...Hook) {
+	c.hooks.OrganizationReservation = append(c.hooks.OrganizationReservation, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `organizationreservation.Intercept(f(g(h())))`.
+func (c *OrganizationReservationClient) Intercept(interceptors ...Interceptor) {
+	c.inters.OrganizationReservation = append(c.inters.OrganizationReservation, interceptors...)
+}
+
+// Create returns a builder for creating a OrganizationReservation entity.
+func (c *OrganizationReservationClient) Create() *OrganizationReservationCreate {
+	mutation := newOrganizationReservationMutation(c.config, OpCreate)
+	return &OrganizationReservationCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of OrganizationReservation entities.
+func (c *OrganizationReservationClient) CreateBulk(builders ...*OrganizationReservationCreate) *OrganizationReservationCreateBulk {
+	return &OrganizationReservationCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *OrganizationReservationClient) MapCreateBulk(slice any, setFunc func(*OrganizationReservationCreate, int)) *OrganizationReservationCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &OrganizationReservationCreateBulk{err: fmt.Errorf("calling to OrganizationReservationClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*OrganizationReservationCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &OrganizationReservationCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for OrganizationReservation.
+func (c *OrganizationReservationClient) Update() *OrganizationReservationUpdate {
+	mutation := newOrganizationReservationMutation(c.config, OpUpdate)
+	return &OrganizationReservationUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *OrganizationReservationClient) UpdateOne(_m *OrganizationReservation) *OrganizationReservationUpdateOne {
+	mutation := newOrganizationReservationMutation(c.config, OpUpdateOne, withOrganizationReservation(_m))
+	return &OrganizationReservationUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *OrganizationReservationClient) UpdateOneID(id int) *OrganizationReservationUpdateOne {
+	mutation := newOrganizationReservationMutation(c.config, OpUpdateOne, withOrganizationReservationID(id))
+	return &OrganizationReservationUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for OrganizationReservation.
+func (c *OrganizationReservationClient) Delete() *OrganizationReservationDelete {
+	mutation := newOrganizationReservationMutation(c.config, OpDelete)
+	return &OrganizationReservationDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *OrganizationReservationClient) DeleteOne(_m *OrganizationReservation) *OrganizationReservationDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *OrganizationReservationClient) DeleteOneID(id int) *OrganizationReservationDeleteOne {
+	builder := c.Delete().Where(organizationreservation.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &OrganizationReservationDeleteOne{builder}
+}
+
+// Query returns a query builder for OrganizationReservation.
+func (c *OrganizationReservationClient) Query() *OrganizationReservationQuery {
+	return &OrganizationReservationQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeOrganizationReservation},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a OrganizationReservation entity by its id.
+func (c *OrganizationReservationClient) Get(ctx context.Context, id int) (*OrganizationReservation, error) {
+	return c.Query().Where(organizationreservation.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *OrganizationReservationClient) GetX(ctx context.Context, id int) *OrganizationReservation {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *OrganizationReservationClient) Hooks() []Hook {
+	hooks := c.hooks.OrganizationReservation
+	return append(hooks[:len(hooks):len(hooks)], organizationreservation.Hooks[:]...)
+}
+
+// Interceptors returns the client interceptors.
+func (c *OrganizationReservationClient) Interceptors() []Interceptor {
+	return c.inters.OrganizationReservation
+}
+
+func (c *OrganizationReservationClient) mutate(ctx context.Context, m *OrganizationReservationMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&OrganizationReservationCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&OrganizationReservationUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&OrganizationReservationUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&OrganizationReservationDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown OrganizationReservation mutation op: %q", m.Op())
 	}
 }
 
@@ -6040,19 +6610,21 @@ type (
 	hooks struct {
 		APIKey, APIKeyProfileTemplate, Channel, ChannelModelPrice,
 		ChannelModelPriceVersion, ChannelOverrideTemplate, ChannelProbe, DataStorage,
-		Invitation, Model, OIDCIdentity, Plugin, PluginSchedule, PluginScheduleRun,
-		PluginStorage, PluginTableOperation, PluginTableStorage, Project, Prompt,
-		PromptProtectionRule, ProviderQuotaStatus, Request, RequestBodyChunk,
-		RequestBodyChunkRef, RequestExecution, Role, System, Thread, Trace, UsageLog,
-		User, UserProject, UserRole []ent.Hook
+		Invitation, Model, OIDCIdentity, Organization, OrganizationEntry,
+		OrganizationProject, OrganizationReservation, Plugin, PluginSchedule,
+		PluginScheduleRun, PluginStorage, PluginTableOperation, PluginTableStorage,
+		Project, Prompt, PromptProtectionRule, ProviderQuotaStatus, Request,
+		RequestBodyChunk, RequestBodyChunkRef, RequestExecution, Role, System, Thread,
+		Trace, UsageLog, User, UserProject, UserRole []ent.Hook
 	}
 	inters struct {
 		APIKey, APIKeyProfileTemplate, Channel, ChannelModelPrice,
 		ChannelModelPriceVersion, ChannelOverrideTemplate, ChannelProbe, DataStorage,
-		Invitation, Model, OIDCIdentity, Plugin, PluginSchedule, PluginScheduleRun,
-		PluginStorage, PluginTableOperation, PluginTableStorage, Project, Prompt,
-		PromptProtectionRule, ProviderQuotaStatus, Request, RequestBodyChunk,
-		RequestBodyChunkRef, RequestExecution, Role, System, Thread, Trace, UsageLog,
-		User, UserProject, UserRole []ent.Interceptor
+		Invitation, Model, OIDCIdentity, Organization, OrganizationEntry,
+		OrganizationProject, OrganizationReservation, Plugin, PluginSchedule,
+		PluginScheduleRun, PluginStorage, PluginTableOperation, PluginTableStorage,
+		Project, Prompt, PromptProtectionRule, ProviderQuotaStatus, Request,
+		RequestBodyChunk, RequestBodyChunkRef, RequestExecution, Role, System, Thread,
+		Trace, UsageLog, User, UserProject, UserRole []ent.Interceptor
 	}
 )

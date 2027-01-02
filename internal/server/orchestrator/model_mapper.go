@@ -42,6 +42,9 @@ func (m *apiKeyModelMappingMiddleware) OnInboundLlmRequest(ctx context.Context, 
 	if m.RequestModel == "" {
 		m.RequestModel = llmRequest.Model
 	}
+	if m.inbound.state.ClientModel == "" {
+		m.inbound.state.ClientModel = llmRequest.Model
+	}
 
 	// Apply model mapping from API key profiles if active profile exists
 	if m.inbound.state.APIKey != nil {

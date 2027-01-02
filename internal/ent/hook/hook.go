@@ -141,6 +141,54 @@ func (f OIDCIdentityFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.OIDCIdentityMutation", m)
 }
 
+// The OrganizationFunc type is an adapter to allow the use of ordinary
+// function as Organization mutator.
+type OrganizationFunc func(context.Context, *ent.OrganizationMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f OrganizationFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.OrganizationMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.OrganizationMutation", m)
+}
+
+// The OrganizationEntryFunc type is an adapter to allow the use of ordinary
+// function as OrganizationEntry mutator.
+type OrganizationEntryFunc func(context.Context, *ent.OrganizationEntryMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f OrganizationEntryFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.OrganizationEntryMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.OrganizationEntryMutation", m)
+}
+
+// The OrganizationProjectFunc type is an adapter to allow the use of ordinary
+// function as OrganizationProject mutator.
+type OrganizationProjectFunc func(context.Context, *ent.OrganizationProjectMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f OrganizationProjectFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.OrganizationProjectMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.OrganizationProjectMutation", m)
+}
+
+// The OrganizationReservationFunc type is an adapter to allow the use of ordinary
+// function as OrganizationReservation mutator.
+type OrganizationReservationFunc func(context.Context, *ent.OrganizationReservationMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f OrganizationReservationFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.OrganizationReservationMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.OrganizationReservationMutation", m)
+}
+
 // The PluginFunc type is an adapter to allow the use of ordinary
 // function as Plugin mutator.
 type PluginFunc func(context.Context, *ent.PluginMutation) (ent.Value, error)

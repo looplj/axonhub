@@ -399,6 +399,118 @@ var (
 			},
 		},
 	}
+	// OrganizationsColumns holds the columns for the "organizations" table.
+	OrganizationsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "created_at", Type: field.TypeTime, Default: schema.Expr("CURRENT_TIMESTAMP")},
+		{Name: "updated_at", Type: field.TypeTime, Default: schema.Expr("CURRENT_TIMESTAMP")},
+		{Name: "name", Type: field.TypeString, Size: 100},
+		{Name: "archived", Type: field.TypeBool, Default: false},
+		{Name: "balance", Type: field.TypeInt64, Default: 0},
+		{Name: "held_balance", Type: field.TypeInt64, Default: 0},
+		{Name: "billing_policy", Type: field.TypeJSON},
+	}
+	// OrganizationsTable holds the schema information for the "organizations" table.
+	OrganizationsTable = &schema.Table{
+		Name:       "organizations",
+		Columns:    OrganizationsColumns,
+		PrimaryKey: []*schema.Column{OrganizationsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "organizations_by_name",
+				Unique:  true,
+				Columns: []*schema.Column{OrganizationsColumns[3]},
+			},
+		},
+	}
+	// OrganizationEntriesColumns holds the columns for the "organization_entries" table.
+	OrganizationEntriesColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "created_at", Type: field.TypeTime, Default: schema.Expr("CURRENT_TIMESTAMP")},
+		{Name: "updated_at", Type: field.TypeTime, Default: schema.Expr("CURRENT_TIMESTAMP")},
+		{Name: "organization_id", Type: field.TypeInt},
+		{Name: "actor_id", Type: field.TypeInt},
+		{Name: "kind", Type: field.TypeEnum, Enums: []string{"credit", "debit"}},
+		{Name: "reference", Type: field.TypeString, Size: 96},
+		{Name: "amount", Type: field.TypeInt64},
+		{Name: "balance", Type: field.TypeInt64},
+	}
+	// OrganizationEntriesTable holds the schema information for the "organization_entries" table.
+	OrganizationEntriesTable = &schema.Table{
+		Name:       "organization_entries",
+		Columns:    OrganizationEntriesColumns,
+		PrimaryKey: []*schema.Column{OrganizationEntriesColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "organization_entries_by_reference",
+				Unique:  true,
+				Columns: []*schema.Column{OrganizationEntriesColumns[3], OrganizationEntriesColumns[6]},
+			},
+			{
+				Name:    "organization_entries_by_organization_id",
+				Unique:  false,
+				Columns: []*schema.Column{OrganizationEntriesColumns[3], OrganizationEntriesColumns[0]},
+			},
+		},
+	}
+	// OrganizationProjectsColumns holds the columns for the "organization_projects" table.
+	OrganizationProjectsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "created_at", Type: field.TypeTime, Default: schema.Expr("CURRENT_TIMESTAMP")},
+		{Name: "updated_at", Type: field.TypeTime, Default: schema.Expr("CURRENT_TIMESTAMP")},
+		{Name: "organization_id", Type: field.TypeInt},
+		{Name: "project_id", Type: field.TypeInt},
+	}
+	// OrganizationProjectsTable holds the schema information for the "organization_projects" table.
+	OrganizationProjectsTable = &schema.Table{
+		Name:       "organization_projects",
+		Columns:    OrganizationProjectsColumns,
+		PrimaryKey: []*schema.Column{OrganizationProjectsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "organization_projects_by_project",
+				Unique:  true,
+				Columns: []*schema.Column{OrganizationProjectsColumns[4]},
+			},
+			{
+				Name:    "organization_projects_by_organization",
+				Unique:  false,
+				Columns: []*schema.Column{OrganizationProjectsColumns[3]},
+			},
+		},
+	}
+	// OrganizationReservationsColumns holds the columns for the "organization_reservations" table.
+	OrganizationReservationsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "created_at", Type: field.TypeTime, Default: schema.Expr("CURRENT_TIMESTAMP")},
+		{Name: "updated_at", Type: field.TypeTime, Default: schema.Expr("CURRENT_TIMESTAMP")},
+		{Name: "reservation_id", Type: field.TypeString, Size: 128},
+		{Name: "organization_id", Type: field.TypeInt},
+		{Name: "member_id", Type: field.TypeInt},
+		{Name: "project_id", Type: field.TypeInt},
+		{Name: "model", Type: field.TypeString, Size: 200},
+		{Name: "amount", Type: field.TypeInt64},
+		{Name: "settled_amount", Type: field.TypeInt64, Default: 0},
+		{Name: "status", Type: field.TypeEnum, Enums: []string{"pending", "settled", "released"}, Default: "pending"},
+	}
+	// OrganizationReservationsTable holds the schema information for the "organization_reservations" table.
+	OrganizationReservationsTable = &schema.Table{
+		Name:       "organization_reservations",
+		Columns:    OrganizationReservationsColumns,
+		PrimaryKey: []*schema.Column{OrganizationReservationsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "organization_reservations_by_id",
+				Unique:  true,
+				Columns: []*schema.Column{OrganizationReservationsColumns[3]},
+			},
+			{
+				Name:    "organization_reservations_by_member",
+				Unique:  false,
+				Columns: []*schema.Column{OrganizationReservationsColumns[4], OrganizationReservationsColumns[5], OrganizationReservationsColumns[10]},
+			},
+		},
+	}
 	// PluginsColumns holds the columns for the "plugins" table.
 	PluginsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt, Increment: true},
@@ -1304,6 +1416,10 @@ var (
 		InvitationsTable,
 		ModelsTable,
 		OidcIdentitiesTable,
+		OrganizationsTable,
+		OrganizationEntriesTable,
+		OrganizationProjectsTable,
+		OrganizationReservationsTable,
 		PluginsTable,
 		PluginSchedulesTable,
 		PluginScheduleRunsTable,
