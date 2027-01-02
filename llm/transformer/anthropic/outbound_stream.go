@@ -53,6 +53,7 @@ type streamState struct {
 	streamID     string
 	streamModel  string
 	streamUsage  *llm.Usage
+	finalUsage   bool
 	platformType PlatformType
 	// Tool call tracking
 	toolIndex int
@@ -150,6 +151,7 @@ func (s *outboundStream) transformStreamChunk(event *httpclient.StreamEvent) (*l
 				state.streamUsage = convertToLlmUsage(streamEvent.Message.Usage, state.platformType)
 				resp.ServiceTier = streamEvent.Message.Usage.ServiceTier
 				resp.Usage = state.streamUsage
+				resp.UsageEvidence = llm.AccountingEvidenceUnavailable
 			}
 		}
 
@@ -316,6 +318,7 @@ func (s *outboundStream) transformStreamChunk(event *httpclient.StreamEvent) (*l
 		}
 
 	case "message_delta":
+		state.finalUsage = streamEvent.Usage != nil
 		// Update stored usage if available (final usage information)
 		if streamEvent.Usage != nil {
 			usage := convertToLlmUsage(streamEvent.Usage, state.platformType)
@@ -369,6 +372,10 @@ func (s *outboundStream) transformStreamChunk(event *httpclient.StreamEvent) (*l
 		// Include final merged usage information (OpenAI include_usage style).
 		if state.streamUsage != nil {
 			resp.Usage = state.streamUsage
+			resp.UsageEvidence = llm.AccountingEvidenceUnavailable
+			if state.finalUsage {
+				resp.UsageEvidence = llm.AccountingEvidenceExplicitFinal
+			}
 		}
 
 	default:
