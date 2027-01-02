@@ -16,6 +16,7 @@ type BackupServiceParams struct {
 
 	Ent                *ent.Client
 	SystemService      *biz.SystemService
+	ProjectService     *biz.ProjectService
 	DataStorageService *biz.DataStorageService
 }
 
@@ -23,6 +24,7 @@ func NewBackupService(params BackupServiceParams) *BackupService {
 	svc := &BackupService{
 		db:                 params.Ent,
 		systemService:      params.SystemService,
+		projectService:     params.ProjectService,
 		dataStorageService: params.DataStorageService,
 	}
 
@@ -33,6 +35,7 @@ type BackupService struct {
 	db *ent.Client
 
 	systemService      *biz.SystemService
+	projectService     *biz.ProjectService
 	dataStorageService *biz.DataStorageService
 }
 
