@@ -6,12 +6,17 @@ import (
 	"strings"
 	"time"
 
+	"entgo.io/ent/dialect"
+	"entgo.io/ent/dialect/sql"
 	"go.uber.org/fx"
 	"go.uber.org/zap"
 
+	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/apikey"
+	"github.com/looplj/axonhub/internal/ent/organizationproject"
+	"github.com/looplj/axonhub/internal/ent/predicate"
 	"github.com/looplj/axonhub/internal/ent/privacy"
 	"github.com/looplj/axonhub/internal/ent/project"
 	"github.com/looplj/axonhub/internal/ent/role"
@@ -316,6 +321,27 @@ func (s *ProjectService) invalidateProjectCache(ctx context.Context, id int) {
 	_ = s.ProjectCache.Delete(ctx, cacheKey)
 }
 
+// LockLiveProjects runs inside the caller's transaction and holds the lock until
+// commit. SQLite acquires its writer lock with an UPDATE that preserves metadata.
+func LockLiveProjects(ctx context.Context, db *ent.Client, ids []int, filters ...predicate.Project) ([]int, error) {
+	query := db.Project.Query().Where(project.IDIn(ids...), project.DeletedAtEQ(0)).Where(filters...)
+	driver := db.Driver()
+	if driver.Dialect() == dialect.SQLite {
+		statement, args := sql.Dialect(dialect.SQLite).Update(project.Table).
+			Set(project.FieldUpdatedAt, sql.Expr(project.FieldUpdatedAt)).
+			Where(sql.And(sql.InInts(project.FieldID, ids...), sql.EQ(project.FieldDeletedAt, 0))).
+			Query()
+		if err := driver.Exec(ctx, statement, args, nil); err != nil {
+			return nil, err
+		}
+	} else {
+		query.Unique(false).Order(ent.Asc(project.FieldID)).Modify(func(selector *sql.Selector) {
+			selector.ForUpdate()
+		})
+	}
+	return query.IDs(ctx)
+}
+
 // DeleteProject soft deletes a project and handles all related data.
 // This method performs the following operations:
 // 1. Validates permissions
@@ -333,7 +359,16 @@ func (s *ProjectService) DeleteProject(ctx context.Context, id int) error {
 	return s.RunInTransaction(ctx, func(ctx context.Context) error {
 		client := s.entFromContext(ctx)
 
-		// Get project to verify it exists
+		// Serialize deletion with organization link creation before removing links.
+		locked, err := authz.RunAsHost(ctx, client, "lock-project-delete", func(host context.Context) ([]int, error) {
+			return LockLiveProjects(host, client, []int{id})
+		})
+		if err != nil {
+			return err
+		}
+		if len(locked) == 0 {
+			return xerrors.NotFoundError("project")
+		}
 		proj, err := client.Project.Get(ctx, id)
 		if err != nil {
 			return fmt.Errorf("failed to get project: %w", err)
@@ -363,13 +398,20 @@ func (s *ProjectService) DeleteProject(ctx context.Context, id int) error {
 			return fmt.Errorf("failed to delete project API keys: %w", err)
 		}
 
-		// 4. Soft delete the project
+		// 4. Remove organization links before soft deleting the project.
+		if _, err = authz.RunAsHost(ctx, client, "project-delete-organization-links", func(hostCtx context.Context) (int, error) {
+			return client.OrganizationProject.Delete().Where(organizationproject.ProjectIDEQ(id)).Exec(hostCtx)
+		}); err != nil {
+			return fmt.Errorf("failed to delete organization links: %w", err)
+		}
+
+		// 5. Soft delete the project
 		err = client.Project.DeleteOneID(id).Exec(ctx)
 		if err != nil {
 			return fmt.Errorf("failed to delete project: %w", err)
 		}
 
-		// 5. Invalidate project cache
+		// 6. Invalidate project cache
 		s.invalidateProjectCache(ctx, id)
 
 		return nil

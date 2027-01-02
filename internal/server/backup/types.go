@@ -15,6 +15,8 @@ type BackupData struct {
 	Timestamp          time.Time                  `json:"timestamp"`
 	SystemConfigs      []*BackupSystemConfig      `json:"system_configs,omitempty"`
 	Projects           []*BackupProject           `json:"projects,omitempty"`
+	Organizations      []BackupOrganization       `json:"organizations,omitempty"`
+	OrganizationLinks  []BackupOrganizationLink   `json:"organization_projects,omitempty"`
 	Channels           []*BackupChannel           `json:"channels"`
 	Models             []*BackupModel             `json:"models"`
 	ChannelModelPrices []*BackupChannelModelPrice `json:"channel_model_prices,omitempty"`
@@ -206,7 +208,8 @@ func (l BackupUsageLog) MarshalJSON() ([]byte, error) {
 }
 
 const (
-	BackupVersion   = "1.4"
+	BackupVersion   = "1.5"
+	BackupVersionV5 = "1.4"
 	BackupVersionV4 = "1.3"
 	BackupVersionV1 = "1.0"
 	BackupVersionV2 = "1.1"

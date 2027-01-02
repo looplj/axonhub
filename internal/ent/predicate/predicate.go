@@ -39,6 +39,15 @@ type Model func(*sql.Selector)
 // OIDCIdentity is the predicate function for oidcidentity builders.
 type OIDCIdentity func(*sql.Selector)
 
+// Organization is the predicate function for organization builders.
+type Organization func(*sql.Selector)
+
+// OrganizationEntry is the predicate function for organizationentry builders.
+type OrganizationEntry func(*sql.Selector)
+
+// OrganizationProject is the predicate function for organizationproject builders.
+type OrganizationProject func(*sql.Selector)
+
 // Plugin is the predicate function for plugin builders.
 type Plugin func(*sql.Selector)
 
