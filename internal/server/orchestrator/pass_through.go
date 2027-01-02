@@ -12,6 +12,7 @@ import (
 	"github.com/tidwall/sjson"
 
 	"github.com/looplj/axonhub/internal/log"
+	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/server/biz"
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
@@ -33,6 +34,66 @@ var codexResponsesPassThroughHeaders = []string{
 	"Session-Id",
 	"Originator",
 	"Thread-Id",
+}
+
+func (p *PersistentOutboundTransformer) canTryDirectPassThrough(
+	ctx context.Context,
+	candidate *ChannelModelsCandidate,
+	llmReq *llm.Request,
+	outboundFormat llm.APIFormat,
+) bool {
+	if candidate == nil || candidate.Channel == nil || llmReq == nil || llmReq.RawRequest == nil {
+		return false
+	}
+	if _, ok := p.wrapped.(transformer.PassThroughOutbound); !ok {
+		return false
+	}
+	if llmReq.APIFormat == "" || llmReq.APIFormat != outboundFormat {
+		return false
+	}
+	if !passThroughStreamAligned(p.state.OriginalRequestStream, llmReq.Stream) {
+		return false
+	}
+	if shouldForceStreamingForCandidate(candidate, llmReq) {
+		return false
+	}
+	if !passThroughBodySupported(llmReq) {
+		return false
+	}
+	if p.state.SkipRequestBodyPassThrough || p.state.AutoReasoningEffortApplied || p.state.ForceMaterialize || p.state.PromptsInjected {
+		return false
+	}
+	if len(p.state.PromptProtectionMaskRules) > 0 || p.state.PromptProtectionBodyCheck != nil {
+		return false
+	}
+	if channelNeedsTransformOptions(candidate.Channel.Settings) {
+		return false
+	}
+	if p.state.ResponsesContinuation != nil && p.state.ResponsesContinuation.previous != "" {
+		return false
+	}
+
+	passThroughEnabled := p.state.settings().PassThrough
+	if candidate.Channel.Settings != nil && candidate.Channel.Settings.PassThroughBody != nil {
+		passThroughEnabled = *candidate.Channel.Settings.PassThroughBody
+	}
+	if !passThroughEnabled {
+		return false
+	}
+
+	return p.allowPassThroughBody(ctx, llmReq, nil)
+}
+
+func channelNeedsTransformOptions(settings *objects.ChannelSettings) bool {
+	if settings == nil {
+		return false
+	}
+	opts := settings.TransformOptions
+	return opts.ForceArrayInstructions ||
+		opts.ForceArrayInputs ||
+		opts.ForceArrayStop ||
+		opts.ReplaceDeveloperRoleWithSystem ||
+		(opts.MaxImages != nil && *opts.MaxImages > 0)
 }
 
 // isPassThroughEnabled returns true when the effective pass-through flag for the current
@@ -150,7 +211,7 @@ func applyResponsesTransportRequestBody(outbound *PersistentOutboundTransformer)
 			return request, nil
 		}
 
-		if outbound.state.SkipRequestBodyPassThrough {
+		if outbound.state.SkipRequestBodyPassThrough || outbound.state.PromptsInjected {
 			return request, nil
 		}
 
@@ -216,7 +277,7 @@ func applyPassThroughRequestBody(outbound *PersistentOutboundTransformer, hooks 
 			return request, nil
 		}
 
-		if outbound.state.SkipRequestBodyPassThrough {
+		if outbound.state.SkipRequestBodyPassThrough || outbound.state.PromptsInjected {
 			return request, nil
 		}
 
@@ -250,6 +311,10 @@ func applyPassThroughRequestBody(outbound *PersistentOutboundTransformer, hooks 
 			err = outbound.state.PromptProtectionBodyCheck.validate(ctx, body)
 		}
 		if err != nil {
+			if outbound.state.DirectPassThrough {
+				return nil, err
+			}
+
 			log.Warn(ctx, "failed to merge pass-through body, keeping outbound body",
 				log.String("channel", channel.Name),
 				log.Int("channel_id", channel.ID),
@@ -261,7 +326,26 @@ func applyPassThroughRequestBody(outbound *PersistentOutboundTransformer, hooks 
 
 		body, err = applyPassThroughReasoningEffortMapping(body, llmReq.APIFormat, channelReasoningEffortMappings(channel))
 		if err != nil {
+			if outbound.state.DirectPassThrough {
+				return nil, err
+			}
+
 			log.Warn(ctx, "failed to apply reasoning effort mapping to pass-through body, keeping outbound body",
+				log.String("channel", channel.Name),
+				log.Int("channel_id", channel.ID),
+				log.Cause(err),
+			)
+
+			return request, nil
+		}
+
+		body, err = applyPassThroughStreamUsage(body, llmReq)
+		if err != nil {
+			if outbound.state.DirectPassThrough {
+				return nil, err
+			}
+
+			log.Warn(ctx, "failed to apply stream usage option to pass-through body, keeping outbound body",
 				log.String("channel", channel.Name),
 				log.Int("channel_id", channel.ID),
 				log.Cause(err),
@@ -300,6 +384,28 @@ func channelReasoningEffortMappings(channel *biz.Channel) []llm.ReasoningEffortM
 	}
 
 	return channel.Settings.TransformOptions.ReasoningEffortMapping
+}
+
+// applyPassThroughStreamUsage ensures OpenAI Chat Completions streaming requests
+// include stream_options.include_usage when stream.EnsureUsage enabled it on llm.Request.
+func applyPassThroughStreamUsage(body []byte, llmReq *llm.Request) ([]byte, error) {
+	if len(body) == 0 || llmReq == nil ||
+		llmReq.APIFormat != llm.APIFormatOpenAIChatCompletion ||
+		llmReq.Stream == nil || !*llmReq.Stream ||
+		llmReq.StreamOptions == nil || !llmReq.StreamOptions.IncludeUsage {
+		return body, nil
+	}
+
+	if gjson.GetBytes(body, "stream_options.include_usage").Bool() {
+		return body, nil
+	}
+
+	next, err := sjson.SetBytes(body, "stream_options.include_usage", true)
+	if err != nil {
+		return nil, fmt.Errorf("set stream_options.include_usage in pass-through body: %w", err)
+	}
+
+	return next, nil
 }
 
 // passThroughReasoningEffortPath returns the JSON path that carries the reasoning

@@ -1352,6 +1352,29 @@ func TestSystemService_UserAgentPassThrough_WithCache(t *testing.T) {
 	require.False(t, uaPassThrough3)
 }
 
+func TestSystemService_PassThrough(t *testing.T) {
+	service, client := setupTestSystemService(t, xcache.Config{Mode: xcache.ModeMemory}) //nolint:exhaustruct_v5
+	defer client.Close()
+
+	ctx := context.Background()
+	ctx = ent.NewContext(ctx, client)
+	ctx = authz.WithTestBypass(ctx)
+
+	got, err := service.PassThrough(ctx)
+	require.NoError(t, err)
+	require.True(t, got, "same-protocol pass-through should default to true when unset")
+
+	require.NoError(t, service.SetPassThrough(ctx, false))
+	got, err = service.PassThrough(ctx)
+	require.NoError(t, err)
+	require.False(t, got)
+
+	require.NoError(t, service.SetPassThrough(ctx, true))
+	got, err = service.PassThrough(ctx)
+	require.NoError(t, err)
+	require.True(t, got)
+}
+
 func TestSystemService_InjectUsageCostEnabled(t *testing.T) {
 	service, client := setupTestSystemService(t, xcache.Config{Mode: xcache.ModeMemory}) //nolint:exhaustruct_v5
 	defer client.Close()

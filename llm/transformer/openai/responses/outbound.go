@@ -23,6 +23,7 @@ import (
 
 var (
 	_ transformer.Outbound                  = (*OutboundTransformer)(nil)
+	_ transformer.PassThroughOutbound       = (*OutboundTransformer)(nil)
 	_ transformer.TransportRequestFinalizer = (*OutboundTransformer)(nil)
 	_ pipeline.ChannelCustomizedExecutor    = (*OutboundTransformer)(nil)
 )
@@ -170,6 +171,47 @@ func (t *OutboundTransformer) APIFormat() llm.APIFormat {
 		return llm.APIFormatOpenAIResponseWebSocket
 	}
 	return llm.APIFormatOpenAIResponse
+}
+
+// TransformPassThroughRequest builds an OpenAI Responses API HTTP request directly
+// from the raw inbound payload without converting through llm.Request.
+func (t *OutboundTransformer) TransformPassThroughRequest(
+	ctx context.Context,
+	rawReq *httpclient.Request,
+	model string,
+	_ *bool,
+) (*httpclient.Request, error) {
+	if rawReq == nil {
+		return nil, fmt.Errorf("chat request is nil")
+	}
+
+	if model == "" {
+		return nil, fmt.Errorf("model is required")
+	}
+
+	apiKey := t.config.APIKeyProvider.Get(ctx)
+
+	headers := make(http.Header)
+	headers.Set("Content-Type", "application/json")
+	headers.Set("Accept", "application/json")
+
+	fullURL, err := t.buildFullRequestURL(nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return &httpclient.Request{
+		Method:  http.MethodPost,
+		URL:     fullURL,
+		Headers: headers,
+		Body:    rawReq.Body,
+		Auth: &httpclient.AuthConfig{
+			Type:   "bearer",
+			APIKey: apiKey,
+		},
+		APIFormat:             t.APIFormat().String(),
+		SkipInboundQueryMerge: true,
+	}, nil
 }
 
 // TransformError transforms HTTP error response to unified error response.

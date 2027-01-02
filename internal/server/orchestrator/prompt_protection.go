@@ -23,6 +23,18 @@ func protectPrompts(inbound *PersistentInboundTransformer) pipeline.Middleware {
 			return llmRequest, nil
 		}
 
+		if checker, ok := inbound.state.PromptProtecter.(PromptProtectionRuleChecker); ok {
+			if rules, err := checker.ListEnabledRules(ctx); err == nil && len(rules) == 0 {
+				return llmRequest, nil
+			}
+		}
+
+		var materializeErr error
+		llmRequest, materializeErr = inbound.EnsureMaterialized(ctx, llmRequest)
+		if materializeErr != nil {
+			return nil, materializeErr
+		}
+
 		originalTexts := promptProtectionTexts(llmRequest)
 		protected, matchedRules, err := protectPromptRequest(ctx, inbound.state.PromptProtecter, llmRequest)
 		if err != nil {

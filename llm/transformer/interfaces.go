@@ -61,6 +61,33 @@ type Outbound interface {
 	AggregateStreamChunks(ctx context.Context, req *httpclient.Request, chunks []*httpclient.StreamEvent) ([]byte, llm.ResponseMeta, error)
 }
 
+// InboundRequestMetadata holds minimal routing metadata extracted from a raw
+// inbound HTTP request without full conversion into llm.Request.
+type InboundRequestMetadata struct {
+	APIFormat       llm.APIFormat
+	RequestType     llm.RequestType
+	Model           string
+	Stream          *bool
+	ReasoningEffort string
+}
+
+// PassThroughInbound is an optional interface for inbound transformers that can
+// extract routing metadata directly from a raw HTTP request without converting
+// the full body into llm.Request.
+type PassThroughInbound interface {
+	ExtractRequestMetadata(ctx context.Context, request *httpclient.Request) (*InboundRequestMetadata, error)
+}
+
+// PassThroughOutbound is an optional interface for outbound transformers that
+// can build a same-protocol provider HTTP request directly from the raw inbound
+// request without converting through llm.Request.
+//
+// Returning (nil, nil) signals that this request cannot use direct pass-through
+// and should fall back to standard llm.Request transformation.
+type PassThroughOutbound interface {
+	TransformPassThroughRequest(ctx context.Context, rawReq *httpclient.Request, model string, stream *bool) (*httpclient.Request, error)
+}
+
 // PassThroughBodyPolicy lets outbound transformers veto raw body pass-through.
 type PassThroughBodyPolicy interface {
 	AllowPassThroughBody(ctx context.Context, llmReq *llm.Request, providerReq *httpclient.Request) bool

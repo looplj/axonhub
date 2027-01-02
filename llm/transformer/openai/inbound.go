@@ -9,6 +9,9 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/samber/lo"
+	"github.com/tidwall/gjson"
+
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/internal/pkg/xjson"
@@ -19,9 +22,53 @@ import (
 // InboundTransformer implements transformer.Inbound for OpenAI format.
 type InboundTransformer struct{}
 
+var _ transformer.PassThroughInbound = (*InboundTransformer)(nil)
+
 // NewInboundTransformer creates a new OpenAI InboundTransformer.
 func NewInboundTransformer() *InboundTransformer {
 	return &InboundTransformer{}
+}
+
+// ExtractRequestMetadata extracts minimal routing metadata from an OpenAI Chat Completions
+// HTTP request without converting the full body into llm.Request.
+func (t *InboundTransformer) ExtractRequestMetadata(
+	_ context.Context,
+	httpReq *httpclient.Request,
+) (*transformer.InboundRequestMetadata, error) {
+	if httpReq == nil {
+		return nil, fmt.Errorf("%w: http request is nil", transformer.ErrInvalidRequest)
+	}
+
+	if len(httpReq.Body) == 0 {
+		return nil, fmt.Errorf("%w: request body is empty", transformer.ErrInvalidRequest)
+	}
+
+	contentType := httpReq.Headers.Get("Content-Type")
+	if !strings.Contains(strings.ToLower(contentType), "application/json") {
+		return nil, fmt.Errorf("%w: unsupported content type: %s", transformer.ErrInvalidRequest, contentType)
+	}
+
+	if !gjson.ValidBytes(httpReq.Body) {
+		return nil, fmt.Errorf("%w: invalid openai request json", transformer.ErrInvalidRequest)
+	}
+
+	model := gjson.GetBytes(httpReq.Body, "model").String()
+	if model == "" {
+		return nil, fmt.Errorf("%w: model is required", transformer.ErrInvalidRequest)
+	}
+
+	var stream *bool
+	if s := gjson.GetBytes(httpReq.Body, "stream"); s.Exists() {
+		stream = lo.ToPtr(s.Bool())
+	}
+
+	return &transformer.InboundRequestMetadata{
+		APIFormat:       llm.APIFormatOpenAIChatCompletion,
+		RequestType:     llm.RequestTypeChat,
+		Model:           model,
+		Stream:          stream,
+		ReasoningEffort: gjson.GetBytes(httpReq.Body, "reasoning_effort").String(),
+	}, nil
 }
 
 // TransformRequest transforms HTTP request to ChatCompletionRequest.

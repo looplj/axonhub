@@ -3,7 +3,10 @@ package orchestrator
 import (
 	"context"
 
+	"strings"
+
 	"github.com/samber/lo"
+	"github.com/tidwall/gjson"
 
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/llm"
@@ -37,7 +40,7 @@ func (s *AnthropicNativeToolsSelector) Select(ctx context.Context, req *llm.Requ
 	}
 
 	// If request doesn't contain Anthropic native tools, return all candidates
-	if !anthropic.ContainsAnthropicNativeTools(req.Tools) {
+	if !containsAnthropicNativeToolsRequest(req) {
 		return candidates, nil
 	}
 
@@ -63,4 +66,25 @@ func (s *AnthropicNativeToolsSelector) Select(ctx context.Context, req *llm.Requ
 	}
 
 	return candidates, nil
+}
+
+func containsAnthropicNativeToolsRequest(req *llm.Request) bool {
+	if len(req.Tools) > 0 {
+		return anthropic.ContainsAnthropicNativeTools(req.Tools)
+	}
+	if req.RawRequest == nil || len(req.RawRequest.Body) == 0 {
+		return false
+	}
+
+	found := false
+	gjson.GetBytes(req.RawRequest.Body, "tools").ForEach(func(_, tool gjson.Result) bool {
+		toolType := tool.Get("type").String()
+		if toolType == llm.ToolTypeWebSearch || strings.HasPrefix(toolType, "web_search_") {
+			found = true
+			return false
+		}
+		return true
+	})
+
+	return found
 }

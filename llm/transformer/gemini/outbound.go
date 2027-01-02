@@ -60,6 +60,8 @@ type OutboundTransformer struct {
 	config Config
 }
 
+var _ transformer.PassThroughOutbound = (*OutboundTransformer)(nil)
+
 // CredentialResolver allows peer endpoints to share the snapshot's token cache.
 func (t *OutboundTransformer) CredentialResolver() func(context.Context) (string, *httpclient.AuthConfig, error) {
 	return t.config.CredentialResolver
@@ -111,6 +113,81 @@ func NewOutboundTransformerWithConfig(config Config) (transformer.Outbound, erro
 // APIFormat returns the API format of the transformer.
 func (t *OutboundTransformer) APIFormat() llm.APIFormat {
 	return llm.APIFormatGeminiContents
+}
+
+// TransformPassThroughRequest builds a Gemini HTTP request directly from the raw
+// inbound payload without converting through llm.Request.
+// Vertex returns (nil, nil) because it requires stripping function call/response IDs.
+func (t *OutboundTransformer) TransformPassThroughRequest(
+	ctx context.Context,
+	rawReq *httpclient.Request,
+	model string,
+	stream *bool,
+) (*httpclient.Request, error) {
+	if t.config.PlatformType == PlatformVertex {
+		return nil, nil
+	}
+
+	if rawReq == nil {
+		return nil, fmt.Errorf("request is nil")
+	}
+
+	if model == "" {
+		return nil, fmt.Errorf("model is required,%v", model)
+	}
+
+	if t.config.CredentialResolver != nil {
+		baseURL, credentials, err := t.config.CredentialResolver(ctx)
+		if err != nil {
+			return nil, err
+		}
+		resolved := *t
+		resolved.config.CredentialResolver = nil
+		resolved.config.APIKeyProvider = nil
+		resolved.config.BaseURLProvider = nil
+		resolved.config.BaseURL = baseURL
+		resolved.config = clenupConfig(resolved.config)
+		request, err := resolved.TransformPassThroughRequest(ctx, rawReq, model, stream)
+		if err != nil || request == nil {
+			return request, err
+		}
+		request.Auth = credentials
+		return request, nil
+	}
+
+	var apiKey string
+	if t.config.APIKeyProvider != nil {
+		apiKey = t.config.APIKeyProvider.Get(ctx)
+	}
+
+	headers := make(http.Header)
+	headers.Set("Content-Type", "application/json")
+	headers.Set("Accept", "application/json")
+
+	var authConfig *httpclient.AuthConfig
+	if apiKey != "" {
+		authConfig = &httpclient.AuthConfig{
+			Type:      "api_key",
+			APIKey:    apiKey,
+			HeaderKey: "x-goog-api-key",
+		}
+	}
+
+	url := t.buildFullRequestURLWithContext(ctx, &llm.Request{
+		Model:      model,
+		Stream:     stream,
+		RawRequest: rawReq,
+	})
+
+	return &httpclient.Request{
+		Method:                http.MethodPost,
+		URL:                   url,
+		Headers:               headers,
+		Body:                  rawReq.Body,
+		Auth:                  authConfig,
+		APIFormat:             string(llm.APIFormatGeminiContents),
+		SkipInboundQueryMerge: true,
+	}, nil
 }
 
 // TransformRequest transforms the unified request to Gemini HTTP request.

@@ -20,9 +20,9 @@ func filterResolvedCandidatesForRequest(
 	ctx context.Context,
 	req *llm.Request,
 	resolvedCandidates []*resolvedAssociationCandidate,
-) []*ChannelModelsCandidate {
+) ([]*ChannelModelsCandidate, error) {
 	if len(resolvedCandidates) == 0 {
-		return []*ChannelModelsCandidate{}
+		return []*ChannelModelsCandidate{}, nil
 	}
 
 	hasConditionalCandidates := lo.ContainsBy(resolvedCandidates, func(candidate *resolvedAssociationCandidate) bool {
@@ -32,7 +32,15 @@ func filterResolvedCandidatesForRequest(
 		candidates := aggregateChannelModelCandidates(resolvedCandidates)
 		candidates = populateAPIFormat(ctx, candidates, req)
 
-		return candidates
+		return candidates, nil
+	}
+
+	if materializer := requestMaterializerFromContext(ctx); materializer != nil {
+		var err error
+		req, err = materializer(ctx, req)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	promptTokens := estimatePromptTokens(req)
@@ -67,7 +75,7 @@ func filterResolvedCandidatesForRequest(
 
 	candidates = populateAPIFormat(ctx, candidates, req)
 
-	return candidates
+	return candidates, nil
 }
 
 func populateAPIFormat(ctx context.Context, candidates []*ChannelModelsCandidate, req *llm.Request) []*ChannelModelsCandidate {

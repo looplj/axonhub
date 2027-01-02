@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/samber/lo"
+	"github.com/tidwall/gjson"
 
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/llm"
@@ -31,7 +32,7 @@ func (s *GoogleNativeToolsSelector) Select(ctx context.Context, req *llm.Request
 	}
 
 	// If request doesn't contain Google native tools, return all candidates
-	if !llm.ContainsGoogleNativeTools(req.Tools) {
+	if !containsGoogleNativeToolsRequest(req) {
 		return candidates, nil
 	}
 
@@ -55,4 +56,31 @@ func (s *GoogleNativeToolsSelector) Select(ctx context.Context, req *llm.Request
 		log.Int("total_candidates", len(candidates)))
 
 	return candidates, nil
+}
+
+func containsGoogleNativeToolsRequest(req *llm.Request) bool {
+	if len(req.Tools) > 0 {
+		return llm.ContainsGoogleNativeTools(req.Tools)
+	}
+	if req.RawRequest == nil || len(req.RawRequest.Body) == 0 {
+		return false
+	}
+
+	found := false
+	gjson.GetBytes(req.RawRequest.Body, "tools").ForEach(func(_, tool gjson.Result) bool {
+		for _, key := range []string{
+			"googleSearch", "google_search",
+			"googleSearchRetrieval", "google_search_retrieval",
+			"urlContext", "url_context",
+			"codeExecution", "code_execution",
+		} {
+			if tool.Get(key).Exists() {
+				found = true
+				return false
+			}
+		}
+		return true
+	})
+
+	return found
 }
