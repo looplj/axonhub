@@ -268,36 +268,130 @@ func TestReadHTTPRequest_EmptyBodyWithContentEncoding(t *testing.T) {
 	assert.Empty(t, got.Body)
 }
 
-func TestReadHTTPRequest_RejectsOversizedRawBody(t *testing.T) {
-	originalLimit := maxRequestBodySize
-	maxRequestBodySize = 32
-	t.Cleanup(func() { maxRequestBodySize = originalLimit })
+func TestReadHTTPRequest_NoBuiltInLimitWithoutContextOrMaxBytesReader(t *testing.T) {
+	payload := bytes.Repeat([]byte("a"), 128)
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(payload))
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(bytes.Repeat([]byte("a"), maxRequestBodySize+1)))
+	got, err := ReadHTTPRequest(req)
+	require.NoError(t, err)
+	assert.Equal(t, payload, got.Body)
+	assert.Zero(t, MaxRequestBodySizeFromContext(req.Context()))
+}
+
+func TestReadHTTPRequest_RejectsOversizedRawBody(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(bytes.Repeat([]byte("a"), 33)))
+	req = req.WithContext(WithMaxRequestBodySize(req.Context(), 32))
 
 	_, err := ReadHTTPRequest(req)
 
 	require.ErrorIs(t, err, ErrRequestBodyTooLarge)
+	assert.Contains(t, err.Error(), "limit: 32 bytes")
+}
+
+func TestReadHTTPRequest_MapsHTTPMaxBytesError(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(bytes.Repeat([]byte("a"), 65)))
+	req.Body = http.MaxBytesReader(recorder, req.Body, 64)
+
+	_, err := ReadHTTPRequest(req)
+
+	require.ErrorIs(t, err, ErrRequestBodyTooLarge)
+	assert.Contains(t, err.Error(), "limit: 64 bytes")
 }
 
 func TestReadHTTPRequest_RejectsOversizedDecodedBody(t *testing.T) {
-	originalLimit := maxRequestBodySize
-	maxRequestBodySize = 32
-	t.Cleanup(func() { maxRequestBodySize = originalLimit })
-
-	originalBody := bytes.Repeat([]byte("a"), maxRequestBodySize+1)
+	originalBody := bytes.Repeat([]byte("a"), 128)
 	var compressed bytes.Buffer
 	writer := gzip.NewWriter(&compressed)
 	_, err := writer.Write(originalBody)
 	require.NoError(t, err)
 	require.NoError(t, writer.Close())
+	require.Less(t, compressed.Len(), 64)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(compressed.Bytes()))
 	req.Header.Set("Content-Encoding", "gzip")
+	req = req.WithContext(WithMaxRequestBodySize(req.Context(), 64))
 
 	_, err = ReadHTTPRequest(req)
 
 	require.ErrorIs(t, err, ErrRequestBodyTooLarge)
+	assert.Contains(t, err.Error(), "failed to decompress gzip body")
+	assert.Contains(t, err.Error(), "limit: 64 bytes")
+}
+
+func TestReadHTTPRequest_ContextLimitAllowsAndEnforcesRawAndCompressed(t *testing.T) {
+	ctx := WithMaxRequestBodySize(t.Context(), 1024)
+	require.Equal(t, int64(1024), MaxRequestBodySizeFromContext(ctx))
+	require.Zero(t, MaxRequestBodySizeFromContext(WithMaxRequestBodySize(t.Context(), 0)))
+	require.Zero(t, MaxRequestBodySizeFromContext(WithMaxRequestBodySize(t.Context(), -10)))
+
+	exact := bytes.Repeat([]byte("x"), 1024)
+	oversized := bytes.Repeat([]byte("x"), 1025)
+
+	// Exact raw body succeeds.
+	got, err := ReadHTTPRequest(httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(exact)).WithContext(ctx))
+	require.NoError(t, err)
+	require.Equal(t, exact, got.Body)
+
+	// Oversized raw body fails with formatted KiB limit.
+	_, err = ReadHTTPRequest(httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(oversized)).WithContext(ctx))
+	require.ErrorIs(t, err, ErrRequestBodyTooLarge)
+	assert.Contains(t, err.Error(), "limit: 1 KiB")
+
+	// Zstd compressed exact body succeeds and oversized zstd body fails.
+	encoder, err := zstd.NewWriter(nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { encoder.Close() })
+
+	zstdExact := encoder.EncodeAll(exact, nil)
+	req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(zstdExact)).WithContext(ctx)
+	req.Header.Set("Content-Encoding", "zstd")
+	got, err = ReadHTTPRequest(req)
+	require.NoError(t, err)
+	require.Equal(t, exact, got.Body)
+
+	zstdOversized := encoder.EncodeAll(oversized, nil)
+	req = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(zstdOversized)).WithContext(ctx)
+	req.Header.Set("Content-Encoding", "zstd")
+	_, err = ReadHTTPRequest(req)
+	require.ErrorIs(t, err, ErrRequestBodyTooLarge)
+	assert.Contains(t, err.Error(), "limit: 1 KiB")
+
+	// Deflate compressed oversized body fails.
+	var deflateBuf bytes.Buffer
+	flateWriter, err := flate.NewWriter(&deflateBuf, flate.DefaultCompression)
+	require.NoError(t, err)
+	_, err = flateWriter.Write(oversized)
+	require.NoError(t, err)
+	require.NoError(t, flateWriter.Close())
+	req = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(deflateBuf.Bytes())).WithContext(ctx)
+	req.Header.Set("Content-Encoding", "deflate")
+	_, err = ReadHTTPRequest(req)
+	require.ErrorIs(t, err, ErrRequestBodyTooLarge)
+	assert.Contains(t, err.Error(), "limit: 1 KiB")
+}
+
+func TestZstdDecoderOptions(t *testing.T) {
+	assert.Nil(t, zstdDecoderOptions(0))
+	assert.Nil(t, zstdDecoderOptions(64*1024*1024))
+	assert.Nil(t, zstdDecoderOptions(zstd.MaxWindowSize))
+
+	// Limits above zstd.MaxWindowSize (512 MiB) return a valid decoder option.
+	for _, limit := range []int64{zstd.MaxWindowSize + 1, maxZstdDecoderMaxWindow, maxZstdDecoderMaxWindow * 2} {
+		opts := zstdDecoderOptions(limit)
+		require.Len(t, opts, 1)
+
+		dec, err := zstd.NewReader(nil, opts...)
+		require.NoError(t, err)
+		dec.Close()
+	}
+}
+
+func TestFormatByteSize(t *testing.T) {
+	assert.Equal(t, "64 MiB", FormatByteSize(64*1024*1024))
+	assert.Equal(t, "1 GiB", FormatByteSize(1024*1024*1024))
+	assert.Equal(t, "256 KiB", FormatByteSize(256*1024))
+	assert.Equal(t, "500 bytes", FormatByteSize(500))
 }
 
 func TestDecodeRequestBody_NoEncoding(t *testing.T) {

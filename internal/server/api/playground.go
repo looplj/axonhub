@@ -220,13 +220,25 @@ func (handlers *PlaygroundHandlers) ChatCompletion(c *gin.Context) {
 
 	genericReq, err := httpclient.ReadHTTPRequest(c.Request)
 	if err != nil {
-		log.Error(ctx, "Error reading HTTP request", log.Cause(err))
-		c.JSON(http.StatusBadRequest, PlaygroundResponseError{
+		status := http.StatusBadRequest
+		if errors.Is(err, httpclient.ErrRequestBodyTooLarge) {
+			status = http.StatusRequestEntityTooLarge
+			_ = c.Error(err)
+			log.Warn(ctx, "Rejected oversized playground request body",
+				log.String("path", c.Request.URL.Path),
+				log.String("content_encoding", c.GetHeader("Content-Encoding")),
+				log.Int64("content_length", c.Request.ContentLength),
+				log.Cause(err),
+			)
+		} else {
+			log.Error(ctx, "Error reading HTTP request", log.Cause(err))
+		}
+		c.JSON(status, PlaygroundResponseError{
 			Error: struct {
 				Code    int    `json:"code,omitempty"`
 				Message string `json:"message"`
 			}{
-				Code:    http.StatusBadRequest,
+				Code:    status,
 				Message: err.Error(),
 			},
 		})

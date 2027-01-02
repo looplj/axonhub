@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -55,6 +56,10 @@ func tryGetTraceIDFromBody(c *gin.Context, config tracing.Config) (string, error
 
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
+		if maxBytesErr, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			c.Request.Body = errReadCloser{err: maxBytesErr}
+			return "", nil
+		}
 		return "", fmt.Errorf("failed to read request body: %w", err)
 	}
 
@@ -191,6 +196,10 @@ func tryExtractTraceIDFromClaudeCodeRequest(c *gin.Context, config tracing.Confi
 
 	bodyBytes, err := io.ReadAll(c.Request.Body)
 	if err != nil {
+		if maxBytesErr, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			c.Request.Body = errReadCloser{err: maxBytesErr}
+			return "", nil
+		}
 		return "", fmt.Errorf("failed to read request body: %w", err)
 	}
 
@@ -242,6 +251,18 @@ func tryExtractTraceIDFromCodexRequest(c *gin.Context) string {
 	log.Debug(c.Request.Context(), "Extracted trace ID from "+traceSource, log.String("trace_id", traceID))
 
 	return traceID
+}
+
+type errReadCloser struct {
+	err error
+}
+
+func (r errReadCloser) Read([]byte) (int, error) {
+	return 0, r.err
+}
+
+func (r errReadCloser) Close() error {
+	return nil
 }
 
 // isNonMessageEndpoint reports whether the request targets an endpoint whose

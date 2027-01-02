@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -175,6 +176,12 @@ func unmarshal(v *viper.Viper) (Config, error) {
 	if config.APIServer.LLMStreamIdleTimeout < 0 {
 		return Config{}, fmt.Errorf("server.llm_stream_idle_timeout must not be negative")
 	}
+	if config.APIServer.MaxRequestBodySize <= 0 {
+		return Config{}, fmt.Errorf("server.max_request_body_size must be greater than zero")
+	}
+	if int64(config.APIServer.MaxRequestBodySize) > int64(math.MaxInt)-1 {
+		return Config{}, fmt.Errorf("server.max_request_body_size exceeds maximum supported size")
+	}
 
 	basePath, err := server.NormalizeBasePath(config.APIServer.BasePath)
 	if err != nil {
@@ -317,6 +324,10 @@ func setDefaults(v *viper.Viper) {
 	// Max multipart memory for file uploads (backup restore, etc.)
 	// Default: 32M (matching Gin's default). Supports K/M/G suffixes, e.g. "512M", "1G".
 	v.SetDefault("server.max_multipart_memory", "32M")
+
+	// Max inbound request body size for model API requests (raw and decompressed).
+	// Default: 64M. Supports K/M/G suffixes, e.g. "128M", "256MB", "1G".
+	v.SetDefault("server.max_request_body_size", "64M")
 
 	// Go runtime profiling, served on its own loopback-only listener.
 	v.SetDefault("server.pprof.enabled", false)

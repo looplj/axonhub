@@ -172,12 +172,16 @@ func (t *InboundTransformer) TransformError(ctx context.Context, rawErr error) *
 	}
 
 	if llmErr, ok := errors.AsType[*llm.ResponseError](rawErr); ok {
+		envelopeType := llmErr.Detail.Type
+		if errors.Is(llmErr, httpclient.ErrRequestBodyTooLarge) {
+			envelopeType = "error"
+		}
 		return &httpclient.Error{
 			StatusCode: llmErr.StatusCode,
 			Status:     http.StatusText(llmErr.StatusCode),
 			Body: xjson.MustMarshal(
 				&AnthropicError{
-					Type:       llmErr.Detail.Type,
+					Type:       envelopeType,
 					StatusCode: llmErr.StatusCode,
 					RequestID:  llmErr.Detail.RequestID,
 					Error:      ErrorDetail{Type: llmErr.Detail.Type, Message: llmErr.Detail.Message},

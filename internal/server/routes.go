@@ -160,6 +160,7 @@ func SetupRoutes(server *Server, handlers Handlers, client *ent.Client, services
 		// Playground API with channel specification support
 		adminGroup.POST(
 			"/playground/chat",
+			middleware.WithMaxRequestBodySize(int64(server.Config.MaxRequestBodySize)),
 			middleware.WithLLMTimeout(server.Config.LLMRequestTimeout, server.Config.LLMStreamRequestTimeout),
 			middleware.WithStreamIdleTimeout(server.Config.LLMStreamIdleTimeout),
 			middleware.WithSource(request.SourcePlayground),
@@ -244,6 +245,7 @@ func SetupRoutes(server *Server, handlers Handlers, client *ent.Client, services
 
 	serverPluginMiddleware := middleware.WithServerPluginMiddleware(services.PluginManager)
 	apiMiddlewares := []gin.HandlerFunc{
+		middleware.WithMaxRequestBodySize(int64(server.Config.MaxRequestBodySize)),
 		middleware.WithStreamIdleTimeout(server.Config.LLMStreamIdleTimeout),
 		middleware.WithIPBlocklist(services.SystemService),
 		middleware.WithAPIKeyConfig(services.AuthService, nil),
@@ -337,6 +339,7 @@ func SetupRoutes(server *Server, handlers Handlers, client *ent.Client, services
 		}
 
 		geminiGroup := server.Group("/gemini/:gemini-api-version",
+			middleware.WithMaxRequestBodySize(int64(server.Config.MaxRequestBodySize)),
 			middleware.WithLLMTimeout(server.Config.LLMRequestTimeout, server.Config.LLMStreamRequestTimeout),
 			middleware.WithStreamIdleTimeout(server.Config.LLMStreamIdleTimeout),
 			middleware.WithIPBlocklist(services.SystemService),
@@ -351,6 +354,7 @@ func SetupRoutes(server *Server, handlers Handlers, client *ent.Client, services
 
 		// Alias for Gemini API
 		geminiAliasGroup := server.Group("/v1beta",
+			middleware.WithMaxRequestBodySize(int64(server.Config.MaxRequestBodySize)),
 			middleware.WithLLMTimeout(server.Config.LLMRequestTimeout, server.Config.LLMStreamRequestTimeout),
 			middleware.WithStreamIdleTimeout(server.Config.LLMStreamIdleTimeout),
 			middleware.WithIPBlocklist(services.SystemService),

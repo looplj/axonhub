@@ -49,6 +49,10 @@ server:
   # Accepts plain bytes or K/M/G suffixes: "32M", "512MB", "1G", "536870912".
   # Default: "32M" (env: AXONHUB_SERVER_MAX_MULTIPART_MEMORY)
   max_multipart_memory: "32M"
+  # Max inbound request body size for model API requests (both raw and decompressed).
+  # Accepts plain bytes or K/M/G suffixes: "64M", "128MB", "256M", "1G", "268435456".
+  # Default: "64M" (env: AXONHUB_SERVER_MAX_REQUEST_BODY_SIZE)
+  max_request_body_size: "64M"
   # Go runtime profiling (heap, CPU, goroutines) for diagnosing memory or CPU use.
   # Served on a separate listener that must bind a loopback IP; never on the API port.
   # Usage: go tool pprof http://127.0.0.1:6060/debug/pprof/heap

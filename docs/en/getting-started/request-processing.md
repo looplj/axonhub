@@ -50,6 +50,17 @@ server:
 
 `llm_stream_idle_timeout` limits inactivity on streaming upstream requests. It starts when the upstream request begins and resets whenever upstream bytes arrive, including upstream heartbeats; gateway-generated pings do not reset it. The idle timer pauses while the gateway is not reading upstream data, so downstream processing and slow clients do not count as upstream inactivity. `llm_request_timeout` limits the total duration of non-streaming LLM requests. `llm_stream_request_timeout` separately limits the total duration of streaming LLM requests. The first applicable deadline to expire wins. Set any value to `0` to disable that limit; disabling the total timeout leaves the idle timeout active. With the total timeout disabled, individual downstream writes still have a 30-second deadline to release resources held by stalled clients. Restart AxonHub after changing these settings. Existing `llm_request_timeout` overrides now apply only to non-streaming requests; set `llm_stream_request_timeout` explicitly to customize streaming totals.
 
+### Request body size limit
+
+Configure the maximum inbound request body size for model API requests in YAML or via `AXONHUB_SERVER_MAX_REQUEST_BODY_SIZE`:
+
+```yaml
+server:
+  max_request_body_size: "64M"
+```
+
+`max_request_body_size` defaults to `64M` (64 MiB) and accepts plain byte counts or `K`/`M`/`G` suffixes (case-insensitive, optional `B`, such as `128M`, `256MB`, `1G`, or `268435456`). The limit applies to both the raw incoming request body and the decompressed payload (`gzip`, `deflate`, `zstd`). Requests exceeding the limit are rejected with HTTP `413 Payload Too Large` so clients do not retry them as transient server errors. When configured above `128M`, Responses WebSocket connections also raise their per-message read limit and queue byte budget to match. Because AxonHub buffers the request body in memory before forwarding, raising this limit increases peak memory usage under concurrent large requests. Reverse proxies (such as Nginx, Caddy, or Cloudflare) and upstream model providers enforce their own request size limits independently. Restart AxonHub after changing this setting.
+
 ### 1. Protocol Transform
 
 AxonHub supports multiple API formats, such as OpenAI, Anthropic, and Gemini. It first converts them into one internal format.
