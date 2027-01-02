@@ -39,6 +39,29 @@ func TestResponsesToolOutputConversionPreservesItemIdentity(t *testing.T) {
 	}
 }
 
+func TestResponsesToolImagesFollowEachToolGroup(t *testing.T) {
+	body := []byte(`{"type":"response.create","model":"test-model","input":[
+		{"type":"function_call","call_id":"a","name":"look","arguments":"{}"},
+		{"type":"function_call_output","call_id":"a","output":[{"type":"input_image","image_url":"https://example.com/a.png"}]},
+		{"type":"function_call","call_id":"b","name":"look","arguments":"{}"},
+		{"type":"function_call_output","call_id":"b","output":[{"type":"input_image","image_url":"https://example.com/b.png"}]}
+	]}`)
+	request, err := NewWebSocketInboundTransformer().TransformRequest(t.Context(), &httpclient.Request{Body: body})
+	require.NoError(t, err)
+	chat := openai.RequestFromLLM(t.Context(), request, openai.ReasoningFieldNone)
+	require.Len(t, chat.Messages, 6)
+	for i, id := range []string{"a", "b"} {
+		group := chat.Messages[3*i : 3*i+3]
+		require.Equal(t, "assistant", group[0].Role)
+		require.Equal(t, id, lo.FromPtr(group[1].ToolCallID))
+		require.NotEmpty(t, lo.FromPtr(group[1].Content.Content))
+		require.Equal(t, "user", group[2].Role)
+		parts := group[2].Content.MultipleContent
+		require.Len(t, parts, 2)
+		require.Equal(t, "https://example.com/"+id+".png", parts[1].ImageURL.URL)
+	}
+}
+
 func TestResponsesToolOutputWithoutCallIDPreservesName(t *testing.T) {
 	body := []byte(`{"model":"synthetic-model","input":[{"type":"function_call_output","name":"codex_apps_open_page","output":"{\"page_id\":null}"}]}`)
 	request, err := NewInboundTransformer().TransformRequest(t.Context(), &httpclient.Request{Body: body})

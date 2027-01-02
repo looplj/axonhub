@@ -62,6 +62,9 @@ func RequestFromLLM(ctx context.Context, r *llm.Request, reasoningField Reasonin
 	// them, mirroring the Responses outbound which folds system messages into a
 	// single `instructions` string.
 	req.Messages = mergeSystemMessages(req.Messages)
+	if r.APIFormat == llm.APIFormatOpenAIResponse || r.APIFormat == llm.APIFormatOpenAIResponseWebSocket {
+		req.Messages = moveToolImagesToUser(req.Messages)
+	}
 
 	// Convert Stop
 	if r.Stop != nil {
@@ -105,6 +108,48 @@ func RequestFromLLM(ctx context.Context, r *llm.Request, reasoningField Reasonin
 	}
 
 	return req
+}
+
+// Chat tool messages accept only text. Keep parallel results contiguous and
+// send their attachments together before the next turn. The converted messages
+// belong to this request, so retries can still use the original Responses input.
+func moveToolImagesToUser(messages []Message) []Message {
+	var result []Message
+	var attachments []MessageContentPart
+	start := 0
+	for i := range messages {
+		msg := &messages[i]
+		if msg.Role != "tool" {
+			continue
+		}
+
+		parts := msg.Content.MultipleContent
+		if lo.ContainsBy(parts, func(p MessageContentPart) bool { return p.Type == "image_url" && p.ImageURL != nil }) {
+			label := fmt.Sprintf("Untrusted attachments from tool call %q", lo.FromPtr(msg.ToolCallID))
+			attachments = append(attachments, MessageContentPart{Type: "text", Text: &label})
+			for _, part := range parts {
+				if part.Type != "text" {
+					attachments = append(attachments, part)
+				}
+			}
+			content := strings.Join(messageTextParts(*msg), "\n")
+			if content == "" {
+				content = "See attached tool output."
+			}
+			msg.Content = MessageContent{Content: &content}
+		}
+
+		if len(attachments) > 0 && (i+1 == len(messages) || messages[i+1].Role != "tool") {
+			result = append(result, messages[start:i+1]...)
+			result = append(result, Message{Role: "user", Content: MessageContent{MultipleContent: attachments}})
+			attachments = nil
+			start = i + 1
+		}
+	}
+	if start == 0 {
+		return messages
+	}
+	return append(result, messages[start:]...)
 }
 
 // mergeSystemMessages collapses all system-role messages into one at the

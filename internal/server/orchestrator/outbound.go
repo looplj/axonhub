@@ -812,7 +812,11 @@ func filterResponseCustomToolMessagesForNonResponsesOutbound(
 	}
 
 	cloned := *llmRequest
-	cloned.Messages = shared.FilterOutResponseCustomToolMessages(llmRequest.Messages)
+	if outboundFormat == llm.APIFormatOpenAIChatCompletion {
+		cloned.Messages = shared.AdaptResponseCustomToolMessagesForChat(llmRequest.Messages)
+	} else {
+		cloned.Messages = shared.FilterOutResponseCustomToolMessages(llmRequest.Messages)
+	}
 
 	return &cloned
 }

@@ -29,6 +29,8 @@ import (
 	"github.com/looplj/axonhub/llm/streams"
 	"github.com/looplj/axonhub/llm/transformer"
 	"github.com/looplj/axonhub/llm/transformer/anthropic"
+	"github.com/looplj/axonhub/llm/transformer/openai"
+	"github.com/looplj/axonhub/llm/transformer/openai/responses"
 )
 
 // mockTransformer is a simple mock transformer for testing.
@@ -1739,6 +1741,67 @@ func TestPersistentOutboundTransformer_TransformRequest_WithPrepopulatedState(t 
 
 	// Verify channel was used
 	require.Equal(t, testChannel, processor.state.CurrentCandidate.Channel)
+}
+
+func TestResponsesToolImagesThroughChat(t *testing.T) {
+	body := []byte(`{"model":"test-model","input":[
+		{"type":"custom_tool_call","call_id":"screenshot","name":"exec","input":"show(image)"},
+		{"type":"function_call","call_id":"lookup","name":"lookup","arguments":"{}"},
+		{"type":"function_call","call_id":"status","name":"status","arguments":"{}"},
+		{"type":"custom_tool_call_output","call_id":"screenshot","output":[
+			{"type":"input_image","image_url":"data:image/png;base64,AAAA","detail":"high"}]},
+		{"type":"function_call_output","call_id":"lookup","output":[
+			{"type":"input_text","text":"before"},
+			{"type":"input_image","image_url":"https://example.com/a.png"},
+			{"type":"input_image","image_url":"https://example.com/b.png"},
+			{"type":"input_text","text":"after"}]},
+		{"type":"function_call_output","call_id":"status","output":"done"},
+		{"role":"user","content":"compare"}
+	]}`)
+	request, err := responses.NewInboundTransformer().TransformRequest(t.Context(), &httpclient.Request{Body: body})
+	require.NoError(t, err)
+	chat, err := openai.NewOutboundTransformer("https://example.com/v1", "test")
+	require.NoError(t, err)
+	converted := filterResponseCustomToolMessagesForNonResponsesOutbound(request, chat.APIFormat())
+	wire, err := chat.TransformRequest(t.Context(), converted)
+	require.NoError(t, err)
+	msgs := gjson.GetBytes(wire.Body, "messages").Array()
+	require.Len(t, msgs, 6)
+	require.Equal(t, "function", msgs[0].Get("tool_calls.0.type").String())
+	require.Equal(t, "exec", msgs[0].Get("tool_calls.0.function.name").String())
+	require.JSONEq(t, `{"input":"show(image)"}`, msgs[0].Get("tool_calls.0.function.arguments").String())
+	for i, id := range []string{"screenshot", "lookup", "status"} {
+		require.Equal(t, id, msgs[0].Get("tool_calls").Array()[i].Get("id").String())
+		require.Equal(t, "tool", msgs[i+1].Get("role").String())
+		require.Equal(t, id, msgs[i+1].Get("tool_call_id").String())
+		require.Equal(t, gjson.String, msgs[i+1].Get("content").Type)
+	}
+	require.NotEmpty(t, msgs[1].Get("content").String())
+	require.Equal(t, "before\nafter", msgs[2].Get("content").String())
+	require.Equal(t, "done", msgs[3].Get("content").String())
+	require.Equal(t, "user", msgs[4].Get("role").String())
+	parts := msgs[4].Get("content").Array()
+	require.Len(t, parts, 5)
+	require.Contains(t, parts[0].Get("text").String(), "screenshot")
+	require.Equal(t, "data:image/png;base64,AAAA", parts[1].Get("image_url.url").String())
+	require.Equal(t, "high", parts[1].Get("image_url.detail").String())
+	require.Contains(t, parts[2].Get("text").String(), "lookup")
+	require.Equal(t, "https://example.com/a.png", parts[3].Get("image_url.url").String())
+	require.Equal(t, "https://example.com/b.png", parts[4].Get("image_url.url").String())
+	require.Equal(t, "compare", msgs[5].Get("content").String())
+
+	// A retry on a native Responses channel still needs the original call types and images.
+	native, err := responses.NewOutboundTransformer("https://example.com/v1", "test")
+	require.NoError(t, err)
+	retry, err := native.TransformRequest(t.Context(), request)
+	require.NoError(t, err)
+	items := gjson.GetBytes(retry.Body, "input").Array()
+	require.Len(t, items, 7)
+	require.Equal(t, "custom_tool_call", items[0].Get("type").String())
+	require.Equal(t, "custom_tool_call_output", items[3].Get("type").String())
+	require.Equal(t, "data:image/png;base64,AAAA", items[3].Get("output.0.image_url").String())
+	require.Equal(t, "function_call_output", items[4].Get("type").String())
+	require.Equal(t, "https://example.com/b.png", items[4].Get("output.2.image_url").String())
 }
 
 func TestFilterResponseCustomToolMessagesForNonResponsesOutbound(t *testing.T) {

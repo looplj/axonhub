@@ -1,6 +1,10 @@
 package shared
 
-import "github.com/looplj/axonhub/llm"
+import (
+	"encoding/json"
+
+	"github.com/looplj/axonhub/llm"
+)
 
 // FilterOutResponseCustomToolMessages removes Responses-only custom tool calls
 // from assistant messages and drops tool result messages that correspond to
@@ -11,6 +15,29 @@ import "github.com/looplj/axonhub/llm"
 // case, Responses-only custom tools must be stripped from the message history
 // before the outbound transformer encodes the request for the target channel.
 func FilterOutResponseCustomToolMessages(messages []llm.Message) []llm.Message {
+	return filterResponseCustomToolMessages(messages, nil)
+}
+
+// AdaptResponseCustomToolMessagesForChat keeps image-bearing custom calls as
+// historical function calls. Otherwise the filter would discard their results
+// before the Chat encoder could move the attachments into a user message.
+func AdaptResponseCustomToolMessagesForChat(messages []llm.Message) []llm.Message {
+	imageCalls := make(map[string]bool)
+	for _, msg := range messages {
+		if msg.Role != "tool" || msg.ToolCallID == nil || *msg.ToolCallID == "" {
+			continue
+		}
+		for _, part := range msg.Content.MultipleContent {
+			if part.Type == "image_url" && part.ImageURL != nil {
+				imageCalls[*msg.ToolCallID] = true
+				break
+			}
+		}
+	}
+	return filterResponseCustomToolMessages(messages, imageCalls)
+}
+
+func filterResponseCustomToolMessages(messages []llm.Message, imageCalls map[string]bool) []llm.Message {
 	if len(messages) == 0 {
 		return nil
 	}
@@ -34,6 +61,14 @@ func FilterOutResponseCustomToolMessages(messages []llm.Message) []llm.Message {
 		cloned.ToolCalls = make([]llm.ToolCall, 0, len(msg.ToolCalls))
 
 		for _, toolCall := range msg.ToolCalls {
+			if custom := toolCall.ResponseCustomToolCall; custom != nil && imageCalls[custom.CallID] {
+				args, _ := json.Marshal(map[string]string{"input": custom.Input})
+				toolCall.ID = custom.CallID
+				toolCall.Type = llm.ToolTypeFunction
+				toolCall.Function = llm.FunctionCall{Name: custom.Name, Arguments: string(args)}
+				toolCall.ResponseCustomToolCall = nil
+			}
+
 			if toolCall.Type == llm.ToolTypeResponsesCustomTool || toolCall.ResponseCustomToolCall != nil {
 				if toolCall.ID != "" {
 					removedToolCallIDs[toolCall.ID] = struct{}{}
