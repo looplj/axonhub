@@ -143,14 +143,24 @@ func (t *InboundTransformer) TransformError(ctx context.Context, rawErr error) *
 
 	llmErr := &llm.ResponseError{}
 	if errors.As(rawErr, &llmErr) {
+		statusCode := llmErr.StatusCode
+		if statusCode < http.StatusBadRequest || statusCode > 599 {
+			statusCode = http.StatusInternalServerError
+		}
+
+		message := llmErr.Detail.Message
+		if message == "" {
+			message = http.StatusText(statusCode)
+		}
+
 		return &httpclient.Error{
-			StatusCode: llmErr.StatusCode,
-			Status:     http.StatusText(llmErr.StatusCode),
+			StatusCode: statusCode,
+			Status:     http.StatusText(statusCode),
 			Body: xjson.MustMarshal(&GeminiError{
 				Error: ErrorDetail{
-					Code:    llmErr.StatusCode,
-					Message: llmErr.Detail.Message,
-					Status:  mapHTTPStatusToGeminiStatus(llmErr.StatusCode),
+					Code:    statusCode,
+					Message: message,
+					Status:  mapHTTPStatusToGeminiStatus(statusCode),
 				},
 			}),
 		}
@@ -196,20 +206,28 @@ func mapHTTPStatusToGeminiStatus(statusCode int) string {
 		return "INVALID_ARGUMENT"
 	case http.StatusUnauthorized:
 		return "UNAUTHENTICATED"
+	case http.StatusPaymentRequired:
+		return "FAILED_PRECONDITION"
 	case http.StatusForbidden:
 		return "PERMISSION_DENIED"
-	case http.StatusNotFound:
+	case http.StatusNotFound, http.StatusGone:
 		return "NOT_FOUND"
 	case http.StatusConflict:
 		return "ALREADY_EXISTS"
+	case http.StatusRequestEntityTooLarge:
+		return "INVALID_ARGUMENT"
 	case http.StatusTooManyRequests:
 		return "RESOURCE_EXHAUSTED"
+	case 499:
+		return "CANCELLED"
 	case http.StatusInternalServerError:
 		return "INTERNAL"
 	case http.StatusNotImplemented:
 		return "UNIMPLEMENTED"
-	case http.StatusServiceUnavailable:
+	case http.StatusBadGateway, http.StatusServiceUnavailable:
 		return "UNAVAILABLE"
+	case http.StatusGatewayTimeout:
+		return "DEADLINE_EXCEEDED"
 	default:
 		return "UNKNOWN"
 	}
