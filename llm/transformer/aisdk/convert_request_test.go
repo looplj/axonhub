@@ -760,3 +760,44 @@ func TestConvertToLLMRequestComprehensive_PreservesRequestFields(t *testing.T) {
 		assert.Equal(t, &stream, result.Stream)
 	})
 }
+
+func TestConvertToLLMRequest_ToolOutputText(t *testing.T) {
+	tests := []struct {
+		name string
+		part string
+		want string
+	}{
+		{name: "empty string", part: `{"state":"output-available","output":""}`, want: ""},
+		{name: "null", part: `{"state":"output-available","output":null}`, want: ""},
+		{name: "no output field", part: `{"state":"output-available"}`, want: ""},
+		{name: "error without text", part: `{"state":"output-error","errorText":""}`, want: ""},
+		{name: "text", part: `{"state":"output-available","output":"done"}`, want: "done"},
+		{name: "long numeric ID", part: `{"state":"output-available","output":"1234567890123456789"}`, want: "1234567890123456789"},
+		{name: "version number", part: `{"state":"output-available","output":"1.0"}`, want: "1.0"},
+		{name: "JSON text", part: `{"state":"output-available","output":"{\"b\": 1, \"a\": 2}"}`, want: `{"b": 1, "a": 2}`},
+		{name: "object", part: `{"state":"output-available","output":{"ok":true}}`, want: `{"ok":true}`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			part := UIMessagePart{Type: "tool-run", ToolCallID: "call1", Input: map[string]any{}}
+			require.NoError(t, json.Unmarshal([]byte(tt.part), &part))
+
+			result, err := convertToLLMRequest(&Request{
+				Model: "gpt-4",
+				Messages: []UIMessage{
+					{Role: "assistant", Parts: []UIMessagePart{part}},
+					{Role: "user", Parts: []UIMessagePart{{Type: "text", Text: "next"}}},
+				},
+			})
+			require.NoError(t, err)
+			require.Len(t, result.Messages, 3)
+			require.Len(t, result.Messages[0].ToolCalls, 1)
+
+			toolMsg := result.Messages[1]
+			assert.Equal(t, "tool", toolMsg.Role)
+			assert.Equal(t, "call1", *toolMsg.ToolCallID)
+			assert.Equal(t, tt.want, *toolMsg.Content.Content)
+		})
+	}
+}
