@@ -130,6 +130,18 @@ func RegisterOrganizationRoutes(group *gin.RouterGroup, service *biz.Organizatio
 		err = service.RemoveMember(c.Request.Context(), organizationID(c), uid)
 		organizationResponse(c, http.StatusNoContent, nil, err)
 	})
+	org.GET("/usage/members/summary", func(c *gin.Context) {
+		var in struct {
+			From time.Time `form:"from" binding:"required"`
+			To   time.Time `form:"to" binding:"required"`
+		}
+		if err := c.ShouldBindQuery(&in); err != nil {
+			JSONError(c, http.StatusBadRequest, errors.New("expected RFC3339 from and to"))
+			return
+		}
+		rows, err := service.MemberUsageSummary(c.Request.Context(), organizationID(c), in.From, in.To)
+		organizationResponse(c, http.StatusOK, rows, err)
+	})
 	org.GET("/usage", func(c *gin.Context) {
 		var in struct {
 			From time.Time `form:"from" binding:"required"`

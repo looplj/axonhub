@@ -15,6 +15,7 @@ import (
 
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
+	r "github.com/looplj/axonhub/internal/ent/organizationreservation"
 	"github.com/looplj/axonhub/internal/ent/usagelog"
 	"github.com/looplj/axonhub/internal/ent/user"
 	"github.com/looplj/axonhub/internal/ent/userproject"
@@ -98,4 +99,49 @@ func (s *OrganizationService) Usage(ctx context.Context, id int, from, to time.T
 		out = append(out, item)
 	}
 	return out, nil
+}
+
+// MemberUsageSummary aggregates reservation counts and units by member.
+type MemberUsageSummary struct {
+	MemberID     int   `json:"memberID"`
+	Records      int64 `json:"records"`
+	HeldUnits    int64 `json:"heldUnits"`
+	ChargedUnits int64 `json:"chargedUnits"`
+}
+
+func (s *OrganizationService) MemberUsageSummary(ctx context.Context, org int, from, to time.Time) ([]MemberUsageSummary, error) {
+	a, err := s.admin(ctx, org)
+	if err != nil {
+		return nil, err
+	}
+	if from.IsZero() || !to.After(from) || to.Sub(from) > 31*24*time.Hour {
+		return nil, xerrors.ValidationError("expected an interval of at most 31 days")
+	}
+	return organizationRead(ctx, s, "organization-member-usage-summary", func(host context.Context, db *ent.Client) ([]MemberUsageSummary, error) {
+		rows, err := db.OrganizationReservation.Query().Where(r.OrganizationIDEQ(org), r.ProjectIDIn(a.ProjectIDs...), r.CreatedAtGTE(from.UTC()), r.CreatedAtLT(to.UTC())).Select(r.FieldMemberID, r.FieldStatus, r.FieldAmount, r.FieldSettledAmount).All(host)
+		if err != nil {
+			return nil, err
+		}
+		by := make(map[int]*MemberUsageSummary)
+		for _, row := range rows {
+			item := by[row.MemberID]
+			if item == nil {
+				item = &MemberUsageSummary{MemberID: row.MemberID}
+				by[row.MemberID] = item
+			}
+			item.Records++
+			switch row.Status {
+			case r.StatusSettled:
+				item.ChargedUnits += row.SettledAmount
+			case r.StatusPending, r.StatusStarted, r.StatusReview:
+				item.HeldUnits += row.Amount
+			}
+		}
+		out := make([]MemberUsageSummary, 0, len(by))
+		for _, item := range by {
+			out = append(out, *item)
+		}
+		slices.SortFunc(out, func(a, b MemberUsageSummary) int { return a.MemberID - b.MemberID })
+		return out, nil
+	})
 }
