@@ -45,6 +45,8 @@ const (
 	FieldGrantedNetwork = "granted_network"
 	// FieldConfig holds the string denoting the config field in the database.
 	FieldConfig = "config"
+	// FieldConfigRevision holds the string denoting the config_revision field in the database.
+	FieldConfigRevision = "config_revision"
 	// Table holds the table name of the plugin in the database.
 	Table = "plugins"
 )
@@ -67,6 +69,7 @@ var Columns = []string{
 	FieldGrantedPermissions,
 	FieldGrantedNetwork,
 	FieldConfig,
+	FieldConfigRevision,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -126,6 +129,10 @@ var (
 	DefaultGrantedNetwork []string
 	// DefaultConfig holds the default value on creation for the "config" field.
 	DefaultConfig map[string]interface{}
+	// DefaultConfigRevision holds the default value on creation for the "config_revision" field.
+	DefaultConfigRevision string
+	// ConfigRevisionValidator is a validator for the "config_revision" field. It is called by the builders before save.
+	ConfigRevisionValidator func(string) error
 )
 
 // OrderOption defines the ordering options for the Plugin queries.
@@ -184,4 +191,9 @@ func ByEnabled(opts ...sql.OrderTermOption) OrderOption {
 // ByPriority orders the results by the priority field.
 func ByPriority(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldPriority, opts...).ToFunc()
+}
+
+// ByConfigRevision orders the results by the config_revision field.
+func ByConfigRevision(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldConfigRevision, opts...).ToFunc()
 }

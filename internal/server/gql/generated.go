@@ -1197,6 +1197,7 @@ type ComplexityRoot struct {
 		DeleteChannelOverrideTemplate         func(childComplexity int, id objects.GUID) int
 		DeleteDisabledChannelAPIKeys          func(childComplexity int, channelID objects.GUID, keys []string) int
 		DeleteModel                           func(childComplexity int, id objects.GUID) int
+		DeleteOwnPluginTaskPlan               func(childComplexity int, key string, planID string) int
 		DeletePlugin                          func(childComplexity int, id objects.GUID, purgeTables *bool) int
 		DeletePluginKv                        func(childComplexity int, namespace *string, key string) int
 		DeleteProject                         func(childComplexity int, id objects.GUID) int
@@ -1213,6 +1214,8 @@ type ComplexityRoot struct {
 		EnableChannelAPIKey                   func(childComplexity int, channelID objects.GUID, key string) int
 		EnablePlugin                          func(childComplexity int, id objects.GUID, grantedPermissions []string, grantedNetwork []string) int
 		EnableSelectedChannelAPIKeys          func(childComplexity int, channelID objects.GUID, keys []string) int
+		EnqueueOwnPluginTask                  func(childComplexity int, key string, input objects.JSONRawMessage) int
+		EnqueuePluginTask                     func(childComplexity int, id objects.GUID, key string, input objects.JSONRawMessage) int
 		InstallPlugin                         func(childComplexity int, file graphql.Upload, grantedPermissions []string, grantedNetwork []string) int
 		InstallPluginFromMarket               func(childComplexity int, pluginID string, version string, grantedPermissions []string, grantedNetwork []string) int
 		LoadAPIKeyProfileTemplate             func(childComplexity int, input LoadAPIKeyProfileTemplateInput) int
@@ -1228,6 +1231,7 @@ type ComplexityRoot struct {
 		RunPluginTask                         func(childComplexity int, id objects.GUID, key string) int
 		SaveChannelEndpoints                  func(childComplexity int, input biz.SaveChannelEndpointsInput) int
 		SaveChannelModelPrices                func(childComplexity int, channelID objects.GUID, input []*biz.SaveChannelModelPriceInput) int
+		SaveOwnPluginTaskPlan                 func(childComplexity int, key string, plan PluginTaskPlanInput) int
 		SaveProxyPreset                       func(childComplexity int, input biz.ProxyPreset) int
 		SetChannelManuallyRemoved             func(childComplexity int, id objects.GUID, removed bool) int
 		SetPluginKv                           func(childComplexity int, namespace *string, key string, value string, ttlSeconds *int) int
@@ -1264,7 +1268,7 @@ type ComplexityRoot struct {
 		UpdateMyPassword                      func(childComplexity int, input UpdateMyPasswordInput) int
 		UpdatePassThroughSettings             func(childComplexity int, input UpdatePassThroughSettingsInput) int
 		UpdatePluginSettings                  func(childComplexity int, id objects.GUID, priority int, config map[string]any) int
-		UpdatePluginTask                      func(childComplexity int, id objects.GUID, key string, paused bool, cron *string, timezone *string) int
+		UpdatePluginTask                      func(childComplexity int, id objects.GUID, key string, paused bool, cron *string, timezone *string, maxConcurrency *int) int
 		UpdateProject                         func(childComplexity int, id objects.GUID, input ent.UpdateProjectInput) int
 		UpdateProjectProfiles                 func(childComplexity int, id objects.GUID, input objects.ProjectProfiles) int
 		UpdateProjectStatus                   func(childComplexity int, id objects.GUID, status project.Status) int
@@ -1397,16 +1401,23 @@ type ComplexityRoot struct {
 	}
 
 	PluginConfigField struct {
-		DefaultJSON func(childComplexity int) int
-		Description func(childComplexity int) int
-		EnumValues  func(childComplexity int) int
-		Format      func(childComplexity int) int
-		Maximum     func(childComplexity int) int
-		Minimum     func(childComplexity int) int
-		Name        func(childComplexity int) int
-		Required    func(childComplexity int) int
-		Title       func(childComplexity int) int
-		Type        func(childComplexity int) int
+		DefaultJSON  func(childComplexity int) int
+		Description  func(childComplexity int) int
+		EnumValues   func(childComplexity int) int
+		Format       func(childComplexity int) int
+		LabelsFromKV func(childComplexity int) int
+		Maximum      func(childComplexity int) int
+		Minimum      func(childComplexity int) int
+		Name         func(childComplexity int) int
+		Required     func(childComplexity int) int
+		Title        func(childComplexity int) int
+		Type         func(childComplexity int) int
+	}
+
+	PluginConfigLabel struct {
+		Field     func(childComplexity int) int
+		Label     func(childComplexity int) int
+		Reference func(childComplexity int) int
 	}
 
 	PluginInstallResult struct {
@@ -1465,19 +1476,31 @@ type ComplexityRoot struct {
 	PluginTaskExecution struct {
 		FinishedAt  func(childComplexity int) int
 		ID          func(childComplexity int) int
+		PlanID      func(childComplexity int) int
+		QueuedAt    func(childComplexity int) int
 		ScheduledAt func(childComplexity int) int
 		StartedAt   func(childComplexity int) int
 		Status      func(childComplexity int) int
 	}
 
+	PluginTaskPlan struct {
+		Cron     func(childComplexity int) int
+		ID       func(childComplexity int) int
+		Input    func(childComplexity int) int
+		Name     func(childComplexity int) int
+		Paused   func(childComplexity int) int
+		Timezone func(childComplexity int) int
+	}
+
 	PluginTaskState struct {
-		Cron       func(childComplexity int) int
-		Key        func(childComplexity int) int
-		NextRunAt  func(childComplexity int) int
-		Overridden func(childComplexity int) int
-		Paused     func(childComplexity int) int
-		Runs       func(childComplexity int) int
-		Timezone   func(childComplexity int) int
+		Cron           func(childComplexity int) int
+		Key            func(childComplexity int) int
+		MaxConcurrency func(childComplexity int) int
+		NextRunAt      func(childComplexity int) int
+		Overridden     func(childComplexity int) int
+		Paused         func(childComplexity int) int
+		Runs           func(childComplexity int) int
+		Timezone       func(childComplexity int) int
 	}
 
 	PluginUIAction struct {
@@ -1777,7 +1800,10 @@ type ComplexityRoot struct {
 		Nodes                           func(childComplexity int, ids []*objects.GUID) int
 		OidcIdentities                  func(childComplexity int, after *entgql.Cursor[int], first *int, before *entgql.Cursor[int], last *int, orderBy *ent.OIDCIdentityOrder, where *ent.OIDCIdentityWhereInput) int
 		OnboardingInfo                  func(childComplexity int) int
+		OwnPluginTaskPlans              func(childComplexity int, key string) int
+		OwnPluginTaskRuns               func(childComplexity int, key string, runID *int) int
 		PassThroughSettings             func(childComplexity int) int
+		PluginConfigLabels              func(childComplexity int, id objects.GUID) int
 		PluginCountersArePerInstance    func(childComplexity int) int
 		PluginKVList                    func(childComplexity int, namespace *string, prefix *string, first *int, after *string) int
 		PluginKv                        func(childComplexity int, namespace *string, key string) int
@@ -2751,8 +2777,12 @@ type MutationResolver interface {
 	DisablePlugin(ctx context.Context, id objects.GUID) (*plugin.InstalledPlugin, error)
 	UpdatePluginSettings(ctx context.Context, id objects.GUID, priority int, config map[string]any) (*plugin.InstalledPlugin, error)
 	DeletePlugin(ctx context.Context, id objects.GUID, purgeTables *bool) (bool, error)
-	UpdatePluginTask(ctx context.Context, id objects.GUID, key string, paused bool, cron *string, timezone *string) (*PluginTaskState, error)
+	UpdatePluginTask(ctx context.Context, id objects.GUID, key string, paused bool, cron *string, timezone *string, maxConcurrency *int) (*PluginTaskState, error)
 	RunPluginTask(ctx context.Context, id objects.GUID, key string) (*PluginTaskExecution, error)
+	EnqueuePluginTask(ctx context.Context, id objects.GUID, key string, input objects.JSONRawMessage) (*PluginTaskExecution, error)
+	EnqueueOwnPluginTask(ctx context.Context, key string, input objects.JSONRawMessage) (*PluginTaskExecution, error)
+	SaveOwnPluginTaskPlan(ctx context.Context, key string, plan PluginTaskPlanInput) (*PluginTaskPlan, error)
+	DeleteOwnPluginTaskPlan(ctx context.Context, key string, planID string) (bool, error)
 	SetPluginKv(ctx context.Context, namespace *string, key string, value string, ttlSeconds *int) (*plugin.KVEntry, error)
 	DeletePluginKv(ctx context.Context, namespace *string, key string) (bool, error)
 	PluginTableOperation(ctx context.Context, table string, operation PluginTableCommand, args []objects.JSONRawMessage) (objects.JSONRawMessage, error)
@@ -2875,10 +2905,13 @@ type QueryResolver interface {
 	AnalyticsDailyStats(ctx context.Context, filter *AnalyticsFilter) ([]*AnalyticsDailyStat, error)
 	AnalyticsDimensionStats(ctx context.Context, filter *AnalyticsFilter, dimension string) ([]*AnalyticsDimensionStat, error)
 	Plugins(ctx context.Context) ([]*plugin.InstalledPlugin, error)
+	PluginConfigLabels(ctx context.Context, id objects.GUID) ([]*plugin.ConfigLabel, error)
 	PluginRuntimeStatuses(ctx context.Context) ([]*plugin.RuntimeStatusView, error)
 	PluginCountersArePerInstance(ctx context.Context) (bool, error)
 	PluginMarket(ctx context.Context) ([]*plugin.MarketEntry, error)
 	PluginTasks(ctx context.Context, id objects.GUID) ([]*PluginTaskState, error)
+	OwnPluginTaskRuns(ctx context.Context, key string, runID *int) ([]*PluginTaskExecution, error)
+	OwnPluginTaskPlans(ctx context.Context, key string) ([]*PluginTaskPlan, error)
 	PluginKv(ctx context.Context, namespace *string, key string) (*plugin.KVEntry, error)
 	PluginKVList(ctx context.Context, namespace *string, prefix *string, first *int, after *string) (*plugin.KVPage, error)
 	PluginUIEntries(ctx context.Context) (*plugin.UIEntries, error)
@@ -7509,6 +7542,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Mutation.DeleteModel(childComplexity, args["id"].(objects.GUID)), true
+	case "Mutation.deleteOwnPluginTaskPlan":
+		if e.complexity.Mutation.DeleteOwnPluginTaskPlan == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_deleteOwnPluginTaskPlan_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.DeleteOwnPluginTaskPlan(childComplexity, args["key"].(string), args["planId"].(string)), true
 	case "Mutation.deletePlugin":
 		if e.complexity.Mutation.DeletePlugin == nil {
 			break
@@ -7685,6 +7729,28 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Mutation.EnableSelectedChannelAPIKeys(childComplexity, args["channelID"].(objects.GUID), args["keys"].([]string)), true
+	case "Mutation.enqueueOwnPluginTask":
+		if e.complexity.Mutation.EnqueueOwnPluginTask == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_enqueueOwnPluginTask_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.EnqueueOwnPluginTask(childComplexity, args["key"].(string), args["input"].(objects.JSONRawMessage)), true
+	case "Mutation.enqueuePluginTask":
+		if e.complexity.Mutation.EnqueuePluginTask == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_enqueuePluginTask_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.EnqueuePluginTask(childComplexity, args["id"].(objects.GUID), args["key"].(string), args["input"].(objects.JSONRawMessage)), true
 	case "Mutation.installPlugin":
 		if e.complexity.Mutation.InstallPlugin == nil {
 			break
@@ -7845,6 +7911,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Mutation.SaveChannelModelPrices(childComplexity, args["channelId"].(objects.GUID), args["input"].([]*biz.SaveChannelModelPriceInput)), true
+	case "Mutation.saveOwnPluginTaskPlan":
+		if e.complexity.Mutation.SaveOwnPluginTaskPlan == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_saveOwnPluginTaskPlan_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.SaveOwnPluginTaskPlan(childComplexity, args["key"].(string), args["plan"].(PluginTaskPlanInput)), true
 	case "Mutation.saveProxyPreset":
 		if e.complexity.Mutation.SaveProxyPreset == nil {
 			break
@@ -8246,7 +8323,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.complexity.Mutation.UpdatePluginTask(childComplexity, args["id"].(objects.GUID), args["key"].(string), args["paused"].(bool), args["cron"].(*string), args["timezone"].(*string)), true
+		return e.complexity.Mutation.UpdatePluginTask(childComplexity, args["id"].(objects.GUID), args["key"].(string), args["paused"].(bool), args["cron"].(*string), args["timezone"].(*string), args["maxConcurrency"].(*int)), true
 	case "Mutation.updateProject":
 		if e.complexity.Mutation.UpdateProject == nil {
 			break
@@ -8940,6 +9017,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.PluginConfigField.Format(childComplexity), true
+	case "PluginConfigField.labelsFromKV":
+		if e.complexity.PluginConfigField.LabelsFromKV == nil {
+			break
+		}
+
+		return e.complexity.PluginConfigField.LabelsFromKV(childComplexity), true
 	case "PluginConfigField.maximum":
 		if e.complexity.PluginConfigField.Maximum == nil {
 			break
@@ -8976,6 +9059,25 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.PluginConfigField.Type(childComplexity), true
+
+	case "PluginConfigLabel.field":
+		if e.complexity.PluginConfigLabel.Field == nil {
+			break
+		}
+
+		return e.complexity.PluginConfigLabel.Field(childComplexity), true
+	case "PluginConfigLabel.label":
+		if e.complexity.PluginConfigLabel.Label == nil {
+			break
+		}
+
+		return e.complexity.PluginConfigLabel.Label(childComplexity), true
+	case "PluginConfigLabel.reference":
+		if e.complexity.PluginConfigLabel.Reference == nil {
+			break
+		}
+
+		return e.complexity.PluginConfigLabel.Reference(childComplexity), true
 
 	case "PluginInstallResult.plugin":
 		if e.complexity.PluginInstallResult.Plugin == nil {
@@ -9171,6 +9273,18 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.PluginTaskExecution.ID(childComplexity), true
+	case "PluginTaskExecution.planId":
+		if e.complexity.PluginTaskExecution.PlanID == nil {
+			break
+		}
+
+		return e.complexity.PluginTaskExecution.PlanID(childComplexity), true
+	case "PluginTaskExecution.queuedAt":
+		if e.complexity.PluginTaskExecution.QueuedAt == nil {
+			break
+		}
+
+		return e.complexity.PluginTaskExecution.QueuedAt(childComplexity), true
 	case "PluginTaskExecution.scheduledAt":
 		if e.complexity.PluginTaskExecution.ScheduledAt == nil {
 			break
@@ -9190,6 +9304,43 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.PluginTaskExecution.Status(childComplexity), true
 
+	case "PluginTaskPlan.cron":
+		if e.complexity.PluginTaskPlan.Cron == nil {
+			break
+		}
+
+		return e.complexity.PluginTaskPlan.Cron(childComplexity), true
+	case "PluginTaskPlan.id":
+		if e.complexity.PluginTaskPlan.ID == nil {
+			break
+		}
+
+		return e.complexity.PluginTaskPlan.ID(childComplexity), true
+	case "PluginTaskPlan.input":
+		if e.complexity.PluginTaskPlan.Input == nil {
+			break
+		}
+
+		return e.complexity.PluginTaskPlan.Input(childComplexity), true
+	case "PluginTaskPlan.name":
+		if e.complexity.PluginTaskPlan.Name == nil {
+			break
+		}
+
+		return e.complexity.PluginTaskPlan.Name(childComplexity), true
+	case "PluginTaskPlan.paused":
+		if e.complexity.PluginTaskPlan.Paused == nil {
+			break
+		}
+
+		return e.complexity.PluginTaskPlan.Paused(childComplexity), true
+	case "PluginTaskPlan.timezone":
+		if e.complexity.PluginTaskPlan.Timezone == nil {
+			break
+		}
+
+		return e.complexity.PluginTaskPlan.Timezone(childComplexity), true
+
 	case "PluginTaskState.cron":
 		if e.complexity.PluginTaskState.Cron == nil {
 			break
@@ -9202,6 +9353,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.PluginTaskState.Key(childComplexity), true
+	case "PluginTaskState.maxConcurrency":
+		if e.complexity.PluginTaskState.MaxConcurrency == nil {
+			break
+		}
+
+		return e.complexity.PluginTaskState.MaxConcurrency(childComplexity), true
 	case "PluginTaskState.nextRunAt":
 		if e.complexity.PluginTaskState.NextRunAt == nil {
 			break
@@ -10604,12 +10761,45 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Query.OnboardingInfo(childComplexity), true
+	case "Query.ownPluginTaskPlans":
+		if e.complexity.Query.OwnPluginTaskPlans == nil {
+			break
+		}
+
+		args, err := ec.field_Query_ownPluginTaskPlans_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Query.OwnPluginTaskPlans(childComplexity, args["key"].(string)), true
+	case "Query.ownPluginTaskRuns":
+		if e.complexity.Query.OwnPluginTaskRuns == nil {
+			break
+		}
+
+		args, err := ec.field_Query_ownPluginTaskRuns_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Query.OwnPluginTaskRuns(childComplexity, args["key"].(string), args["runId"].(*int)), true
 	case "Query.passThroughSettings":
 		if e.complexity.Query.PassThroughSettings == nil {
 			break
 		}
 
 		return e.complexity.Query.PassThroughSettings(childComplexity), true
+	case "Query.pluginConfigLabels":
+		if e.complexity.Query.PluginConfigLabels == nil {
+			break
+		}
+
+		args, err := ec.field_Query_pluginConfigLabels_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Query.PluginConfigLabels(childComplexity, args["id"].(objects.GUID)), true
 	case "Query.pluginCountersArePerInstance":
 		if e.complexity.Query.PluginCountersArePerInstance == nil {
 			break
@@ -13983,6 +14173,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputOverrideMatchInput,
 		ec.unmarshalInputOverrideOperationInput,
 		ec.unmarshalInputOverrideWhenInput,
+		ec.unmarshalInputPluginTaskPlanInput,
 		ec.unmarshalInputPriceOverrideInput,
 		ec.unmarshalInputPriceScheduleInput,
 		ec.unmarshalInputPriceTierInput,
@@ -15092,6 +15283,22 @@ func (ec *executionContext) field_Mutation_deleteModel_args(ctx context.Context,
 	return args, nil
 }
 
+func (ec *executionContext) field_Mutation_deleteOwnPluginTaskPlan_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "key", ec.unmarshalNString2string)
+	if err != nil {
+		return nil, err
+	}
+	args["key"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "planId", ec.unmarshalNString2string)
+	if err != nil {
+		return nil, err
+	}
+	args["planId"] = arg1
+	return args, nil
+}
+
 func (ec *executionContext) field_Mutation_deletePluginKV_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -15308,6 +15515,43 @@ func (ec *executionContext) field_Mutation_enableSelectedChannelAPIKeys_args(ctx
 	return args, nil
 }
 
+func (ec *executionContext) field_Mutation_enqueueOwnPluginTask_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "key", ec.unmarshalNString2string)
+	if err != nil {
+		return nil, err
+	}
+	args["key"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "input", ec.unmarshalOJSONRawMessageInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐJSONRawMessage)
+	if err != nil {
+		return nil, err
+	}
+	args["input"] = arg1
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_enqueuePluginTask_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "id", ec.unmarshalNID2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGUID)
+	if err != nil {
+		return nil, err
+	}
+	args["id"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "key", ec.unmarshalNString2string)
+	if err != nil {
+		return nil, err
+	}
+	args["key"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "input", ec.unmarshalOJSONRawMessageInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐJSONRawMessage)
+	if err != nil {
+		return nil, err
+	}
+	args["input"] = arg2
+	return args, nil
+}
+
 func (ec *executionContext) field_Mutation_installPluginFromMarket_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -15514,6 +15758,22 @@ func (ec *executionContext) field_Mutation_saveChannelModelPrices_args(ctx conte
 		return nil, err
 	}
 	args["input"] = arg1
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_saveOwnPluginTaskPlan_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "key", ec.unmarshalNString2string)
+	if err != nil {
+		return nil, err
+	}
+	args["key"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "plan", ec.unmarshalNPluginTaskPlanInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋgqlᚐPluginTaskPlanInput)
+	if err != nil {
+		return nil, err
+	}
+	args["plan"] = arg1
 	return args, nil
 }
 
@@ -16050,6 +16310,11 @@ func (ec *executionContext) field_Mutation_updatePluginTask_args(ctx context.Con
 		return nil, err
 	}
 	args["timezone"] = arg4
+	arg5, err := graphql.ProcessArgField(ctx, rawArgs, "maxConcurrency", ec.unmarshalOInt2ᚖint)
+	if err != nil {
+		return nil, err
+	}
+	args["maxConcurrency"] = arg5
 	return args, nil
 }
 
@@ -17207,6 +17472,44 @@ func (ec *executionContext) field_Query_oidcIdentities_args(ctx context.Context,
 		return nil, err
 	}
 	args["where"] = arg5
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_ownPluginTaskPlans_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "key", ec.unmarshalNString2string)
+	if err != nil {
+		return nil, err
+	}
+	args["key"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_ownPluginTaskRuns_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "key", ec.unmarshalNString2string)
+	if err != nil {
+		return nil, err
+	}
+	args["key"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "runId", ec.unmarshalOInt2ᚖint)
+	if err != nil {
+		return nil, err
+	}
+	args["runId"] = arg1
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_pluginConfigLabels_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "id", ec.unmarshalNID2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGUID)
+	if err != nil {
+		return nil, err
+	}
+	args["id"] = arg0
 	return args, nil
 }
 
@@ -46045,7 +46348,7 @@ func (ec *executionContext) _Mutation_updatePluginTask(ctx context.Context, fiel
 		ec.fieldContext_Mutation_updatePluginTask,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.resolvers.Mutation().UpdatePluginTask(ctx, fc.Args["id"].(objects.GUID), fc.Args["key"].(string), fc.Args["paused"].(bool), fc.Args["cron"].(*string), fc.Args["timezone"].(*string))
+			return ec.resolvers.Mutation().UpdatePluginTask(ctx, fc.Args["id"].(objects.GUID), fc.Args["key"].(string), fc.Args["paused"].(bool), fc.Args["cron"].(*string), fc.Args["timezone"].(*string), fc.Args["maxConcurrency"].(*int))
 		},
 		nil,
 		ec.marshalNPluginTaskState2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋgqlᚐPluginTaskState,
@@ -46072,6 +46375,8 @@ func (ec *executionContext) fieldContext_Mutation_updatePluginTask(ctx context.C
 				return ec.fieldContext_PluginTaskState_overridden(ctx, field)
 			case "paused":
 				return ec.fieldContext_PluginTaskState_paused(ctx, field)
+			case "maxConcurrency":
+				return ec.fieldContext_PluginTaskState_maxConcurrency(ctx, field)
 			case "nextRunAt":
 				return ec.fieldContext_PluginTaskState_nextRunAt(ctx, field)
 			case "runs":
@@ -46121,8 +46426,12 @@ func (ec *executionContext) fieldContext_Mutation_runPluginTask(ctx context.Cont
 			switch field.Name {
 			case "id":
 				return ec.fieldContext_PluginTaskExecution_id(ctx, field)
+			case "planId":
+				return ec.fieldContext_PluginTaskExecution_planId(ctx, field)
 			case "scheduledAt":
 				return ec.fieldContext_PluginTaskExecution_scheduledAt(ctx, field)
+			case "queuedAt":
+				return ec.fieldContext_PluginTaskExecution_queuedAt(ctx, field)
 			case "startedAt":
 				return ec.fieldContext_PluginTaskExecution_startedAt(ctx, field)
 			case "finishedAt":
@@ -46141,6 +46450,216 @@ func (ec *executionContext) fieldContext_Mutation_runPluginTask(ctx context.Cont
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Mutation_runPluginTask_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_enqueuePluginTask(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Mutation_enqueuePluginTask,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Mutation().EnqueuePluginTask(ctx, fc.Args["id"].(objects.GUID), fc.Args["key"].(string), fc.Args["input"].(objects.JSONRawMessage))
+		},
+		nil,
+		ec.marshalNPluginTaskExecution2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋgqlᚐPluginTaskExecution,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Mutation_enqueuePluginTask(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_PluginTaskExecution_id(ctx, field)
+			case "planId":
+				return ec.fieldContext_PluginTaskExecution_planId(ctx, field)
+			case "scheduledAt":
+				return ec.fieldContext_PluginTaskExecution_scheduledAt(ctx, field)
+			case "queuedAt":
+				return ec.fieldContext_PluginTaskExecution_queuedAt(ctx, field)
+			case "startedAt":
+				return ec.fieldContext_PluginTaskExecution_startedAt(ctx, field)
+			case "finishedAt":
+				return ec.fieldContext_PluginTaskExecution_finishedAt(ctx, field)
+			case "status":
+				return ec.fieldContext_PluginTaskExecution_status(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type PluginTaskExecution", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_enqueuePluginTask_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_enqueueOwnPluginTask(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Mutation_enqueueOwnPluginTask,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Mutation().EnqueueOwnPluginTask(ctx, fc.Args["key"].(string), fc.Args["input"].(objects.JSONRawMessage))
+		},
+		nil,
+		ec.marshalNPluginTaskExecution2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋgqlᚐPluginTaskExecution,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Mutation_enqueueOwnPluginTask(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_PluginTaskExecution_id(ctx, field)
+			case "planId":
+				return ec.fieldContext_PluginTaskExecution_planId(ctx, field)
+			case "scheduledAt":
+				return ec.fieldContext_PluginTaskExecution_scheduledAt(ctx, field)
+			case "queuedAt":
+				return ec.fieldContext_PluginTaskExecution_queuedAt(ctx, field)
+			case "startedAt":
+				return ec.fieldContext_PluginTaskExecution_startedAt(ctx, field)
+			case "finishedAt":
+				return ec.fieldContext_PluginTaskExecution_finishedAt(ctx, field)
+			case "status":
+				return ec.fieldContext_PluginTaskExecution_status(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type PluginTaskExecution", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_enqueueOwnPluginTask_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_saveOwnPluginTaskPlan(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Mutation_saveOwnPluginTaskPlan,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Mutation().SaveOwnPluginTaskPlan(ctx, fc.Args["key"].(string), fc.Args["plan"].(PluginTaskPlanInput))
+		},
+		nil,
+		ec.marshalNPluginTaskPlan2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋgqlᚐPluginTaskPlan,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Mutation_saveOwnPluginTaskPlan(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_PluginTaskPlan_id(ctx, field)
+			case "name":
+				return ec.fieldContext_PluginTaskPlan_name(ctx, field)
+			case "cron":
+				return ec.fieldContext_PluginTaskPlan_cron(ctx, field)
+			case "timezone":
+				return ec.fieldContext_PluginTaskPlan_timezone(ctx, field)
+			case "paused":
+				return ec.fieldContext_PluginTaskPlan_paused(ctx, field)
+			case "input":
+				return ec.fieldContext_PluginTaskPlan_input(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type PluginTaskPlan", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_saveOwnPluginTaskPlan_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_deleteOwnPluginTaskPlan(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Mutation_deleteOwnPluginTaskPlan,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Mutation().DeleteOwnPluginTaskPlan(ctx, fc.Args["key"].(string), fc.Args["planId"].(string))
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Mutation_deleteOwnPluginTaskPlan(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_deleteOwnPluginTaskPlan_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -48314,6 +48833,8 @@ func (ec *executionContext) fieldContext_Plugin_configFields(_ context.Context, 
 				return ec.fieldContext_PluginConfigField_defaultJSON(ctx, field)
 			case "required":
 				return ec.fieldContext_PluginConfigField_required(ctx, field)
+			case "labelsFromKV":
+				return ec.fieldContext_PluginConfigField_labelsFromKV(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type PluginConfigField", field.Name)
 		},
@@ -48693,6 +49214,122 @@ func (ec *executionContext) fieldContext_PluginConfigField_required(_ context.Co
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PluginConfigField_labelsFromKV(ctx context.Context, field graphql.CollectedField, obj *plugin.ConfigField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PluginConfigField_labelsFromKV,
+		func(ctx context.Context) (any, error) {
+			return obj.LabelsFromKV, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_PluginConfigField_labelsFromKV(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PluginConfigField",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PluginConfigLabel_field(ctx context.Context, field graphql.CollectedField, obj *plugin.ConfigLabel) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PluginConfigLabel_field,
+		func(ctx context.Context) (any, error) {
+			return obj.Field, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_PluginConfigLabel_field(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PluginConfigLabel",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PluginConfigLabel_reference(ctx context.Context, field graphql.CollectedField, obj *plugin.ConfigLabel) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PluginConfigLabel_reference,
+		func(ctx context.Context) (any, error) {
+			return obj.Reference, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_PluginConfigLabel_reference(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PluginConfigLabel",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PluginConfigLabel_label(ctx context.Context, field graphql.CollectedField, obj *plugin.ConfigLabel) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PluginConfigLabel_label,
+		func(ctx context.Context) (any, error) {
+			return obj.Label, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_PluginConfigLabel_label(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PluginConfigLabel",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
 		},
 	}
 	return fc, nil
@@ -49646,6 +50283,35 @@ func (ec *executionContext) fieldContext_PluginTaskExecution_id(_ context.Contex
 	return fc, nil
 }
 
+func (ec *executionContext) _PluginTaskExecution_planId(ctx context.Context, field graphql.CollectedField, obj *PluginTaskExecution) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PluginTaskExecution_planId,
+		func(ctx context.Context) (any, error) {
+			return obj.PlanID, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_PluginTaskExecution_planId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PluginTaskExecution",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _PluginTaskExecution_scheduledAt(ctx context.Context, field graphql.CollectedField, obj *PluginTaskExecution) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -49663,6 +50329,35 @@ func (ec *executionContext) _PluginTaskExecution_scheduledAt(ctx context.Context
 }
 
 func (ec *executionContext) fieldContext_PluginTaskExecution_scheduledAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PluginTaskExecution",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Time does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PluginTaskExecution_queuedAt(ctx context.Context, field graphql.CollectedField, obj *PluginTaskExecution) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PluginTaskExecution_queuedAt,
+		func(ctx context.Context) (any, error) {
+			return obj.QueuedAt, nil
+		},
+		nil,
+		ec.marshalOTime2ᚖtimeᚐTime,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_PluginTaskExecution_queuedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	fc = &graphql.FieldContext{
 		Object:     "PluginTaskExecution",
 		Field:      field,
@@ -49757,6 +50452,180 @@ func (ec *executionContext) fieldContext_PluginTaskExecution_status(_ context.Co
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PluginTaskPlan_id(ctx context.Context, field graphql.CollectedField, obj *PluginTaskPlan) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PluginTaskPlan_id,
+		func(ctx context.Context) (any, error) {
+			return obj.ID, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_PluginTaskPlan_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PluginTaskPlan",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PluginTaskPlan_name(ctx context.Context, field graphql.CollectedField, obj *PluginTaskPlan) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PluginTaskPlan_name,
+		func(ctx context.Context) (any, error) {
+			return obj.Name, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_PluginTaskPlan_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PluginTaskPlan",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PluginTaskPlan_cron(ctx context.Context, field graphql.CollectedField, obj *PluginTaskPlan) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PluginTaskPlan_cron,
+		func(ctx context.Context) (any, error) {
+			return obj.Cron, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_PluginTaskPlan_cron(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PluginTaskPlan",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PluginTaskPlan_timezone(ctx context.Context, field graphql.CollectedField, obj *PluginTaskPlan) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PluginTaskPlan_timezone,
+		func(ctx context.Context) (any, error) {
+			return obj.Timezone, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_PluginTaskPlan_timezone(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PluginTaskPlan",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PluginTaskPlan_paused(ctx context.Context, field graphql.CollectedField, obj *PluginTaskPlan) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PluginTaskPlan_paused,
+		func(ctx context.Context) (any, error) {
+			return obj.Paused, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_PluginTaskPlan_paused(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PluginTaskPlan",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PluginTaskPlan_input(ctx context.Context, field graphql.CollectedField, obj *PluginTaskPlan) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PluginTaskPlan_input,
+		func(ctx context.Context) (any, error) {
+			return obj.Input, nil
+		},
+		nil,
+		ec.marshalOJSONRawMessage2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐJSONRawMessage,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_PluginTaskPlan_input(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PluginTaskPlan",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSONRawMessage does not have child fields")
 		},
 	}
 	return fc, nil
@@ -49907,6 +50776,35 @@ func (ec *executionContext) fieldContext_PluginTaskState_paused(_ context.Contex
 	return fc, nil
 }
 
+func (ec *executionContext) _PluginTaskState_maxConcurrency(ctx context.Context, field graphql.CollectedField, obj *PluginTaskState) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PluginTaskState_maxConcurrency,
+		func(ctx context.Context) (any, error) {
+			return obj.MaxConcurrency, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_PluginTaskState_maxConcurrency(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PluginTaskState",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _PluginTaskState_nextRunAt(ctx context.Context, field graphql.CollectedField, obj *PluginTaskState) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -49962,8 +50860,12 @@ func (ec *executionContext) fieldContext_PluginTaskState_runs(_ context.Context,
 			switch field.Name {
 			case "id":
 				return ec.fieldContext_PluginTaskExecution_id(ctx, field)
+			case "planId":
+				return ec.fieldContext_PluginTaskExecution_planId(ctx, field)
 			case "scheduledAt":
 				return ec.fieldContext_PluginTaskExecution_scheduledAt(ctx, field)
+			case "queuedAt":
+				return ec.fieldContext_PluginTaskExecution_queuedAt(ctx, field)
 			case "startedAt":
 				return ec.fieldContext_PluginTaskExecution_startedAt(ctx, field)
 			case "finishedAt":
@@ -58976,6 +59878,55 @@ func (ec *executionContext) fieldContext_Query_plugins(_ context.Context, field 
 	return fc, nil
 }
 
+func (ec *executionContext) _Query_pluginConfigLabels(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_pluginConfigLabels,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Query().PluginConfigLabels(ctx, fc.Args["id"].(objects.GUID))
+		},
+		nil,
+		ec.marshalNPluginConfigLabel2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋpluginᚐConfigLabelᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_pluginConfigLabels(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "field":
+				return ec.fieldContext_PluginConfigLabel_field(ctx, field)
+			case "reference":
+				return ec.fieldContext_PluginConfigLabel_reference(ctx, field)
+			case "label":
+				return ec.fieldContext_PluginConfigLabel_label(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type PluginConfigLabel", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_pluginConfigLabels_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Query_pluginRuntimeStatuses(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -59130,6 +60081,8 @@ func (ec *executionContext) fieldContext_Query_pluginTasks(ctx context.Context, 
 				return ec.fieldContext_PluginTaskState_overridden(ctx, field)
 			case "paused":
 				return ec.fieldContext_PluginTaskState_paused(ctx, field)
+			case "maxConcurrency":
+				return ec.fieldContext_PluginTaskState_maxConcurrency(ctx, field)
 			case "nextRunAt":
 				return ec.fieldContext_PluginTaskState_nextRunAt(ctx, field)
 			case "runs":
@@ -59146,6 +60099,118 @@ func (ec *executionContext) fieldContext_Query_pluginTasks(ctx context.Context, 
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Query_pluginTasks_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_ownPluginTaskRuns(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_ownPluginTaskRuns,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Query().OwnPluginTaskRuns(ctx, fc.Args["key"].(string), fc.Args["runId"].(*int))
+		},
+		nil,
+		ec.marshalNPluginTaskExecution2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋgqlᚐPluginTaskExecutionᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_ownPluginTaskRuns(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_PluginTaskExecution_id(ctx, field)
+			case "planId":
+				return ec.fieldContext_PluginTaskExecution_planId(ctx, field)
+			case "scheduledAt":
+				return ec.fieldContext_PluginTaskExecution_scheduledAt(ctx, field)
+			case "queuedAt":
+				return ec.fieldContext_PluginTaskExecution_queuedAt(ctx, field)
+			case "startedAt":
+				return ec.fieldContext_PluginTaskExecution_startedAt(ctx, field)
+			case "finishedAt":
+				return ec.fieldContext_PluginTaskExecution_finishedAt(ctx, field)
+			case "status":
+				return ec.fieldContext_PluginTaskExecution_status(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type PluginTaskExecution", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_ownPluginTaskRuns_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_ownPluginTaskPlans(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_ownPluginTaskPlans,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Query().OwnPluginTaskPlans(ctx, fc.Args["key"].(string))
+		},
+		nil,
+		ec.marshalNPluginTaskPlan2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋgqlᚐPluginTaskPlanᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_ownPluginTaskPlans(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_PluginTaskPlan_id(ctx, field)
+			case "name":
+				return ec.fieldContext_PluginTaskPlan_name(ctx, field)
+			case "cron":
+				return ec.fieldContext_PluginTaskPlan_cron(ctx, field)
+			case "timezone":
+				return ec.fieldContext_PluginTaskPlan_timezone(ctx, field)
+			case "paused":
+				return ec.fieldContext_PluginTaskPlan_paused(ctx, field)
+			case "input":
+				return ec.fieldContext_PluginTaskPlan_input(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type PluginTaskPlan", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_ownPluginTaskPlans_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -87865,6 +88930,68 @@ func (ec *executionContext) unmarshalInputOverrideWhenInput(ctx context.Context,
 	return it, nil
 }
 
+func (ec *executionContext) unmarshalInputPluginTaskPlanInput(ctx context.Context, obj any) (PluginTaskPlanInput, error) {
+	var it PluginTaskPlanInput
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"id", "name", "cron", "timezone", "paused", "input"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "id":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("id"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ID = data
+		case "name":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("name"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Name = data
+		case "cron":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("cron"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Cron = data
+		case "timezone":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("timezone"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Timezone = data
+		case "paused":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("paused"))
+			data, err := ec.unmarshalNBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Paused = data
+		case "input":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("input"))
+			data, err := ec.unmarshalOJSONRawMessageInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐJSONRawMessage(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Input = data
+		}
+	}
+
+	return it, nil
+}
+
 func (ec *executionContext) unmarshalInputPriceOverrideInput(ctx context.Context, obj any) (objects.PriceOverride, error) {
 	var it objects.PriceOverride
 	asMap := map[string]any{}
@@ -113261,6 +114388,34 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "enqueuePluginTask":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_enqueuePluginTask(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "enqueueOwnPluginTask":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_enqueueOwnPluginTask(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "saveOwnPluginTaskPlan":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_saveOwnPluginTaskPlan(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "deleteOwnPluginTaskPlan":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_deleteOwnPluginTaskPlan(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "setPluginKV":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_setPluginKV(ctx, field)
@@ -114153,6 +115308,60 @@ func (ec *executionContext) _PluginConfigField(ctx context.Context, sel ast.Sele
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "labelsFromKV":
+			out.Values[i] = ec._PluginConfigField_labelsFromKV(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var pluginConfigLabelImplementors = []string{"PluginConfigLabel"}
+
+func (ec *executionContext) _PluginConfigLabel(ctx context.Context, sel ast.SelectionSet, obj *plugin.ConfigLabel) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, pluginConfigLabelImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("PluginConfigLabel")
+		case "field":
+			out.Values[i] = ec._PluginConfigLabel_field(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "reference":
+			out.Values[i] = ec._PluginConfigLabel_reference(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "label":
+			out.Values[i] = ec._PluginConfigLabel_label(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -114585,8 +115794,12 @@ func (ec *executionContext) _PluginTaskExecution(ctx context.Context, sel ast.Se
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "planId":
+			out.Values[i] = ec._PluginTaskExecution_planId(ctx, field, obj)
 		case "scheduledAt":
 			out.Values[i] = ec._PluginTaskExecution_scheduledAt(ctx, field, obj)
+		case "queuedAt":
+			out.Values[i] = ec._PluginTaskExecution_queuedAt(ctx, field, obj)
 		case "startedAt":
 			out.Values[i] = ec._PluginTaskExecution_startedAt(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -114599,6 +115812,67 @@ func (ec *executionContext) _PluginTaskExecution(ctx context.Context, sel ast.Se
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var pluginTaskPlanImplementors = []string{"PluginTaskPlan"}
+
+func (ec *executionContext) _PluginTaskPlan(ctx context.Context, sel ast.SelectionSet, obj *PluginTaskPlan) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, pluginTaskPlanImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("PluginTaskPlan")
+		case "id":
+			out.Values[i] = ec._PluginTaskPlan_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "name":
+			out.Values[i] = ec._PluginTaskPlan_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "cron":
+			out.Values[i] = ec._PluginTaskPlan_cron(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "timezone":
+			out.Values[i] = ec._PluginTaskPlan_timezone(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "paused":
+			out.Values[i] = ec._PluginTaskPlan_paused(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "input":
+			out.Values[i] = ec._PluginTaskPlan_input(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -114655,6 +115929,11 @@ func (ec *executionContext) _PluginTaskState(ctx context.Context, sel ast.Select
 			}
 		case "paused":
 			out.Values[i] = ec._PluginTaskState_paused(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "maxConcurrency":
+			out.Values[i] = ec._PluginTaskState_maxConcurrency(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -119077,6 +120356,28 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 			}
 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "pluginConfigLabels":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_pluginConfigLabels(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
 		case "pluginRuntimeStatuses":
 			field := field
 
@@ -119153,6 +120454,50 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 					}
 				}()
 				res = ec._Query_pluginTasks(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "ownPluginTaskRuns":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_ownPluginTaskRuns(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "ownPluginTaskPlans":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_ownPluginTaskPlans(ctx, field)
 				if res == graphql.Null {
 					atomic.AddUint32(&fs.Invalids, 1)
 				}
@@ -131354,6 +132699,60 @@ func (ec *executionContext) marshalNPluginConfigField2ᚕgithubᚗcomᚋlooplj�
 	return ret
 }
 
+func (ec *executionContext) marshalNPluginConfigLabel2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋpluginᚐConfigLabelᚄ(ctx context.Context, sel ast.SelectionSet, v []*plugin.ConfigLabel) graphql.Marshaler {
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNPluginConfigLabel2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋpluginᚐConfigLabel(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNPluginConfigLabel2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋpluginᚐConfigLabel(ctx context.Context, sel ast.SelectionSet, v *plugin.ConfigLabel) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._PluginConfigLabel(ctx, sel, v)
+}
+
 func (ec *executionContext) marshalNPluginInstallResult2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋpluginᚐInstallView(ctx context.Context, sel ast.SelectionSet, v plugin.InstallView) graphql.Marshaler {
 	return ec._PluginInstallResult(ctx, sel, &v)
 }
@@ -131618,6 +133017,69 @@ func (ec *executionContext) marshalNPluginTaskExecution2ᚖgithubᚗcomᚋlooplj
 		return graphql.Null
 	}
 	return ec._PluginTaskExecution(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNPluginTaskPlan2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋgqlᚐPluginTaskPlan(ctx context.Context, sel ast.SelectionSet, v PluginTaskPlan) graphql.Marshaler {
+	return ec._PluginTaskPlan(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNPluginTaskPlan2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋgqlᚐPluginTaskPlanᚄ(ctx context.Context, sel ast.SelectionSet, v []*PluginTaskPlan) graphql.Marshaler {
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNPluginTaskPlan2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋgqlᚐPluginTaskPlan(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNPluginTaskPlan2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋgqlᚐPluginTaskPlan(ctx context.Context, sel ast.SelectionSet, v *PluginTaskPlan) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._PluginTaskPlan(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalNPluginTaskPlanInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋgqlᚐPluginTaskPlanInput(ctx context.Context, v any) (PluginTaskPlanInput, error) {
+	res, err := ec.unmarshalInputPluginTaskPlanInput(ctx, v)
+	return res, graphql.ErrorOnPath(ctx, err)
 }
 
 func (ec *executionContext) marshalNPluginTaskState2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋgqlᚐPluginTaskState(ctx context.Context, sel ast.SelectionSet, v PluginTaskState) graphql.Marshaler {

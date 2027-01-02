@@ -10,6 +10,7 @@ type Call struct {
 	ManifestID     string
 	InstallationID int
 	KVWritable     bool // The caller had write_plugins before delegation.
+	TaskOwner      bool // The caller was a direct Owner before delegation.
 }
 
 // WithCall stores the plugin call on ctx.

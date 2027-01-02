@@ -554,7 +554,7 @@ func (fx *pluginEndpointFixture) postAdmin(token, query string) (int, map[string
 	return fx.post("/admin/graphql", token, query, nil)
 }
 
-func (fx *pluginEndpointFixture) post(path, token, query string, variables map[string]any) (int, map[string]any, string) {
+func (fx *pluginEndpointFixture) post(path, token, query string, variables map[string]any, projectID ...int) (int, map[string]any, string) {
 	body := map[string]any{"query": query}
 	if variables != nil {
 		body["variables"] = variables
@@ -567,6 +567,9 @@ func (fx *pluginEndpointFixture) post(path, token, query string, variables map[s
 	req.Header.Set("Content-Type", "application/json")
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if len(projectID) != 0 {
+		req.Header.Set("X-Project-Id", fmt.Sprintf("gid://axonhub/Project/%d", projectID[0]))
 	}
 	recorder := httptest.NewRecorder()
 	fx.engine.ServeHTTP(recorder, req)
@@ -719,6 +722,7 @@ var pluginMutationFieldSnapshot = []string{
 	"deleteChannelOverrideTemplate",
 	"deleteDisabledChannelAPIKeys",
 	"deleteModel",
+	"deleteOwnPluginTaskPlan",
 	"deletePlugin",
 	"deletePluginKV",
 	"deleteProject",
@@ -735,6 +739,8 @@ var pluginMutationFieldSnapshot = []string{
 	"enableChannelAPIKey",
 	"enablePlugin",
 	"enableSelectedChannelAPIKeys",
+	"enqueueOwnPluginTask",
+	"enqueuePluginTask",
 	"installPlugin",
 	"installPluginFromMarket",
 	"loadApiKeyProfileTemplate",
@@ -750,6 +756,7 @@ var pluginMutationFieldSnapshot = []string{
 	"runPluginTask",
 	"saveChannelEndpoints",
 	"saveChannelModelPrices",
+	"saveOwnPluginTaskPlan",
 	"saveProxyPreset",
 	"setChannelManuallyRemoved",
 	"setPluginKV",

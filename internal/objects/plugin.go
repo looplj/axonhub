@@ -84,18 +84,19 @@ var (
 		"required":   {},
 	}
 	configPropertyFieldNames = map[string]struct{}{
-		"type":        {},
-		"enum":        {},
-		"minimum":     {},
-		"maximum":     {},
-		"default":     {},
-		"title":       {},
-		"description": {},
-		"format":      {},
-		"items":       {},
+		"type":         {},
+		"enum":         {},
+		"minimum":      {},
+		"maximum":      {},
+		"default":      {},
+		"title":        {},
+		"description":  {},
+		"format":       {},
+		"items":        {},
+		"labelsFromKV": {},
 	}
 	configItemsFieldNames = map[string]struct{}{
-		"type": {},
+		"type": {}, "format": {},
 	}
 	configTypes = map[string]struct{}{
 		ConfigTypeString:  {},
@@ -136,12 +137,27 @@ type PluginManifest struct {
 }
 
 type PluginTaskSpec struct {
-	Schedule PluginScheduleSpec `json:"schedule"`
+	Schedule        PluginScheduleSpec `json:"schedule,omitzero"`
+	AllowPageSubmit bool               `json:"allowPageSubmit,omitempty"`
+	MaxConcurrency  int                `json:"maxConcurrency,omitempty"`
 }
 
 type PluginScheduleSpec struct {
 	Cron     string `json:"cron"`
 	Timezone string `json:"timezone,omitempty"`
+}
+
+// PluginTaskPlan is a schedule saved for a declared plugin task.
+type PluginTaskPlan struct {
+	ID          string         `json:"id"`
+	Name        string         `json:"name"`
+	Cron        string         `json:"cron"`
+	Timezone    string         `json:"timezone"`
+	Paused      bool           `json:"paused"`
+	Input       JSONRawMessage `json:"input,omitempty"`
+	SubmitterID int            `json:"submitterId"`
+	ProjectID   *int           `json:"projectId,omitempty"`
+	LastSlot    int64          `json:"lastSlot"`
 }
 
 // PluginServerSpec declares extensions to the gateway HTTP request pipeline.
@@ -245,17 +261,23 @@ type PluginConfigProperty struct {
 	Description string   `json:"description,omitempty"`
 	Format      string   `json:"format,omitempty"`
 	// Items is set only for type array. Array items are always strings.
-	Items *PluginConfigItems `json:"items,omitempty"`
+	Items        *PluginConfigItems `json:"items,omitempty"`
+	LabelsFromKV string             `json:"labelsFromKV,omitempty"`
 }
 
 // PluginConfigItems describes the elements of an array property.
 type PluginConfigItems struct {
-	Type string `json:"type"`
+	Type   string `json:"type"`
+	Format string `json:"format,omitempty"`
 }
 
 // IsSecret reports whether the property is marked format secret.
 func (p PluginConfigProperty) IsSecret() bool {
-	return p.Format == ConfigFormatSecret
+	return p.Format == ConfigFormatSecret || p.IsSecretList()
+}
+
+func (p PluginConfigProperty) IsSecretList() bool {
+	return p.Type == ConfigTypeArray && p.Items != nil && p.Items.Format == ConfigFormatSecret
 }
 
 type pluginTitleLang struct {
@@ -473,6 +495,9 @@ func (p PluginConfigProperty) validate(fieldPath string) error {
 		if p.Items.Type != ConfigTypeString {
 			return fmt.Errorf("%s.items.type must be string", fieldPath)
 		}
+		if p.Items.Format != "" && p.Items.Format != ConfigFormatSecret {
+			return fmt.Errorf("%s.items.format must be secret", fieldPath)
+		}
 		if p.Enum != nil {
 			return fmt.Errorf("%s.enum is not valid for array", fieldPath)
 		}
@@ -484,6 +509,9 @@ func (p PluginConfigProperty) validate(fieldPath string) error {
 	}
 	if p.Format == ConfigFormatSecret && p.Type != ConfigTypeString {
 		return fmt.Errorf("%s.format secret is only valid for string", fieldPath)
+	}
+	if p.LabelsFromKV != "" && !p.IsSecretList() {
+		return fmt.Errorf("%s.labelsFromKV is only valid for a secret list", fieldPath)
 	}
 	if p.Minimum != nil || p.Maximum != nil {
 		if p.Type != ConfigTypeInteger && p.Type != ConfigTypeNumber {
@@ -933,34 +961,59 @@ func decodePluginTasks(raw json.RawMessage) (map[string]PluginTaskSpec, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := rejectUnknownFields(task, map[string]struct{}{"schedule": {}}, taskPath); err != nil {
+		if err := rejectUnknownFields(task, map[string]struct{}{"schedule": {}, "allowPageSubmit": {}, "maxConcurrency": {}}, taskPath); err != nil {
 			return nil, err
 		}
-		schedulePath := taskPath + ".schedule"
-		schedule, err := decodeObject(task["schedule"], schedulePath)
-		if err != nil {
-			return nil, err
-		}
-		if err := rejectUnknownFields(schedule, map[string]struct{}{"cron": {}, "timezone": {}}, schedulePath); err != nil {
-			return nil, err
-		}
-		cron, err := decodeJSONString(schedule["cron"], schedulePath+".cron")
-		if err != nil {
-			return nil, err
-		}
-		var timezone string
-		if raw, ok := schedule["timezone"]; ok {
-			timezone, err = decodeJSONString(raw, schedulePath+".timezone")
+		var spec PluginTaskSpec
+		if raw, ok := task["schedule"]; ok {
+			spec.Schedule, err = decodeTaskSchedule(raw, taskPath+".schedule")
 			if err != nil {
 				return nil, err
 			}
 		}
-		tasks[key] = PluginTaskSpec{Schedule: PluginScheduleSpec{Cron: cron, Timezone: timezone}}
+		if raw, ok := task["allowPageSubmit"]; ok {
+			spec.AllowPageSubmit, err = decodeJSONBool(raw, taskPath+".allowPageSubmit")
+			if err != nil {
+				return nil, err
+			}
+		}
+		if raw, ok := task["maxConcurrency"]; ok {
+			spec.MaxConcurrency, err = decodeJSONInt(raw, taskPath+".maxConcurrency")
+			if err != nil {
+				return nil, err
+			}
+			if spec.MaxConcurrency < 1 {
+				return nil, fmt.Errorf("%s.maxConcurrency must be positive", taskPath)
+			}
+		}
+		tasks[key] = spec
 	}
 	if end, err := decoder.Token(); err != nil || end != json.Delim('}') {
 		return nil, objectRequired("tasks")
 	}
 	return tasks, nil
+}
+
+func decodeTaskSchedule(raw json.RawMessage, path string) (PluginScheduleSpec, error) {
+	obj, err := decodeObject(raw, path)
+	if err != nil {
+		return PluginScheduleSpec{}, err
+	}
+	if err := rejectUnknownFields(obj, map[string]struct{}{"cron": {}, "timezone": {}}, path); err != nil {
+		return PluginScheduleSpec{}, err
+	}
+	cron, err := decodeJSONString(obj["cron"], path+".cron")
+	if err != nil {
+		return PluginScheduleSpec{}, err
+	}
+	if cron == "" {
+		return PluginScheduleSpec{}, fmt.Errorf("%s.cron must not be empty", path)
+	}
+	spec := PluginScheduleSpec{Cron: cron}
+	if raw, ok := obj["timezone"]; ok {
+		spec.Timezone, err = decodeJSONString(raw, path+".timezone")
+	}
+	return spec, err
 }
 
 func decodePluginServer(raw json.RawMessage) (*PluginServerSpec, error) {
@@ -1284,6 +1337,12 @@ func (p *PluginConfigProperty) unmarshalJSONAt(data []byte, fieldPath string) er
 		}
 		p.Format = parsed
 	}
+	if value, ok := raw["labelsFromKV"]; ok {
+		p.LabelsFromKV, err = decodeJSONString(value, fieldPath+".labelsFromKV")
+		if err != nil {
+			return err
+		}
+	}
 	if value, ok := raw["items"]; ok {
 		items, err := decodeObject(value, fieldPath+".items")
 		if err != nil {
@@ -1299,6 +1358,12 @@ func (p *PluginConfigProperty) unmarshalJSONAt(data []byte, fieldPath string) er
 				return err
 			}
 			p.Items.Type = parsed
+		}
+		if itemFormat, ok := items["format"]; ok {
+			p.Items.Format, err = decodeJSONString(itemFormat, fieldPath+".items.format")
+			if err != nil {
+				return err
+			}
 		}
 	}
 	return nil

@@ -157,6 +157,10 @@ func (m *Manager) Invoke(ctx context.Context, req InvokeRequest) (InvokeResult, 
 	discard := true
 	defer func() { exec.release(vm, discard) }()
 
+	var configRevision string
+	if req.backgroundTask {
+		configRevision = loaded.configRevision
+	}
 	result, callErr, discard := m.callExport(ctx, vm, callExportInput{
 		pluginID:           loaded.PluginID,
 		installationID:     req.InstallationID,
@@ -164,6 +168,7 @@ func (m *Manager) Invoke(ctx context.Context, req InvokeRequest) (InvokeResult, 
 		args:               req.Args,
 		state:              state,
 		config:             config,
+		configRevision:     configRevision,
 		timeout:            req.Timeout,
 		granted:            loaded.GrantedPermissions,
 		network:            loaded.GrantedNetwork,
@@ -197,6 +202,7 @@ type callExportInput struct {
 	args               json.RawMessage
 	state              json.RawMessage
 	config             json.RawMessage
+	configRevision     string
 	timeout            time.Duration
 	granted            []string
 	network            []string

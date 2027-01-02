@@ -253,6 +253,20 @@ func (_u *PluginUpdate) ClearConfig() *PluginUpdate {
 	return _u
 }
 
+// SetConfigRevision sets the "config_revision" field.
+func (_u *PluginUpdate) SetConfigRevision(v string) *PluginUpdate {
+	_u.mutation.SetConfigRevision(v)
+	return _u
+}
+
+// SetNillableConfigRevision sets the "config_revision" field if the given value is not nil.
+func (_u *PluginUpdate) SetNillableConfigRevision(v *string) *PluginUpdate {
+	if v != nil {
+		_u.SetConfigRevision(*v)
+	}
+	return _u
+}
+
 // Mutation returns the PluginMutation object of the builder.
 func (_u *PluginUpdate) Mutation() *PluginMutation {
 	return _u.mutation
@@ -325,6 +339,11 @@ func (_u *PluginUpdate) check() error {
 	if v, ok := _u.mutation.PackageSha256(); ok {
 		if err := plugin.PackageSha256Validator(v); err != nil {
 			return &ValidationError{Name: "package_sha256", err: fmt.Errorf(`ent: validator failed for field "Plugin.package_sha256": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.ConfigRevision(); ok {
+		if err := plugin.ConfigRevisionValidator(v); err != nil {
+			return &ValidationError{Name: "config_revision", err: fmt.Errorf(`ent: validator failed for field "Plugin.config_revision": %w`, err)}
 		}
 	}
 	return nil
@@ -429,6 +448,9 @@ func (_u *PluginUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.ConfigCleared() {
 		_spec.ClearField(plugin.FieldConfig, field.TypeJSON)
+	}
+	if value, ok := _u.mutation.ConfigRevision(); ok {
+		_spec.SetField(plugin.FieldConfigRevision, field.TypeString, value)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
@@ -674,6 +696,20 @@ func (_u *PluginUpdateOne) ClearConfig() *PluginUpdateOne {
 	return _u
 }
 
+// SetConfigRevision sets the "config_revision" field.
+func (_u *PluginUpdateOne) SetConfigRevision(v string) *PluginUpdateOne {
+	_u.mutation.SetConfigRevision(v)
+	return _u
+}
+
+// SetNillableConfigRevision sets the "config_revision" field if the given value is not nil.
+func (_u *PluginUpdateOne) SetNillableConfigRevision(v *string) *PluginUpdateOne {
+	if v != nil {
+		_u.SetConfigRevision(*v)
+	}
+	return _u
+}
+
 // Mutation returns the PluginMutation object of the builder.
 func (_u *PluginUpdateOne) Mutation() *PluginMutation {
 	return _u.mutation
@@ -759,6 +795,11 @@ func (_u *PluginUpdateOne) check() error {
 	if v, ok := _u.mutation.PackageSha256(); ok {
 		if err := plugin.PackageSha256Validator(v); err != nil {
 			return &ValidationError{Name: "package_sha256", err: fmt.Errorf(`ent: validator failed for field "Plugin.package_sha256": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.ConfigRevision(); ok {
+		if err := plugin.ConfigRevisionValidator(v); err != nil {
+			return &ValidationError{Name: "config_revision", err: fmt.Errorf(`ent: validator failed for field "Plugin.config_revision": %w`, err)}
 		}
 	}
 	return nil
@@ -880,6 +921,9 @@ func (_u *PluginUpdateOne) sqlSave(ctx context.Context) (_node *Plugin, err erro
 	}
 	if _u.mutation.ConfigCleared() {
 		_spec.ClearField(plugin.FieldConfig, field.TypeJSON)
+	}
+	if value, ok := _u.mutation.ConfigRevision(); ok {
+		_spec.SetField(plugin.FieldConfigRevision, field.TypeString, value)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	_node = &Plugin{config: _u.config}

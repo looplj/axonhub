@@ -3,12 +3,14 @@
 package ent
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
 	"entgo.io/ent"
 	"entgo.io/ent/dialect/sql"
 	"github.com/looplj/axonhub/internal/ent/pluginschedule"
+	"github.com/looplj/axonhub/internal/objects"
 )
 
 // PluginSchedule is the model entity for the PluginSchedule schema.
@@ -30,8 +32,14 @@ type PluginSchedule struct {
 	LastSlot int64 `json:"last_slot,omitempty"`
 	// ActiveRunID holds the value of the "active_run_id" field.
 	ActiveRunID int `json:"active_run_id,omitempty"`
+	// QueuedRunID holds the value of the "queued_run_id" field.
+	QueuedRunID int `json:"queued_run_id,omitempty"`
 	// LeaseUntil holds the value of the "lease_until" field.
-	LeaseUntil   int64 `json:"lease_until,omitempty"`
+	LeaseUntil int64 `json:"lease_until,omitempty"`
+	// MaxConcurrency holds the value of the "max_concurrency" field.
+	MaxConcurrency int `json:"max_concurrency,omitempty"`
+	// Plans holds the value of the "plans" field.
+	Plans        []objects.PluginTaskPlan `json:"plans,omitempty"`
 	selectValues sql.SelectValues
 }
 
@@ -40,9 +48,11 @@ func (*PluginSchedule) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
+		case pluginschedule.FieldPlans:
+			values[i] = new([]byte)
 		case pluginschedule.FieldPaused:
 			values[i] = new(sql.NullBool)
-		case pluginschedule.FieldID, pluginschedule.FieldInstallationID, pluginschedule.FieldLastSlot, pluginschedule.FieldActiveRunID, pluginschedule.FieldLeaseUntil:
+		case pluginschedule.FieldID, pluginschedule.FieldInstallationID, pluginschedule.FieldLastSlot, pluginschedule.FieldActiveRunID, pluginschedule.FieldQueuedRunID, pluginschedule.FieldLeaseUntil, pluginschedule.FieldMaxConcurrency:
 			values[i] = new(sql.NullInt64)
 		case pluginschedule.FieldKey, pluginschedule.FieldOverrideCron, pluginschedule.FieldOverrideTimezone:
 			values[i] = new(sql.NullString)
@@ -109,11 +119,31 @@ func (_m *PluginSchedule) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.ActiveRunID = int(value.Int64)
 			}
+		case pluginschedule.FieldQueuedRunID:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field queued_run_id", values[i])
+			} else if value.Valid {
+				_m.QueuedRunID = int(value.Int64)
+			}
 		case pluginschedule.FieldLeaseUntil:
 			if value, ok := values[i].(*sql.NullInt64); !ok {
 				return fmt.Errorf("unexpected type %T for field lease_until", values[i])
 			} else if value.Valid {
 				_m.LeaseUntil = value.Int64
+			}
+		case pluginschedule.FieldMaxConcurrency:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field max_concurrency", values[i])
+			} else if value.Valid {
+				_m.MaxConcurrency = int(value.Int64)
+			}
+		case pluginschedule.FieldPlans:
+			if value, ok := values[i].(*[]byte); !ok {
+				return fmt.Errorf("unexpected type %T for field plans", values[i])
+			} else if value != nil && len(*value) > 0 {
+				if err := json.Unmarshal(*value, &_m.Plans); err != nil {
+					return fmt.Errorf("unmarshal field plans: %w", err)
+				}
 			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
@@ -172,8 +202,17 @@ func (_m *PluginSchedule) String() string {
 	builder.WriteString("active_run_id=")
 	builder.WriteString(fmt.Sprintf("%v", _m.ActiveRunID))
 	builder.WriteString(", ")
+	builder.WriteString("queued_run_id=")
+	builder.WriteString(fmt.Sprintf("%v", _m.QueuedRunID))
+	builder.WriteString(", ")
 	builder.WriteString("lease_until=")
 	builder.WriteString(fmt.Sprintf("%v", _m.LeaseUntil))
+	builder.WriteString(", ")
+	builder.WriteString("max_concurrency=")
+	builder.WriteString(fmt.Sprintf("%v", _m.MaxConcurrency))
+	builder.WriteString(", ")
+	builder.WriteString("plans=")
+	builder.WriteString(fmt.Sprintf("%v", _m.Plans))
 	builder.WriteByte(')')
 	return builder.String()
 }

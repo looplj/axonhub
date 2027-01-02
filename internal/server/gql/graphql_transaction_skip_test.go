@@ -67,6 +67,11 @@ func TestSkipGraphqlTransaction(t *testing.T) {
 			wantSkip: true,
 		},
 		{
+			name:     "queued plugin runs commit before returning the run ID",
+			op:       mutationOp("Enqueue", "enqueuePluginTask"),
+			wantSkip: true,
+		},
+		{
 			name:     "plugin enable persists table migration intents independently",
 			op:       mutationOp("Enable", "enablePlugin"),
 			wantSkip: true,

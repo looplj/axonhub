@@ -9,9 +9,11 @@ import (
 
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
+	"entgo.io/ent/dialect/sql/sqljson"
 	"entgo.io/ent/schema/field"
 	"github.com/looplj/axonhub/internal/ent/pluginschedule"
 	"github.com/looplj/axonhub/internal/ent/predicate"
+	"github.com/looplj/axonhub/internal/objects"
 )
 
 // PluginScheduleUpdate is the builder for updating PluginSchedule entities.
@@ -112,6 +114,27 @@ func (_u *PluginScheduleUpdate) AddActiveRunID(v int) *PluginScheduleUpdate {
 	return _u
 }
 
+// SetQueuedRunID sets the "queued_run_id" field.
+func (_u *PluginScheduleUpdate) SetQueuedRunID(v int) *PluginScheduleUpdate {
+	_u.mutation.ResetQueuedRunID()
+	_u.mutation.SetQueuedRunID(v)
+	return _u
+}
+
+// SetNillableQueuedRunID sets the "queued_run_id" field if the given value is not nil.
+func (_u *PluginScheduleUpdate) SetNillableQueuedRunID(v *int) *PluginScheduleUpdate {
+	if v != nil {
+		_u.SetQueuedRunID(*v)
+	}
+	return _u
+}
+
+// AddQueuedRunID adds value to the "queued_run_id" field.
+func (_u *PluginScheduleUpdate) AddQueuedRunID(v int) *PluginScheduleUpdate {
+	_u.mutation.AddQueuedRunID(v)
+	return _u
+}
+
 // SetLeaseUntil sets the "lease_until" field.
 func (_u *PluginScheduleUpdate) SetLeaseUntil(v int64) *PluginScheduleUpdate {
 	_u.mutation.ResetLeaseUntil()
@@ -130,6 +153,45 @@ func (_u *PluginScheduleUpdate) SetNillableLeaseUntil(v *int64) *PluginScheduleU
 // AddLeaseUntil adds value to the "lease_until" field.
 func (_u *PluginScheduleUpdate) AddLeaseUntil(v int64) *PluginScheduleUpdate {
 	_u.mutation.AddLeaseUntil(v)
+	return _u
+}
+
+// SetMaxConcurrency sets the "max_concurrency" field.
+func (_u *PluginScheduleUpdate) SetMaxConcurrency(v int) *PluginScheduleUpdate {
+	_u.mutation.ResetMaxConcurrency()
+	_u.mutation.SetMaxConcurrency(v)
+	return _u
+}
+
+// SetNillableMaxConcurrency sets the "max_concurrency" field if the given value is not nil.
+func (_u *PluginScheduleUpdate) SetNillableMaxConcurrency(v *int) *PluginScheduleUpdate {
+	if v != nil {
+		_u.SetMaxConcurrency(*v)
+	}
+	return _u
+}
+
+// AddMaxConcurrency adds value to the "max_concurrency" field.
+func (_u *PluginScheduleUpdate) AddMaxConcurrency(v int) *PluginScheduleUpdate {
+	_u.mutation.AddMaxConcurrency(v)
+	return _u
+}
+
+// SetPlans sets the "plans" field.
+func (_u *PluginScheduleUpdate) SetPlans(v []objects.PluginTaskPlan) *PluginScheduleUpdate {
+	_u.mutation.SetPlans(v)
+	return _u
+}
+
+// AppendPlans appends value to the "plans" field.
+func (_u *PluginScheduleUpdate) AppendPlans(v []objects.PluginTaskPlan) *PluginScheduleUpdate {
+	_u.mutation.AppendPlans(v)
+	return _u
+}
+
+// ClearPlans clears the value of the "plans" field.
+func (_u *PluginScheduleUpdate) ClearPlans() *PluginScheduleUpdate {
+	_u.mutation.ClearPlans()
 	return _u
 }
 
@@ -219,11 +281,34 @@ func (_u *PluginScheduleUpdate) sqlSave(ctx context.Context) (_node int, err err
 	if value, ok := _u.mutation.AddedActiveRunID(); ok {
 		_spec.AddField(pluginschedule.FieldActiveRunID, field.TypeInt, value)
 	}
+	if value, ok := _u.mutation.QueuedRunID(); ok {
+		_spec.SetField(pluginschedule.FieldQueuedRunID, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedQueuedRunID(); ok {
+		_spec.AddField(pluginschedule.FieldQueuedRunID, field.TypeInt, value)
+	}
 	if value, ok := _u.mutation.LeaseUntil(); ok {
 		_spec.SetField(pluginschedule.FieldLeaseUntil, field.TypeInt64, value)
 	}
 	if value, ok := _u.mutation.AddedLeaseUntil(); ok {
 		_spec.AddField(pluginschedule.FieldLeaseUntil, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.MaxConcurrency(); ok {
+		_spec.SetField(pluginschedule.FieldMaxConcurrency, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedMaxConcurrency(); ok {
+		_spec.AddField(pluginschedule.FieldMaxConcurrency, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.Plans(); ok {
+		_spec.SetField(pluginschedule.FieldPlans, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedPlans(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, pluginschedule.FieldPlans, value)
+		})
+	}
+	if _u.mutation.PlansCleared() {
+		_spec.ClearField(pluginschedule.FieldPlans, field.TypeJSON)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
@@ -331,6 +416,27 @@ func (_u *PluginScheduleUpdateOne) AddActiveRunID(v int) *PluginScheduleUpdateOn
 	return _u
 }
 
+// SetQueuedRunID sets the "queued_run_id" field.
+func (_u *PluginScheduleUpdateOne) SetQueuedRunID(v int) *PluginScheduleUpdateOne {
+	_u.mutation.ResetQueuedRunID()
+	_u.mutation.SetQueuedRunID(v)
+	return _u
+}
+
+// SetNillableQueuedRunID sets the "queued_run_id" field if the given value is not nil.
+func (_u *PluginScheduleUpdateOne) SetNillableQueuedRunID(v *int) *PluginScheduleUpdateOne {
+	if v != nil {
+		_u.SetQueuedRunID(*v)
+	}
+	return _u
+}
+
+// AddQueuedRunID adds value to the "queued_run_id" field.
+func (_u *PluginScheduleUpdateOne) AddQueuedRunID(v int) *PluginScheduleUpdateOne {
+	_u.mutation.AddQueuedRunID(v)
+	return _u
+}
+
 // SetLeaseUntil sets the "lease_until" field.
 func (_u *PluginScheduleUpdateOne) SetLeaseUntil(v int64) *PluginScheduleUpdateOne {
 	_u.mutation.ResetLeaseUntil()
@@ -349,6 +455,45 @@ func (_u *PluginScheduleUpdateOne) SetNillableLeaseUntil(v *int64) *PluginSchedu
 // AddLeaseUntil adds value to the "lease_until" field.
 func (_u *PluginScheduleUpdateOne) AddLeaseUntil(v int64) *PluginScheduleUpdateOne {
 	_u.mutation.AddLeaseUntil(v)
+	return _u
+}
+
+// SetMaxConcurrency sets the "max_concurrency" field.
+func (_u *PluginScheduleUpdateOne) SetMaxConcurrency(v int) *PluginScheduleUpdateOne {
+	_u.mutation.ResetMaxConcurrency()
+	_u.mutation.SetMaxConcurrency(v)
+	return _u
+}
+
+// SetNillableMaxConcurrency sets the "max_concurrency" field if the given value is not nil.
+func (_u *PluginScheduleUpdateOne) SetNillableMaxConcurrency(v *int) *PluginScheduleUpdateOne {
+	if v != nil {
+		_u.SetMaxConcurrency(*v)
+	}
+	return _u
+}
+
+// AddMaxConcurrency adds value to the "max_concurrency" field.
+func (_u *PluginScheduleUpdateOne) AddMaxConcurrency(v int) *PluginScheduleUpdateOne {
+	_u.mutation.AddMaxConcurrency(v)
+	return _u
+}
+
+// SetPlans sets the "plans" field.
+func (_u *PluginScheduleUpdateOne) SetPlans(v []objects.PluginTaskPlan) *PluginScheduleUpdateOne {
+	_u.mutation.SetPlans(v)
+	return _u
+}
+
+// AppendPlans appends value to the "plans" field.
+func (_u *PluginScheduleUpdateOne) AppendPlans(v []objects.PluginTaskPlan) *PluginScheduleUpdateOne {
+	_u.mutation.AppendPlans(v)
+	return _u
+}
+
+// ClearPlans clears the value of the "plans" field.
+func (_u *PluginScheduleUpdateOne) ClearPlans() *PluginScheduleUpdateOne {
+	_u.mutation.ClearPlans()
 	return _u
 }
 
@@ -468,11 +613,34 @@ func (_u *PluginScheduleUpdateOne) sqlSave(ctx context.Context) (_node *PluginSc
 	if value, ok := _u.mutation.AddedActiveRunID(); ok {
 		_spec.AddField(pluginschedule.FieldActiveRunID, field.TypeInt, value)
 	}
+	if value, ok := _u.mutation.QueuedRunID(); ok {
+		_spec.SetField(pluginschedule.FieldQueuedRunID, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedQueuedRunID(); ok {
+		_spec.AddField(pluginschedule.FieldQueuedRunID, field.TypeInt, value)
+	}
 	if value, ok := _u.mutation.LeaseUntil(); ok {
 		_spec.SetField(pluginschedule.FieldLeaseUntil, field.TypeInt64, value)
 	}
 	if value, ok := _u.mutation.AddedLeaseUntil(); ok {
 		_spec.AddField(pluginschedule.FieldLeaseUntil, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.MaxConcurrency(); ok {
+		_spec.SetField(pluginschedule.FieldMaxConcurrency, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedMaxConcurrency(); ok {
+		_spec.AddField(pluginschedule.FieldMaxConcurrency, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.Plans(); ok {
+		_spec.SetField(pluginschedule.FieldPlans, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedPlans(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, pluginschedule.FieldPlans, value)
+		})
+	}
+	if _u.mutation.PlansCleared() {
+		_spec.ClearField(pluginschedule.FieldPlans, field.TypeJSON)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	_node = &PluginSchedule{config: _u.config}

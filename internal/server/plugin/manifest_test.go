@@ -413,6 +413,23 @@ func TestManifest(t *testing.T) {
 			want: "format must be secret",
 		},
 		{
+			name: "config labels require a secret list",
+			mutate: func(t *testing.T, manifest map[string]any) {
+				propertiesOf(t, manifest)["token"].(map[string]any)["labelsFromKV"] = "tokenLabel"
+			},
+			want: "labelsFromKV is only valid for a secret list",
+		},
+		{
+			name: "config labels require a valid KV key",
+			mutate: func(t *testing.T, manifest map[string]any) {
+				propertiesOf(t, manifest)["tokens"] = map[string]any{
+					"type": "array", "items": map[string]any{"type": "string", "format": "secret"},
+					"labelsFromKV": "token labels",
+				}
+			},
+			want: "configSchema.properties.tokens.labelsFromKV",
+		},
+		{
 			name: "unknown config schema keyword",
 			mutate: func(t *testing.T, manifest map[string]any) {
 				manifest["configSchema"].(map[string]any)["additionalProperties"] = false
@@ -785,6 +802,14 @@ func TestManifestTaskContract(t *testing.T) {
 	require.Equal(t, "0 2 * * *", manifest.Tasks["report"].Schedule.Cron)
 	require.ErrorContains(t, ValidateExports(manifest, map[string]ExportFunc{}), "export onTask")
 	require.NoError(t, ValidateExports(manifest, map[string]ExportFunc{"onTask": {Function: true}}))
+	manual, err := parse(`"tasks":{"report":{"allowPageSubmit":true,"maxConcurrency":2}}`)
+	require.NoError(t, err)
+	require.Equal(t, 2, manual.Tasks["report"].MaxConcurrency)
+	require.Empty(t, manual.Tasks["report"].Schedule.Cron)
+	raw, err := json.Marshal(manual)
+	require.NoError(t, err)
+	_, err = ParseManifest(raw, "v1.0.0")
+	require.NoError(t, err)
 
 	for _, tt := range []struct {
 		name, fields, errorText string
@@ -793,9 +818,11 @@ func TestManifestTaskContract(t *testing.T) {
 		{"array", `"tasks":[]`, "tasks must be an object"},
 		{"duplicate key", `"tasks":{"report":{"schedule":{"cron":"0 2 * * *"}},"report":{"schedule":{"cron":"0 3 * * *"}}}`, "duplicated"},
 		{"invalid key", `"tasks":{"Bad Key":{"schedule":{"cron":"0 2 * * *"}}}`, "task key"},
-		{"missing schedule", `"tasks":{"report":{}}`, "tasks.report.schedule must be an object"},
+		{"missing cron in declared schedule", `"tasks":{"report":{"schedule":{}}}`, "tasks.report.schedule.cron must be a string"},
+		{"invalid concurrency", `"tasks":{"report":{"maxConcurrency":12}}`, "maxConcurrency must be between"},
 		{"invalid cron", `"tasks":{"report":{"schedule":{"cron":"0 2"}}}`, "cron must contain five fields"},
 		{"unknown schedule field", `"tasks":{"report":{"schedule":{"cron":"0 2 * * *","interval":60}}}`, "unknown field tasks.report.schedule.interval"},
+		{"page submission flag", `"tasks":{"report":{"schedule":{"cron":"0 2 * * *"},"allowPageSubmit":"true"}}`, "tasks.report.allowPageSubmit must be a boolean"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := parse(tt.fields)
@@ -806,4 +833,8 @@ func TestManifestTaskContract(t *testing.T) {
 	next, err := parse(`"tasks":{"report":{"schedule":{"cron":"0 3 * * *","timezone":"Asia/Shanghai"}}}`)
 	require.NoError(t, err)
 	require.Equal(t, []string{"tasks: report (0 3 * * * Asia/Shanghai)"}, DiffManifest(manifest, next).Hooks)
+	next, err = parse(`"tasks":{"report":{"schedule":{"cron":"0 2 * * *","timezone":"Asia/Shanghai"},"allowPageSubmit":true}}`)
+	require.NoError(t, err)
+	require.True(t, next.Tasks["report"].AllowPageSubmit)
+	require.Equal(t, []string{"tasks: report (page submission)"}, DiffManifest(manifest, next).Hooks)
 }

@@ -151,6 +151,15 @@ func ValidateManifest(manifest *objects.PluginManifest, axonhubVersion string) e
 	if err := validateTasks(manifest.Tasks); err != nil {
 		return err
 	}
+	if manifest.ConfigSchema != nil {
+		for name, field := range manifest.ConfigSchema.Properties {
+			if field.LabelsFromKV != "" {
+				if err := validateKVName("key", field.LabelsFromKV); err != nil {
+					return fmt.Errorf("configSchema.properties.%s.labelsFromKV: %w", name, err)
+				}
+			}
+		}
+	}
 	return validatePluginTables(manifest.Tables, manifest.Permissions)
 }
 
@@ -265,14 +274,14 @@ func CheckSecretDowngrade(oldSchema, newSchema *objects.PluginConfigSchema) erro
 		return nil
 	}
 	for _, name := range slices.Sorted(maps.Keys(oldSchema.Properties)) {
-		if oldSchema.Properties[name].Format != objects.ConfigFormatSecret {
+		if !oldSchema.Properties[name].IsSecret() {
 			continue
 		}
 		if newSchema == nil {
 			continue
 		}
 		next, ok := newSchema.Properties[name]
-		if !ok || next.Format == objects.ConfigFormatSecret {
+		if !ok || next.IsSecret() {
 			continue
 		}
 		return fmt.Errorf("config field %q must remain secret: secret fields cannot be downgraded", name)

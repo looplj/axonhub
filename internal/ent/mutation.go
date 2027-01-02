@@ -12109,6 +12109,7 @@ type PluginMutation struct {
 	granted_network           *[]string
 	appendgranted_network     []string
 	_config                   *map[string]interface{}
+	config_revision           *string
 	clearedFields             map[string]struct{}
 	done                      bool
 	oldValue                  func(context.Context) (*Plugin, error)
@@ -12942,6 +12943,42 @@ func (m *PluginMutation) ResetConfig() {
 	delete(m.clearedFields, plugin.FieldConfig)
 }
 
+// SetConfigRevision sets the "config_revision" field.
+func (m *PluginMutation) SetConfigRevision(s string) {
+	m.config_revision = &s
+}
+
+// ConfigRevision returns the value of the "config_revision" field in the mutation.
+func (m *PluginMutation) ConfigRevision() (r string, exists bool) {
+	v := m.config_revision
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldConfigRevision returns the old "config_revision" field's value of the Plugin entity.
+// If the Plugin object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginMutation) OldConfigRevision(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldConfigRevision is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldConfigRevision requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldConfigRevision: %w", err)
+	}
+	return oldValue.ConfigRevision, nil
+}
+
+// ResetConfigRevision resets all changes to the "config_revision" field.
+func (m *PluginMutation) ResetConfigRevision() {
+	m.config_revision = nil
+}
+
 // Where appends a list predicates to the PluginMutation builder.
 func (m *PluginMutation) Where(ps ...predicate.Plugin) {
 	m.predicates = append(m.predicates, ps...)
@@ -12976,7 +13013,7 @@ func (m *PluginMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *PluginMutation) Fields() []string {
-	fields := make([]string, 0, 15)
+	fields := make([]string, 0, 16)
 	if m.created_at != nil {
 		fields = append(fields, plugin.FieldCreatedAt)
 	}
@@ -13022,6 +13059,9 @@ func (m *PluginMutation) Fields() []string {
 	if m._config != nil {
 		fields = append(fields, plugin.FieldConfig)
 	}
+	if m.config_revision != nil {
+		fields = append(fields, plugin.FieldConfigRevision)
+	}
 	return fields
 }
 
@@ -13060,6 +13100,8 @@ func (m *PluginMutation) Field(name string) (ent.Value, bool) {
 		return m.GrantedNetwork()
 	case plugin.FieldConfig:
 		return m.Config()
+	case plugin.FieldConfigRevision:
+		return m.ConfigRevision()
 	}
 	return nil, false
 }
@@ -13099,6 +13141,8 @@ func (m *PluginMutation) OldField(ctx context.Context, name string) (ent.Value, 
 		return m.OldGrantedNetwork(ctx)
 	case plugin.FieldConfig:
 		return m.OldConfig(ctx)
+	case plugin.FieldConfigRevision:
+		return m.OldConfigRevision(ctx)
 	}
 	return nil, fmt.Errorf("unknown Plugin field %s", name)
 }
@@ -13212,6 +13256,13 @@ func (m *PluginMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetConfig(v)
+		return nil
+	case plugin.FieldConfigRevision:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetConfigRevision(v)
 		return nil
 	}
 	return fmt.Errorf("unknown Plugin field %s", name)
@@ -13391,6 +13442,9 @@ func (m *PluginMutation) ResetField(name string) error {
 	case plugin.FieldConfig:
 		m.ResetConfig()
 		return nil
+	case plugin.FieldConfigRevision:
+		m.ResetConfigRevision()
+		return nil
 	}
 	return fmt.Errorf("unknown Plugin field %s", name)
 }
@@ -13459,8 +13513,14 @@ type PluginScheduleMutation struct {
 	addlast_slot       *int64
 	active_run_id      *int
 	addactive_run_id   *int
+	queued_run_id      *int
+	addqueued_run_id   *int
 	lease_until        *int64
 	addlease_until     *int64
+	max_concurrency    *int
+	addmax_concurrency *int
+	plans              *[]objects.PluginTaskPlan
+	appendplans        []objects.PluginTaskPlan
 	clearedFields      map[string]struct{}
 	done               bool
 	oldValue           func(context.Context) (*PluginSchedule, error)
@@ -13877,6 +13937,62 @@ func (m *PluginScheduleMutation) ResetActiveRunID() {
 	m.addactive_run_id = nil
 }
 
+// SetQueuedRunID sets the "queued_run_id" field.
+func (m *PluginScheduleMutation) SetQueuedRunID(i int) {
+	m.queued_run_id = &i
+	m.addqueued_run_id = nil
+}
+
+// QueuedRunID returns the value of the "queued_run_id" field in the mutation.
+func (m *PluginScheduleMutation) QueuedRunID() (r int, exists bool) {
+	v := m.queued_run_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldQueuedRunID returns the old "queued_run_id" field's value of the PluginSchedule entity.
+// If the PluginSchedule object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginScheduleMutation) OldQueuedRunID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldQueuedRunID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldQueuedRunID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldQueuedRunID: %w", err)
+	}
+	return oldValue.QueuedRunID, nil
+}
+
+// AddQueuedRunID adds i to the "queued_run_id" field.
+func (m *PluginScheduleMutation) AddQueuedRunID(i int) {
+	if m.addqueued_run_id != nil {
+		*m.addqueued_run_id += i
+	} else {
+		m.addqueued_run_id = &i
+	}
+}
+
+// AddedQueuedRunID returns the value that was added to the "queued_run_id" field in this mutation.
+func (m *PluginScheduleMutation) AddedQueuedRunID() (r int, exists bool) {
+	v := m.addqueued_run_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetQueuedRunID resets all changes to the "queued_run_id" field.
+func (m *PluginScheduleMutation) ResetQueuedRunID() {
+	m.queued_run_id = nil
+	m.addqueued_run_id = nil
+}
+
 // SetLeaseUntil sets the "lease_until" field.
 func (m *PluginScheduleMutation) SetLeaseUntil(i int64) {
 	m.lease_until = &i
@@ -13933,6 +14049,127 @@ func (m *PluginScheduleMutation) ResetLeaseUntil() {
 	m.addlease_until = nil
 }
 
+// SetMaxConcurrency sets the "max_concurrency" field.
+func (m *PluginScheduleMutation) SetMaxConcurrency(i int) {
+	m.max_concurrency = &i
+	m.addmax_concurrency = nil
+}
+
+// MaxConcurrency returns the value of the "max_concurrency" field in the mutation.
+func (m *PluginScheduleMutation) MaxConcurrency() (r int, exists bool) {
+	v := m.max_concurrency
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMaxConcurrency returns the old "max_concurrency" field's value of the PluginSchedule entity.
+// If the PluginSchedule object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginScheduleMutation) OldMaxConcurrency(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMaxConcurrency is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMaxConcurrency requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMaxConcurrency: %w", err)
+	}
+	return oldValue.MaxConcurrency, nil
+}
+
+// AddMaxConcurrency adds i to the "max_concurrency" field.
+func (m *PluginScheduleMutation) AddMaxConcurrency(i int) {
+	if m.addmax_concurrency != nil {
+		*m.addmax_concurrency += i
+	} else {
+		m.addmax_concurrency = &i
+	}
+}
+
+// AddedMaxConcurrency returns the value that was added to the "max_concurrency" field in this mutation.
+func (m *PluginScheduleMutation) AddedMaxConcurrency() (r int, exists bool) {
+	v := m.addmax_concurrency
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetMaxConcurrency resets all changes to the "max_concurrency" field.
+func (m *PluginScheduleMutation) ResetMaxConcurrency() {
+	m.max_concurrency = nil
+	m.addmax_concurrency = nil
+}
+
+// SetPlans sets the "plans" field.
+func (m *PluginScheduleMutation) SetPlans(otp []objects.PluginTaskPlan) {
+	m.plans = &otp
+	m.appendplans = nil
+}
+
+// Plans returns the value of the "plans" field in the mutation.
+func (m *PluginScheduleMutation) Plans() (r []objects.PluginTaskPlan, exists bool) {
+	v := m.plans
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPlans returns the old "plans" field's value of the PluginSchedule entity.
+// If the PluginSchedule object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginScheduleMutation) OldPlans(ctx context.Context) (v []objects.PluginTaskPlan, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPlans is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPlans requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPlans: %w", err)
+	}
+	return oldValue.Plans, nil
+}
+
+// AppendPlans adds otp to the "plans" field.
+func (m *PluginScheduleMutation) AppendPlans(otp []objects.PluginTaskPlan) {
+	m.appendplans = append(m.appendplans, otp...)
+}
+
+// AppendedPlans returns the list of values that were appended to the "plans" field in this mutation.
+func (m *PluginScheduleMutation) AppendedPlans() ([]objects.PluginTaskPlan, bool) {
+	if len(m.appendplans) == 0 {
+		return nil, false
+	}
+	return m.appendplans, true
+}
+
+// ClearPlans clears the value of the "plans" field.
+func (m *PluginScheduleMutation) ClearPlans() {
+	m.plans = nil
+	m.appendplans = nil
+	m.clearedFields[pluginschedule.FieldPlans] = struct{}{}
+}
+
+// PlansCleared returns if the "plans" field was cleared in this mutation.
+func (m *PluginScheduleMutation) PlansCleared() bool {
+	_, ok := m.clearedFields[pluginschedule.FieldPlans]
+	return ok
+}
+
+// ResetPlans resets all changes to the "plans" field.
+func (m *PluginScheduleMutation) ResetPlans() {
+	m.plans = nil
+	m.appendplans = nil
+	delete(m.clearedFields, pluginschedule.FieldPlans)
+}
+
 // Where appends a list predicates to the PluginScheduleMutation builder.
 func (m *PluginScheduleMutation) Where(ps ...predicate.PluginSchedule) {
 	m.predicates = append(m.predicates, ps...)
@@ -13967,7 +14204,7 @@ func (m *PluginScheduleMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *PluginScheduleMutation) Fields() []string {
-	fields := make([]string, 0, 8)
+	fields := make([]string, 0, 11)
 	if m.installation_id != nil {
 		fields = append(fields, pluginschedule.FieldInstallationID)
 	}
@@ -13989,8 +14226,17 @@ func (m *PluginScheduleMutation) Fields() []string {
 	if m.active_run_id != nil {
 		fields = append(fields, pluginschedule.FieldActiveRunID)
 	}
+	if m.queued_run_id != nil {
+		fields = append(fields, pluginschedule.FieldQueuedRunID)
+	}
 	if m.lease_until != nil {
 		fields = append(fields, pluginschedule.FieldLeaseUntil)
+	}
+	if m.max_concurrency != nil {
+		fields = append(fields, pluginschedule.FieldMaxConcurrency)
+	}
+	if m.plans != nil {
+		fields = append(fields, pluginschedule.FieldPlans)
 	}
 	return fields
 }
@@ -14014,8 +14260,14 @@ func (m *PluginScheduleMutation) Field(name string) (ent.Value, bool) {
 		return m.LastSlot()
 	case pluginschedule.FieldActiveRunID:
 		return m.ActiveRunID()
+	case pluginschedule.FieldQueuedRunID:
+		return m.QueuedRunID()
 	case pluginschedule.FieldLeaseUntil:
 		return m.LeaseUntil()
+	case pluginschedule.FieldMaxConcurrency:
+		return m.MaxConcurrency()
+	case pluginschedule.FieldPlans:
+		return m.Plans()
 	}
 	return nil, false
 }
@@ -14039,8 +14291,14 @@ func (m *PluginScheduleMutation) OldField(ctx context.Context, name string) (ent
 		return m.OldLastSlot(ctx)
 	case pluginschedule.FieldActiveRunID:
 		return m.OldActiveRunID(ctx)
+	case pluginschedule.FieldQueuedRunID:
+		return m.OldQueuedRunID(ctx)
 	case pluginschedule.FieldLeaseUntil:
 		return m.OldLeaseUntil(ctx)
+	case pluginschedule.FieldMaxConcurrency:
+		return m.OldMaxConcurrency(ctx)
+	case pluginschedule.FieldPlans:
+		return m.OldPlans(ctx)
 	}
 	return nil, fmt.Errorf("unknown PluginSchedule field %s", name)
 }
@@ -14099,12 +14357,33 @@ func (m *PluginScheduleMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetActiveRunID(v)
 		return nil
+	case pluginschedule.FieldQueuedRunID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetQueuedRunID(v)
+		return nil
 	case pluginschedule.FieldLeaseUntil:
 		v, ok := value.(int64)
 		if !ok {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetLeaseUntil(v)
+		return nil
+	case pluginschedule.FieldMaxConcurrency:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMaxConcurrency(v)
+		return nil
+	case pluginschedule.FieldPlans:
+		v, ok := value.([]objects.PluginTaskPlan)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPlans(v)
 		return nil
 	}
 	return fmt.Errorf("unknown PluginSchedule field %s", name)
@@ -14123,8 +14402,14 @@ func (m *PluginScheduleMutation) AddedFields() []string {
 	if m.addactive_run_id != nil {
 		fields = append(fields, pluginschedule.FieldActiveRunID)
 	}
+	if m.addqueued_run_id != nil {
+		fields = append(fields, pluginschedule.FieldQueuedRunID)
+	}
 	if m.addlease_until != nil {
 		fields = append(fields, pluginschedule.FieldLeaseUntil)
+	}
+	if m.addmax_concurrency != nil {
+		fields = append(fields, pluginschedule.FieldMaxConcurrency)
 	}
 	return fields
 }
@@ -14140,8 +14425,12 @@ func (m *PluginScheduleMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedLastSlot()
 	case pluginschedule.FieldActiveRunID:
 		return m.AddedActiveRunID()
+	case pluginschedule.FieldQueuedRunID:
+		return m.AddedQueuedRunID()
 	case pluginschedule.FieldLeaseUntil:
 		return m.AddedLeaseUntil()
+	case pluginschedule.FieldMaxConcurrency:
+		return m.AddedMaxConcurrency()
 	}
 	return nil, false
 }
@@ -14172,12 +14461,26 @@ func (m *PluginScheduleMutation) AddField(name string, value ent.Value) error {
 		}
 		m.AddActiveRunID(v)
 		return nil
+	case pluginschedule.FieldQueuedRunID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddQueuedRunID(v)
+		return nil
 	case pluginschedule.FieldLeaseUntil:
 		v, ok := value.(int64)
 		if !ok {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddLeaseUntil(v)
+		return nil
+	case pluginschedule.FieldMaxConcurrency:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddMaxConcurrency(v)
 		return nil
 	}
 	return fmt.Errorf("unknown PluginSchedule numeric field %s", name)
@@ -14186,7 +14489,11 @@ func (m *PluginScheduleMutation) AddField(name string, value ent.Value) error {
 // ClearedFields returns all nullable fields that were cleared during this
 // mutation.
 func (m *PluginScheduleMutation) ClearedFields() []string {
-	return nil
+	var fields []string
+	if m.FieldCleared(pluginschedule.FieldPlans) {
+		fields = append(fields, pluginschedule.FieldPlans)
+	}
+	return fields
 }
 
 // FieldCleared returns a boolean indicating if a field with the given name was
@@ -14199,6 +14506,11 @@ func (m *PluginScheduleMutation) FieldCleared(name string) bool {
 // ClearField clears the value of the field with the given name. It returns an
 // error if the field is not defined in the schema.
 func (m *PluginScheduleMutation) ClearField(name string) error {
+	switch name {
+	case pluginschedule.FieldPlans:
+		m.ClearPlans()
+		return nil
+	}
 	return fmt.Errorf("unknown PluginSchedule nullable field %s", name)
 }
 
@@ -14227,8 +14539,17 @@ func (m *PluginScheduleMutation) ResetField(name string) error {
 	case pluginschedule.FieldActiveRunID:
 		m.ResetActiveRunID()
 		return nil
+	case pluginschedule.FieldQueuedRunID:
+		m.ResetQueuedRunID()
+		return nil
 	case pluginschedule.FieldLeaseUntil:
 		m.ResetLeaseUntil()
+		return nil
+	case pluginschedule.FieldMaxConcurrency:
+		m.ResetMaxConcurrency()
+		return nil
+	case pluginschedule.FieldPlans:
+		m.ResetPlans()
 		return nil
 	}
 	return fmt.Errorf("unknown PluginSchedule field %s", name)
@@ -14285,19 +14606,29 @@ func (m *PluginScheduleMutation) ResetEdge(name string) error {
 // PluginScheduleRunMutation represents an operation that mutates the PluginScheduleRun nodes in the graph.
 type PluginScheduleRunMutation struct {
 	config
-	op             Op
-	typ            string
-	id             *int
-	schedule_id    *int
-	addschedule_id *int
-	scheduled_at   *time.Time
-	started_at     *time.Time
-	finished_at    *time.Time
-	status         *string
-	clearedFields  map[string]struct{}
-	done           bool
-	oldValue       func(context.Context) (*PluginScheduleRun, error)
-	predicates     []predicate.PluginScheduleRun
+	op              Op
+	typ             string
+	id              *int
+	schedule_id     *int
+	addschedule_id  *int
+	plan_id         *string
+	scheduled_at    *time.Time
+	queued_at       *time.Time
+	submitter_id    *int
+	addsubmitter_id *int
+	project_id      *int
+	addproject_id   *int
+	input           *objects.JSONRawMessage
+	appendinput     objects.JSONRawMessage
+	started_at      *time.Time
+	finished_at     *time.Time
+	lease_until     *int64
+	addlease_until  *int64
+	status          *string
+	clearedFields   map[string]struct{}
+	done            bool
+	oldValue        func(context.Context) (*PluginScheduleRun, error)
+	predicates      []predicate.PluginScheduleRun
 }
 
 var _ ent.Mutation = (*PluginScheduleRunMutation)(nil)
@@ -14454,6 +14785,42 @@ func (m *PluginScheduleRunMutation) ResetScheduleID() {
 	m.addschedule_id = nil
 }
 
+// SetPlanID sets the "plan_id" field.
+func (m *PluginScheduleRunMutation) SetPlanID(s string) {
+	m.plan_id = &s
+}
+
+// PlanID returns the value of the "plan_id" field in the mutation.
+func (m *PluginScheduleRunMutation) PlanID() (r string, exists bool) {
+	v := m.plan_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPlanID returns the old "plan_id" field's value of the PluginScheduleRun entity.
+// If the PluginScheduleRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginScheduleRunMutation) OldPlanID(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPlanID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPlanID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPlanID: %w", err)
+	}
+	return oldValue.PlanID, nil
+}
+
+// ResetPlanID resets all changes to the "plan_id" field.
+func (m *PluginScheduleRunMutation) ResetPlanID() {
+	m.plan_id = nil
+}
+
 // SetScheduledAt sets the "scheduled_at" field.
 func (m *PluginScheduleRunMutation) SetScheduledAt(t time.Time) {
 	m.scheduled_at = &t
@@ -14501,6 +14868,260 @@ func (m *PluginScheduleRunMutation) ScheduledAtCleared() bool {
 func (m *PluginScheduleRunMutation) ResetScheduledAt() {
 	m.scheduled_at = nil
 	delete(m.clearedFields, pluginschedulerun.FieldScheduledAt)
+}
+
+// SetQueuedAt sets the "queued_at" field.
+func (m *PluginScheduleRunMutation) SetQueuedAt(t time.Time) {
+	m.queued_at = &t
+}
+
+// QueuedAt returns the value of the "queued_at" field in the mutation.
+func (m *PluginScheduleRunMutation) QueuedAt() (r time.Time, exists bool) {
+	v := m.queued_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldQueuedAt returns the old "queued_at" field's value of the PluginScheduleRun entity.
+// If the PluginScheduleRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginScheduleRunMutation) OldQueuedAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldQueuedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldQueuedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldQueuedAt: %w", err)
+	}
+	return oldValue.QueuedAt, nil
+}
+
+// ClearQueuedAt clears the value of the "queued_at" field.
+func (m *PluginScheduleRunMutation) ClearQueuedAt() {
+	m.queued_at = nil
+	m.clearedFields[pluginschedulerun.FieldQueuedAt] = struct{}{}
+}
+
+// QueuedAtCleared returns if the "queued_at" field was cleared in this mutation.
+func (m *PluginScheduleRunMutation) QueuedAtCleared() bool {
+	_, ok := m.clearedFields[pluginschedulerun.FieldQueuedAt]
+	return ok
+}
+
+// ResetQueuedAt resets all changes to the "queued_at" field.
+func (m *PluginScheduleRunMutation) ResetQueuedAt() {
+	m.queued_at = nil
+	delete(m.clearedFields, pluginschedulerun.FieldQueuedAt)
+}
+
+// SetSubmitterID sets the "submitter_id" field.
+func (m *PluginScheduleRunMutation) SetSubmitterID(i int) {
+	m.submitter_id = &i
+	m.addsubmitter_id = nil
+}
+
+// SubmitterID returns the value of the "submitter_id" field in the mutation.
+func (m *PluginScheduleRunMutation) SubmitterID() (r int, exists bool) {
+	v := m.submitter_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSubmitterID returns the old "submitter_id" field's value of the PluginScheduleRun entity.
+// If the PluginScheduleRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginScheduleRunMutation) OldSubmitterID(ctx context.Context) (v *int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSubmitterID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSubmitterID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSubmitterID: %w", err)
+	}
+	return oldValue.SubmitterID, nil
+}
+
+// AddSubmitterID adds i to the "submitter_id" field.
+func (m *PluginScheduleRunMutation) AddSubmitterID(i int) {
+	if m.addsubmitter_id != nil {
+		*m.addsubmitter_id += i
+	} else {
+		m.addsubmitter_id = &i
+	}
+}
+
+// AddedSubmitterID returns the value that was added to the "submitter_id" field in this mutation.
+func (m *PluginScheduleRunMutation) AddedSubmitterID() (r int, exists bool) {
+	v := m.addsubmitter_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearSubmitterID clears the value of the "submitter_id" field.
+func (m *PluginScheduleRunMutation) ClearSubmitterID() {
+	m.submitter_id = nil
+	m.addsubmitter_id = nil
+	m.clearedFields[pluginschedulerun.FieldSubmitterID] = struct{}{}
+}
+
+// SubmitterIDCleared returns if the "submitter_id" field was cleared in this mutation.
+func (m *PluginScheduleRunMutation) SubmitterIDCleared() bool {
+	_, ok := m.clearedFields[pluginschedulerun.FieldSubmitterID]
+	return ok
+}
+
+// ResetSubmitterID resets all changes to the "submitter_id" field.
+func (m *PluginScheduleRunMutation) ResetSubmitterID() {
+	m.submitter_id = nil
+	m.addsubmitter_id = nil
+	delete(m.clearedFields, pluginschedulerun.FieldSubmitterID)
+}
+
+// SetProjectID sets the "project_id" field.
+func (m *PluginScheduleRunMutation) SetProjectID(i int) {
+	m.project_id = &i
+	m.addproject_id = nil
+}
+
+// ProjectID returns the value of the "project_id" field in the mutation.
+func (m *PluginScheduleRunMutation) ProjectID() (r int, exists bool) {
+	v := m.project_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldProjectID returns the old "project_id" field's value of the PluginScheduleRun entity.
+// If the PluginScheduleRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginScheduleRunMutation) OldProjectID(ctx context.Context) (v *int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldProjectID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldProjectID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldProjectID: %w", err)
+	}
+	return oldValue.ProjectID, nil
+}
+
+// AddProjectID adds i to the "project_id" field.
+func (m *PluginScheduleRunMutation) AddProjectID(i int) {
+	if m.addproject_id != nil {
+		*m.addproject_id += i
+	} else {
+		m.addproject_id = &i
+	}
+}
+
+// AddedProjectID returns the value that was added to the "project_id" field in this mutation.
+func (m *PluginScheduleRunMutation) AddedProjectID() (r int, exists bool) {
+	v := m.addproject_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearProjectID clears the value of the "project_id" field.
+func (m *PluginScheduleRunMutation) ClearProjectID() {
+	m.project_id = nil
+	m.addproject_id = nil
+	m.clearedFields[pluginschedulerun.FieldProjectID] = struct{}{}
+}
+
+// ProjectIDCleared returns if the "project_id" field was cleared in this mutation.
+func (m *PluginScheduleRunMutation) ProjectIDCleared() bool {
+	_, ok := m.clearedFields[pluginschedulerun.FieldProjectID]
+	return ok
+}
+
+// ResetProjectID resets all changes to the "project_id" field.
+func (m *PluginScheduleRunMutation) ResetProjectID() {
+	m.project_id = nil
+	m.addproject_id = nil
+	delete(m.clearedFields, pluginschedulerun.FieldProjectID)
+}
+
+// SetInput sets the "input" field.
+func (m *PluginScheduleRunMutation) SetInput(orm objects.JSONRawMessage) {
+	m.input = &orm
+	m.appendinput = nil
+}
+
+// Input returns the value of the "input" field in the mutation.
+func (m *PluginScheduleRunMutation) Input() (r objects.JSONRawMessage, exists bool) {
+	v := m.input
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldInput returns the old "input" field's value of the PluginScheduleRun entity.
+// If the PluginScheduleRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginScheduleRunMutation) OldInput(ctx context.Context) (v objects.JSONRawMessage, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldInput is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldInput requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldInput: %w", err)
+	}
+	return oldValue.Input, nil
+}
+
+// AppendInput adds orm to the "input" field.
+func (m *PluginScheduleRunMutation) AppendInput(orm objects.JSONRawMessage) {
+	m.appendinput = append(m.appendinput, orm...)
+}
+
+// AppendedInput returns the list of values that were appended to the "input" field in this mutation.
+func (m *PluginScheduleRunMutation) AppendedInput() (objects.JSONRawMessage, bool) {
+	if len(m.appendinput) == 0 {
+		return nil, false
+	}
+	return m.appendinput, true
+}
+
+// ClearInput clears the value of the "input" field.
+func (m *PluginScheduleRunMutation) ClearInput() {
+	m.input = nil
+	m.appendinput = nil
+	m.clearedFields[pluginschedulerun.FieldInput] = struct{}{}
+}
+
+// InputCleared returns if the "input" field was cleared in this mutation.
+func (m *PluginScheduleRunMutation) InputCleared() bool {
+	_, ok := m.clearedFields[pluginschedulerun.FieldInput]
+	return ok
+}
+
+// ResetInput resets all changes to the "input" field.
+func (m *PluginScheduleRunMutation) ResetInput() {
+	m.input = nil
+	m.appendinput = nil
+	delete(m.clearedFields, pluginschedulerun.FieldInput)
 }
 
 // SetStartedAt sets the "started_at" field.
@@ -14588,6 +15209,62 @@ func (m *PluginScheduleRunMutation) ResetFinishedAt() {
 	delete(m.clearedFields, pluginschedulerun.FieldFinishedAt)
 }
 
+// SetLeaseUntil sets the "lease_until" field.
+func (m *PluginScheduleRunMutation) SetLeaseUntil(i int64) {
+	m.lease_until = &i
+	m.addlease_until = nil
+}
+
+// LeaseUntil returns the value of the "lease_until" field in the mutation.
+func (m *PluginScheduleRunMutation) LeaseUntil() (r int64, exists bool) {
+	v := m.lease_until
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLeaseUntil returns the old "lease_until" field's value of the PluginScheduleRun entity.
+// If the PluginScheduleRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PluginScheduleRunMutation) OldLeaseUntil(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLeaseUntil is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLeaseUntil requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLeaseUntil: %w", err)
+	}
+	return oldValue.LeaseUntil, nil
+}
+
+// AddLeaseUntil adds i to the "lease_until" field.
+func (m *PluginScheduleRunMutation) AddLeaseUntil(i int64) {
+	if m.addlease_until != nil {
+		*m.addlease_until += i
+	} else {
+		m.addlease_until = &i
+	}
+}
+
+// AddedLeaseUntil returns the value that was added to the "lease_until" field in this mutation.
+func (m *PluginScheduleRunMutation) AddedLeaseUntil() (r int64, exists bool) {
+	v := m.addlease_until
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetLeaseUntil resets all changes to the "lease_until" field.
+func (m *PluginScheduleRunMutation) ResetLeaseUntil() {
+	m.lease_until = nil
+	m.addlease_until = nil
+}
+
 // SetStatus sets the "status" field.
 func (m *PluginScheduleRunMutation) SetStatus(s string) {
 	m.status = &s
@@ -14658,18 +15335,36 @@ func (m *PluginScheduleRunMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *PluginScheduleRunMutation) Fields() []string {
-	fields := make([]string, 0, 5)
+	fields := make([]string, 0, 11)
 	if m.schedule_id != nil {
 		fields = append(fields, pluginschedulerun.FieldScheduleID)
 	}
+	if m.plan_id != nil {
+		fields = append(fields, pluginschedulerun.FieldPlanID)
+	}
 	if m.scheduled_at != nil {
 		fields = append(fields, pluginschedulerun.FieldScheduledAt)
+	}
+	if m.queued_at != nil {
+		fields = append(fields, pluginschedulerun.FieldQueuedAt)
+	}
+	if m.submitter_id != nil {
+		fields = append(fields, pluginschedulerun.FieldSubmitterID)
+	}
+	if m.project_id != nil {
+		fields = append(fields, pluginschedulerun.FieldProjectID)
+	}
+	if m.input != nil {
+		fields = append(fields, pluginschedulerun.FieldInput)
 	}
 	if m.started_at != nil {
 		fields = append(fields, pluginschedulerun.FieldStartedAt)
 	}
 	if m.finished_at != nil {
 		fields = append(fields, pluginschedulerun.FieldFinishedAt)
+	}
+	if m.lease_until != nil {
+		fields = append(fields, pluginschedulerun.FieldLeaseUntil)
 	}
 	if m.status != nil {
 		fields = append(fields, pluginschedulerun.FieldStatus)
@@ -14684,12 +15379,24 @@ func (m *PluginScheduleRunMutation) Field(name string) (ent.Value, bool) {
 	switch name {
 	case pluginschedulerun.FieldScheduleID:
 		return m.ScheduleID()
+	case pluginschedulerun.FieldPlanID:
+		return m.PlanID()
 	case pluginschedulerun.FieldScheduledAt:
 		return m.ScheduledAt()
+	case pluginschedulerun.FieldQueuedAt:
+		return m.QueuedAt()
+	case pluginschedulerun.FieldSubmitterID:
+		return m.SubmitterID()
+	case pluginschedulerun.FieldProjectID:
+		return m.ProjectID()
+	case pluginschedulerun.FieldInput:
+		return m.Input()
 	case pluginschedulerun.FieldStartedAt:
 		return m.StartedAt()
 	case pluginschedulerun.FieldFinishedAt:
 		return m.FinishedAt()
+	case pluginschedulerun.FieldLeaseUntil:
+		return m.LeaseUntil()
 	case pluginschedulerun.FieldStatus:
 		return m.Status()
 	}
@@ -14703,12 +15410,24 @@ func (m *PluginScheduleRunMutation) OldField(ctx context.Context, name string) (
 	switch name {
 	case pluginschedulerun.FieldScheduleID:
 		return m.OldScheduleID(ctx)
+	case pluginschedulerun.FieldPlanID:
+		return m.OldPlanID(ctx)
 	case pluginschedulerun.FieldScheduledAt:
 		return m.OldScheduledAt(ctx)
+	case pluginschedulerun.FieldQueuedAt:
+		return m.OldQueuedAt(ctx)
+	case pluginschedulerun.FieldSubmitterID:
+		return m.OldSubmitterID(ctx)
+	case pluginschedulerun.FieldProjectID:
+		return m.OldProjectID(ctx)
+	case pluginschedulerun.FieldInput:
+		return m.OldInput(ctx)
 	case pluginschedulerun.FieldStartedAt:
 		return m.OldStartedAt(ctx)
 	case pluginschedulerun.FieldFinishedAt:
 		return m.OldFinishedAt(ctx)
+	case pluginschedulerun.FieldLeaseUntil:
+		return m.OldLeaseUntil(ctx)
 	case pluginschedulerun.FieldStatus:
 		return m.OldStatus(ctx)
 	}
@@ -14727,12 +15446,47 @@ func (m *PluginScheduleRunMutation) SetField(name string, value ent.Value) error
 		}
 		m.SetScheduleID(v)
 		return nil
+	case pluginschedulerun.FieldPlanID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPlanID(v)
+		return nil
 	case pluginschedulerun.FieldScheduledAt:
 		v, ok := value.(time.Time)
 		if !ok {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetScheduledAt(v)
+		return nil
+	case pluginschedulerun.FieldQueuedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetQueuedAt(v)
+		return nil
+	case pluginschedulerun.FieldSubmitterID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSubmitterID(v)
+		return nil
+	case pluginschedulerun.FieldProjectID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetProjectID(v)
+		return nil
+	case pluginschedulerun.FieldInput:
+		v, ok := value.(objects.JSONRawMessage)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetInput(v)
 		return nil
 	case pluginschedulerun.FieldStartedAt:
 		v, ok := value.(time.Time)
@@ -14747,6 +15501,13 @@ func (m *PluginScheduleRunMutation) SetField(name string, value ent.Value) error
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetFinishedAt(v)
+		return nil
+	case pluginschedulerun.FieldLeaseUntil:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLeaseUntil(v)
 		return nil
 	case pluginschedulerun.FieldStatus:
 		v, ok := value.(string)
@@ -14766,6 +15527,15 @@ func (m *PluginScheduleRunMutation) AddedFields() []string {
 	if m.addschedule_id != nil {
 		fields = append(fields, pluginschedulerun.FieldScheduleID)
 	}
+	if m.addsubmitter_id != nil {
+		fields = append(fields, pluginschedulerun.FieldSubmitterID)
+	}
+	if m.addproject_id != nil {
+		fields = append(fields, pluginschedulerun.FieldProjectID)
+	}
+	if m.addlease_until != nil {
+		fields = append(fields, pluginschedulerun.FieldLeaseUntil)
+	}
 	return fields
 }
 
@@ -14776,6 +15546,12 @@ func (m *PluginScheduleRunMutation) AddedField(name string) (ent.Value, bool) {
 	switch name {
 	case pluginschedulerun.FieldScheduleID:
 		return m.AddedScheduleID()
+	case pluginschedulerun.FieldSubmitterID:
+		return m.AddedSubmitterID()
+	case pluginschedulerun.FieldProjectID:
+		return m.AddedProjectID()
+	case pluginschedulerun.FieldLeaseUntil:
+		return m.AddedLeaseUntil()
 	}
 	return nil, false
 }
@@ -14792,6 +15568,27 @@ func (m *PluginScheduleRunMutation) AddField(name string, value ent.Value) error
 		}
 		m.AddScheduleID(v)
 		return nil
+	case pluginschedulerun.FieldSubmitterID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddSubmitterID(v)
+		return nil
+	case pluginschedulerun.FieldProjectID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddProjectID(v)
+		return nil
+	case pluginschedulerun.FieldLeaseUntil:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddLeaseUntil(v)
+		return nil
 	}
 	return fmt.Errorf("unknown PluginScheduleRun numeric field %s", name)
 }
@@ -14802,6 +15599,18 @@ func (m *PluginScheduleRunMutation) ClearedFields() []string {
 	var fields []string
 	if m.FieldCleared(pluginschedulerun.FieldScheduledAt) {
 		fields = append(fields, pluginschedulerun.FieldScheduledAt)
+	}
+	if m.FieldCleared(pluginschedulerun.FieldQueuedAt) {
+		fields = append(fields, pluginschedulerun.FieldQueuedAt)
+	}
+	if m.FieldCleared(pluginschedulerun.FieldSubmitterID) {
+		fields = append(fields, pluginschedulerun.FieldSubmitterID)
+	}
+	if m.FieldCleared(pluginschedulerun.FieldProjectID) {
+		fields = append(fields, pluginschedulerun.FieldProjectID)
+	}
+	if m.FieldCleared(pluginschedulerun.FieldInput) {
+		fields = append(fields, pluginschedulerun.FieldInput)
 	}
 	if m.FieldCleared(pluginschedulerun.FieldFinishedAt) {
 		fields = append(fields, pluginschedulerun.FieldFinishedAt)
@@ -14823,6 +15632,18 @@ func (m *PluginScheduleRunMutation) ClearField(name string) error {
 	case pluginschedulerun.FieldScheduledAt:
 		m.ClearScheduledAt()
 		return nil
+	case pluginschedulerun.FieldQueuedAt:
+		m.ClearQueuedAt()
+		return nil
+	case pluginschedulerun.FieldSubmitterID:
+		m.ClearSubmitterID()
+		return nil
+	case pluginschedulerun.FieldProjectID:
+		m.ClearProjectID()
+		return nil
+	case pluginschedulerun.FieldInput:
+		m.ClearInput()
+		return nil
 	case pluginschedulerun.FieldFinishedAt:
 		m.ClearFinishedAt()
 		return nil
@@ -14837,14 +15658,32 @@ func (m *PluginScheduleRunMutation) ResetField(name string) error {
 	case pluginschedulerun.FieldScheduleID:
 		m.ResetScheduleID()
 		return nil
+	case pluginschedulerun.FieldPlanID:
+		m.ResetPlanID()
+		return nil
 	case pluginschedulerun.FieldScheduledAt:
 		m.ResetScheduledAt()
+		return nil
+	case pluginschedulerun.FieldQueuedAt:
+		m.ResetQueuedAt()
+		return nil
+	case pluginschedulerun.FieldSubmitterID:
+		m.ResetSubmitterID()
+		return nil
+	case pluginschedulerun.FieldProjectID:
+		m.ResetProjectID()
+		return nil
+	case pluginschedulerun.FieldInput:
+		m.ResetInput()
 		return nil
 	case pluginschedulerun.FieldStartedAt:
 		m.ResetStartedAt()
 		return nil
 	case pluginschedulerun.FieldFinishedAt:
 		m.ResetFinishedAt()
+		return nil
+	case pluginschedulerun.FieldLeaseUntil:
+		m.ResetLeaseUntil()
 		return nil
 	case pluginschedulerun.FieldStatus:
 		m.ResetStatus()

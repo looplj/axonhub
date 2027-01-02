@@ -54,16 +54,17 @@ type ManifestAttemptHook struct {
 // ConfigField is one configSchema property for the admin form.
 // DefaultJSON is a JSON literal, or empty when the property has no default.
 type ConfigField struct {
-	Name        string
-	Type        string
-	Title       string
-	Description string
-	Format      string
-	EnumValues  []string
-	Minimum     *float64
-	Maximum     *float64
-	DefaultJSON string
-	Required    bool
+	Name         string
+	Type         string
+	Title        string
+	Description  string
+	Format       string
+	EnumValues   []string
+	Minimum      *float64
+	Maximum      *float64
+	DefaultJSON  string
+	Required     bool
+	LabelsFromKV string
 }
 
 // RuntimeStatusView is one process-local runtime status row.
@@ -203,7 +204,7 @@ func (m *Manager) presentRecord(row pluginRecord, statuses map[int]RuntimeStatus
 		ManifestNetwork:     cloneStrings(row.Manifest.NetworkGrants()),
 		ManifestHooks:       presentHooks(row.Manifest.Hooks),
 		ConfigFields:        configFields(row.Manifest.ConfigSchema),
-		Config:              maskConfig(row.Manifest.ConfigSchema, row.Config),
+		Config:              editableConfig(row.Manifest.ConfigSchema, row.Config, row.ConfigRevision),
 		RuntimeStatus:       status,
 		RuntimeError:        reason,
 	}
@@ -238,6 +239,7 @@ func recordFromEntity(row *ent.Plugin) pluginRecord {
 		Granted:        cloneStrings(row.GrantedPermissions),
 		GrantedNetwork: cloneStrings(row.GrantedNetwork),
 		Config:         cloneConfig(row.Config),
+		ConfigRevision: row.ConfigRevision,
 	}
 }
 
@@ -265,17 +267,22 @@ func configFields(schema *objects.PluginConfigSchema) []ConfigField {
 	fields := make([]ConfigField, 0, len(names))
 	for _, name := range names {
 		prop := schema.Properties[name]
+		format, defaultValue := prop.Format, defaultJSON(prop.Default)
+		if prop.IsSecretList() {
+			format, defaultValue = objects.ConfigFormatSecret, ""
+		}
 		fields = append(fields, ConfigField{
-			Name:        name,
-			Type:        prop.Type,
-			Title:       prop.Title,
-			Description: prop.Description,
-			Format:      prop.Format,
-			EnumValues:  enumStrings(prop.Enum),
-			Minimum:     prop.Minimum,
-			Maximum:     prop.Maximum,
-			DefaultJSON: defaultJSON(prop.Default),
-			Required:    slices.Contains(schema.Required, name),
+			Name:         name,
+			Type:         prop.Type,
+			Title:        prop.Title,
+			Description:  prop.Description,
+			Format:       format,
+			EnumValues:   enumStrings(prop.Enum),
+			Minimum:      prop.Minimum,
+			Maximum:      prop.Maximum,
+			DefaultJSON:  defaultValue,
+			Required:     slices.Contains(schema.Required, name),
+			LabelsFromKV: prop.LabelsFromKV,
 		})
 	}
 	return fields

@@ -76,7 +76,7 @@ func (m *Manager) setUIBadge(ctx context.Context, id int, pluginID string, targe
 	_, err := authz.RunAsHost(ctx, m.db, "set-plugin-ui-badge", func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, m.runInTx(ctx, func(ctx context.Context) error {
 			// Uninstall and upgrade use the same installation lock.
-			if err := m.lockTableInstallation(ctx, id); err != nil {
+			if err := m.lockInstallation(ctx, id); err != nil {
 				return err
 			}
 			row, err := m.oneRecord(ctx, id)

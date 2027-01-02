@@ -26,8 +26,14 @@ const (
 	FieldLastSlot = "last_slot"
 	// FieldActiveRunID holds the string denoting the active_run_id field in the database.
 	FieldActiveRunID = "active_run_id"
+	// FieldQueuedRunID holds the string denoting the queued_run_id field in the database.
+	FieldQueuedRunID = "queued_run_id"
 	// FieldLeaseUntil holds the string denoting the lease_until field in the database.
 	FieldLeaseUntil = "lease_until"
+	// FieldMaxConcurrency holds the string denoting the max_concurrency field in the database.
+	FieldMaxConcurrency = "max_concurrency"
+	// FieldPlans holds the string denoting the plans field in the database.
+	FieldPlans = "plans"
 	// Table holds the table name of the pluginschedule in the database.
 	Table = "plugin_schedules"
 )
@@ -42,7 +48,10 @@ var Columns = []string{
 	FieldPaused,
 	FieldLastSlot,
 	FieldActiveRunID,
+	FieldQueuedRunID,
 	FieldLeaseUntil,
+	FieldMaxConcurrency,
+	FieldPlans,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -81,8 +90,12 @@ var (
 	DefaultLastSlot int64
 	// DefaultActiveRunID holds the default value on creation for the "active_run_id" field.
 	DefaultActiveRunID int
+	// DefaultQueuedRunID holds the default value on creation for the "queued_run_id" field.
+	DefaultQueuedRunID int
 	// DefaultLeaseUntil holds the default value on creation for the "lease_until" field.
 	DefaultLeaseUntil int64
+	// DefaultMaxConcurrency holds the default value on creation for the "max_concurrency" field.
+	DefaultMaxConcurrency int
 )
 
 // OrderOption defines the ordering options for the PluginSchedule queries.
@@ -128,7 +141,17 @@ func ByActiveRunID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldActiveRunID, opts...).ToFunc()
 }
 
+// ByQueuedRunID orders the results by the queued_run_id field.
+func ByQueuedRunID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldQueuedRunID, opts...).ToFunc()
+}
+
 // ByLeaseUntil orders the results by the lease_until field.
 func ByLeaseUntil(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldLeaseUntil, opts...).ToFunc()
+}
+
+// ByMaxConcurrency orders the results by the max_concurrency field.
+func ByMaxConcurrency(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldMaxConcurrency, opts...).ToFunc()
 }

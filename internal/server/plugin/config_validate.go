@@ -73,20 +73,31 @@ func checkConfigForEnable(schema *objects.PluginConfigSchema, config map[string]
 	}
 	effective := make(map[string]any, len(schema.Properties))
 	for name, value := range config {
-		if text, ok := value.(string); ok && text == "" {
-			continue
+		if configValueIsSet(value) {
+			effective[name] = value
 		}
-		if items, ok := value.([]any); ok && len(items) == 0 {
-			continue
-		}
-		effective[name] = value
 	}
 	for name, prop := range schema.Properties {
-		if _, ok := effective[name]; !ok && prop.Default != nil && prop.Default != "" {
+		if _, saved := config[name]; !saved && configValueIsSet(prop.Default) {
 			effective[name] = prop.Default
 		}
 	}
 	return validateConfigValues(schema, effective, true)
+}
+
+func configValueIsSet(value any) bool {
+	switch value := value.(type) {
+	case nil:
+		return false
+	case string:
+		return value != ""
+	case []string:
+		return len(value) > 0
+	case []any:
+		return len(value) > 0
+	default:
+		return true
+	}
 }
 
 var quotedName = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)

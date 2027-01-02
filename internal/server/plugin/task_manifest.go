@@ -30,7 +30,14 @@ func validateTasks(tasks map[string]objects.PluginTaskSpec) error {
 		if !taskKeyPattern.MatchString(key) {
 			return fmt.Errorf("task key %q must match %s", key, taskKeyPattern)
 		}
-		spec := tasks[key].Schedule
+		task := tasks[key]
+		if task.MaxConcurrency < 0 || task.MaxConcurrency > scheduleWorkers {
+			return fmt.Errorf("tasks.%s.maxConcurrency must be between 1 and %d", key, scheduleWorkers)
+		}
+		spec := task.Schedule
+		if spec == (objects.PluginScheduleSpec{}) {
+			continue
+		}
 		if _, _, err := parsePluginSchedule(spec.Cron, spec.Timezone); err != nil {
 			return fmt.Errorf("tasks.%s.schedule: %w", key, err)
 		}
@@ -62,13 +69,28 @@ func parsePluginSchedule(cron, timezone string) (*cronexpr.Expression, *time.Loc
 func changedTasks(old, next map[string]objects.PluginTaskSpec) []string {
 	var changed []string
 	for _, key := range slices.Sorted(maps.Keys(next)) {
-		spec := next[key].Schedule
+		task := next[key]
+		spec := task.Schedule
 		prior, exists := old[key]
 		if !exists || prior.Schedule.Cron != spec.Cron || scheduleTimezone(prior.Schedule.Timezone) != scheduleTimezone(spec.Timezone) {
-			changed = append(changed, "tasks: "+key+" ("+spec.Cron+" "+scheduleTimezone(spec.Timezone)+")")
+			if spec.Cron != "" {
+				changed = append(changed, "tasks: "+key+" ("+spec.Cron+" "+scheduleTimezone(spec.Timezone)+")")
+			} else {
+				changed = append(changed, "tasks: "+key)
+			}
+		}
+		if task.AllowPageSubmit && !prior.AllowPageSubmit {
+			changed = append(changed, "tasks: "+key+" (page submission)")
+		}
+		if taskConcurrency(task) > taskConcurrency(prior) {
+			changed = append(changed, fmt.Sprintf("tasks: %s (%d concurrent runs)", key, taskConcurrency(task)))
 		}
 	}
 	return changed
+}
+
+func taskConcurrency(task objects.PluginTaskSpec) int {
+	return max(1, task.MaxConcurrency)
 }
 
 func scheduleTimezone(timezone string) string {

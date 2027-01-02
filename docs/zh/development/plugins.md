@@ -171,6 +171,19 @@ go run -C cmd/pack-plugin . ../../plugins/examples/<name>
 
 `configSchema.type` 为 `object`。每个属性的类型是 `string`、`integer`、`number`、`boolean` 或 `array`，可以带 `enum`、`minimum`、`maximum`、`default`、`title`、`description` 和 `format: "secret"`。`array` 必须写 `"items": {"type": "string"}`，表示字符串列表（例如 `{"type": "array", "items": {"type": "string"}, "default": ["gpt-4o"]}`），不支持 `enum` 和 `format`；设置表单会显示为可增删的列表。`configSchema.required` 列出插件必需的属性名。新安装的插件默认停用；停用时可以只保存部分配置，但启用、保存已启用插件的配置、升级已启用插件时，每个必填字段都要有值或默认值（空字符串和空数组视为缺失），否则失败。未声明的字段会被拒绝。`ctx.config` 是已保存的配置，包含 secret 原文。Owner 还没保存的字段不会出现，脚本里要自己使用 schema 的默认值。设置表单会显示这些默认值。GraphQL 和页面拿到已保存 secret 时是 `******`；把这个掩码原样提交回去，已保存的值保持不变。
 
+动态密钥列表可声明为 `{"type":"array","items":{"type":"string","format":"secret"}}`。列表初始为空，设置表单可以逐项添加、更换和删除。插件页面收到的每个已保存项均显示为 `******`。管理接口返回绑定配置版本的编辑引用，原样提交引用可保留该项，省略该项可删除。引用过期时需要重新加载设置。服务端任务通过 `ctx.config` 读取已保存的原始字符串数组。
+
+密钥列表可选填 `"labelsFromKV": "tokenLabels"`，在设置表单中为每行显示标签。任务向当前插件默认 KV 命名空间中的这个键写入可公开显示的文本。例如：
+
+```js
+ctx.kv.set("tokenLabels", JSON.stringify({
+  configRevision: ctx.configRevision,
+  labels,
+}));
+```
+
+配置保存后，`onTask` 可通过 `ctx.configRevision` 读取该版本标识。`labels` 应根据同一份配置生成，按已保存列表的顺序为每项提供一个字符串。设置表单用匹配的标签替换密码框的「不修改」占位文案。标签为空，或 KV 条目缺失、过期、属于旧配置版本时，显示「不修改」。每行仍显示列表序号。
+
 `ui.pages[]` 必须有 `key`、`entry` 和 `title`。`key` 匹配 `^[a-z0-9][a-z0-9-]{0,31}$`，并且在该插件内唯一。`entry` 是 `ui/` 下已经存在的 `.html`。`title` 可以是字符串，也可以是至少包含非空 `en` 的语言映射。侧栏按当前语言、`en`、`key` 的顺序取值。
 
 ## plugin.js
@@ -334,11 +347,52 @@ export function onTask(ctx, run) {
 
 ### 定时任务
 
-一个插件最多声明 16 个任务。`tasks` 的对象键是任务标识。`schedule` 需要五段 `cron`，并可指定 IANA `timezone`（默认 UTC）。宿主调用 `onTask(ctx, { key, runId, trigger, scheduledAt })`。`trigger` 为 `scheduled` 或 `manual`，手动执行时 `scheduledAt` 为 `null`。
+一个插件最多声明 16 个任务。`tasks` 的对象键是任务标识。省略 `schedule` 可声明只在提交后运行的任务。默认计划使用五段 `cron`，并可指定 IANA `timezone`（默认 UTC）。宿主调用 `onTask(ctx, { key, runId, trigger, scheduledAt })`。`trigger` 为 `scheduled` 或 `manual`，手动执行时 `scheduledAt` 为 `null`。
 
-在插件详情中可查看下次触发和最近 20 次执行结果。Owner 可以暂停自动触发、修改时间或立即执行。多个实例共用数据库领取记录。同一计划时刻最多领取一次，错过的分钟和上次执行尚未结束的触发会跳过。任务最多运行 30 秒。升级后仍声明且插件仍可运行的任务，可以继续已经开始的执行。停用插件或移除任务会取消其运行。实例退出后的未完成执行会显示为「结果未知」。
+在插件详情中可查看下次触发和最近 20 次执行结果。Owner 可以暂停自动触发、修改时间或手动提交任务。多个实例共用数据库领取记录。同一默认计划时刻最多领取一次，无法在原定分钟运行的默认触发会跳过。manifest 的 `maxConcurrency` 可声明 1 到 4 个并发执行，默认 1。Owner 可在任务设置中调整，或通过 `updatePluginTask` 传入 `maxConcurrency: 0` 恢复 manifest 默认值。手动和定时执行在所有副本间共用该任务的并发上限。任务最多运行 30 秒。升级后仍声明且插件仍可运行的任务，可以继续已经开始的执行。停用插件或移除任务会取消其运行。实例退出后的未完成执行会显示为「结果未知」。
 
-多副本部署请在所有实例升级后安装声明 `tasks` 的插件。
+插件详情的「后台执行」使用仅 Owner 可调用的管理 GraphQL mutation `enqueuePluginTask(id, key, input)`。参数是安装 ID、manifest 声明的任务键，以及可选的 JSON 对象，大小上限为 16 KiB。宿主保存提交的对象，并在执行时以 `run.input` 传给 `onTask`。目标 ID 等任务参数放入 `input`，凭据保存在插件的 secret 配置中。接口将执行记录入队并返回 `id`，宿主以 `runId` 将该值传给 `onTask`。关闭页面后任务仍会执行，服务器重启后也能领取仍在排队的记录。每个任务最多保留 20 条排队记录，有空闲执行名额时领取。暂停默认调度只影响默认计划。停用插件会取消排队记录。
+
+用 `pluginTasks(id) { key runs { id status queuedAt startedAt finishedAt } }` 在执行历史中查找对应 ID。提交后的状态为 `queued`，领取后变为 `running`。`startedAt` 在领取前显示提交时间，`queuedAt` 保留原始提交时间。同步的 `runPluginTask` 仍等待执行完成才返回。
+
+多副本部署请在所有实例升级后安装声明 `tasks` 的插件或提交后台执行。
+
+#### 从插件页面提交任务
+
+在任务中添加 `"allowPageSubmit": true`，可以同时配置默认 `schedule`。登录的 Owner 可以通过插件页面的 `axonhub.graphql` 为当前安装提交该任务。重开页面后，可用 `ownPluginTaskRuns(key, runId)` 查询同一安装、提交者和项目下的执行状态。省略 `runId` 可以查看该范围内此任务的最近运行记录。
+
+下面的示例使用 manifest 中开启了 `allowPageSubmit` 的 `report` 任务。页面提交一个标签，也可以在每次加载时查询最近的执行结果。
+
+```js
+await axonhub.ready();
+const submitted = await axonhub.graphql(`
+  mutation Submit($input: JSONRawMessageInput) {
+    enqueueOwnPluginTask(key: "report", input: $input) { id status }
+  }
+`, { input: { label: "每日报表" } });
+
+const history = await axonhub.graphql(`
+  query ReportRuns {
+    ownPluginTaskRuns(key: "report") { id status finishedAt }
+  }
+`);
+```
+
+后台任务可以通过现有的插件运行环境处理提交的标签。
+
+```js
+export function onTask(ctx, run) {
+  if (run.key !== "report") return;
+  const label = run.input?.label ?? "定时报表";
+  ctx.log.info("报表任务", { runId: run.runId, label });
+}
+```
+
+#### 从插件页面管理定时计划
+
+Owner 可以通过 Bridge 给开启了 `allowPageSubmit` 的任务添加计划。计划初始为空，按安装、Owner 和项目隔离。调用 `saveOwnPluginTaskPlan(key, plan)`，其中 `plan` 包含 `name`、`cron`、`paused`，以及可选的 `timezone` 和 `input`。省略 `id` 时创建计划，传入现有 `id` 及新的设置可编辑或暂停计划。用 `ownPluginTaskPlans(key)` 查看计划，用 `deleteOwnPluginTaskPlan(key, planId)` 删除计划。删除时会取消该计划里仍在排队的执行。每个任务最多可配置 64 条计划。
+
+在匹配的分钟内，每条计划最多将一次执行入队。宿主通过 `run.input` 传入计划保存的 JSON 对象，通过 `run.planId` 传入计划 ID。执行名额已满时，入队后的记录会等待空位。队列已满且触发分钟结束时，本次触发可能跳过。暂停或编辑计划只影响后续触发。
 
 ### 定时任务中的 GraphQL 和导航角标
 

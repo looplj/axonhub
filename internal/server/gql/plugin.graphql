@@ -1,9 +1,12 @@
 extend type Query {
   plugins: [Plugin!]!
+  pluginConfigLabels(id: ID!): [PluginConfigLabel!]!
   pluginRuntimeStatuses: [PluginRuntimeStatus!]!
   pluginCountersArePerInstance: Boolean!
   pluginMarket: [PluginMarketEntry!]!
   pluginTasks(id: ID!): [PluginTaskState!]!
+  ownPluginTaskRuns(key: String!, runId: Int): [PluginTaskExecution!]!
+  ownPluginTaskPlans(key: String!): [PluginTaskPlan!]!
 }
 
 extend type Mutation {
@@ -13,8 +16,30 @@ extend type Mutation {
   disablePlugin(id: ID!): Plugin!
   updatePluginSettings(id: ID!, priority: Int!, config: Map!): Plugin!
   deletePlugin(id: ID!, purgeTables: Boolean): Boolean!
-  updatePluginTask(id: ID!, key: String!, paused: Boolean!, cron: String, timezone: String): PluginTaskState!
+  updatePluginTask(id: ID!, key: String!, paused: Boolean!, cron: String, timezone: String, maxConcurrency: Int): PluginTaskState!
   runPluginTask(id: ID!, key: String!): PluginTaskExecution!
+  enqueuePluginTask(id: ID!, key: String!, input: JSONRawMessageInput): PluginTaskExecution!
+  enqueueOwnPluginTask(key: String!, input: JSONRawMessageInput): PluginTaskExecution!
+  saveOwnPluginTaskPlan(key: String!, plan: PluginTaskPlanInput!): PluginTaskPlan!
+  deleteOwnPluginTaskPlan(key: String!, planId: String!): Boolean!
+}
+
+input PluginTaskPlanInput {
+  id: String
+  name: String!
+  cron: String!
+  timezone: String
+  paused: Boolean!
+  input: JSONRawMessageInput
+}
+
+type PluginTaskPlan {
+  id: String!
+  name: String!
+  cron: String!
+  timezone: String!
+  paused: Boolean!
+  input: JSONRawMessage
 }
 
 type PluginTaskState {
@@ -23,13 +48,16 @@ type PluginTaskState {
   timezone: String!
   overridden: Boolean!
   paused: Boolean!
+  maxConcurrency: Int!
   nextRunAt: Time
   runs: [PluginTaskExecution!]!
 }
 
 type PluginTaskExecution {
   id: Int!
+  planId: String
   scheduledAt: Time
+  queuedAt: Time
   startedAt: Time!
   finishedAt: Time
   status: String!
@@ -81,6 +109,13 @@ type PluginConfigField {
   maximum: Float
   defaultJSON: String!
   required: Boolean!
+  labelsFromKV: String!
+}
+
+type PluginConfigLabel {
+  field: String!
+  reference: String!
+  label: String!
 }
 
 type PluginRuntimeStatus {

@@ -34,6 +34,7 @@ const PLUGIN_FIELDS = `
     maximum
     defaultJSON
     required
+    labelsFromKV
   }
   config
   runtimeStatus
@@ -152,6 +153,7 @@ export interface PluginConfigField {
   maximum?: number | null;
   defaultJSON: string;
   required: boolean;
+  labelsFromKV: string;
 }
 
 /** Required fields with no stored value and no default; the server refuses to enable the plugin while any remain. */
@@ -255,6 +257,24 @@ export function usePlugins() {
   return useQuery({
     queryKey: ['plugins'],
     queryFn: () => graphqlRequest<PluginsQueryResult>(PLUGINS_QUERY),
+  });
+}
+
+const PLUGIN_CONFIG_LABELS_QUERY = `
+  query PluginConfigLabels($id: ID!) {
+    pluginConfigLabels(id: $id) { field reference label }
+  }
+`;
+
+type PluginConfigLabel = { field: string; reference: string; label: string };
+
+export function usePluginConfigLabels(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['pluginConfigLabels', id],
+    queryFn: async () =>
+      (await graphqlRequest<{ pluginConfigLabels: PluginConfigLabel[] }>(PLUGIN_CONFIG_LABELS_QUERY, { id })).pluginConfigLabels,
+    enabled,
+    refetchInterval: 5000,
   });
 }
 
@@ -436,7 +456,7 @@ export function useDeletePlugin() {
 const PLUGIN_TASK_EXECUTION_FIELDS = 'id scheduledAt startedAt finishedAt status';
 
 const PLUGIN_TASK_FIELDS = `
-  key cron timezone overridden paused nextRunAt
+  key cron timezone overridden paused nextRunAt maxConcurrency
   runs { ${PLUGIN_TASK_EXECUTION_FIELDS} }
 `;
 
@@ -447,16 +467,16 @@ const PLUGIN_TASKS_QUERY = `
 `;
 
 const UPDATE_PLUGIN_TASK_MUTATION = `
-  mutation UpdatePluginTask($id: ID!, $key: String!, $paused: Boolean!, $cron: String, $timezone: String) {
-    updatePluginTask(id: $id, key: $key, paused: $paused, cron: $cron, timezone: $timezone) {
+  mutation UpdatePluginTask($id: ID!, $key: String!, $paused: Boolean!, $cron: String, $timezone: String, $maxConcurrency: Int) {
+    updatePluginTask(id: $id, key: $key, paused: $paused, cron: $cron, timezone: $timezone, maxConcurrency: $maxConcurrency) {
       ${PLUGIN_TASK_FIELDS}
     }
   }
 `;
 
-const RUN_PLUGIN_TASK_MUTATION = `
-  mutation RunPluginTask($id: ID!, $key: String!) {
-    runPluginTask(id: $id, key: $key) { ${PLUGIN_TASK_EXECUTION_FIELDS} }
+const ENQUEUE_PLUGIN_TASK_MUTATION = `
+  mutation EnqueuePluginTask($id: ID!, $key: String!) {
+    enqueuePluginTask(id: $id, key: $key) { ${PLUGIN_TASK_EXECUTION_FIELDS} }
   }
 `;
 
@@ -474,6 +494,7 @@ export interface PluginTask {
   timezone: string;
   overridden: boolean;
   paused: boolean;
+  maxConcurrency: number;
   nextRunAt?: string | null;
   runs: PluginTaskExecution[];
 }
@@ -491,17 +512,17 @@ export function usePluginTasks(id?: string, poll = true) {
 export function useUpdatePluginTask(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: { key: string; paused: boolean; cron?: string; timezone?: string }) =>
+    mutationFn: (input: { key: string; paused: boolean; cron?: string; timezone?: string; maxConcurrency?: number }) =>
       graphqlRequest<{ updatePluginTask: PluginTask }>(UPDATE_PLUGIN_TASK_MUTATION, { id, ...input }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['pluginTasks', id] }),
     onError: (error: Error) => toast.error(error.message || i18n.t('plugins.actions.failed')),
   });
 }
 
-export function useRunPluginTask(id: string) {
+export function useEnqueuePluginTask(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (key: string) => graphqlRequest<{ runPluginTask: PluginTaskExecution }>(RUN_PLUGIN_TASK_MUTATION, { id, key }),
+    mutationFn: (key: string) => graphqlRequest<{ enqueuePluginTask: PluginTaskExecution }>(ENQUEUE_PLUGIN_TASK_MUTATION, { id, key }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['pluginTasks', id] }),
     onError: (error: Error) => toast.error(error.message || i18n.t('plugins.actions.failed')),
   });

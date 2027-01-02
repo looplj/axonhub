@@ -171,6 +171,19 @@ A `network` entry is either an exact `https` URL or `{ "regex": "^https://api\\.
 
 `configSchema.type` is `object`. Each property is `string`, `integer`, `number`, `boolean`, or `array`, and may set `enum`, `minimum`, `maximum`, `default`, `title`, `description`, and `format: "secret"`. An `array` property must set `"items": {"type": "string"}` and holds a list of strings (for example `{"type": "array", "items": {"type": "string"}, "default": ["gpt-4o"]}`); it does not accept `enum` or `format`. The settings form shows it as a list with add and remove buttons. `configSchema.required` lists property names the plugin needs. A new install starts disabled; the owner can save partial config while it is disabled, but enabling it, saving config while it is enabled, or upgrading it while it is enabled fails until every required field has a value or a default (an empty string or an empty array counts as missing). Unknown fields are rejected. `ctx.config` is the saved object, including secret text. A field the owner has not saved is absent, so apply the schema default in the script. The settings form shows those defaults. GraphQL and the page receive `******` for a stored secret; sending that mask back leaves the stored value unchanged.
 
+For a dynamic list of sensitive strings, use `{"type":"array","items":{"type":"string","format":"secret"}}`. The list starts empty and the settings form can add, replace, and remove entries. Plugin pages receive `******` for each saved entry. The administration API returns opaque, revision-bound references in the editable list. Pass a reference back unchanged to keep that entry, or omit it to remove the entry. A stale reference requires reloading the settings. The server-side task receives the stored strings in `ctx.config`.
+
+A secret list may declare `"labelsFromKV": "tokenLabels"` to show optional row labels in the settings form. The task writes public display text to that key in its own default KV namespace. For example:
+
+```js
+ctx.kv.set("tokenLabels", JSON.stringify({
+  configRevision: ctx.configRevision,
+  labels,
+}));
+```
+
+`ctx.configRevision` is available in `onTask` after the settings have been saved. Compute `labels` from the same settings snapshot, with one string per saved entry in list order. The form uses a matching label as the password input placeholder. An empty string, a missing or expired KV entry, or an earlier configuration revision uses the default placeholder. Each row keeps its list number.
+
 `ui.pages[]` requires `key`, `entry`, and `title`. `key` matches `^[a-z0-9][a-z0-9-]{0,31}$` and is unique in the plugin. `entry` is an existing `.html` file under `ui/`. `title` is a string, or a language map that includes a non-empty `en`. The sidebar prefers the current language, then `en`, then `key`.
 
 ## plugin.js
@@ -343,11 +356,52 @@ export function onTask(ctx, run) {
 
 ### Scheduled tasks
 
-A plugin can declare up to 16 tasks, keyed by task ID. Each `schedule` requires a five-field `cron` expression and accepts an optional IANA `timezone` (UTC by default). The host calls `onTask(ctx, { key, runId, trigger, scheduledAt })`. The trigger is `scheduled` or `manual`. Manual runs receive `null` for `scheduledAt`.
+A plugin can declare up to 16 tasks, keyed by task ID. Omit `schedule` for a task that starts only on submission. A default `schedule` uses a five-field `cron` expression and an optional IANA `timezone` (UTC by default). The host calls `onTask(ctx, { key, runId, trigger, scheduledAt })`. The trigger is `scheduled` or `manual`. Manual runs receive `null` for `scheduledAt`.
 
-The plugin details show the next trigger and the last 20 runs. Owners can pause automatic triggers, change the schedule, and run a task on demand. Instances share the database claim record. The scheduler claims a slot at most once and skips missed minutes or ticks while an earlier run is active. A task has a 30-second deadline. A running task can finish across upgrades while it remains declared and the plugin stays active. Disabling the plugin or removing the task cancels its run. Unfinished runs show an unknown outcome after the instance exits and its lease expires.
+The plugin details show the next trigger and the last 20 runs. Owners can pause automatic triggers, change the schedule, and run a task on demand. Instances share the database claim record. The scheduler claims each default schedule slot at most once. If the task cannot run in its original minute, that default trigger is skipped. A declared `maxConcurrency` sets the concurrent run limit from 1 to 4 (default 1). Owners can override it in task settings or pass `maxConcurrency: 0` to `updatePluginTask` to restore the manifest default. The limit applies across replicas and is shared by manual submissions and schedules. A task has a 30-second deadline. A running task can finish across upgrades while it remains declared and the plugin stays active. Disabling the plugin or removing the task cancels its run. Unfinished runs show an unknown outcome after the instance exits and its lease expires.
 
-Upgrade every replica before installing a plugin that declares `tasks`.
+**Run in background** in the plugin details uses the Owner-only admin GraphQL mutation `enqueuePluginTask(id, key, input)`. It accepts the installation ID, a task key declared in the manifest, and an optional JSON object of up to 16 KiB. The host stores the object and passes it to `onTask` as `run.input` when supplied. Use task parameters such as target IDs in `input` and store credentials in plugin secret configuration. The mutation commits a queued run and returns its `id`, which is also passed to `onTask` as `runId`. The host can pick up the run after the page closes or after a server restart while it is queued. Each task can have up to 20 waiting runs. Pausing the default schedule affects its Cron triggers. Disabling the plugin cancels queued runs.
+
+Query `pluginTasks(id) { key runs { id status queuedAt startedAt finishedAt } }` to find the run in its task's history. The first status is `queued`, followed by `running` once claimed. `startedAt` reports the submission time until the run starts, and `queuedAt` keeps that original time. The synchronous `runPluginTask` mutation still waits for completion.
+
+Upgrade every replica before installing a plugin that declares `tasks` or submitting background runs.
+
+#### Submit from a plugin page
+
+Add `"allowPageSubmit": true` to the task, with or without a default `schedule`. When a signed-in Owner opens the plugin page, `axonhub.graphql` can submit the task for that installation. On reopening the page, `ownPluginTaskRuns(key, runId)` returns execution status for the same installation, submitter, and project. Omit `runId` to list recent runs for the task in that scope.
+
+This example assumes the manifest declares a task named `report` with `allowPageSubmit`. The page submits a label. It can request recent runs after each page load.
+
+```js
+await axonhub.ready();
+const submitted = await axonhub.graphql(`
+  mutation Submit($input: JSONRawMessageInput) {
+    enqueueOwnPluginTask(key: "report", input: $input) { id status }
+  }
+`, { input: { label: "Daily report" } });
+
+const history = await axonhub.graphql(`
+  query ReportRuns {
+    ownPluginTaskRuns(key: "report") { id status finishedAt }
+  }
+`);
+```
+
+The task can handle the submitted label using the existing plugin runtime.
+
+```js
+export function onTask(ctx, run) {
+  if (run.key !== "report") return;
+  const label = run.input?.label ?? "Scheduled report";
+  ctx.log.info("Report task", { runId: run.runId, label });
+}
+```
+
+#### Manage task plans from a plugin page
+
+An Owner can save a plan for a task with `allowPageSubmit` through the Bridge. Plans start empty and are scoped to the installation, Owner, and project. Save a plan with `saveOwnPluginTaskPlan(key, plan)`. Its input contains `name`, `cron`, `paused`, and optional `timezone` and `input`. To create a plan, omit `id`. To edit or pause it, send the existing `id` with the new values. List plans with `ownPluginTaskPlans(key)` and delete one with `deleteOwnPluginTaskPlan(key, planId)`. Deleting a plan also cancels its queued runs. Each task can have up to 64 plans.
+
+A plan queues at most one run per matching minute. It passes its saved JSON object as `run.input` and its ID as `run.planId`. If all execution slots are busy, accepted runs wait for capacity. A full queue may skip an occurrence whose minute elapses before space opens. Pausing or editing a plan applies to future occurrences.
 
 ### GraphQL and navigation badges in scheduled tasks
 

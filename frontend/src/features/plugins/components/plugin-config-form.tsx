@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { PLUGIN_SECRET_MASK, useUpdatePluginSettings, type Plugin, type PluginConfigField } from '../data/plugins';
+import { PLUGIN_SECRET_MASK, usePluginConfigLabels, useUpdatePluginSettings, type Plugin, type PluginConfigField } from '../data/plugins';
 
 type FieldValue = string | boolean | string[];
 
@@ -19,6 +19,16 @@ interface PluginConfigFormProps {
 export function PluginConfigForm({ plugin }: PluginConfigFormProps) {
   const { t } = useTranslation();
   const updateSettings = useUpdatePluginSettings();
+  const { data: configLabels } = usePluginConfigLabels(plugin.id, plugin.configFields.some((field) => Boolean(field.labelsFromKV)));
+  const labelsByField = new Map<string, Map<string, string>>();
+  for (const { field, reference, label } of configLabels ?? []) {
+    let labels = labelsByField.get(field);
+    if (!labels) {
+      labels = new Map();
+      labelsByField.set(field, labels);
+    }
+    labels.set(reference, label);
+  }
   const [priority, setPriority] = useState(String(plugin.priority));
   const [values, setValues] = useState<Record<string, FieldValue>>({});
   const [secrets, setSecrets] = useState<Record<string, { edited: boolean; value: string }>>({});
@@ -38,7 +48,7 @@ export function PluginConfigForm({ plugin }: PluginConfigFormProps) {
     const nextValues: Record<string, FieldValue> = {};
     const nextSecrets: Record<string, { edited: boolean; value: string }> = {};
     for (const field of saved.fields) {
-      if (field.format === 'secret') {
+      if (field.format === 'secret' && field.type !== 'array') {
         nextSecrets[field.name] = { edited: false, value: '' };
         continue;
       }
@@ -56,7 +66,7 @@ export function PluginConfigForm({ plugin }: PluginConfigFormProps) {
     }
     const config: Record<string, unknown> = {};
     for (const field of plugin.configFields) {
-      if (field.format === 'secret') {
+      if (field.format === 'secret' && field.type !== 'array') {
         const secret = secrets[field.name];
         config[field.name] = secret?.edited && secret.value !== '' ? secret.value : PLUGIN_SECRET_MASK;
         continue;
@@ -68,7 +78,10 @@ export function PluginConfigForm({ plugin }: PluginConfigFormProps) {
       }
       if (field.type === 'array') {
         // Blank rows are dropped; an empty list is saved as [] so clearing a defaulted list sticks.
-        config[field.name] = (Array.isArray(raw) ? raw : []).map((item) => item.trim()).filter((item) => item !== '');
+        const items = Array.isArray(raw) ? raw : [];
+        config[field.name] = items
+          .map((item) => (field.format === 'secret' ? item : item.trim()))
+          .filter((item) => item.trim() !== '');
         continue;
       }
       // An empty input means unset; an empty string would fail enum checks and does not satisfy required.
@@ -114,6 +127,7 @@ export function PluginConfigForm({ plugin }: PluginConfigFormProps) {
           value={values[field.name]}
           secretValue={secrets[field.name]?.value ?? ''}
           secretStored={plugin.config[field.name] === PLUGIN_SECRET_MASK}
+          rowLabels={labelsByField.get(field.name)}
           onValueChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))}
           onSecretChange={(value) =>
             setSecrets((current) => ({ ...current, [field.name]: { edited: true, value } }))
@@ -135,6 +149,7 @@ function ConfigInput({
   value,
   secretValue,
   secretStored,
+  rowLabels,
   onValueChange,
   onSecretChange,
 }: {
@@ -143,6 +158,7 @@ function ConfigInput({
   value: FieldValue | undefined;
   secretValue: string;
   secretStored: boolean;
+  rowLabels?: ReadonlyMap<string, string>;
   onValueChange: (value: FieldValue) => void;
   onSecretChange: (value: string) => void;
 }) {
@@ -161,7 +177,15 @@ function ConfigInput({
         )}
       </Label>
       {field.description && <p className='text-muted-foreground text-sm'>{field.description}</p>}
-      {field.format === 'secret' ? (
+      {field.type === 'array' ? (
+        <StringListInput
+          id={inputID}
+          items={Array.isArray(value) ? value : []}
+          onChange={onValueChange}
+          secret={field.format === 'secret'}
+          labels={rowLabels}
+        />
+      ) : field.format === 'secret' ? (
         <Input
           id={inputID}
           type='password'
@@ -184,8 +208,6 @@ function ConfigInput({
             ))}
           </SelectContent>
         </Select>
-      ) : field.type === 'array' ? (
-        <StringListInput id={inputID} items={Array.isArray(value) ? value : []} onChange={onValueChange} />
       ) : field.type === 'boolean' ? (
         <Switch id={inputID} checked={value === true} onCheckedChange={onValueChange} />
       ) : (
@@ -204,42 +226,66 @@ function ConfigInput({
   );
 }
 
-function StringListInput({ id, items, onChange }: { id: string; items: string[]; onChange: (items: string[]) => void }) {
+function StringListInput({
+  id,
+  items,
+  onChange,
+  secret,
+  labels,
+}: {
+  id: string;
+  items: string[];
+  onChange: (items: string[]) => void;
+  secret: boolean;
+  labels?: ReadonlyMap<string, string>;
+}) {
   const { t } = useTranslation();
-  // Always render at least one row so an empty list still offers an input to type into.
-  const rows = items.length > 0 ? items : [''];
+  // Keep ordinary list inputs available when empty. Secret entries are added explicitly.
+  const rows = secret || items.length > 0 ? items : [''];
 
   return (
     <div className='space-y-2'>
-      {rows.map((item, index) => (
-        <div key={index} className='flex items-center gap-2'>
-          <Input
-            id={index === 0 ? id : undefined}
-            value={item}
-            placeholder={t('plugins.config.itemPlaceholder', { index: index + 1 })}
-            onChange={(event) => onChange(rows.map((current, i) => (i === index ? event.target.value : current)))}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                onChange([...rows.slice(0, index + 1), '', ...rows.slice(index + 1)]);
-              }
-            }}
-          />
-          <Button
-            type='button'
-            variant='ghost'
-            size='icon'
-            className='text-muted-foreground hover:text-destructive size-9 shrink-0'
-            aria-label={t('plugins.config.removeItem')}
-            title={t('plugins.config.removeItem')}
-            disabled={rows.length === 1 && item === ''}
-            onClick={() => onChange(rows.filter((_, i) => i !== index))}
-          >
-            <IconX className='size-4' />
-          </Button>
-        </div>
-      ))}
-      <Button type='button' variant='outline' size='sm' onClick={() => onChange([...rows, ''])}>
+      {rows.map((item, index) => {
+        const masked = secret && item.startsWith(`${PLUGIN_SECRET_MASK}:`);
+        const label = masked ? labels?.get(item) : undefined;
+        const placeholder = masked
+          ? label || t('plugins.config.secretPlaceholder')
+          : t('plugins.config.itemPlaceholder', { index: index + 1 });
+        return (
+          <div key={index} className='flex items-center gap-2'>
+            {secret && <span className='text-muted-foreground flex h-9 shrink-0 items-center text-xs tabular-nums'>#{index + 1}</span>}
+            <Input
+              id={index === 0 ? id : undefined}
+              type={secret ? 'password' : 'text'}
+              autoComplete={secret ? 'new-password' : undefined}
+              className='min-w-0 flex-1'
+              value={masked ? '' : item}
+              placeholder={placeholder}
+              title={label}
+              onChange={(event) => onChange(rows.map((current, i) => (i === index ? event.target.value : current)))}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  onChange([...rows.slice(0, index + 1), '', ...rows.slice(index + 1)]);
+                }
+              }}
+            />
+            <Button
+              type='button'
+              variant='ghost'
+              size='icon'
+              className='text-muted-foreground hover:text-destructive size-9 shrink-0'
+              aria-label={t('plugins.config.removeItem')}
+              title={t('plugins.config.removeItem')}
+              disabled={!secret && rows.length === 1 && item === ''}
+              onClick={() => onChange(rows.filter((_, i) => i !== index))}
+            >
+              <IconX className='size-4' />
+            </Button>
+          </div>
+        );
+      })}
+      <Button id={rows.length === 0 ? id : undefined} type='button' variant='outline' size='sm' onClick={() => onChange([...rows, ''])}>
         <IconPlus className='size-4' />
         {t('plugins.config.addItem')}
       </Button>

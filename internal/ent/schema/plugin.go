@@ -88,6 +88,7 @@ func (Plugin) Fields() []ent.Field {
 			Optional().
 			Default(map[string]any{}).
 			Comment("Plugin configuration object validated against manifest.configSchema."),
+		field.String("config_revision").MaxLen(36).Default(""),
 	}
 }
 

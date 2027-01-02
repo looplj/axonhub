@@ -110,6 +110,59 @@ func TestUpdateSettingsKeepsMaskedSecret(t *testing.T) {
 	require.NotContains(t, listed[0].Config, "s3cret-value")
 }
 
+func TestUpdateSettingsEditsSecretList(t *testing.T) {
+	client := newPluginDB(t)
+	manager := newTestManager(t, client)
+	ctx := pluginCtx()
+	installed := installUI(t, manager, uiZip(t, func(_ *testing.T, manifest map[string]any) {
+		manifest["configSchema"] = map[string]any{
+			"type":     "object",
+			"required": []string{"tokens"},
+			"properties": map[string]any{
+				"tokens": map[string]any{
+					"type": "array", "items": map[string]any{"type": "string", "format": "secret"},
+				},
+			},
+		}
+	}, nil))
+	require.NoError(t, manager.UpdateSettings(ctx, installed.ID, 100, map[string]any{
+		"tokens": []string{"first-token", "second-token"},
+	}))
+	shown, err := manager.Get(ctx, installed.ID)
+	require.NoError(t, err)
+	refs := shown.Config["tokens"].([]string)
+	require.Len(t, refs, 2)
+	require.NotContains(t, refs[0], "first-token")
+	require.NotContains(t, refs[1], "second-token")
+	require.Equal(t, objects.ConfigFormatSecret, configField(t, shown, "tokens").Format)
+
+	require.NoError(t, manager.UpdateSettings(ctx, installed.ID, 100, map[string]any{
+		"tokens": []string{refs[1], "third-token"},
+	}))
+	require.ErrorContains(t, manager.UpdateSettings(ctx, installed.ID, 100, map[string]any{
+		"tokens": []string{refs[0]},
+	}), "reload plugin settings")
+	loaded := manager.Current().ByID(installed.ID)
+	require.Equal(t, []any{"second-token", "third-token"}, loaded.Config["tokens"])
+	require.Equal(t, []string{SecretMask, SecretMask}, maskConfig(loaded.Manifest.ConfigSchema, loaded.Config)["tokens"])
+
+	require.NoError(t, manager.UpdateSettings(ctx, installed.ID, 100, map[string]any{"tokens": []string{"third-token"}}))
+	require.NoError(t, manager.Enable(ctx, installed.ID, nil, nil))
+	err = manager.UpdateSettings(ctx, installed.ID, 100, map[string]any{"tokens": []any{}})
+	require.ErrorContains(t, err, "required config fields are missing: tokens")
+	loaded = manager.Current().ByID(installed.ID)
+	require.True(t, loaded.Enabled)
+	require.Equal(t, []any{"third-token"}, loaded.Config["tokens"])
+	require.Equal(t, []any{"third-token"}, client.Plugin.GetX(ctx, installed.ID).Config["tokens"])
+
+	require.NoError(t, manager.Disable(ctx, installed.ID))
+	require.NoError(t, manager.UpdateSettings(ctx, installed.ID, 100, map[string]any{"tokens": []string{}}))
+	loaded = manager.Current().ByID(installed.ID)
+	require.Empty(t, loaded.Config["tokens"])
+	require.Contains(t, loaded.Config, "tokens")
+	require.ErrorContains(t, manager.Enable(ctx, installed.ID, nil, nil), "required config fields are missing: tokens")
+}
+
 func configField(t *testing.T, plugin *InstalledPlugin, name string) ConfigField {
 	t.Helper()
 	for _, field := range plugin.ConfigFields {

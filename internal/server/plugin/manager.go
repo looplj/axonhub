@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/MoeForge/moejs"
+	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 	"github.com/samber/lo"
 	"go.uber.org/fx"
@@ -81,6 +82,7 @@ var pluginMetaColumns = []string{
 	entplugin.FieldGrantedPermissions,
 	entplugin.FieldGrantedNetwork,
 	entplugin.FieldConfig,
+	entplugin.FieldConfigRevision,
 }
 
 // RuntimeStatus is this process's view of one plugin. It is not stored.
@@ -204,6 +206,7 @@ type Manager struct {
 	sqlSlots      chan struct{}
 	tableDDLSlot  chan struct{}
 	taskSlots     chan struct{}
+	taskStop      chan struct{}
 	taskMu        sync.Mutex
 	taskRuns      map[int]pluginTaskRun
 	tasksStopped  bool
@@ -281,6 +284,7 @@ func newManager(params ManagerParams, cfg managerConfig) (*Manager, error) {
 		sqlSlots:        make(chan struct{}, pluginSQLConcurrency),
 		tableDDLSlot:    make(chan struct{}, 1),
 		taskSlots:       make(chan struct{}, scheduleWorkers),
+		taskStop:        make(chan struct{}),
 		taskRuns:        make(map[int]pluginTaskRun),
 	}
 	manager.callsCond = sync.NewCond(&manager.callsMu)
@@ -630,7 +634,7 @@ func (m *Manager) upgradePlugin(ctx context.Context, current pluginRecord, zip [
 		preview *UpgradePreview
 	)
 	err := m.writeWithPluginTables(ctx, func(txCtx context.Context, provision tableProvisionFn) error {
-		if err := m.lockTableInstallation(txCtx, current.ID); err != nil {
+		if err := m.lockInstallation(txCtx, current.ID); err != nil {
 			return err
 		}
 		row, err := m.oneRecord(txCtx, current.ID)
@@ -667,6 +671,7 @@ func (m *Manager) upgradePlugin(ctx context.Context, current pluginRecord, zip [
 			SetGrantedPermissions(plan.Granted).
 			SetGrantedNetwork(plan.GrantedNetwork).
 			SetConfig(plan.Config).
+			SetConfigRevision(uuid.NewString()).
 			Save(txCtx)
 		if err != nil {
 			return err
@@ -698,7 +703,7 @@ func (m *Manager) upgradePlugin(ctx context.Context, current pluginRecord, zip [
 func (m *Manager) Enable(ctx context.Context, id int, granted []string, grantedNetwork []string) error {
 	ctx = authz.WithSystemBypass(ctx, pluginBypassReason)
 	err := m.writeWithPluginTables(ctx, func(txCtx context.Context, provision tableProvisionFn) error {
-		if err := m.lockTableInstallation(txCtx, id); err != nil {
+		if err := m.lockInstallation(txCtx, id); err != nil {
 			return err
 		}
 		row, err := m.oneRecord(txCtx, id)
@@ -737,10 +742,16 @@ func (m *Manager) Enable(ctx context.Context, id int, granted []string, grantedN
 func (m *Manager) Disable(ctx context.Context, id int) error {
 	ctx = authz.WithSystemBypass(ctx, pluginBypassReason)
 	err := m.runInTx(ctx, func(txCtx context.Context) error {
+		if err := m.lockInstallation(txCtx, id); err != nil {
+			return err
+		}
 		if _, err := m.oneRecord(txCtx, id); err != nil {
 			return err
 		}
-		return m.client(txCtx).Plugin.UpdateOneID(id).SetEnabled(false).Exec(txCtx)
+		if err := m.client(txCtx).Plugin.UpdateOneID(id).SetEnabled(false).Exec(txCtx); err != nil {
+			return err
+		}
+		return m.cancelQueuedTasks(txCtx, id)
 	})
 	if err != nil {
 		return err
@@ -754,6 +765,9 @@ func (m *Manager) UpdateSettings(ctx context.Context, id int, priority int, conf
 	isOwner := scopes.IsDirectOwner(ctx)
 	ctx = authz.WithSystemBypass(ctx, pluginBypassReason)
 	err := m.runInTx(ctx, func(txCtx context.Context) error {
+		if err := m.lockInstallation(txCtx, id); err != nil {
+			return err
+		}
 		row, err := m.oneRecord(txCtx, id)
 		if err != nil {
 			return err
@@ -762,6 +776,9 @@ func (m *Manager) UpdateSettings(ctx context.Context, id int, priority int, conf
 			return xerrors.ForbiddenError("only the Owner can configure a plugin with sql access")
 		}
 		config = keepSecretValues(row.Manifest.ConfigSchema, row.Config, config)
+		if err := restoreSecretLists(row.Manifest.ConfigSchema, row.Config, config, row.ConfigRevision); err != nil {
+			return err
+		}
 		if err := validateStoredConfig(row.Manifest.ConfigSchema, config); err != nil {
 			return err
 		}
@@ -773,6 +790,7 @@ func (m *Manager) UpdateSettings(ctx context.Context, id int, priority int, conf
 		return m.client(txCtx).Plugin.UpdateOneID(id).
 			SetPriority(priority).
 			SetConfig(config).
+			SetConfigRevision(uuid.NewString()).
 			Exec(txCtx)
 	})
 	if err != nil {
@@ -791,7 +809,7 @@ func (m *Manager) Delete(ctx context.Context, id int) error {
 func (m *Manager) DeleteWithTables(ctx context.Context, id int, purgeTables bool) error {
 	ctx = authz.WithSystemBypass(ctx, pluginBypassReason)
 	err := m.runInTx(ctx, func(txCtx context.Context) error {
-		if err := m.lockTableInstallation(txCtx, id); err != nil {
+		if err := m.lockInstallation(txCtx, id); err != nil {
 			return err
 		}
 		row, err := m.oneRecord(txCtx, id)
@@ -1444,8 +1462,9 @@ type LoadedPlugin struct {
 	Status             RuntimeStatus
 	Reason             string
 
-	generation *Generation
-	resource   *pluginResource
+	generation     *Generation
+	resource       *pluginResource
+	configRevision string
 }
 
 // ResourceDir is the published UI directory, or empty when this row has no files loaded.
@@ -1682,6 +1701,7 @@ type pluginRecord struct {
 	Granted        []string
 	GrantedNetwork []string
 	Config         map[string]any
+	ConfigRevision string
 }
 
 func (row pluginRecord) loaded() *LoadedPlugin {
@@ -1707,6 +1727,7 @@ func (row pluginRecord) loaded() *LoadedPlugin {
 		GrantedPermissions: granted,
 		GrantedNetwork:     network,
 		Config:             config,
+		configRevision:     row.ConfigRevision,
 		PackageSHA256:      row.PackageSHA256,
 	}
 }
@@ -1729,6 +1750,7 @@ func (row pluginRecord) entity() *ent.Plugin {
 		GrantedPermissions: item.GrantedPermissions,
 		GrantedNetwork:     item.GrantedNetwork,
 		Config:             item.Config,
+		ConfigRevision:     row.ConfigRevision,
 	}
 }
 

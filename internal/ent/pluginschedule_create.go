@@ -11,6 +11,7 @@ import (
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	"entgo.io/ent/schema/field"
 	"github.com/looplj/axonhub/internal/ent/pluginschedule"
+	"github.com/looplj/axonhub/internal/objects"
 )
 
 // PluginScheduleCreate is the builder for creating a PluginSchedule entity.
@@ -103,6 +104,20 @@ func (_c *PluginScheduleCreate) SetNillableActiveRunID(v *int) *PluginScheduleCr
 	return _c
 }
 
+// SetQueuedRunID sets the "queued_run_id" field.
+func (_c *PluginScheduleCreate) SetQueuedRunID(v int) *PluginScheduleCreate {
+	_c.mutation.SetQueuedRunID(v)
+	return _c
+}
+
+// SetNillableQueuedRunID sets the "queued_run_id" field if the given value is not nil.
+func (_c *PluginScheduleCreate) SetNillableQueuedRunID(v *int) *PluginScheduleCreate {
+	if v != nil {
+		_c.SetQueuedRunID(*v)
+	}
+	return _c
+}
+
 // SetLeaseUntil sets the "lease_until" field.
 func (_c *PluginScheduleCreate) SetLeaseUntil(v int64) *PluginScheduleCreate {
 	_c.mutation.SetLeaseUntil(v)
@@ -114,6 +129,26 @@ func (_c *PluginScheduleCreate) SetNillableLeaseUntil(v *int64) *PluginScheduleC
 	if v != nil {
 		_c.SetLeaseUntil(*v)
 	}
+	return _c
+}
+
+// SetMaxConcurrency sets the "max_concurrency" field.
+func (_c *PluginScheduleCreate) SetMaxConcurrency(v int) *PluginScheduleCreate {
+	_c.mutation.SetMaxConcurrency(v)
+	return _c
+}
+
+// SetNillableMaxConcurrency sets the "max_concurrency" field if the given value is not nil.
+func (_c *PluginScheduleCreate) SetNillableMaxConcurrency(v *int) *PluginScheduleCreate {
+	if v != nil {
+		_c.SetMaxConcurrency(*v)
+	}
+	return _c
+}
+
+// SetPlans sets the "plans" field.
+func (_c *PluginScheduleCreate) SetPlans(v []objects.PluginTaskPlan) *PluginScheduleCreate {
+	_c.mutation.SetPlans(v)
 	return _c
 }
 
@@ -174,9 +209,17 @@ func (_c *PluginScheduleCreate) defaults() error {
 		v := pluginschedule.DefaultActiveRunID
 		_c.mutation.SetActiveRunID(v)
 	}
+	if _, ok := _c.mutation.QueuedRunID(); !ok {
+		v := pluginschedule.DefaultQueuedRunID
+		_c.mutation.SetQueuedRunID(v)
+	}
 	if _, ok := _c.mutation.LeaseUntil(); !ok {
 		v := pluginschedule.DefaultLeaseUntil
 		_c.mutation.SetLeaseUntil(v)
+	}
+	if _, ok := _c.mutation.MaxConcurrency(); !ok {
+		v := pluginschedule.DefaultMaxConcurrency
+		_c.mutation.SetMaxConcurrency(v)
 	}
 	return nil
 }
@@ -224,8 +267,14 @@ func (_c *PluginScheduleCreate) check() error {
 	if _, ok := _c.mutation.ActiveRunID(); !ok {
 		return &ValidationError{Name: "active_run_id", err: errors.New(`ent: missing required field "PluginSchedule.active_run_id"`)}
 	}
+	if _, ok := _c.mutation.QueuedRunID(); !ok {
+		return &ValidationError{Name: "queued_run_id", err: errors.New(`ent: missing required field "PluginSchedule.queued_run_id"`)}
+	}
 	if _, ok := _c.mutation.LeaseUntil(); !ok {
 		return &ValidationError{Name: "lease_until", err: errors.New(`ent: missing required field "PluginSchedule.lease_until"`)}
+	}
+	if _, ok := _c.mutation.MaxConcurrency(); !ok {
+		return &ValidationError{Name: "max_concurrency", err: errors.New(`ent: missing required field "PluginSchedule.max_concurrency"`)}
 	}
 	return nil
 }
@@ -282,9 +331,21 @@ func (_c *PluginScheduleCreate) createSpec() (*PluginSchedule, *sqlgraph.CreateS
 		_spec.SetField(pluginschedule.FieldActiveRunID, field.TypeInt, value)
 		_node.ActiveRunID = value
 	}
+	if value, ok := _c.mutation.QueuedRunID(); ok {
+		_spec.SetField(pluginschedule.FieldQueuedRunID, field.TypeInt, value)
+		_node.QueuedRunID = value
+	}
 	if value, ok := _c.mutation.LeaseUntil(); ok {
 		_spec.SetField(pluginschedule.FieldLeaseUntil, field.TypeInt64, value)
 		_node.LeaseUntil = value
+	}
+	if value, ok := _c.mutation.MaxConcurrency(); ok {
+		_spec.SetField(pluginschedule.FieldMaxConcurrency, field.TypeInt, value)
+		_node.MaxConcurrency = value
+	}
+	if value, ok := _c.mutation.Plans(); ok {
+		_spec.SetField(pluginschedule.FieldPlans, field.TypeJSON, value)
+		_node.Plans = value
 	}
 	return _node, _spec
 }
@@ -410,6 +471,24 @@ func (u *PluginScheduleUpsert) AddActiveRunID(v int) *PluginScheduleUpsert {
 	return u
 }
 
+// SetQueuedRunID sets the "queued_run_id" field.
+func (u *PluginScheduleUpsert) SetQueuedRunID(v int) *PluginScheduleUpsert {
+	u.Set(pluginschedule.FieldQueuedRunID, v)
+	return u
+}
+
+// UpdateQueuedRunID sets the "queued_run_id" field to the value that was provided on create.
+func (u *PluginScheduleUpsert) UpdateQueuedRunID() *PluginScheduleUpsert {
+	u.SetExcluded(pluginschedule.FieldQueuedRunID)
+	return u
+}
+
+// AddQueuedRunID adds v to the "queued_run_id" field.
+func (u *PluginScheduleUpsert) AddQueuedRunID(v int) *PluginScheduleUpsert {
+	u.Add(pluginschedule.FieldQueuedRunID, v)
+	return u
+}
+
 // SetLeaseUntil sets the "lease_until" field.
 func (u *PluginScheduleUpsert) SetLeaseUntil(v int64) *PluginScheduleUpsert {
 	u.Set(pluginschedule.FieldLeaseUntil, v)
@@ -425,6 +504,42 @@ func (u *PluginScheduleUpsert) UpdateLeaseUntil() *PluginScheduleUpsert {
 // AddLeaseUntil adds v to the "lease_until" field.
 func (u *PluginScheduleUpsert) AddLeaseUntil(v int64) *PluginScheduleUpsert {
 	u.Add(pluginschedule.FieldLeaseUntil, v)
+	return u
+}
+
+// SetMaxConcurrency sets the "max_concurrency" field.
+func (u *PluginScheduleUpsert) SetMaxConcurrency(v int) *PluginScheduleUpsert {
+	u.Set(pluginschedule.FieldMaxConcurrency, v)
+	return u
+}
+
+// UpdateMaxConcurrency sets the "max_concurrency" field to the value that was provided on create.
+func (u *PluginScheduleUpsert) UpdateMaxConcurrency() *PluginScheduleUpsert {
+	u.SetExcluded(pluginschedule.FieldMaxConcurrency)
+	return u
+}
+
+// AddMaxConcurrency adds v to the "max_concurrency" field.
+func (u *PluginScheduleUpsert) AddMaxConcurrency(v int) *PluginScheduleUpsert {
+	u.Add(pluginschedule.FieldMaxConcurrency, v)
+	return u
+}
+
+// SetPlans sets the "plans" field.
+func (u *PluginScheduleUpsert) SetPlans(v []objects.PluginTaskPlan) *PluginScheduleUpsert {
+	u.Set(pluginschedule.FieldPlans, v)
+	return u
+}
+
+// UpdatePlans sets the "plans" field to the value that was provided on create.
+func (u *PluginScheduleUpsert) UpdatePlans() *PluginScheduleUpsert {
+	u.SetExcluded(pluginschedule.FieldPlans)
+	return u
+}
+
+// ClearPlans clears the value of the "plans" field.
+func (u *PluginScheduleUpsert) ClearPlans() *PluginScheduleUpsert {
+	u.SetNull(pluginschedule.FieldPlans)
 	return u
 }
 
@@ -560,6 +675,27 @@ func (u *PluginScheduleUpsertOne) UpdateActiveRunID() *PluginScheduleUpsertOne {
 	})
 }
 
+// SetQueuedRunID sets the "queued_run_id" field.
+func (u *PluginScheduleUpsertOne) SetQueuedRunID(v int) *PluginScheduleUpsertOne {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.SetQueuedRunID(v)
+	})
+}
+
+// AddQueuedRunID adds v to the "queued_run_id" field.
+func (u *PluginScheduleUpsertOne) AddQueuedRunID(v int) *PluginScheduleUpsertOne {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.AddQueuedRunID(v)
+	})
+}
+
+// UpdateQueuedRunID sets the "queued_run_id" field to the value that was provided on create.
+func (u *PluginScheduleUpsertOne) UpdateQueuedRunID() *PluginScheduleUpsertOne {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.UpdateQueuedRunID()
+	})
+}
+
 // SetLeaseUntil sets the "lease_until" field.
 func (u *PluginScheduleUpsertOne) SetLeaseUntil(v int64) *PluginScheduleUpsertOne {
 	return u.Update(func(s *PluginScheduleUpsert) {
@@ -578,6 +714,48 @@ func (u *PluginScheduleUpsertOne) AddLeaseUntil(v int64) *PluginScheduleUpsertOn
 func (u *PluginScheduleUpsertOne) UpdateLeaseUntil() *PluginScheduleUpsertOne {
 	return u.Update(func(s *PluginScheduleUpsert) {
 		s.UpdateLeaseUntil()
+	})
+}
+
+// SetMaxConcurrency sets the "max_concurrency" field.
+func (u *PluginScheduleUpsertOne) SetMaxConcurrency(v int) *PluginScheduleUpsertOne {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.SetMaxConcurrency(v)
+	})
+}
+
+// AddMaxConcurrency adds v to the "max_concurrency" field.
+func (u *PluginScheduleUpsertOne) AddMaxConcurrency(v int) *PluginScheduleUpsertOne {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.AddMaxConcurrency(v)
+	})
+}
+
+// UpdateMaxConcurrency sets the "max_concurrency" field to the value that was provided on create.
+func (u *PluginScheduleUpsertOne) UpdateMaxConcurrency() *PluginScheduleUpsertOne {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.UpdateMaxConcurrency()
+	})
+}
+
+// SetPlans sets the "plans" field.
+func (u *PluginScheduleUpsertOne) SetPlans(v []objects.PluginTaskPlan) *PluginScheduleUpsertOne {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.SetPlans(v)
+	})
+}
+
+// UpdatePlans sets the "plans" field to the value that was provided on create.
+func (u *PluginScheduleUpsertOne) UpdatePlans() *PluginScheduleUpsertOne {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.UpdatePlans()
+	})
+}
+
+// ClearPlans clears the value of the "plans" field.
+func (u *PluginScheduleUpsertOne) ClearPlans() *PluginScheduleUpsertOne {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.ClearPlans()
 	})
 }
 
@@ -879,6 +1057,27 @@ func (u *PluginScheduleUpsertBulk) UpdateActiveRunID() *PluginScheduleUpsertBulk
 	})
 }
 
+// SetQueuedRunID sets the "queued_run_id" field.
+func (u *PluginScheduleUpsertBulk) SetQueuedRunID(v int) *PluginScheduleUpsertBulk {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.SetQueuedRunID(v)
+	})
+}
+
+// AddQueuedRunID adds v to the "queued_run_id" field.
+func (u *PluginScheduleUpsertBulk) AddQueuedRunID(v int) *PluginScheduleUpsertBulk {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.AddQueuedRunID(v)
+	})
+}
+
+// UpdateQueuedRunID sets the "queued_run_id" field to the value that was provided on create.
+func (u *PluginScheduleUpsertBulk) UpdateQueuedRunID() *PluginScheduleUpsertBulk {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.UpdateQueuedRunID()
+	})
+}
+
 // SetLeaseUntil sets the "lease_until" field.
 func (u *PluginScheduleUpsertBulk) SetLeaseUntil(v int64) *PluginScheduleUpsertBulk {
 	return u.Update(func(s *PluginScheduleUpsert) {
@@ -897,6 +1096,48 @@ func (u *PluginScheduleUpsertBulk) AddLeaseUntil(v int64) *PluginScheduleUpsertB
 func (u *PluginScheduleUpsertBulk) UpdateLeaseUntil() *PluginScheduleUpsertBulk {
 	return u.Update(func(s *PluginScheduleUpsert) {
 		s.UpdateLeaseUntil()
+	})
+}
+
+// SetMaxConcurrency sets the "max_concurrency" field.
+func (u *PluginScheduleUpsertBulk) SetMaxConcurrency(v int) *PluginScheduleUpsertBulk {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.SetMaxConcurrency(v)
+	})
+}
+
+// AddMaxConcurrency adds v to the "max_concurrency" field.
+func (u *PluginScheduleUpsertBulk) AddMaxConcurrency(v int) *PluginScheduleUpsertBulk {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.AddMaxConcurrency(v)
+	})
+}
+
+// UpdateMaxConcurrency sets the "max_concurrency" field to the value that was provided on create.
+func (u *PluginScheduleUpsertBulk) UpdateMaxConcurrency() *PluginScheduleUpsertBulk {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.UpdateMaxConcurrency()
+	})
+}
+
+// SetPlans sets the "plans" field.
+func (u *PluginScheduleUpsertBulk) SetPlans(v []objects.PluginTaskPlan) *PluginScheduleUpsertBulk {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.SetPlans(v)
+	})
+}
+
+// UpdatePlans sets the "plans" field to the value that was provided on create.
+func (u *PluginScheduleUpsertBulk) UpdatePlans() *PluginScheduleUpsertBulk {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.UpdatePlans()
+	})
+}
+
+// ClearPlans clears the value of the "plans" field.
+func (u *PluginScheduleUpsertBulk) ClearPlans() *PluginScheduleUpsertBulk {
+	return u.Update(func(s *PluginScheduleUpsert) {
+		s.ClearPlans()
 	})
 }
 
