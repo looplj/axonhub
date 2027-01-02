@@ -52,6 +52,7 @@ type BillingPolicy struct {
 	TokenTariffs      map[string]TokenTariff `json:"tokenTariffs,omitempty"`
 	Groups            []AccessGroup          `json:"accessGroups"`
 	MemberLimits      []MemberLimit          `json:"memberLimits"`
+	WindowQuotas      []WindowQuota          `json:"windowQuotas,omitempty"`
 }
 type ReservationInput struct {
 	OrganizationID, ProjectID, UserID, APIKeyID int
@@ -91,6 +92,9 @@ func normalizePolicy(p BillingPolicy) (BillingPolicy, error) {
 			return BillingPolicy{}, xerrors.ValidationError("member limits must have unique users")
 		}
 		memberLimitUsers[m.UserID] = true
+	}
+	if err := validateWindowQuotas(p.WindowQuotas, seen); err != nil {
+		return BillingPolicy{}, err
 	}
 	return p, nil
 }
@@ -349,6 +353,9 @@ func (s *OrganizationService) StartReservation(ctx context.Context, in Reservati
 		if err := decodeBillingPolicy(o.BillingPolicy, &current); err != nil {
 			return err
 		}
+		if _, err := normalizePolicy(current); err != nil {
+			return err
+		}
 		if r.QuotaScope == tokenQuotaScope {
 			tariff, ok := current.TokenTariffs[in.Model]
 			maximum, err := tariff.MaximumUnits()
@@ -442,7 +449,7 @@ func ReservationDebitReference(id string) string {
 
 // Settled usage is recorded once in the ledger. Only outstanding holds still
 // depend on reservation rows, which are local to the running instance.
-func accountUsage(ctx context.Context, db *ent.Client, in ReservationInput, allMembers bool, consume func(int, int64) error) error {
+func accountUsage(ctx context.Context, db *ent.Client, in ReservationInput, allMembers bool, consume func(int, int64, time.Time, bool) error) error {
 	const batch = 500
 	for cursor := 0; ; {
 		query := db.OrganizationEntry.Query().Where(organizationentry.OrganizationIDEQ(in.OrganizationID),
@@ -450,12 +457,12 @@ func accountUsage(ctx context.Context, db *ent.Client, in ReservationInput, allM
 		if !allMembers {
 			query.Where(organizationentry.ActorIDEQ(in.UserID))
 		}
-		rows, err := query.Select(organizationentry.FieldID, organizationentry.FieldActorID, organizationentry.FieldAmount).Order(ent.Asc(organizationentry.FieldID)).Limit(batch).All(ctx)
+		rows, err := query.Select(organizationentry.FieldID, organizationentry.FieldActorID, organizationentry.FieldAmount, organizationentry.FieldCreatedAt).Order(ent.Asc(organizationentry.FieldID)).Limit(batch).All(ctx)
 		if err != nil {
 			return err
 		}
 		for _, row := range rows {
-			if err := consume(row.ActorID, row.Amount); err != nil {
+			if err := consume(row.ActorID, row.Amount, row.CreatedAt, false); err != nil {
 				return err
 			}
 			cursor = row.ID
@@ -470,12 +477,12 @@ func accountUsage(ctx context.Context, db *ent.Client, in ReservationInput, allM
 		if !allMembers {
 			query.Where(organizationreservation.MemberIDEQ(in.UserID))
 		}
-		rows, err := query.Select(organizationreservation.FieldID, organizationreservation.FieldMemberID, organizationreservation.FieldAmount).Order(ent.Asc(organizationreservation.FieldID)).Limit(batch).All(ctx)
+		rows, err := query.Select(organizationreservation.FieldID, organizationreservation.FieldMemberID, organizationreservation.FieldAmount, organizationreservation.FieldCreatedAt).Order(ent.Asc(organizationreservation.FieldID)).Limit(batch).All(ctx)
 		if err != nil {
 			return err
 		}
 		for _, row := range rows {
-			if err := consume(row.MemberID, row.Amount); err != nil {
+			if err := consume(row.MemberID, row.Amount, row.CreatedAt, true); err != nil {
 				return err
 			}
 			cursor = row.ID
@@ -488,12 +495,17 @@ func accountUsage(ctx context.Context, db *ent.Client, in ReservationInput, allM
 
 // Admission includes the new hold. At dispatch it is already in the aggregate.
 func checkQuota(ctx context.Context, db *ent.Client, in ReservationInput, policy BillingPolicy, rate int64) error {
+	return checkQuotaAt(ctx, db, in, policy, rate, time.Now().UTC())
+}
+
+func checkQuotaAt(ctx context.Context, db *ent.Client, in ReservationInput, policy BillingPolicy, rate int64, now time.Time) error {
 	var limit int64
 	groupID := ""
+	memberGroups := make(map[int]string, len(policy.MemberLimits))
 	for _, member := range policy.MemberLimits {
+		memberGroups[member.UserID] = member.GroupID
 		if member.UserID == in.UserID {
 			limit, groupID = member.Limit, member.GroupID
-			break
 		}
 	}
 	if len(policy.Groups) != 0 && !slices.ContainsFunc(policy.Groups, func(group AccessGroup) bool {
@@ -501,11 +513,15 @@ func checkQuota(ctx context.Context, db *ent.Client, in ReservationInput, policy
 	}) {
 		return xerrors.ForbiddenError("model access denied")
 	}
-	if limit == 0 && policy.OrganizationLimit == 0 {
+	windows := applicableWindows(policy.WindowQuotas, groupID, now)
+	if limit == 0 && policy.OrganizationLimit == 0 && len(windows) == 0 {
 		return nil
 	}
+	allMembers := policy.OrganizationLimit > 0 || slices.ContainsFunc(windows, func(w windowUsage) bool {
+		return w.quota.Scope != QuotaUser
+	})
 	orgRemaining, memberRemaining := policy.OrganizationLimit, limit
-	if err := accountUsage(ctx, db, in, policy.OrganizationLimit > 0, func(memberID int, charge int64) error {
+	if err := accountUsage(ctx, db, in, allMembers, func(memberID int, charge int64, at time.Time, hold bool) error {
 		if charge < 0 {
 			return xerrors.ValidationError("invalid charge")
 		}
@@ -521,6 +537,18 @@ func checkQuota(ctx context.Context, db *ent.Client, in ReservationInput, policy
 			}
 			memberRemaining -= charge
 		}
+		for i := range windows {
+			w := &windows[i]
+			if w.quota.Scope == QuotaUser && memberID != in.UserID ||
+				w.quota.Scope == QuotaGroup && memberGroups[memberID] != w.quota.GroupID ||
+				!hold && (at.Unix() < w.start || at.Unix() >= w.end) {
+				continue
+			}
+			if charge > w.remaining {
+				return xerrors.ValidationError(string(w.quota.Scope) + " window quota exceeded")
+			}
+			w.remaining -= charge
+		}
 		return nil
 	}); err != nil {
 		return err
@@ -530,6 +558,11 @@ func checkQuota(ctx context.Context, db *ent.Client, in ReservationInput, policy
 	}
 	if limit > 0 && rate > memberRemaining {
 		return xerrors.ValidationError("member quota exceeded")
+	}
+	for _, w := range windows {
+		if rate > w.remaining {
+			return xerrors.ValidationError(string(w.quota.Scope) + " window quota exceeded")
+		}
 	}
 	return nil
 }
