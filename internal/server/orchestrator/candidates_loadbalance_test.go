@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 
 	"github.com/looplj/axonhub/internal/contexts"
@@ -493,4 +494,134 @@ func TestLoadBalancedSelector_Select_SingleChannel(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, result, 1)
 	require.Equal(t, ch.ID, result[0].Channel.ID)
+}
+
+func TestLoadBalancedSelector_ChannelAndRequestTraceStickyVeto(t *testing.T) {
+	ctx, client := setupTest(t)
+
+	project, err := client.Project.Create().
+		SetName("sticky-veto-project").
+		Save(ctx)
+	require.NoError(t, err)
+
+	highChannel, err := client.Channel.Create().
+		SetType(channel.TypeOpenai).
+		SetName("High Priority Primary").
+		SetBaseURL("https://primary.example.com/v1").
+		SetCredentials(objects.ChannelCredentials{APIKey: "primary-key"}).
+		SetSupportedModels([]string{"gpt-4"}).
+		SetDefaultTestModel("gpt-4").
+		SetStatus(channel.StatusEnabled).
+		SetOrderingWeight(100).
+		Save(ctx)
+	require.NoError(t, err)
+
+	fallbackChannel, err := client.Channel.Create().
+		SetType(channel.TypeOpenai).
+		SetName("Low Priority Fallback").
+		SetBaseURL("https://fallback.example.com/v1").
+		SetCredentials(objects.ChannelCredentials{APIKey: "fallback-key"}).
+		SetSupportedModels([]string{"gpt-4"}).
+		SetDefaultTestModel("gpt-4").
+		SetStatus(channel.StatusEnabled).
+		SetOrderingWeight(10).
+		SetSettings(&objects.ChannelSettings{
+			TraceStickyMode: lo.ToPtr(objects.TraceStickyModeDisabled),
+		}).
+		Save(ctx)
+	require.NoError(t, err)
+
+	thread, err := client.Thread.Create().
+		SetProjectID(project.ID).
+		SetThreadID("thread-sticky-veto").
+		Save(ctx)
+	require.NoError(t, err)
+
+	trace, err := client.Trace.Create().
+		SetProjectID(project.ID).
+		SetThreadID(thread.ID).
+		SetTraceID("trace-sticky-veto").
+		Save(ctx)
+	require.NoError(t, err)
+
+	stickyReq, err := client.Request.Create().
+		SetProjectID(project.ID).
+		SetTraceID(trace.ID).
+		SetModelID("gpt-4").
+		SetStatus("processing").
+		SetSource("api").
+		SetRequestBody([]byte(`{"model":"gpt-4","messages":[]}`)).
+		Save(ctx)
+	require.NoError(t, err)
+
+	ctx = contexts.WithThread(contexts.WithTrace(ctx, trace), thread)
+
+	channelService := newTestChannelServiceForChannels(client)
+	systemService := newTestSystemService(client)
+	requestService := newTestRequestServiceForChannels(client, systemService)
+	selector := newTestLoadBalancedSelector(channelService, client, systemService, requestService)
+	req := &llm.Request{Model: "gpt-4"}
+
+	t.Run("existing anchor pointing to disabled channel is vetoed immediately on read", func(t *testing.T) {
+		// Simulate an anchor written before fallbackChannel was switched to disabled.
+		requestService.AssignRequestChannel(ctx, stickyReq, fallbackChannel.ID)
+
+		result, err := selector.Select(ctx, req)
+		require.NoError(t, err)
+		require.Len(t, result, 2)
+		require.Equal(t, highChannel.ID, result[0].Channel.ID, "disabled sticky channel must not be pinned")
+		require.False(t, result[0].TraceSticky)
+	})
+
+	t.Run("request-scoped opt-out skips sticky read without affecting subsequent normal requests", func(t *testing.T) {
+		// Create a third medium-weight participating channel and pin it as the sticky anchor.
+		mediumChannel, err := client.Channel.Create().
+			SetType(channel.TypeOpenai).
+			SetName("Medium Participating").
+			SetBaseURL("https://medium.example.com/v1").
+			SetCredentials(objects.ChannelCredentials{APIKey: "medium-key"}).
+			SetSupportedModels([]string{"gpt-4"}).
+			SetDefaultTestModel("gpt-4").
+			SetStatus(channel.StatusEnabled).
+			SetOrderingWeight(50).
+			Save(ctx)
+		require.NoError(t, err)
+
+		channelService2 := newTestChannelServiceForChannels(client)
+		selector2 := newTestLoadBalancedSelector(channelService2, client, systemService, requestService)
+
+		requestService.AssignRequestChannel(ctx, stickyReq, mediumChannel.ID)
+
+		// Derived request opts out -> normal priority picks highChannel.
+		derivedCtx := contexts.WithTraceStickyDisabled(ctx, true)
+		derivedResult, err := selector2.Select(derivedCtx, req)
+		require.NoError(t, err)
+		require.Equal(t, highChannel.ID, derivedResult[0].Channel.ID)
+		require.False(t, derivedResult[0].TraceSticky)
+
+		// Next normal request on the same trace still hits mediumChannel.
+		normalResult, err := selector2.Select(ctx, req)
+		require.NoError(t, err)
+		require.Equal(t, mediumChannel.ID, normalResult[0].Channel.ID)
+		require.True(t, normalResult[0].TraceSticky)
+	})
+
+	t.Run("upper-layer disabled policy cannot be re-enabled by channel default", func(t *testing.T) {
+		disabledPolicy := systemService.RetryPolicyOrDefault(ctx)
+		disabledPolicy.TraceStickyMode = biz.TraceStickyDisabled
+		modelService := newTestModelService(client)
+		baseSelector := NewDefaultSelector(channelService, modelService, systemService)
+		loadBalancer := NewLoadBalancer(channelService, nil, NewWeightStrategy())
+		disabledSelector := WithTraceStickyLoadBalancedSelector(
+			baseSelector,
+			loadBalancer,
+			disabledPolicy,
+			requestService,
+		)
+
+		result, err := disabledSelector.Select(ctx, req)
+		require.NoError(t, err)
+		require.Equal(t, highChannel.ID, result[0].Channel.ID)
+		require.False(t, result[0].TraceSticky)
+	})
 }

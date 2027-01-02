@@ -355,3 +355,90 @@ func testRequestHooks(t *testing.T, manager *Manager, ctx context.Context) orche
 	require.NoError(t, err)
 	return hooks
 }
+
+func TestRequestHookRoutingDisableTraceSticky(t *testing.T) {
+	manager := newTestManager(t, newPluginDB(t))
+	installHook(t, manager, "acme.sticky-control", true, false, `
+export function onRequest(ctx, req) {
+  if (req.user === "disable-undefined") {
+    ctx.routing.disableTraceSticky();
+    return;
+  }
+  if (req.user === "disable-patch") {
+    ctx.routing.disableTraceSticky();
+    return { ...req, temperature: 0.25 };
+  }
+  if (req.user === "disable-throw") {
+    ctx.routing.disableTraceSticky();
+    throw new Error("abort");
+  }
+  if (req.user === "disable-reject") {
+    ctx.routing.disableTraceSticky();
+    ctx.reject(403, "blocked");
+  }
+  if (req.user === "disable-invalid-return") {
+    ctx.routing.disableTraceSticky();
+    return 123;
+  }
+  return;
+}
+`)
+
+	t.Run("commits when returning undefined", func(t *testing.T) {
+		ctx := contexts.WithRequestID(contexts.EnsureContainer(pluginCtx()), "req-sticky-undef")
+		middleware := testRequestHooks(t, manager, ctx).Request
+		t.Cleanup(middleware.OnProcessEnd)
+		hook := middleware.(*requestHookMiddleware)
+
+		_, err := hook.OnInboundLlmRequest(ctx, hookRequest(t, "disable-undefined"))
+		require.NoError(t, err)
+		require.True(t, contexts.IsTraceStickyDisabled(ctx))
+	})
+
+	t.Run("commits alongside request patch", func(t *testing.T) {
+		ctx := contexts.WithRequestID(contexts.EnsureContainer(pluginCtx()), "req-sticky-patch")
+		middleware := testRequestHooks(t, manager, ctx).Request
+		t.Cleanup(middleware.OnProcessEnd)
+		hook := middleware.(*requestHookMiddleware)
+
+		got, err := hook.OnInboundLlmRequest(ctx, hookRequest(t, "disable-patch"))
+		require.NoError(t, err)
+		require.InDelta(t, 0.25, lo.FromPtr(got.Temperature), 0.0001)
+		require.True(t, contexts.IsTraceStickyDisabled(ctx))
+	})
+
+	t.Run("discards on throw, reject, and invalid return", func(t *testing.T) {
+		for _, tc := range []struct {
+			user    string
+			wantErr bool
+		}{
+			{user: "disable-throw", wantErr: false},
+			{user: "disable-reject", wantErr: true},
+			{user: "disable-invalid-return", wantErr: false},
+		} {
+			ctx := contexts.WithRequestID(contexts.EnsureContainer(pluginCtx()), "req-sticky-"+tc.user)
+			middleware := testRequestHooks(t, manager, ctx).Request
+			t.Cleanup(middleware.OnProcessEnd)
+			hook := middleware.(*requestHookMiddleware)
+
+			_, err := hook.OnInboundLlmRequest(ctx, hookRequest(t, tc.user))
+			if tc.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			require.False(t, contexts.IsTraceStickyDisabled(ctx), "case %s must not commit sticky opt-out", tc.user)
+		}
+	})
+
+	t.Run("does not leak across requests", func(t *testing.T) {
+		ctx := contexts.WithRequestID(contexts.EnsureContainer(pluginCtx()), "req-sticky-normal")
+		middleware := testRequestHooks(t, manager, ctx).Request
+		t.Cleanup(middleware.OnProcessEnd)
+		hook := middleware.(*requestHookMiddleware)
+
+		_, err := hook.OnInboundLlmRequest(ctx, hookRequest(t, "normal"))
+		require.NoError(t, err)
+		require.False(t, contexts.IsTraceStickyDisabled(ctx))
+	})
+}

@@ -433,10 +433,12 @@ export const channelSettingsSchema = z.object({
     .optional(),
   apiKeyRoundRobinSwitchAfter: z.number().int().min(0).max(2147483647).optional().nullable(),
   quotaRoutingMode: z.enum(['INHERIT', 'IGNORE_QUOTA', 'REMOVE_ON_EXHAUSTED', 'BACKPRESSURE']).optional(),
+  traceStickyMode: z.enum(['default', 'disabled']).catch('default').nullable().optional(),
 });
 
 export type ChannelSettings = z.infer<typeof channelSettingsSchema>;
 export type ChannelQuotaRoutingMode = NonNullable<ChannelSettings['quotaRoutingMode']>;
+export type ChannelTraceStickyMode = 'default' | 'disabled';
 
 // Channel Model Entry
 export const channelModelEntrySchema = z.object({

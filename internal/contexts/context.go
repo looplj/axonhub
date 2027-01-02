@@ -13,8 +13,9 @@ type ContextKey string
 
 const (
 	// containerContextKey is used to store the context container in the context.
-	containerContextKey ContextKey = "context_container"
-	basePathContextKey  ContextKey = "base_path"
+	containerContextKey           ContextKey = "context_container"
+	basePathContextKey            ContextKey = "base_path"
+	traceStickyDisabledContextKey ContextKey = "trace_sticky_disabled"
 )
 
 // WithBasePath stores the configured public mount path for this request.
@@ -212,6 +213,43 @@ func GetRequestHookState(ctx context.Context) any {
 	container.mu.RLock()
 	defer container.mu.RUnlock()
 	return container.RequestHookState
+}
+
+// WithTraceStickyDisabled returns a derived context with the request-scoped
+// trace sticky opt-out flag set without mutating the parent context container.
+func WithTraceStickyDisabled(ctx context.Context, disabled bool) context.Context {
+	return context.WithValue(ctx, traceStickyDisabledContextKey, disabled)
+}
+
+// SetTraceStickyDisabled updates the request-scoped trace sticky opt-out flag
+// on the request container. The context must already carry a container.
+func SetTraceStickyDisabled(ctx context.Context, disabled bool) {
+	if ctx == nil {
+		return
+	}
+	container := getContainer(ctx)
+	container.mu.Lock()
+	container.TraceStickyDisabled = disabled
+	container.mu.Unlock()
+}
+
+// IsTraceStickyDisabled reports whether the current request opted out of
+// trace/thread sticky routing via a trusted request-scoped override or plugin
+// server middleware context.
+func IsTraceStickyDisabled(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	if disabled, ok := ctx.Value(traceStickyDisabledContextKey).(bool); ok {
+		return disabled
+	}
+	if GetPluginRequestContext(ctx).TraceStickyDisabled {
+		return true
+	}
+	container := getContainer(ctx)
+	container.mu.RLock()
+	defer container.mu.RUnlock()
+	return container.TraceStickyDisabled
 }
 
 // GetProjectID retrieves the project ID from the context.

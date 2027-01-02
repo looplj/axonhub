@@ -152,7 +152,7 @@ func (m *persistRequestExecutionMiddleware) OnOutboundRawRequest(ctx context.Con
 
 	// The request's terminal update persists the selected channel.
 	if state.Request != nil && state.Request.ChannelID != channel.ID {
-		state.RequestService.AssignRequestChannel(ctx, state.Request, channel.ID)
+		state.RequestService.AssignRequestChannelWithSticky(ctx, state.Request, channel.ID, channel.IsTraceStickyParticipant())
 	}
 
 	state.RequestExec = requestExec

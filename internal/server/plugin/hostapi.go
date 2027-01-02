@@ -39,22 +39,23 @@ const (
 // Its methods close over this value. alive is cleared when the call returns,
 // so a function saved on a module global cannot perform host work later.
 type hostCall struct {
-	manager        *Manager
-	rt             *moejs.Runtime
-	ctx            context.Context
-	pluginID       string
-	installationID int
-	export         string
-	alive          bool
-	granted        map[string]struct{}
-	network        []string
-	async          *callAsync
-	ioCtx          context.Context // Async HTTP is canceled after result delivery closes.
-	cancelIO       context.CancelFunc
-	writes         int
-	ctxValue       moejs.Value
-	result         InvokeResult
-	rejected       *requestRejectedError
+	manager            *Manager
+	rt                 *moejs.Runtime
+	ctx                context.Context
+	pluginID           string
+	installationID     int
+	export             string
+	alive              bool
+	granted            map[string]struct{}
+	network            []string
+	async              *callAsync
+	ioCtx              context.Context // Async HTTP is canceled after result delivery closes.
+	cancelIO           context.CancelFunc
+	writes             int
+	ctxValue           moejs.Value
+	result             InvokeResult
+	rejected           *requestRejectedError
+	disableTraceSticky bool
 }
 
 // requestRejectedError is the host-side mark set by a legal ctx.reject.
@@ -144,6 +145,15 @@ func (h *hostCall) build(in callExportInput) (moejs.Value, error) {
 			return moejs.Undefined(), err
 		}
 	}
+	if in.allowRoutingControl {
+		routing := realm.NewObject()
+		if err := defineHostFn(h.rt, routing, "disableTraceSticky", 0, h.routingDisableTraceSticky); err != nil {
+			return moejs.Undefined(), err
+		}
+		if err := defineValue(h.rt, ctxObj, "routing", engine.ObjectValue(routing)); err != nil {
+			return moejs.Undefined(), err
+		}
+	}
 	if err := h.attachEventAPI(ctxObj); err != nil {
 		return moejs.Undefined(), err
 	}
@@ -195,6 +205,14 @@ func (h *hostCall) reject(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (mo
 	}
 	h.rejected = &requestRejectedError{status: int(status), message: message}
 	return moejs.Undefined(), h.throwControl(message)
+}
+
+func (h *hostCall) routingDisableTraceSticky(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
+	if err := h.enter(false); err != nil {
+		return moejs.Undefined(), err
+	}
+	h.disableTraceSticky = true
+	return moejs.Undefined(), nil
 }
 
 func (h *hostCall) throwControl(message string) error {

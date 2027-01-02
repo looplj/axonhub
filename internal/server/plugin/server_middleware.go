@@ -29,6 +29,7 @@ import (
 
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/log"
+	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/pkg/xerrors"
 )
 
@@ -358,6 +359,24 @@ func (s serverMiddlewareContext) merge(pluginID string, changes map[string]map[s
 }
 
 func (s *serverMiddlewareContext) setIdentity(name string, raw json.RawMessage) (string, error) {
+	if name == "traceStickyMode" {
+		var value string
+		if len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &value) != nil {
+			return "", fmt.Errorf("axonhub request context %s must be a string", name)
+		}
+		value = strings.TrimSpace(value)
+		normalized := objects.NormalizeRoutingPolicyValue(value)
+		if !objects.IsValidChannelTraceStickyMode(normalized) {
+			return "", fmt.Errorf("axonhub request context %s must be %q or %q",
+				name, objects.RoutingPolicyDefault, objects.TraceStickyModeDisabled)
+		}
+		if normalized == objects.TraceStickyModeDisabled {
+			s.metadata.TraceStickyDisabled = true
+			return normalized, nil
+		}
+		return "", nil
+	}
+
 	var target *string
 	switch name {
 	case "threadId":

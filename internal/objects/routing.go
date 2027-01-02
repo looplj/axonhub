@@ -50,6 +50,16 @@ func IsValidTraceStickyMode(value string) bool {
 	}
 }
 
+func IsValidChannelTraceStickyMode(value string) bool {
+	switch NormalizeRoutingPolicyValue(value) {
+	case RoutingPolicyDefault,
+		TraceStickyModeDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *ModelSettings) NormalizeRoutingPolicy() {
 	if s == nil {
 		return

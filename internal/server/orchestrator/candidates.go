@@ -825,7 +825,7 @@ func (s *LoadBalancedSelector) selectCandidates(ctx context.Context, req *llm.Re
 	}
 
 	stickyID, stickyOK := 0, false
-	if traceStickyMode == biz.TraceStickyPreferPreviousChannel {
+	if traceStickyMode == biz.TraceStickyPreferPreviousChannel && !contexts.IsTraceStickyDisabled(ctx) {
 		stickyID, stickyOK = s.resolveStickyChannelID(ctx, req, candidates)
 	}
 
@@ -905,7 +905,7 @@ func (s *LoadBalancedSelector) resolveStickyChannelID(
 		}
 		for _, candidate := range candidateSets[0] {
 			if candidate != nil && candidate.Channel != nil && candidate.Channel.ID == channelID {
-				return true
+				return candidate.Channel.IsTraceStickyParticipant()
 			}
 		}
 		return false

@@ -8,9 +8,11 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 
 	"github.com/looplj/axonhub/internal/authz"
+	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/channel"
 	"github.com/looplj/axonhub/internal/ent/enttest"
@@ -247,4 +249,78 @@ func TestRequestService_PreviousChannelCacheNotClearedIfDifferentChannelSelected
 	cachedThreadChannelID, err := service.GetPreviousChannelIDByThread(ctx, threadEntity.ID)
 	require.NoError(t, err)
 	require.Equal(t, differentChannelID, cachedThreadChannelID)
+}
+
+func TestRequestService_AssignRequestChannelWithSticky_DisabledChannelPreservesAuditAndExistingAnchor(t *testing.T) {
+	cacheConfig := xcache.Config{Mode: xcache.ModeMemory}
+	ctx, client, service := newRequestStickyTestService(t, cacheConfig, cacheConfig)
+	threadEntity, traceEntity, primaryChannel := createRequestStickyScope(t, ctx, client)
+
+	fallbackChannel, err := client.Channel.Create().
+		SetType(channel.TypeOpenai).
+		SetName("Fallback Channel").
+		SetBaseURL("https://fallback.example.com/v1").
+		SetCredentials(objects.ChannelCredentials{APIKey: "fallback-key"}).
+		SetSupportedModels([]string{"gpt-4"}).
+		SetDefaultTestModel("gpt-4").
+		SetStatus(channel.StatusEnabled).
+		SetSettings(&objects.ChannelSettings{TraceStickyMode: lo.ToPtr(objects.TraceStickyModeDisabled)}).
+		Save(ctx)
+	require.NoError(t, err)
+
+	// 1. Primary channel writes trace and thread anchors.
+	req1 := createStickyRequest(t, ctx, client, traceEntity.ID, 0, request.StatusProcessing, time.Now())
+	service.AssignRequestChannelWithSticky(ctx, req1, primaryChannel.ID, true)
+	require.Equal(t, primaryChannel.ID, req1.ChannelID)
+
+	// 2. Fallback channel (sticky disabled) records req.ChannelID for audit but does not overwrite anchors.
+	req2 := createStickyRequest(t, ctx, client, traceEntity.ID, 0, request.StatusProcessing, time.Now())
+	service.AssignRequestChannelWithSticky(ctx, req2, fallbackChannel.ID, false)
+	require.Equal(t, fallbackChannel.ID, req2.ChannelID)
+
+	gotTrace, err := service.GetPreviousChannelID(ctx, traceEntity.ID)
+	require.NoError(t, err)
+	require.Equal(t, primaryChannel.ID, gotTrace)
+
+	gotThread, err := service.GetPreviousChannelIDByThread(ctx, threadEntity.ID)
+	require.NoError(t, err)
+	require.Equal(t, primaryChannel.ID, gotThread)
+
+	// 3. Even if the fallback request fails, primary channel's anchors remain intact.
+	require.NoError(t, service.UpdateRequestStatusFromError(ctx, req2, errors.New("fallback failed"), nil))
+
+	gotTrace, err = service.GetPreviousChannelID(ctx, traceEntity.ID)
+	require.NoError(t, err)
+	require.Equal(t, primaryChannel.ID, gotTrace)
+
+	gotThread, err = service.GetPreviousChannelIDByThread(ctx, threadEntity.ID)
+	require.NoError(t, err)
+	require.Equal(t, primaryChannel.ID, gotThread)
+}
+
+func TestRequestService_RequestScopedTraceStickyDisabledSkipsWriteAndFailureClear(t *testing.T) {
+	cacheConfig := xcache.Config{Mode: xcache.ModeMemory}
+	ctx, client, service := newRequestStickyTestService(t, cacheConfig, cacheConfig)
+	threadEntity, traceEntity, primaryChannel := createRequestStickyScope(t, ctx, client)
+
+	// Establish anchor on primaryChannel.
+	req1 := createStickyRequest(t, ctx, client, traceEntity.ID, 0, request.StatusProcessing, time.Now())
+	service.AssignRequestChannel(ctx, req1, primaryChannel.ID)
+
+	// Derived request opts out of trace stickiness: records ChannelID, skips anchor write,
+	// and does not clear primaryChannel's anchor if the derived request fails on primaryChannel.
+	derivedCtx := contexts.WithTraceStickyDisabled(ctx, true)
+	derivedReq := createStickyRequest(t, derivedCtx, client, traceEntity.ID, 0, request.StatusProcessing, time.Now())
+	service.AssignRequestChannel(derivedCtx, derivedReq, primaryChannel.ID)
+	require.Equal(t, primaryChannel.ID, derivedReq.ChannelID)
+
+	require.NoError(t, service.UpdateRequestStatusFromError(derivedCtx, derivedReq, errors.New("derived failed"), nil))
+
+	gotTrace, err := service.GetPreviousChannelID(ctx, traceEntity.ID)
+	require.NoError(t, err)
+	require.Equal(t, primaryChannel.ID, gotTrace)
+
+	gotThread, err := service.GetPreviousChannelIDByThread(ctx, threadEntity.ID)
+	require.NoError(t, err)
+	require.Equal(t, primaryChannel.ID, gotThread)
 }

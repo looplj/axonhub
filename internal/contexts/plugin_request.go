@@ -16,9 +16,10 @@ const pluginRequestContextKey ContextKey = "plugin_request_context"
 
 // PluginRequestContext is an immutable snapshot published by server middleware.
 type PluginRequestContext struct {
-	JSON     json.RawMessage
-	ThreadID string
-	TraceID  string
+	JSON                json.RawMessage
+	ThreadID            string
+	TraceID             string
+	TraceStickyDisabled bool
 }
 
 func WithPluginRequestContext(ctx context.Context, metadata PluginRequestContext) context.Context {

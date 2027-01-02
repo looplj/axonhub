@@ -377,3 +377,35 @@ func serverMiddlewareManifest(id string, handlers []string, llmHooks bool) strin
 	raw, _ := json.Marshal(manifest)
 	return string(raw)
 }
+
+func TestServerMiddlewareTraceStickyMode(t *testing.T) {
+	m := newTestManager(t, newPluginDB(t))
+	installServerMiddleware(t, m, "example.sticky", []string{"invalidMode", "disableSticky"}, false, `
+export function invalidMode(ctx, req) {
+  if (req.headers["x-test-case"]?.[0] === "invalid") {
+    return { context: { axonhub: { traceStickyMode: "prefer_previous_channel" } } };
+  }
+}
+export function disableSticky(ctx, req) {
+  if (req.headers["x-test-case"]?.[0] === "disable") {
+    return { context: { axonhub: { traceStickyMode: "disabled" } } };
+  }
+}
+`)
+
+	t.Run("valid disabled mode opts request out of trace stickiness", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil).WithContext(contexts.EnsureContainer(t.Context()))
+		req.Header.Set("X-Test-Case", "disable")
+		got, rejection := m.RunServerMiddleware(req)
+		require.Nil(t, rejection)
+		require.True(t, contexts.IsTraceStickyDisabled(got.Context()))
+	})
+
+	t.Run("invalid mode fails validation and leaves trace stickiness enabled", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil).WithContext(contexts.EnsureContainer(t.Context()))
+		req.Header.Set("X-Test-Case", "invalid")
+		got, rejection := m.RunServerMiddleware(req)
+		require.Nil(t, rejection)
+		require.False(t, contexts.IsTraceStickyDisabled(got.Context()))
+	})
+}

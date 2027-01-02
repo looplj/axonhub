@@ -47,18 +47,19 @@ var (
 // HostRequest and HostAttempt are optional JSON objects placed on ctx.
 // AllowReject adds ctx.reject for onRequest and server middleware.
 type InvokeRequest struct {
-	InstallationID int
-	Export         string
-	Args           json.RawMessage
-	State          json.RawMessage
-	Config         map[string]any
-	Timeout        time.Duration
-	Generation     *Generation
-	BorrowWait     time.Duration
-	ValidateReturn func(json.RawMessage) error
-	HostRequest    json.RawMessage
-	HostAttempt    json.RawMessage
-	AllowReject    bool
+	InstallationID      int
+	Export              string
+	Args                json.RawMessage
+	State               json.RawMessage
+	Config              map[string]any
+	Timeout             time.Duration
+	Generation          *Generation
+	BorrowWait          time.Duration
+	ValidateReturn      func(json.RawMessage) error
+	HostRequest         json.RawMessage
+	HostAttempt         json.RawMessage
+	AllowReject         bool
+	AllowRoutingControl bool
 
 	serverMiddleware   bool
 	backgroundTask     bool
@@ -69,8 +70,9 @@ type InvokeRequest struct {
 // Value is omitted when the export returns undefined.
 // State is the ctx.state to commit.
 type InvokeResult struct {
-	Value json.RawMessage
-	State json.RawMessage
+	Value              json.RawMessage
+	State              json.RawMessage
+	DisableTraceSticky bool
 }
 
 // Invoke borrows a runtime for one call and returns it unless the runtime was interrupted.
@@ -158,19 +160,20 @@ func (m *Manager) Invoke(ctx context.Context, req InvokeRequest) (InvokeResult, 
 	defer func() { exec.release(vm, discard) }()
 
 	result, callErr, discard := m.callExport(ctx, vm, callExportInput{
-		pluginID:           loaded.PluginID,
-		installationID:     req.InstallationID,
-		export:             req.Export,
-		args:               req.Args,
-		state:              state,
-		config:             config,
-		timeout:            req.Timeout,
-		granted:            loaded.GrantedPermissions,
-		network:            loaded.GrantedNetwork,
-		requestJSON:        req.HostRequest,
-		attemptJSON:        req.HostAttempt,
-		requestContextJSON: req.requestContextJSON,
-		allowReject:        req.AllowReject,
+		pluginID:            loaded.PluginID,
+		installationID:      req.InstallationID,
+		export:              req.Export,
+		args:                req.Args,
+		state:               state,
+		config:              config,
+		timeout:             req.Timeout,
+		granted:             loaded.GrantedPermissions,
+		network:             loaded.GrantedNetwork,
+		requestJSON:         req.HostRequest,
+		attemptJSON:         req.HostAttempt,
+		requestContextJSON:  req.requestContextJSON,
+		allowReject:         req.AllowReject,
+		allowRoutingControl: req.AllowRoutingControl,
 	})
 	if callErr != nil {
 		if countsAsCallFailure(callErr) {
@@ -191,19 +194,20 @@ func (m *Manager) Invoke(ctx context.Context, req InvokeRequest) (InvokeResult, 
 }
 
 type callExportInput struct {
-	pluginID           string
-	installationID     int
-	export             string
-	args               json.RawMessage
-	state              json.RawMessage
-	config             json.RawMessage
-	timeout            time.Duration
-	granted            []string
-	network            []string
-	requestJSON        json.RawMessage
-	attemptJSON        json.RawMessage
-	requestContextJSON json.RawMessage
-	allowReject        bool
+	pluginID            string
+	installationID      int
+	export              string
+	args                json.RawMessage
+	state               json.RawMessage
+	config              json.RawMessage
+	timeout             time.Duration
+	granted             []string
+	network             []string
+	requestJSON         json.RawMessage
+	attemptJSON         json.RawMessage
+	requestContextJSON  json.RawMessage
+	allowReject         bool
+	allowRoutingControl bool
 }
 
 func (m *Manager) callExport(ctx context.Context, vm *pluginVM, in callExportInput) (InvokeResult, error, bool) {
@@ -301,7 +305,11 @@ func (h *hostCall) accept(value moejs.Value) (bool, error) {
 	if err != nil {
 		return h.end(isFatalRuntime(err), callFailed(err))
 	}
-	h.result = InvokeResult{Value: raw, State: state}
+	h.result = InvokeResult{
+		Value:              raw,
+		State:              state,
+		DisableTraceSticky: h.disableTraceSticky,
+	}
 	return h.end(false, nil)
 }
 
