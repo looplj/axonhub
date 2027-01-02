@@ -943,3 +943,158 @@ func TestQuotaKey_GraphqlTransactionContextReleasesQuotaDisablesAfterCommit(t *t
 	require.Equal(t, channel.StatusEnabled, switched.Status)
 	require.Nil(t, switched.AutoDisabledAt)
 }
+
+// updateKeys edits a channel's keys the way the channel form does.
+func (e *quotaKeyTestEnv) updateKeys(t *testing.T, id int, keys ...string) {
+	t.Helper()
+
+	_, err := e.channels.UpdateChannel(e.ctx, id, &ent.UpdateChannelInput{
+		Credentials: &objects.ChannelCredentials{APIKeys: keys},
+	})
+	require.NoError(t, err)
+}
+
+// waitRefreshed waits for the background check a key edit starts.
+func (e *quotaKeyTestEnv) waitRefreshed(t *testing.T, requests int) {
+	t.Helper()
+
+	require.Eventually(t, func() bool { return e.server.requestCount() >= requests }, 5*time.Second, 10*time.Millisecond)
+	// The check holds the quota mutex until its results are stored.
+	e.quota.mu.Lock()
+	defer e.quota.mu.Unlock()
+}
+
+func TestQuotaKey_ReplacingTheKeyRefreshesQuotaImmediately(t *testing.T) {
+	env := setupQuotaKeyTestEnv(t)
+	ch := env.createOpenCodeChannel(t, quotaTestKeyA)
+
+	env.server.usage(quotaTestKeyA, 100, 10, 10)
+	env.poll(t)
+	require.Equal(t, []string{quotaTestKeyA}, quotaOwnedKeys(env.reload(t, ch.ID)))
+
+	env.server.usage(quotaTestKeyB, 10, 10, 10)
+	before := env.server.requestCount()
+	env.updateKeys(t, ch.ID, quotaTestKeyB)
+	env.waitRefreshed(t, before+1)
+
+	updated := env.reload(t, ch.ID)
+	require.Empty(t, quotaOwnedKeys(updated))
+	require.Equal(t, channel.StatusEnabled, updated.Status)
+
+	status, err := env.client.ProviderQuotaStatus.Query().Only(env.ctx)
+	require.NoError(t, err)
+	require.Equal(t, providerquotastatus.StatusAvailable, status.Status)
+}
+
+func TestQuotaKey_AddingAKeyRecoversAnExhaustedChannel(t *testing.T) {
+	env := setupQuotaKeyTestEnv(t)
+	ch := env.createOpenCodeChannel(t, quotaTestKeyA)
+
+	env.server.usage(quotaTestKeyA, 100, 10, 10)
+	env.poll(t)
+	require.NotNil(t, env.reload(t, ch.ID).AutoDisabledAt)
+
+	env.server.usage(quotaTestKeyB, 10, 10, 10)
+	before := env.server.requestCount()
+	env.updateKeys(t, ch.ID, quotaTestKeyA, quotaTestKeyB)
+	env.waitRefreshed(t, before+2)
+
+	updated := env.reload(t, ch.ID)
+	require.Equal(t, []string{quotaTestKeyA}, quotaOwnedKeys(updated), "the exhausted key stays parked")
+	require.Equal(t, channel.StatusEnabled, updated.Status)
+	require.Nil(t, updated.AutoDisabledAt)
+}
+
+func TestQuotaKey_ReplacingTheKeyDropsOldStateEvenWhenTheCheckFails(t *testing.T) {
+	env := setupQuotaKeyTestEnv(t)
+	ch := env.createOpenCodeChannel(t, quotaTestKeyA)
+
+	env.server.usage(quotaTestKeyA, 100, 10, 10)
+	env.poll(t)
+
+	env.server.fail(quotaTestKeyB)
+	before := env.server.requestCount()
+	env.updateKeys(t, ch.ID, quotaTestKeyB)
+	env.waitRefreshed(t, before+1)
+
+	updated := env.reload(t, ch.ID)
+	require.Empty(t, quotaOwnedKeys(updated))
+	require.Equal(t, channel.StatusEnabled, updated.Status)
+
+	status, err := env.client.ProviderQuotaStatus.Query().Only(env.ctx)
+	require.NoError(t, err)
+	require.NotEqual(t, providerquotastatus.StatusExhausted, status.Status)
+}
+
+// A scheduled pass can check the new key between the edit and the background
+// refresh; what it recorded must survive the refresh.
+func TestQuotaKey_RefreshAfterReplacementKeepsANewerDisable(t *testing.T) {
+	env := setupQuotaKeyTestEnv(t)
+	ch := env.createOpenCodeChannel(t, quotaTestKeyB)
+
+	env.server.usage(quotaTestKeyB, 100, 10, 10)
+	env.poll(t)
+	require.Equal(t, []string{quotaTestKeyB}, quotaOwnedKeys(env.reload(t, ch.ID)))
+
+	env.server.fail(quotaTestKeyB)
+	before := env.server.requestCount()
+	env.channels.refreshProviderQuota(env.ctx, ch.ID, true)
+	env.waitRefreshed(t, before+1)
+
+	require.Equal(t, []string{quotaTestKeyB}, quotaOwnedKeys(env.reload(t, ch.ID)))
+}
+
+func TestQuotaKey_GraphqlTransactionContextRefreshReleasesReplacedKey(t *testing.T) {
+	env := setupQuotaKeyTestEnv(t)
+	ch := env.createOpenCodeChannel(t, quotaTestKeyA)
+
+	env.server.usage(quotaTestKeyA, 100, 10, 10)
+	env.poll(t)
+
+	tx, err := env.client.Tx(env.ctx)
+	require.NoError(t, err)
+	gqlCtx := ent.NewContext(ent.NewTxContext(env.ctx, tx), tx.Client())
+	_, err = tx.Channel.UpdateOneID(ch.ID).
+		SetCredentials(objects.ChannelCredentials{APIKeys: []string{quotaTestKeyB}}).
+		Save(gqlCtx)
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit())
+
+	env.server.fail(quotaTestKeyB)
+	before := env.server.requestCount()
+	env.channels.refreshProviderQuota(gqlCtx, ch.ID, true)
+	env.waitRefreshed(t, before+1)
+
+	updated := env.reload(t, ch.ID)
+	require.Empty(t, quotaOwnedKeys(updated))
+	require.Equal(t, channel.StatusEnabled, updated.Status)
+}
+
+func TestCompareQuotaKeys(t *testing.T) {
+	keys := func(k ...string) objects.ChannelCredentials { return objects.ChannelCredentials{APIKeys: k} }
+
+	for _, tc := range []struct {
+		name              string
+		previous, next    objects.ChannelCredentials
+		changed, replaced bool
+	}{
+		{name: "unchanged", previous: keys("a", "b"), next: keys("a", "b")},
+		{name: "reordered", previous: keys("a", "b"), next: keys("b", "a")},
+		{name: "legacy field moved", previous: objects.ChannelCredentials{APIKey: "a"}, next: keys("a")},
+		{name: "added", previous: keys("a"), next: keys("a", "b"), changed: true},
+		{name: "removed", previous: keys("a", "b"), next: keys("a"), changed: true},
+		{name: "replaced", previous: keys("a"), next: keys("b"), changed: true, replaced: true},
+		{name: "first key", previous: keys(), next: keys("a"), changed: true},
+		{name: "management key", previous: keys("a"), next: objects.ChannelCredentials{APIKeys: []string{"a"}, ManagementAPIKey: "m"}, changed: true},
+		{
+			name:     "management key replaced",
+			previous: objects.ChannelCredentials{APIKeys: []string{"a"}, ManagementAPIKey: "m"},
+			next:     objects.ChannelCredentials{APIKeys: []string{"a"}, ManagementAPIKey: "n"},
+			changed:  true, replaced: true,
+		},
+	} {
+		changed, replaced := compareQuotaKeys(tc.previous, tc.next)
+		require.Equal(t, tc.changed, changed, tc.name)
+		require.Equal(t, tc.replaced, replaced, tc.name)
+	}
+}
