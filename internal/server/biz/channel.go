@@ -96,6 +96,18 @@ type Channel struct {
 	apiKeyState *apiKeySelectionState
 }
 
+// IsTraceStickyParticipant reports whether this channel participates in
+// trace/thread sticky routing.
+func (c *Channel) IsTraceStickyParticipant() bool {
+	if c == nil {
+		return false
+	}
+	if c.Channel == nil {
+		return true
+	}
+	return c.Settings.IsTraceStickyParticipant()
+}
+
 type ChannelServiceParams struct {
 	fx.In
 
@@ -696,6 +708,10 @@ func (svc *ChannelService) createChannel(ctx context.Context, input ent.CreateCh
 			return nil, err
 		}
 
+		if err := NormalizeChannelTraceStickyMode(input.Settings); err != nil {
+			return nil, err
+		}
+
 		if err := ValidateTransformOptions(input.Settings); err != nil {
 			return nil, err
 		}
@@ -796,6 +812,23 @@ func ValidateMaxSingleChannelRetries(settings *objects.ChannelSettings) error {
 		return fmt.Errorf("invalid max single channel retries %d: must be between 0 and 65535", value)
 	}
 
+	return nil
+}
+
+// NormalizeChannelTraceStickyMode validates and normalizes ChannelSettings.TraceStickyMode.
+// Only "default" (or empty/system_default) and "disabled" are valid at the channel level.
+func NormalizeChannelTraceStickyMode(settings *objects.ChannelSettings) error {
+	if settings == nil || settings.TraceStickyMode == nil {
+		return nil
+	}
+
+	normalized := objects.NormalizeRoutingPolicyValue(*settings.TraceStickyMode)
+	if !objects.IsValidChannelTraceStickyMode(normalized) {
+		return fmt.Errorf("invalid channel traceStickyMode %q: must be %q or %q",
+			*settings.TraceStickyMode, objects.RoutingPolicyDefault, objects.TraceStickyModeDisabled)
+	}
+
+	settings.TraceStickyMode = lo.ToPtr(normalized)
 	return nil
 }
 
@@ -1092,6 +1125,10 @@ func (svc *ChannelService) UpdateChannel(ctx context.Context, id int, input *ent
 		}
 
 		if err := ValidateTransformOptions(input.Settings); err != nil {
+			return nil, err
+		}
+
+		if err := NormalizeChannelTraceStickyMode(input.Settings); err != nil {
 			return nil, err
 		}
 	}

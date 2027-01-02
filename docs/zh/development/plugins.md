@@ -392,6 +392,7 @@ export function resolveSessionTrace(ctx, request) {
 
 - `headers` 可包含 `set`（头名映射到非空字符串数组）和 `remove`（头名数组）。头名大小写不敏感，宿主先删除再替换，并保护凭证、转发和传输相关请求头。后续 handler 可读取修改后的值。
 - `context` 把命名空间映射到 JSON 对象。插件可以在自己的插件 ID 下写任意 JSON 字段，也可以在 `axonhub` 下提供 `threadId`、`traceId` 候选值。宿主去掉 ID 的首尾空白，限制为 255 字节并拒绝控制字符。插件自己的命名空间按字段合并，后写的值整体替换前值。宿主对每个 ID 采用首个非空候选值。显式追踪头优先，trace 的内置客户端识别也优先于候选值。之后的中间件和 LLM 钩子可以通过 `ctx.requestContext` 读取已提交的数据。
+- `context.axonhub.traceStickyMode` 让本次请求不使用 trace 粘性路由。可取 `"disabled"` 或 `"default"`（空字符串视为 `"default"`），其他值属于非法返回。`"disabled"` 对本次请求关闭 trace 粘性路由；`"default"` 交由渠道设置决定，且不会撤销之前的中间件或钩子已经做出的关闭。
 
 宿主在应用前校验每次返回。单次结果和累积 context 各有 64 KiB 限制。整条链共享 25 ms 预算，包括等待 VM。抛错、Promise 拒绝、非法返回或超时会丢弃本次修改，预算耗尽后用已生效的修改继续处理请求。插件可以调用 `ctx.reject(status, message)` 结束请求，宿主返回 400、403 或 429 的网关 JSON 错误。中间件 handler 的 `ctx.state` 随本次调用结束而释放，跨钩子传递的数据通过返回的 `context` 提交。
 
@@ -412,6 +413,7 @@ export function resolveSessionTrace(ctx, request) {
 | `ctx.attempt` | 仅 `onAttempt` |
 | `ctx.state` | 本次请求、本插件的 JSON 对象。`onRequest` 和 `onAttempt` 共享已提交的状态，即使换了一台 VM |
 | `ctx.reject(status, message)` | `onRequest` 和服务端中间件 |
+| `ctx.routing.disableTraceSticky()` | 仅 `onRequest`。对本次请求关闭 trace 粘性路由。只有钩子成功返回（`undefined` 或合法请求）时才生效；抛错、超时、非法返回或 `ctx.reject` 都会丢弃它。本次请求内无法再重新打开 |
 
 `ctx.state` 初始为 `{}`。LLM 请求和尝试钩子成功返回时提交，包括返回 `undefined`。抛错、超时、非法返回或 `ctx.reject` 会丢掉这次对 state 的修改。已经写入的 KV 不会撤回。
 

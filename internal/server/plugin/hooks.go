@@ -256,8 +256,9 @@ func (s *requestHookSession) callRequestHook(ctx context.Context, item *LoadedPl
 			}
 			return nil
 		},
-		HostRequest: s.requestJSON,
-		AllowReject: true,
+		HostRequest:         s.requestJSON,
+		AllowReject:         true,
+		AllowRoutingControl: true,
 	})
 	if errors.Is(err, errProtectedRewrite) {
 		s.manager.noteProtectedDrop(ctx, item, onRequestExport, string(request.APIFormat), protected)
@@ -268,6 +269,9 @@ func (s *requestHookSession) callRequestHook(ctx context.Context, item *LoadedPl
 	}
 	if len(bytes.TrimSpace(result.Value)) == 0 {
 		s.commitState(item.ID, result.State)
+		if result.DisableTraceSticky {
+			contexts.SetTraceStickyDisabled(ctx, true)
+		}
 		return request, nil
 	}
 	decoded.Stream = request.Stream
@@ -278,6 +282,9 @@ func (s *requestHookSession) callRequestHook(ctx context.Context, item *LoadedPl
 		s.noteRequestOverride(item)
 	}
 	s.commitState(item.ID, result.State)
+	if result.DisableTraceSticky {
+		contexts.SetTraceStickyDisabled(ctx, true)
+	}
 	return request, nil
 }
 

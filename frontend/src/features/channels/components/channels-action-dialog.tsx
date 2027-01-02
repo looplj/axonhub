@@ -96,6 +96,7 @@ import {
   ApiFormat,
   ChannelSettings,
   ChannelQuotaRoutingMode,
+  ChannelTraceStickyMode,
   RetryableErrorPattern,
   ModelPrice,
   createChannelInputSchema,
@@ -678,6 +679,7 @@ export function ChannelsActionDialog({
     return initialRow?.settings?.passThroughBody ?? null;
   });
   const [quotaRoutingMode, setQuotaRoutingMode] = useState<ChannelQuotaRoutingMode>(() => recallQuotaRoutingMode(initialRow?.settings));
+  const [traceStickyMode, setTraceStickyMode] = useState<ChannelTraceStickyMode>(() => initialRow?.settings?.traceStickyMode ?? 'default');
   const [retryableStatusCodesText, setRetryableStatusCodesText] = useState(() =>
     formatRetryableStatusCodes(initialRow?.settings?.retryableStatusCodes)
   );
@@ -1131,6 +1133,7 @@ export function ChannelsActionDialog({
     passThroughUserAgent,
     passThroughBody,
     quotaRoutingMode,
+    traceStickyMode,
     retryableStatusCodesText,
     retryableErrorPatternsText,
     maxSingleChannelRetriesText,
@@ -1873,6 +1876,7 @@ export function ChannelsActionDialog({
           // field when the patch omits it and carries the null clear through.
           providerQuota: settingsForSubmit?.providerQuota,
           ...quotaRoutingModeSettingsPatch(quotaRoutingMode),
+          traceStickyMode,
           ...(shouldUpdateModelProtocols
             ? { modelProtocols: getModelProtocolsForApiFormat(selectedApiFormat, supportedModels, existingModelProtocols) }
             : {}),
@@ -1948,6 +1952,7 @@ export function ChannelsActionDialog({
 
           responseTimeout,
           ...quotaRoutingModeSettingsPatch(quotaRoutingMode),
+          traceStickyMode,
           apiKeyStrategy,
           apiKeyRoundRobinSwitchAfter:
             apiKeyStrategy === 'round_robin' || apiKeyStrategy === 'round_robin_success' ? apiKeyRoundRobinSwitchAfter : null,
@@ -2426,6 +2431,7 @@ export function ChannelsActionDialog({
     setPassThroughBody(initialRow?.settings?.passThroughBody ?? null);
     setPreferResponsesWebSocket(undefined);
     setQuotaRoutingMode(recallQuotaRoutingMode(initialRow?.settings));
+    setTraceStickyMode(initialRow?.settings?.traceStickyMode ?? 'default');
     setRetryableStatusCodesText(formatRetryableStatusCodes(initialRow?.settings?.retryableStatusCodes));
     setRetryableErrorPatternsText(formatRetryableErrorPatterns(initialRow?.settings?.retryableErrorPatterns));
     setMaxSingleChannelRetriesText(formatMaxSingleChannelRetries(initialRow?.settings?.maxSingleChannelRetries));
@@ -3646,6 +3652,30 @@ export function ChannelsActionDialog({
                           </Select>
                           <FormDescription className='text-xs'>
                             {t(`channels.dialogs.fields.quotaRoutingMode.descriptions.${quotaRoutingMode}`)}
+                          </FormDescription>
+                        </div>
+                      </FormItem>
+
+                      <FormItem className='grid grid-cols-1 items-start gap-x-6 gap-y-2 md:grid-cols-8'>
+                        <FormLabel className='pt-2 font-medium md:col-span-2 md:text-right'>
+                          {t('channels.dialogs.fields.traceStickyMode.label')}
+                        </FormLabel>
+                        <div className='space-y-1 md:col-span-6'>
+                          <Select value={traceStickyMode} onValueChange={(value) => setTraceStickyMode(value as ChannelTraceStickyMode)}>
+                            <SelectTrigger data-testid='channel-trace-sticky-mode-select'>
+                              <SelectValue placeholder={t('channels.dialogs.fields.traceStickyMode.options.default')} />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value='default'>
+                                {t('channels.dialogs.fields.traceStickyMode.options.default')}
+                              </SelectItem>
+                              <SelectItem value='disabled'>
+                                {t('channels.dialogs.fields.traceStickyMode.options.disabled')}
+                              </SelectItem>
+                            </SelectContent>
+                          </Select>
+                          <FormDescription className='text-xs'>
+                            {t(`channels.dialogs.fields.traceStickyMode.descriptions.${traceStickyMode}`)}
                           </FormDescription>
                         </div>
                       </FormItem>

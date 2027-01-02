@@ -304,6 +304,21 @@ type ChannelSettings struct {
 	ProviderQuota *ChannelProviderQuotaSettings `json:"providerQuota,omitempty"`
 
 	QuotaRoutingMode QuotaRoutingMode `json:"quotaRoutingMode,omitempty"`
+
+	// TraceStickyMode controls whether this channel participates in trace/thread
+	// sticky routing. Nil or "default" inherits normal routing; "disabled" opts
+	// the channel out of both sticky reads and sticky anchor writes without
+	// affecting multi-key apiKeyStrategy.
+	TraceStickyMode *string `json:"traceStickyMode,omitempty"`
+}
+
+// IsTraceStickyParticipant reports whether this channel may be read from or
+// written to trace/thread sticky routing caches.
+func (s *ChannelSettings) IsTraceStickyParticipant() bool {
+	if s == nil || s.TraceStickyMode == nil {
+		return true
+	}
+	return NormalizeRoutingPolicyValue(*s.TraceStickyMode) != TraceStickyModeDisabled
 }
 
 // API key selection strategies for channels with multiple enabled keys.

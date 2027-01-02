@@ -1744,9 +1744,23 @@ func (s *RequestService) ClearStaleProcessingOnStartup(ctx context.Context) erro
 }
 
 // AssignRequestChannel records the channel selected for req and refreshes the trace and
-// thread affinity caches. The channel is persisted by the request's terminal update.
+// thread affinity caches unless the request opted out of trace stickiness.
+// The channel is persisted by the request's terminal update.
 func (s *RequestService) AssignRequestChannel(ctx context.Context, req *ent.Request, channelID int) {
+	s.AssignRequestChannelWithSticky(ctx, req, channelID, true)
+}
+
+// AssignRequestChannelWithSticky records the channel selected for req and,
+// when both allowStickyCache is true and the request has not opted out of
+// trace stickiness, refreshes the trace and thread affinity caches.
+func (s *RequestService) AssignRequestChannelWithSticky(ctx context.Context, req *ent.Request, channelID int, allowStickyCache bool) {
+	if req == nil {
+		return
+	}
 	req.ChannelID = channelID
+	if !allowStickyCache || contexts.IsTraceStickyDisabled(ctx) {
+		return
+	}
 	s.cachePreviousChannelForRequest(ctx, req)
 }
 
@@ -2192,7 +2206,7 @@ func (s *RequestService) setPreviousChannelCache(ctx context.Context, cacheKey s
 }
 
 func (s *RequestService) clearPreviousChannelForRequest(ctx context.Context, req *ent.Request) {
-	if req == nil || req.TraceID == 0 {
+	if req == nil || req.TraceID == 0 || contexts.IsTraceStickyDisabled(ctx) {
 		return
 	}
 

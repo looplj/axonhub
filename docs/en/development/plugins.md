@@ -399,6 +399,7 @@ Return `undefined` to continue, or an object with either of these fields:
 
 - `headers` accepts `set` (header names to non-empty string arrays) and `remove` (an array of names). Names are case-insensitive. The host applies removals before replacements and protects credential, forwarding, and transport headers. Later handlers see the updated values.
 - `context` maps namespaces to JSON objects. Write arbitrary JSON fields under your plugin ID, or supply `threadId` and `traceId` candidates under `axonhub`. IDs are trimmed, limited to 255 bytes, and cannot contain control characters. Your namespace merges by field, with later writes replacing the entire field. The host keeps the first non-empty candidate for each ID. Thread and trace resolution prefer explicit headers, and trace resolution also checks built-in client detection before the candidate. Later server handlers and LLM hooks can read the committed metadata through `ctx.requestContext` when present.
+- `context.axonhub.traceStickyMode` opts this request out of trace sticky routing. It accepts `"disabled"` or `"default"` (an empty string counts as `"default"`); any other value is an invalid result. `"disabled"` turns trace sticky routing off for the request. `"default"` leaves the channel setting in charge and does not undo an opt-out an earlier handler or hook already made.
 
 The host validates each result before applying it. Each result and the accumulated context have a 64 KiB limit. All handlers share a 25 ms budget, including VM acquisition. A throw, a rejected promise, an invalid result, or a timeout discards that handler's changes. When the budget expires, the request proceeds with the changes already applied. Call `ctx.reject(status, message)` with 400, 403, or 429 to terminate the request with a gateway JSON error. Handler-local `ctx.state` is discarded when the handler returns. Use the returned `context` to pass data to later hooks.
 
@@ -419,6 +420,7 @@ Use the `ctx` argument of the current call. Saving `ctx` or its methods on a mod
 | `ctx.attempt` | `onAttempt` only |
 | `ctx.state` | JSON object for this request and plugin. `onRequest` and `onAttempt` share committed state, including across VMs |
 | `ctx.reject(status, message)` | `onRequest` and server middleware |
+| `ctx.routing.disableTraceSticky()` | `onRequest` only. Turns trace sticky routing off for this request. It takes effect only when the hook returns successfully (`undefined` or a valid request); a throw, a timeout, an invalid return or `ctx.reject` discards it. Nothing turns it back on for the request |
 
 `ctx.state` starts as `{}`. The LLM request and attempt hooks commit it when the hook returns successfully, including `undefined`. A throw, a timeout, an illegal return, or `ctx.reject` drops this call's state edits. A KV write stays written.
 

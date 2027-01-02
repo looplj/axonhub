@@ -28,6 +28,10 @@ type contextContainer struct {
 	// RequestHookState is request-hook bookkeeping owned by the plugin package.
 	// The value is opaque here so contexts does not import the plugin manager.
 	RequestHookState any
+
+	// TraceStickyDisabled marks that the current request must neither read nor
+	// write trace/thread sticky routing anchors.
+	TraceStickyDisabled bool
 }
 
 // getContainer retrieves the existing container from context, or creates a new one and stores it in the context if it doesn't exist.

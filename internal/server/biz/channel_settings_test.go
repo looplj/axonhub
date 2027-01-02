@@ -233,3 +233,59 @@ func TestChannelService_UpdateChannelSettingsVersionGuard(t *testing.T) {
 	_, err = svc.UpdateChannel(withChannelExpectedVersion(ctx, stale), created.ID, &ent.UpdateChannelInput{Name: lo.ToPtr("Renamed")})
 	require.ErrorIs(t, err, ErrChannelUpdatedConcurrently)
 }
+
+func TestUpdateChannelSettingsInput_Apply_TraceStickyMode(t *testing.T) {
+	t.Run("absent traceStickyMode preserves stored value", func(t *testing.T) {
+		stored := &objects.ChannelSettings{
+			TraceStickyMode: lo.ToPtr(objects.TraceStickyModeDisabled),
+		}
+		patch := &UpdateChannelSettingsInput{ExtraModelPrefix: lo.ToPtr("anthropic")}
+		merged := patch.Apply(stored)
+		require.NotNil(t, merged.TraceStickyMode)
+		require.Equal(t, objects.TraceStickyModeDisabled, *merged.TraceStickyMode)
+	})
+
+	t.Run("present traceStickyMode replaces stored value", func(t *testing.T) {
+		stored := &objects.ChannelSettings{
+			TraceStickyMode: lo.ToPtr(objects.TraceStickyModeDisabled),
+		}
+		patch := &UpdateChannelSettingsInput{
+			TraceStickyMode: lo.ToPtr(objects.RoutingPolicyDefault),
+		}
+		merged := patch.Apply(stored)
+		require.NotNil(t, merged.TraceStickyMode)
+		require.Equal(t, objects.RoutingPolicyDefault, *merged.TraceStickyMode)
+	})
+}
+
+func TestNormalizeChannelTraceStickyMode(t *testing.T) {
+	t.Run("nil settings or nil field is allowed", func(t *testing.T) {
+		require.NoError(t, NormalizeChannelTraceStickyMode(nil))
+		settings := &objects.ChannelSettings{}
+		require.NoError(t, NormalizeChannelTraceStickyMode(settings))
+		require.True(t, settings.IsTraceStickyParticipant())
+	})
+
+	t.Run("empty and system_default normalize to default", func(t *testing.T) {
+		for _, raw := range []string{"", "default", "system_default"} {
+			settings := &objects.ChannelSettings{TraceStickyMode: lo.ToPtr(raw)}
+			require.NoError(t, NormalizeChannelTraceStickyMode(settings))
+			require.Equal(t, objects.RoutingPolicyDefault, *settings.TraceStickyMode)
+			require.True(t, settings.IsTraceStickyParticipant())
+		}
+	})
+
+	t.Run("disabled is accepted and opts out of stickiness", func(t *testing.T) {
+		settings := &objects.ChannelSettings{TraceStickyMode: lo.ToPtr(objects.TraceStickyModeDisabled)}
+		require.NoError(t, NormalizeChannelTraceStickyMode(settings))
+		require.Equal(t, objects.TraceStickyModeDisabled, *settings.TraceStickyMode)
+		require.False(t, settings.IsTraceStickyParticipant())
+	})
+
+	t.Run("prefer_previous_channel and unknown values are rejected", func(t *testing.T) {
+		for _, raw := range []string{objects.TraceStickyModePreferPreviousChannel, "bogus"} {
+			settings := &objects.ChannelSettings{TraceStickyMode: lo.ToPtr(raw)}
+			require.Error(t, NormalizeChannelTraceStickyMode(settings))
+		}
+	})
+}
