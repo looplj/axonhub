@@ -41,12 +41,13 @@ type RequestService struct {
 	organizations *OrganizationService
 	*AbstractService
 
-	SystemService        *SystemService
-	UsageLogService      *UsageLogService
-	DataStorageService   *DataStorageService
-	LiveStreamRegistry   *LiveStreamRegistry
-	previousChannelCache xcache.Cache[int]
-	metricClaims         *requestMetricClaims
+	SystemService         *SystemService
+	UsageLogService       *UsageLogService
+	DataStorageService    *DataStorageService
+	LiveStreamRegistry    *LiveStreamRegistry
+	previousChannelCache  xcache.Cache[int]
+	metricClaims          *requestMetricClaims
+	organizationAdmission sync.Map
 }
 
 // recordedMetricRequestsTTL bounds how long a claimed request ID is kept in
