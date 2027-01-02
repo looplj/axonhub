@@ -179,6 +179,47 @@ func EvaluateQuotaRoutingWithReset(
 	return RoutingOpen, ""
 }
 
+// IsExhaustionExpired reports whether every exhausted periodic window has a
+// trusted reset timestamp that has elapsed at or before now.
+func IsExhaustionExpired(limits []QuotaLimitStatus, providerType string, now time.Time) bool {
+	return routingExhaustionExpired(limits, providerType, now)
+}
+
+// ComputeRecoveryDueAt returns the earliest future reset timestamp across all
+// still-exhausted periodic windows. It returns nil if overallStatus is not
+// exhausted, if no exhausted window exists, if any exhausted window is a
+// non-resetting balance/credits limit, or if any exhausted window lacks a
+// reset timestamp.
+func ComputeRecoveryDueAt(overallStatus string, limits []QuotaLimitStatus, now time.Time) *time.Time {
+	if overallStatus != routingStatusExhausted {
+		return nil
+	}
+
+	var earliest *time.Time
+	exhaustedCount := 0
+	for _, limit := range limits {
+		if IsDisplayOnlyLimit(limit) || !routingLimitStatusExhausted(limit) {
+			continue
+		}
+		if IsBalanceLimit(limit) || limit.NextResetAt == nil {
+			return nil
+		}
+		exhaustedCount++
+		if limit.NextResetAt.After(now) {
+			if earliest == nil || limit.NextResetAt.Before(*earliest) {
+				t := *limit.NextResetAt
+				earliest = &t
+			}
+		}
+	}
+
+	if exhaustedCount == 0 {
+		return nil
+	}
+
+	return earliest
+}
+
 func routingExhaustionExpired(limits []QuotaLimitStatus, providerType string, now time.Time) bool {
 	exhaustedWindowCount := 0
 	for _, limit := range limits {

@@ -8,10 +8,10 @@ package gql
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"entgo.io/contrib/entgql"
 	"github.com/looplj/axonhub/internal/ent"
-	"github.com/looplj/axonhub/internal/ent/providerquotastatus"
 	"github.com/looplj/axonhub/internal/ent/request"
 	"github.com/looplj/axonhub/internal/ent/requestexecution"
 	"github.com/looplj/axonhub/internal/log"
@@ -112,17 +112,18 @@ func (r *channelResolver) ProviderQuotaStatus(ctx context.Context, obj *ent.Chan
 	if pqs == nil {
 		return nil, nil
 	}
-	if pqs.ProviderType == "" {
-		provider, err := obj.QueryProviderQuotaStatus().
-			Select(providerquotastatus.FieldProviderType).
-			Only(ctx)
+	// Ent loads only the columns a query selects, but the type check and the
+	// read normalization below need the type, status, quota data and probe
+	// fields, so a partial row is reloaded whole.
+	if pqs.ProviderType == "" || pqs.Status == "" || pqs.QuotaData == nil {
+		full, err := obj.QueryProviderQuotaStatus().Only(ctx)
 		if ent.IsNotFound(err) {
 			return nil, nil
 		}
 		if err != nil {
-			return nil, fmt.Errorf("failed to load provider quota type: %w", err)
+			return nil, fmt.Errorf("failed to load provider quota status: %w", err)
 		}
-		pqs.ProviderType = provider.ProviderType
+		pqs = full
 	}
 
 	if !biz.IsSupportedProviderQuotaType(pqs.ProviderType.String()) {
@@ -141,7 +142,7 @@ func (r *channelResolver) ProviderQuotaStatus(ctx context.Context, obj *ent.Chan
 		return nil, nil
 	}
 
-	return pqs, nil
+	return biz.NormalizeProviderQuotaStatusForRead(pqs, time.Now()), nil
 }
 
 // ID is the resolver for the id field.

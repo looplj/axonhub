@@ -69,6 +69,10 @@ type QuotaStatusChangedEvent struct {
 	ChannelStatus   string  // ch.Status.String()
 	PreviousStatus  string  // raw previous state before the save ("available"|"warning"|"exhausted"|"unknown"); transition logic used the last known non-unknown status
 	NewStatus       string  // "warning"|"exhausted"|"available"
+	ProbeStatus     string  // "healthy"|"error"|"stale"
+	LastSuccessAt   string  // RFC3339, "" when nil
+	LastErrorAt     string  // RFC3339, "" when nil
+	LastErrorCode   string  // stable probe error code, "" when healthy
 	UsageRatio      float64 // overall usage ratio; -1 when not derivable
 	NextResetAt     string  // RFC3339, "" when nil
 	Limits          []string
@@ -102,6 +106,10 @@ type WebhookRenderContext struct {
 	Quota struct {
 		PreviousStatus        string   `json:"previous_status"`
 		NewStatus             string   `json:"new_status"`
+		ProbeStatus           string   `json:"probe_status,omitempty"`
+		LastSuccessAt         string   `json:"last_success_at,omitempty"`
+		LastErrorAt           string   `json:"last_error_at,omitempty"`
+		LastErrorCode         string   `json:"last_error_code,omitempty"`
 		UsageRatio            float64  `json:"usage_ratio"`
 		UsagePercent          int      `json:"usage_percent"`
 		NextResetAt           string   `json:"next_reset_at"`
@@ -197,6 +205,10 @@ func (n *WebhookNotifier) notifyProviderQuotaEvent(ctx context.Context, eventNam
 	renderCtx.Channel.Status = event.ChannelStatus
 	renderCtx.Quota.PreviousStatus = event.PreviousStatus
 	renderCtx.Quota.NewStatus = event.NewStatus
+	renderCtx.Quota.ProbeStatus = event.ProbeStatus
+	renderCtx.Quota.LastSuccessAt = event.LastSuccessAt
+	renderCtx.Quota.LastErrorAt = event.LastErrorAt
+	renderCtx.Quota.LastErrorCode = event.LastErrorCode
 	renderCtx.Quota.UsageRatio = event.UsageRatio
 	renderCtx.Quota.UsagePercent = usagePercent
 	renderCtx.Quota.NextResetAt = event.NextResetAt

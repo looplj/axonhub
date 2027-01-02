@@ -43,6 +43,14 @@ const PROVIDER_QUOTA_STATUSES_QUERY = `
             quotaData
             providerType
             accountKey
+            probeStatus
+            lastProbeAt
+            lastSuccessAt
+            lastErrorAt
+            lastErrorCode
+            lastErrorMessage
+            consecutiveFailures
+            quotaRecoveryDueAt
           }
         }
       }
@@ -862,6 +870,14 @@ export type ProviderQuotaChannel = {
     limits: ProviderQuotaLimit[];
     /** Per-key results of a channel whose keys are independent quota accounts. */
     apiKeyQuotas: ProviderAPIKeyQuota[];
+    probeStatus?: 'healthy' | 'error' | 'stale';
+    lastProbeAt?: string | null;
+    lastSuccessAt?: string | null;
+    lastErrorAt?: string | null;
+    lastErrorCode?: string;
+    lastErrorMessage?: string;
+    consecutiveFailures?: number;
+    quotaRecoveryDueAt?: string | null;
   };
 } & (
   | {
@@ -1018,6 +1034,14 @@ type ProviderQuotaStatusNode = {
   quotaData: unknown;
   providerType: string;
   accountKey?: string | null;
+  probeStatus?: 'healthy' | 'error' | 'stale';
+  lastProbeAt?: string | null;
+  lastSuccessAt?: string | null;
+  lastErrorAt?: string | null;
+  lastErrorCode?: string | null;
+  lastErrorMessage?: string | null;
+  consecutiveFailures?: number | null;
+  quotaRecoveryDueAt?: string | null;
 };
 
 type QueryChannelNode = {
@@ -1157,6 +1181,14 @@ function parseChannelNode(node: QueryChannelNodeWithQuota): ProviderQuotaChannel
       ready: quotaStatus.ready,
       limits: parseQuotaLimits(quotaStatus.quotaData),
       apiKeyQuotas: parseAPIKeyQuotas(quotaStatus.quotaData),
+      probeStatus: quotaStatus.probeStatus,
+      lastProbeAt: quotaStatus.lastProbeAt ?? null,
+      lastSuccessAt: quotaStatus.lastSuccessAt ?? null,
+      lastErrorAt: quotaStatus.lastErrorAt ?? null,
+      lastErrorCode: quotaStatus.lastErrorCode ?? '',
+      lastErrorMessage: quotaStatus.lastErrorMessage ?? '',
+      consecutiveFailures: quotaStatus.consecutiveFailures ?? 0,
+      quotaRecoveryDueAt: quotaStatus.quotaRecoveryDueAt ?? null,
     },
   };
 

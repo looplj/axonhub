@@ -991,6 +991,18 @@ func init() {
 	providerquotastatusDescAccountKey := providerquotastatusFields[7].Descriptor()
 	// providerquotastatus.DefaultAccountKey holds the default value on creation for the account_key field.
 	providerquotastatus.DefaultAccountKey = providerquotastatusDescAccountKey.Default.(string)
+	// providerquotastatusDescLastErrorCode is the schema descriptor for last_error_code field.
+	providerquotastatusDescLastErrorCode := providerquotastatusFields[12].Descriptor()
+	// providerquotastatus.DefaultLastErrorCode holds the default value on creation for the last_error_code field.
+	providerquotastatus.DefaultLastErrorCode = providerquotastatusDescLastErrorCode.Default.(string)
+	// providerquotastatusDescLastErrorMessage is the schema descriptor for last_error_message field.
+	providerquotastatusDescLastErrorMessage := providerquotastatusFields[13].Descriptor()
+	// providerquotastatus.DefaultLastErrorMessage holds the default value on creation for the last_error_message field.
+	providerquotastatus.DefaultLastErrorMessage = providerquotastatusDescLastErrorMessage.Default.(string)
+	// providerquotastatusDescConsecutiveFailures is the schema descriptor for consecutive_failures field.
+	providerquotastatusDescConsecutiveFailures := providerquotastatusFields[14].Descriptor()
+	// providerquotastatus.DefaultConsecutiveFailures holds the default value on creation for the consecutive_failures field.
+	providerquotastatus.DefaultConsecutiveFailures = providerquotastatusDescConsecutiveFailures.Default.(int)
 	requestMixin := schema.Request{}.Mixin()
 	request.Policy = privacy.NewPolicies(schema.Request{})
 	request.Hooks[0] = func(next ent.Mutator) ent.Mutator {

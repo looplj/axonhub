@@ -89,8 +89,23 @@ func quotaCheckGroupIsDue(group quotaCheckGroup, now time.Time) bool {
 		if status == nil || !status.NextCheckAt.After(now) {
 			return true
 		}
+		if isQuotaRecoveryProbeDue(ch, status, now) {
+			return true
+		}
 	}
 	return false
+}
+
+func isQuotaRecoveryProbeDue(ch *ent.Channel, status *ent.ProviderQuotaStatus, now time.Time) bool {
+	if !isQuotaAutoDisabledChannel(ch) || status == nil || status.QuotaRecoveryDueAt == nil {
+		return false
+	}
+	if status.LastProbeAt != nil && !status.LastProbeAt.Before(*status.QuotaRecoveryDueAt) {
+		return false
+	}
+
+	recoveryProbeAt := status.QuotaRecoveryDueAt.Add(quotaRecoveryJitter(ch.ID, *status.QuotaRecoveryDueAt))
+	return !recoveryProbeAt.After(now)
 }
 
 func nextQuotaGroupErrorCount(channels []*ent.Channel, providerType string) int {
@@ -103,7 +118,7 @@ func nextQuotaGroupErrorCount(channels []*ent.Channel, providerType string) int 
 			continue
 		}
 
-		previousFailures = max(previousFailures, quotaErrorCount(existing.QuotaData))
+		previousFailures = max(previousFailures, max(existing.ConsecutiveFailures, quotaErrorCount(existing.QuotaData)))
 	}
 
 	return nextQuotaErrorCount(previousFailures)

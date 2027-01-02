@@ -144,6 +144,10 @@ var Module = fx.Module("biz",
 				}()
 				return nil
 			},
+			OnStop: func(context.Context) error {
+				svc.StopQuotaRecoveryWake()
+				return nil
+			},
 		})
 	}),
 )

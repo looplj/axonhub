@@ -95,6 +95,41 @@ func AccountKey(v string) predicate.ProviderQuotaStatus {
 	return predicate.ProviderQuotaStatus(sql.FieldEQ(FieldAccountKey, v))
 }
 
+// LastProbeAt applies equality check predicate on the "last_probe_at" field. It's identical to LastProbeAtEQ.
+func LastProbeAt(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldEQ(FieldLastProbeAt, v))
+}
+
+// LastSuccessAt applies equality check predicate on the "last_success_at" field. It's identical to LastSuccessAtEQ.
+func LastSuccessAt(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldEQ(FieldLastSuccessAt, v))
+}
+
+// LastErrorAt applies equality check predicate on the "last_error_at" field. It's identical to LastErrorAtEQ.
+func LastErrorAt(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldEQ(FieldLastErrorAt, v))
+}
+
+// LastErrorCode applies equality check predicate on the "last_error_code" field. It's identical to LastErrorCodeEQ.
+func LastErrorCode(v string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldEQ(FieldLastErrorCode, v))
+}
+
+// LastErrorMessage applies equality check predicate on the "last_error_message" field. It's identical to LastErrorMessageEQ.
+func LastErrorMessage(v string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldEQ(FieldLastErrorMessage, v))
+}
+
+// ConsecutiveFailures applies equality check predicate on the "consecutive_failures" field. It's identical to ConsecutiveFailuresEQ.
+func ConsecutiveFailures(v int) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldEQ(FieldConsecutiveFailures, v))
+}
+
+// QuotaRecoveryDueAt applies equality check predicate on the "quota_recovery_due_at" field. It's identical to QuotaRecoveryDueAtEQ.
+func QuotaRecoveryDueAt(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldEQ(FieldQuotaRecoveryDueAt, v))
+}
+
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.
 func CreatedAtEQ(v time.Time) predicate.ProviderQuotaStatus {
 	return predicate.ProviderQuotaStatus(sql.FieldEQ(FieldCreatedAt, v))
@@ -448,6 +483,416 @@ func AccountKeyEqualFold(v string) predicate.ProviderQuotaStatus {
 // AccountKeyContainsFold applies the ContainsFold predicate on the "account_key" field.
 func AccountKeyContainsFold(v string) predicate.ProviderQuotaStatus {
 	return predicate.ProviderQuotaStatus(sql.FieldContainsFold(FieldAccountKey, v))
+}
+
+// ProbeStatusEQ applies the EQ predicate on the "probe_status" field.
+func ProbeStatusEQ(v ProbeStatus) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldEQ(FieldProbeStatus, v))
+}
+
+// ProbeStatusNEQ applies the NEQ predicate on the "probe_status" field.
+func ProbeStatusNEQ(v ProbeStatus) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldNEQ(FieldProbeStatus, v))
+}
+
+// ProbeStatusIn applies the In predicate on the "probe_status" field.
+func ProbeStatusIn(vs ...ProbeStatus) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldIn(FieldProbeStatus, vs...))
+}
+
+// ProbeStatusNotIn applies the NotIn predicate on the "probe_status" field.
+func ProbeStatusNotIn(vs ...ProbeStatus) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldNotIn(FieldProbeStatus, vs...))
+}
+
+// LastProbeAtEQ applies the EQ predicate on the "last_probe_at" field.
+func LastProbeAtEQ(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldEQ(FieldLastProbeAt, v))
+}
+
+// LastProbeAtNEQ applies the NEQ predicate on the "last_probe_at" field.
+func LastProbeAtNEQ(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldNEQ(FieldLastProbeAt, v))
+}
+
+// LastProbeAtIn applies the In predicate on the "last_probe_at" field.
+func LastProbeAtIn(vs ...time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldIn(FieldLastProbeAt, vs...))
+}
+
+// LastProbeAtNotIn applies the NotIn predicate on the "last_probe_at" field.
+func LastProbeAtNotIn(vs ...time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldNotIn(FieldLastProbeAt, vs...))
+}
+
+// LastProbeAtGT applies the GT predicate on the "last_probe_at" field.
+func LastProbeAtGT(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldGT(FieldLastProbeAt, v))
+}
+
+// LastProbeAtGTE applies the GTE predicate on the "last_probe_at" field.
+func LastProbeAtGTE(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldGTE(FieldLastProbeAt, v))
+}
+
+// LastProbeAtLT applies the LT predicate on the "last_probe_at" field.
+func LastProbeAtLT(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldLT(FieldLastProbeAt, v))
+}
+
+// LastProbeAtLTE applies the LTE predicate on the "last_probe_at" field.
+func LastProbeAtLTE(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldLTE(FieldLastProbeAt, v))
+}
+
+// LastProbeAtIsNil applies the IsNil predicate on the "last_probe_at" field.
+func LastProbeAtIsNil() predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldIsNull(FieldLastProbeAt))
+}
+
+// LastProbeAtNotNil applies the NotNil predicate on the "last_probe_at" field.
+func LastProbeAtNotNil() predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldNotNull(FieldLastProbeAt))
+}
+
+// LastSuccessAtEQ applies the EQ predicate on the "last_success_at" field.
+func LastSuccessAtEQ(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldEQ(FieldLastSuccessAt, v))
+}
+
+// LastSuccessAtNEQ applies the NEQ predicate on the "last_success_at" field.
+func LastSuccessAtNEQ(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldNEQ(FieldLastSuccessAt, v))
+}
+
+// LastSuccessAtIn applies the In predicate on the "last_success_at" field.
+func LastSuccessAtIn(vs ...time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldIn(FieldLastSuccessAt, vs...))
+}
+
+// LastSuccessAtNotIn applies the NotIn predicate on the "last_success_at" field.
+func LastSuccessAtNotIn(vs ...time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldNotIn(FieldLastSuccessAt, vs...))
+}
+
+// LastSuccessAtGT applies the GT predicate on the "last_success_at" field.
+func LastSuccessAtGT(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldGT(FieldLastSuccessAt, v))
+}
+
+// LastSuccessAtGTE applies the GTE predicate on the "last_success_at" field.
+func LastSuccessAtGTE(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldGTE(FieldLastSuccessAt, v))
+}
+
+// LastSuccessAtLT applies the LT predicate on the "last_success_at" field.
+func LastSuccessAtLT(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldLT(FieldLastSuccessAt, v))
+}
+
+// LastSuccessAtLTE applies the LTE predicate on the "last_success_at" field.
+func LastSuccessAtLTE(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldLTE(FieldLastSuccessAt, v))
+}
+
+// LastSuccessAtIsNil applies the IsNil predicate on the "last_success_at" field.
+func LastSuccessAtIsNil() predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldIsNull(FieldLastSuccessAt))
+}
+
+// LastSuccessAtNotNil applies the NotNil predicate on the "last_success_at" field.
+func LastSuccessAtNotNil() predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldNotNull(FieldLastSuccessAt))
+}
+
+// LastErrorAtEQ applies the EQ predicate on the "last_error_at" field.
+func LastErrorAtEQ(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldEQ(FieldLastErrorAt, v))
+}
+
+// LastErrorAtNEQ applies the NEQ predicate on the "last_error_at" field.
+func LastErrorAtNEQ(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldNEQ(FieldLastErrorAt, v))
+}
+
+// LastErrorAtIn applies the In predicate on the "last_error_at" field.
+func LastErrorAtIn(vs ...time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldIn(FieldLastErrorAt, vs...))
+}
+
+// LastErrorAtNotIn applies the NotIn predicate on the "last_error_at" field.
+func LastErrorAtNotIn(vs ...time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldNotIn(FieldLastErrorAt, vs...))
+}
+
+// LastErrorAtGT applies the GT predicate on the "last_error_at" field.
+func LastErrorAtGT(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldGT(FieldLastErrorAt, v))
+}
+
+// LastErrorAtGTE applies the GTE predicate on the "last_error_at" field.
+func LastErrorAtGTE(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldGTE(FieldLastErrorAt, v))
+}
+
+// LastErrorAtLT applies the LT predicate on the "last_error_at" field.
+func LastErrorAtLT(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldLT(FieldLastErrorAt, v))
+}
+
+// LastErrorAtLTE applies the LTE predicate on the "last_error_at" field.
+func LastErrorAtLTE(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldLTE(FieldLastErrorAt, v))
+}
+
+// LastErrorAtIsNil applies the IsNil predicate on the "last_error_at" field.
+func LastErrorAtIsNil() predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldIsNull(FieldLastErrorAt))
+}
+
+// LastErrorAtNotNil applies the NotNil predicate on the "last_error_at" field.
+func LastErrorAtNotNil() predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldNotNull(FieldLastErrorAt))
+}
+
+// LastErrorCodeEQ applies the EQ predicate on the "last_error_code" field.
+func LastErrorCodeEQ(v string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldEQ(FieldLastErrorCode, v))
+}
+
+// LastErrorCodeNEQ applies the NEQ predicate on the "last_error_code" field.
+func LastErrorCodeNEQ(v string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldNEQ(FieldLastErrorCode, v))
+}
+
+// LastErrorCodeIn applies the In predicate on the "last_error_code" field.
+func LastErrorCodeIn(vs ...string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldIn(FieldLastErrorCode, vs...))
+}
+
+// LastErrorCodeNotIn applies the NotIn predicate on the "last_error_code" field.
+func LastErrorCodeNotIn(vs ...string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldNotIn(FieldLastErrorCode, vs...))
+}
+
+// LastErrorCodeGT applies the GT predicate on the "last_error_code" field.
+func LastErrorCodeGT(v string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldGT(FieldLastErrorCode, v))
+}
+
+// LastErrorCodeGTE applies the GTE predicate on the "last_error_code" field.
+func LastErrorCodeGTE(v string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldGTE(FieldLastErrorCode, v))
+}
+
+// LastErrorCodeLT applies the LT predicate on the "last_error_code" field.
+func LastErrorCodeLT(v string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldLT(FieldLastErrorCode, v))
+}
+
+// LastErrorCodeLTE applies the LTE predicate on the "last_error_code" field.
+func LastErrorCodeLTE(v string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldLTE(FieldLastErrorCode, v))
+}
+
+// LastErrorCodeContains applies the Contains predicate on the "last_error_code" field.
+func LastErrorCodeContains(v string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldContains(FieldLastErrorCode, v))
+}
+
+// LastErrorCodeHasPrefix applies the HasPrefix predicate on the "last_error_code" field.
+func LastErrorCodeHasPrefix(v string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldHasPrefix(FieldLastErrorCode, v))
+}
+
+// LastErrorCodeHasSuffix applies the HasSuffix predicate on the "last_error_code" field.
+func LastErrorCodeHasSuffix(v string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldHasSuffix(FieldLastErrorCode, v))
+}
+
+// LastErrorCodeIsNil applies the IsNil predicate on the "last_error_code" field.
+func LastErrorCodeIsNil() predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldIsNull(FieldLastErrorCode))
+}
+
+// LastErrorCodeNotNil applies the NotNil predicate on the "last_error_code" field.
+func LastErrorCodeNotNil() predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldNotNull(FieldLastErrorCode))
+}
+
+// LastErrorCodeEqualFold applies the EqualFold predicate on the "last_error_code" field.
+func LastErrorCodeEqualFold(v string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldEqualFold(FieldLastErrorCode, v))
+}
+
+// LastErrorCodeContainsFold applies the ContainsFold predicate on the "last_error_code" field.
+func LastErrorCodeContainsFold(v string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldContainsFold(FieldLastErrorCode, v))
+}
+
+// LastErrorMessageEQ applies the EQ predicate on the "last_error_message" field.
+func LastErrorMessageEQ(v string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldEQ(FieldLastErrorMessage, v))
+}
+
+// LastErrorMessageNEQ applies the NEQ predicate on the "last_error_message" field.
+func LastErrorMessageNEQ(v string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldNEQ(FieldLastErrorMessage, v))
+}
+
+// LastErrorMessageIn applies the In predicate on the "last_error_message" field.
+func LastErrorMessageIn(vs ...string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldIn(FieldLastErrorMessage, vs...))
+}
+
+// LastErrorMessageNotIn applies the NotIn predicate on the "last_error_message" field.
+func LastErrorMessageNotIn(vs ...string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldNotIn(FieldLastErrorMessage, vs...))
+}
+
+// LastErrorMessageGT applies the GT predicate on the "last_error_message" field.
+func LastErrorMessageGT(v string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldGT(FieldLastErrorMessage, v))
+}
+
+// LastErrorMessageGTE applies the GTE predicate on the "last_error_message" field.
+func LastErrorMessageGTE(v string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldGTE(FieldLastErrorMessage, v))
+}
+
+// LastErrorMessageLT applies the LT predicate on the "last_error_message" field.
+func LastErrorMessageLT(v string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldLT(FieldLastErrorMessage, v))
+}
+
+// LastErrorMessageLTE applies the LTE predicate on the "last_error_message" field.
+func LastErrorMessageLTE(v string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldLTE(FieldLastErrorMessage, v))
+}
+
+// LastErrorMessageContains applies the Contains predicate on the "last_error_message" field.
+func LastErrorMessageContains(v string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldContains(FieldLastErrorMessage, v))
+}
+
+// LastErrorMessageHasPrefix applies the HasPrefix predicate on the "last_error_message" field.
+func LastErrorMessageHasPrefix(v string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldHasPrefix(FieldLastErrorMessage, v))
+}
+
+// LastErrorMessageHasSuffix applies the HasSuffix predicate on the "last_error_message" field.
+func LastErrorMessageHasSuffix(v string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldHasSuffix(FieldLastErrorMessage, v))
+}
+
+// LastErrorMessageIsNil applies the IsNil predicate on the "last_error_message" field.
+func LastErrorMessageIsNil() predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldIsNull(FieldLastErrorMessage))
+}
+
+// LastErrorMessageNotNil applies the NotNil predicate on the "last_error_message" field.
+func LastErrorMessageNotNil() predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldNotNull(FieldLastErrorMessage))
+}
+
+// LastErrorMessageEqualFold applies the EqualFold predicate on the "last_error_message" field.
+func LastErrorMessageEqualFold(v string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldEqualFold(FieldLastErrorMessage, v))
+}
+
+// LastErrorMessageContainsFold applies the ContainsFold predicate on the "last_error_message" field.
+func LastErrorMessageContainsFold(v string) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldContainsFold(FieldLastErrorMessage, v))
+}
+
+// ConsecutiveFailuresEQ applies the EQ predicate on the "consecutive_failures" field.
+func ConsecutiveFailuresEQ(v int) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldEQ(FieldConsecutiveFailures, v))
+}
+
+// ConsecutiveFailuresNEQ applies the NEQ predicate on the "consecutive_failures" field.
+func ConsecutiveFailuresNEQ(v int) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldNEQ(FieldConsecutiveFailures, v))
+}
+
+// ConsecutiveFailuresIn applies the In predicate on the "consecutive_failures" field.
+func ConsecutiveFailuresIn(vs ...int) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldIn(FieldConsecutiveFailures, vs...))
+}
+
+// ConsecutiveFailuresNotIn applies the NotIn predicate on the "consecutive_failures" field.
+func ConsecutiveFailuresNotIn(vs ...int) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldNotIn(FieldConsecutiveFailures, vs...))
+}
+
+// ConsecutiveFailuresGT applies the GT predicate on the "consecutive_failures" field.
+func ConsecutiveFailuresGT(v int) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldGT(FieldConsecutiveFailures, v))
+}
+
+// ConsecutiveFailuresGTE applies the GTE predicate on the "consecutive_failures" field.
+func ConsecutiveFailuresGTE(v int) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldGTE(FieldConsecutiveFailures, v))
+}
+
+// ConsecutiveFailuresLT applies the LT predicate on the "consecutive_failures" field.
+func ConsecutiveFailuresLT(v int) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldLT(FieldConsecutiveFailures, v))
+}
+
+// ConsecutiveFailuresLTE applies the LTE predicate on the "consecutive_failures" field.
+func ConsecutiveFailuresLTE(v int) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldLTE(FieldConsecutiveFailures, v))
+}
+
+// QuotaRecoveryDueAtEQ applies the EQ predicate on the "quota_recovery_due_at" field.
+func QuotaRecoveryDueAtEQ(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldEQ(FieldQuotaRecoveryDueAt, v))
+}
+
+// QuotaRecoveryDueAtNEQ applies the NEQ predicate on the "quota_recovery_due_at" field.
+func QuotaRecoveryDueAtNEQ(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldNEQ(FieldQuotaRecoveryDueAt, v))
+}
+
+// QuotaRecoveryDueAtIn applies the In predicate on the "quota_recovery_due_at" field.
+func QuotaRecoveryDueAtIn(vs ...time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldIn(FieldQuotaRecoveryDueAt, vs...))
+}
+
+// QuotaRecoveryDueAtNotIn applies the NotIn predicate on the "quota_recovery_due_at" field.
+func QuotaRecoveryDueAtNotIn(vs ...time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldNotIn(FieldQuotaRecoveryDueAt, vs...))
+}
+
+// QuotaRecoveryDueAtGT applies the GT predicate on the "quota_recovery_due_at" field.
+func QuotaRecoveryDueAtGT(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldGT(FieldQuotaRecoveryDueAt, v))
+}
+
+// QuotaRecoveryDueAtGTE applies the GTE predicate on the "quota_recovery_due_at" field.
+func QuotaRecoveryDueAtGTE(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldGTE(FieldQuotaRecoveryDueAt, v))
+}
+
+// QuotaRecoveryDueAtLT applies the LT predicate on the "quota_recovery_due_at" field.
+func QuotaRecoveryDueAtLT(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldLT(FieldQuotaRecoveryDueAt, v))
+}
+
+// QuotaRecoveryDueAtLTE applies the LTE predicate on the "quota_recovery_due_at" field.
+func QuotaRecoveryDueAtLTE(v time.Time) predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldLTE(FieldQuotaRecoveryDueAt, v))
+}
+
+// QuotaRecoveryDueAtIsNil applies the IsNil predicate on the "quota_recovery_due_at" field.
+func QuotaRecoveryDueAtIsNil() predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldIsNull(FieldQuotaRecoveryDueAt))
+}
+
+// QuotaRecoveryDueAtNotNil applies the NotNil predicate on the "quota_recovery_due_at" field.
+func QuotaRecoveryDueAtNotNil() predicate.ProviderQuotaStatus {
+	return predicate.ProviderQuotaStatus(sql.FieldNotNull(FieldQuotaRecoveryDueAt))
 }
 
 // HasChannel applies the HasEdge predicate on the "channel" edge.

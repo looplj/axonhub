@@ -1478,7 +1478,7 @@ func (_m *ProviderQuotaStatus) Node(ctx context.Context) (node *Node, err error)
 	node = &Node{
 		ID:     _m.ID,
 		Type:   "ProviderQuotaStatus",
-		Fields: make([]*Field, 10),
+		Fields: make([]*Field, 18),
 		Edges:  make([]*Edge, 1),
 	}
 	var buf []byte
@@ -1560,6 +1560,70 @@ func (_m *ProviderQuotaStatus) Node(ctx context.Context) (node *Node, err error)
 	node.Fields[9] = &Field{
 		Type:  "string",
 		Name:  "account_key",
+		Value: string(buf),
+	}
+	if buf, err = json.Marshal(_m.ProbeStatus); err != nil {
+		return nil, err
+	}
+	node.Fields[10] = &Field{
+		Type:  "providerquotastatus.ProbeStatus",
+		Name:  "probe_status",
+		Value: string(buf),
+	}
+	if buf, err = json.Marshal(_m.LastProbeAt); err != nil {
+		return nil, err
+	}
+	node.Fields[11] = &Field{
+		Type:  "time.Time",
+		Name:  "last_probe_at",
+		Value: string(buf),
+	}
+	if buf, err = json.Marshal(_m.LastSuccessAt); err != nil {
+		return nil, err
+	}
+	node.Fields[12] = &Field{
+		Type:  "time.Time",
+		Name:  "last_success_at",
+		Value: string(buf),
+	}
+	if buf, err = json.Marshal(_m.LastErrorAt); err != nil {
+		return nil, err
+	}
+	node.Fields[13] = &Field{
+		Type:  "time.Time",
+		Name:  "last_error_at",
+		Value: string(buf),
+	}
+	if buf, err = json.Marshal(_m.LastErrorCode); err != nil {
+		return nil, err
+	}
+	node.Fields[14] = &Field{
+		Type:  "string",
+		Name:  "last_error_code",
+		Value: string(buf),
+	}
+	if buf, err = json.Marshal(_m.LastErrorMessage); err != nil {
+		return nil, err
+	}
+	node.Fields[15] = &Field{
+		Type:  "string",
+		Name:  "last_error_message",
+		Value: string(buf),
+	}
+	if buf, err = json.Marshal(_m.ConsecutiveFailures); err != nil {
+		return nil, err
+	}
+	node.Fields[16] = &Field{
+		Type:  "int",
+		Name:  "consecutive_failures",
+		Value: string(buf),
+	}
+	if buf, err = json.Marshal(_m.QuotaRecoveryDueAt); err != nil {
+		return nil, err
+	}
+	node.Fields[17] = &Field{
+		Type:  "time.Time",
+		Name:  "quota_recovery_due_at",
 		Value: string(buf),
 	}
 	node.Edges[0] = &Edge{

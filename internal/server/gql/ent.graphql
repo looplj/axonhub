@@ -3747,6 +3747,38 @@ type ProviderQuotaStatus implements Node {
   Quota account identity shared by channels drawing from the same provider account (e.g. the same ZenMux management key). Empty means the channel has its own quota account. Never stores the raw credential.
   """
   accountKey: String
+  """
+  Health of the latest quota probe: healthy, error, stale
+  """
+  probeStatus: ProviderQuotaStatusProbeStatus!
+  """
+  Timestamp of the latest quota probe attempt
+  """
+  lastProbeAt: Time
+  """
+  Timestamp of the latest successful quota probe
+  """
+  lastSuccessAt: Time
+  """
+  Timestamp of the latest failed quota probe
+  """
+  lastErrorAt: Time
+  """
+  Stable error code from the latest failed quota probe
+  """
+  lastErrorCode: String
+  """
+  Sanitized short error message from the latest failed quota probe
+  """
+  lastErrorMessage: String
+  """
+  Consecutive quota probe failure count for exponential backoff
+  """
+  consecutiveFailures: Int!
+  """
+  Earliest future reset timestamp among still-exhausted windows for active recovery probing
+  """
+  quotaRecoveryDueAt: Time
   channel: Channel!
 }
 """
@@ -3768,6 +3800,14 @@ Properties by which ProviderQuotaStatus connections can be ordered.
 enum ProviderQuotaStatusOrderField {
   CREATED_AT
   UPDATED_AT
+}
+"""
+ProviderQuotaStatusProbeStatus is enum for the field probe_status
+"""
+enum ProviderQuotaStatusProbeStatus @goModel(model: "github.com/looplj/axonhub/internal/ent/providerquotastatus.ProbeStatus") {
+  healthy
+  error
+  stale
 }
 """
 ProviderQuotaStatusProviderType is enum for the field provider_type
@@ -3913,6 +3953,112 @@ input ProviderQuotaStatusWhereInput {
   accountKeyNotNil: Boolean
   accountKeyEqualFold: String
   accountKeyContainsFold: String
+  """
+  probe_status field predicates
+  """
+  probeStatus: ProviderQuotaStatusProbeStatus
+  probeStatusNEQ: ProviderQuotaStatusProbeStatus
+  probeStatusIn: [ProviderQuotaStatusProbeStatus!]
+  probeStatusNotIn: [ProviderQuotaStatusProbeStatus!]
+  """
+  last_probe_at field predicates
+  """
+  lastProbeAt: Time
+  lastProbeAtNEQ: Time
+  lastProbeAtIn: [Time!]
+  lastProbeAtNotIn: [Time!]
+  lastProbeAtGT: Time
+  lastProbeAtGTE: Time
+  lastProbeAtLT: Time
+  lastProbeAtLTE: Time
+  lastProbeAtIsNil: Boolean
+  lastProbeAtNotNil: Boolean
+  """
+  last_success_at field predicates
+  """
+  lastSuccessAt: Time
+  lastSuccessAtNEQ: Time
+  lastSuccessAtIn: [Time!]
+  lastSuccessAtNotIn: [Time!]
+  lastSuccessAtGT: Time
+  lastSuccessAtGTE: Time
+  lastSuccessAtLT: Time
+  lastSuccessAtLTE: Time
+  lastSuccessAtIsNil: Boolean
+  lastSuccessAtNotNil: Boolean
+  """
+  last_error_at field predicates
+  """
+  lastErrorAt: Time
+  lastErrorAtNEQ: Time
+  lastErrorAtIn: [Time!]
+  lastErrorAtNotIn: [Time!]
+  lastErrorAtGT: Time
+  lastErrorAtGTE: Time
+  lastErrorAtLT: Time
+  lastErrorAtLTE: Time
+  lastErrorAtIsNil: Boolean
+  lastErrorAtNotNil: Boolean
+  """
+  last_error_code field predicates
+  """
+  lastErrorCode: String
+  lastErrorCodeNEQ: String
+  lastErrorCodeIn: [String!]
+  lastErrorCodeNotIn: [String!]
+  lastErrorCodeGT: String
+  lastErrorCodeGTE: String
+  lastErrorCodeLT: String
+  lastErrorCodeLTE: String
+  lastErrorCodeContains: String
+  lastErrorCodeHasPrefix: String
+  lastErrorCodeHasSuffix: String
+  lastErrorCodeIsNil: Boolean
+  lastErrorCodeNotNil: Boolean
+  lastErrorCodeEqualFold: String
+  lastErrorCodeContainsFold: String
+  """
+  last_error_message field predicates
+  """
+  lastErrorMessage: String
+  lastErrorMessageNEQ: String
+  lastErrorMessageIn: [String!]
+  lastErrorMessageNotIn: [String!]
+  lastErrorMessageGT: String
+  lastErrorMessageGTE: String
+  lastErrorMessageLT: String
+  lastErrorMessageLTE: String
+  lastErrorMessageContains: String
+  lastErrorMessageHasPrefix: String
+  lastErrorMessageHasSuffix: String
+  lastErrorMessageIsNil: Boolean
+  lastErrorMessageNotNil: Boolean
+  lastErrorMessageEqualFold: String
+  lastErrorMessageContainsFold: String
+  """
+  consecutive_failures field predicates
+  """
+  consecutiveFailures: Int
+  consecutiveFailuresNEQ: Int
+  consecutiveFailuresIn: [Int!]
+  consecutiveFailuresNotIn: [Int!]
+  consecutiveFailuresGT: Int
+  consecutiveFailuresGTE: Int
+  consecutiveFailuresLT: Int
+  consecutiveFailuresLTE: Int
+  """
+  quota_recovery_due_at field predicates
+  """
+  quotaRecoveryDueAt: Time
+  quotaRecoveryDueAtNEQ: Time
+  quotaRecoveryDueAtIn: [Time!]
+  quotaRecoveryDueAtNotIn: [Time!]
+  quotaRecoveryDueAtGT: Time
+  quotaRecoveryDueAtGTE: Time
+  quotaRecoveryDueAtLT: Time
+  quotaRecoveryDueAtLTE: Time
+  quotaRecoveryDueAtIsNil: Boolean
+  quotaRecoveryDueAtNotNil: Boolean
   """
   channel edge predicates
   """
