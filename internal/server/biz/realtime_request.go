@@ -121,7 +121,9 @@ func (s *RequestService) UpdateRealtimeAudit(ctx context.Context, req *ent.Reque
 		return err
 	}
 	s.recordChatRequestMetrics(ctx, req, status, latency)
-	return nil
+	summary, _ := metadata.(map[string]any)
+	confirmed := summary["usage_confirmed"] == true || (summary["translation"] == true && summary["provider_session_closed"] == true)
+	return s.finishOperation(ctx, req, status, externalID, confirmed)
 }
 
 // UpdateRealtimeSessionMetadata adds bounded session diagnostics after accounting.
