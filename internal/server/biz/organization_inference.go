@@ -79,7 +79,7 @@ func (s *RequestService) BeginOrganizationOperation(ctx context.Context, req *en
 		return false, err
 	}
 	switch operation {
-	case "chat", "stream_chat", "speech", "transcription", "translation", "video", "realtime", "realtime_translation":
+	case "chat", "stream_chat", "speech", "transcription", "translation", "video", "realtime", "realtime_translation", "image", "embedding", "moderation":
 	default:
 		return false, xerrors.ForbiddenError("unsupported organization operation")
 	}
