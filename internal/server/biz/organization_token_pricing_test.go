@@ -50,3 +50,19 @@ func TestOrganizationTokenQuote(t *testing.T) {
 	policy.Tariffs = map[string]int64{"model": 1}
 	require.Error(t, f.service.SetBillingPolicy(f.owner, f.org, policy))
 }
+
+func TestOrganizationRecordedUsageQuote(t *testing.T) {
+	f, _ := setupReservation(t)
+	require.NoError(t, f.service.SetBillingPolicy(f.owner, f.org, BillingPolicy{TokenTariffs: map[string]TokenTariff{"model": {InputUnit: 2, OutputUnit: 5, MaxTokens: 10}}}))
+	row := f.db.UsageLog.Create().SetProjectID(f.first).SetRequestID(1).SetModelID("model").SetPromptTokens(4).SetCompletionTokens(3).SetTotalTokens(7).SaveX(f.setup)
+	units, err := f.service.QuoteRecordedUsage(f.owner, f.org, f.first, row.ID)
+	require.NoError(t, err)
+	require.EqualValues(t, 23, units)
+	_, err = f.service.QuoteRecordedUsage(f.owner, f.org, f.other, row.ID)
+	require.Error(t, err)
+	_, err = f.service.QuoteRecordedUsage(f.owner, f.org, f.second, row.ID)
+	require.Error(t, err)
+	_, err = f.service.QuoteRecordedUsage(f.member, f.org, f.first, row.ID)
+	require.Error(t, err)
+	require.EqualValues(t, 100, f.db.Organization.GetX(f.setup, f.org).Balance)
+}

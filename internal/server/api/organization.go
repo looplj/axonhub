@@ -4,6 +4,7 @@
 //   internal/server/biz/organization.go
 //   internal/server/biz/organization_wallet.go
 //   internal/server/biz/organization_report.go
+//   internal/server/biz/organization_token_pricing.go
 // 注意事项: 路由仅接受用户 JWT，组织内的项目范围由服务端确定。
 
 package api
@@ -106,6 +107,18 @@ func RegisterOrganizationRoutes(group *gin.RouterGroup, service *biz.Organizatio
 		}
 		usage, err := service.Usage(c.Request.Context(), organizationID(c), in.From, in.To)
 		organizationResponse(c, http.StatusOK, usage, err)
+	})
+	org.GET("/usage/quote", func(c *gin.Context) {
+		var in struct {
+			ProjectID int `form:"projectID" binding:"required,gt=0"`
+			UsageID   int `form:"usageID" binding:"required,gt=0"`
+		}
+		if err := c.ShouldBindQuery(&in); err != nil {
+			JSONError(c, http.StatusBadRequest, errors.New("expected a project and usage record"))
+			return
+		}
+		units, err := service.QuoteRecordedUsage(c.Request.Context(), organizationID(c), in.ProjectID, in.UsageID)
+		organizationResponse(c, http.StatusOK, gin.H{"units": units}, err)
 	})
 	org.GET("/reviews", func(c *gin.Context) {
 		var in struct {

@@ -3,6 +3,8 @@
 // 关联文件:
 //
 //	internal/server/biz/organization_billing.go
+//	internal/server/api/organization.go
+//	internal/ent/schema/usage_log.go
 //
 // 注意事项:
 //
@@ -11,6 +13,10 @@ package biz
 
 import (
 	"context"
+	"slices"
+
+	"github.com/looplj/axonhub/internal/contexts"
+	"github.com/looplj/axonhub/internal/ent/usagelog"
 
 	"github.com/looplj/axonhub/internal/pkg/xerrors"
 )
@@ -68,4 +74,23 @@ func (s *OrganizationService) QuoteTokenUnits(ctx context.Context, org int, mode
 		return 0, xerrors.ValidationError("missing token tariff")
 	}
 	return tariff.QuoteUnits(usage)
+}
+
+// QuoteRecordedUsage previews the current tariff without mutating the wallet.
+// Never take the model or reported token counts from the HTTP caller.
+func (s *OrganizationService) QuoteRecordedUsage(ctx context.Context, org, projectID, usageID int) (int64, error) {
+	access, err := s.admin(ctx, org)
+	if err != nil {
+		return 0, err
+	}
+	if !slices.Contains(access.ProjectIDs, projectID) {
+		return 0, xerrors.ForbiddenError("project is outside organization")
+	}
+	row, err := s.entFromContext(ctx).UsageLog.Query().Where(usagelog.ProjectIDEQ(projectID), usagelog.IDEQ(usageID)).
+		Select(usagelog.FieldModelID, usagelog.FieldPromptTokens, usagelog.FieldCompletionTokens, usagelog.FieldTotalTokens).
+		Only(contexts.WithProjectUser(ctx, projectID))
+	if err != nil {
+		return 0, err
+	}
+	return s.QuoteTokenUnits(ctx, org, row.ModelID, TokenUsage{Input: row.PromptTokens, Output: row.CompletionTokens, Total: row.TotalTokens})
 }
