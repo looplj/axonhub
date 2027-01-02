@@ -36,6 +36,7 @@ export function BackupSettings() {
     ?.filter(s => s.status === 'active' && s.type !== 'database') ?? [];
 
   const [backupOptions, setBackupOptions] = useState<BackupOptionsInput>({
+    includeProjects: false,
     includeSystemConfigs: false,
     includeChannels: true,
     includeModelPrices: true,
@@ -45,7 +46,10 @@ export function BackupSettings() {
     includeRequestLogs: false,
   });
 
+  const [userMappings, setUserMappings] = useState<NonNullable<RestoreOptionsInput['organizationUserMappings']>>([]);
   const [restoreOptions, setRestoreOptions] = useState<RestoreOptionsInput>({
+    includeProjects: false,
+    projectConflictStrategy: 'error',
     includeSystemConfigs: true,
     includeChannels: true,
     includeModelPrices: true,
@@ -117,14 +121,19 @@ export function BackupSettings() {
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    if (file) {
-      setSelectedFile(file);
-    }
+    setUserMappings([]);
+    setSelectedFile(file ?? null);
   };
 
   const handleRestore = () => {
     if (!selectedFile) return;
-    restore.mutate({ file: selectedFile, input: restoreOptions });
+    const organizationUserMappings = restoreOptions.includeProjects
+      ? userMappings.map(({ sourceEmail, destinationEmail }) => ({
+          sourceEmail: sourceEmail.trim(),
+          destinationEmail: destinationEmail.trim(),
+        }))
+      : undefined;
+    restore.mutate({ file: selectedFile, input: { ...restoreOptions, organizationUserMappings } });
   };
 
   const handleSaveAutoBackup = () => {
@@ -159,6 +168,14 @@ export function BackupSettings() {
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <Label htmlFor="include-projects">{t('system.backup.includeProjects')}</Label>
+              <Switch
+                id="include-projects"
+                checked={backupOptions.includeProjects}
+                onCheckedChange={(checked) => setBackupOptions({ ...backupOptions, includeProjects: checked })}
+              />
+            </div>
             <div className="flex items-center justify-between">
               <Label htmlFor="include-system-configs">{t('system.backup.includeSystemConfigs')}</Label>
               <Switch
@@ -258,6 +275,68 @@ export function BackupSettings() {
             )}
           </div>
           <div className="space-y-4">
+            <div className="flex items-center gap-4">
+              <div className="flex flex-1 items-center justify-between">
+                <Label htmlFor="restore-include-projects">{t('system.backup.includeProjects')}</Label>
+                <Switch
+                  id="restore-include-projects"
+                  checked={restoreOptions.includeProjects}
+                  disabled={!selectedFile}
+                  onCheckedChange={(checked) => setRestoreOptions({ ...restoreOptions, includeProjects: checked })}
+                />
+              </div>
+              <Select
+                value={restoreOptions.projectConflictStrategy}
+                disabled={!selectedFile || !restoreOptions.includeProjects}
+                onValueChange={(value: 'skip' | 'overwrite' | 'error') =>
+                  setRestoreOptions({ ...restoreOptions, projectConflictStrategy: value })
+                }
+              >
+                <SelectTrigger aria-label={t('system.restore.projectConflict')} className="w-32">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {(['error', 'skip', 'overwrite'] as const).map((strategy) => (
+                    <SelectItem key={strategy} value={strategy}>{t(`system.restore.strategies.${strategy}`)}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {selectedFile && restoreOptions.includeProjects && (
+              <fieldset className="space-y-3 rounded-md border p-3" disabled={restore.isPending}>
+                <legend className="px-1 text-sm font-medium">{t('system.restore.accountMapping')}</legend>
+                <p className="text-muted-foreground text-sm">{t('system.restore.mappingHint')}</p>
+                {userMappings.map((mapping, index) => (
+                  <div key={index} className="flex flex-wrap items-end gap-2">
+                    {(['sourceEmail', 'destinationEmail'] as const).map((field) => (
+                      <div key={field} className="min-w-44 flex-1 space-y-1">
+                        <Label htmlFor={`mapping-${field}-${index}`}>{t(`system.restore.${field}`)}</Label>
+                        <Input
+                          id={`mapping-${field}-${index}`}
+                          type="email"
+                          autoComplete="off"
+                          value={mapping[field]}
+                          onChange={(event) => {
+                            const value = event.target.value;
+                            setUserMappings((rows) => rows.map((row, i) => i === index ? { ...row, [field]: value } : row));
+                          }}
+                        />
+                      </div>
+                    ))}
+                    <Button type="button" variant="outline" onClick={() => setUserMappings((rows) => rows.filter((_, i) => i !== index))}>
+                      {t('system.restore.removeMapping')}
+                    </Button>
+                  </div>
+                ))}
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setUserMappings((rows) => [...rows, { sourceEmail: '', destinationEmail: '' }])}
+                >
+                  {t('system.restore.addMapping')}
+                </Button>
+              </fieldset>
+            )}
             <div className="flex items-center gap-4">
               <div className="flex flex-1 items-center justify-between">
                 <Label htmlFor="restore-include-system-configs">{t('system.backup.includeSystemConfigs')}</Label>
@@ -402,7 +481,10 @@ export function BackupSettings() {
           </div>
           <Button
             onClick={handleRestore}
-            disabled={restore.isPending || !selectedFile}
+            disabled={
+              restore.isPending || !selectedFile ||
+              (restoreOptions.includeProjects && userMappings.some((row) => !row.sourceEmail.trim() || !row.destinationEmail.trim()))
+            }
             className="w-full"
             variant="destructive"
           >
