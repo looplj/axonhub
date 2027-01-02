@@ -4,7 +4,7 @@
 //   internal/ent/schema/organization_project.go
 //   internal/server/biz/user.go
 //   internal/server/api/organization.go
-// 注意事项: 组织本身不授予项目权限。组织管理要求拥有所有关联的活跃项目或系统所有权。
+// 注意事项: 组织本身不授予项目权限。组织管理要求拥有所有关联的活跃项目或系统所有权。移除成员还需检查归档项目。
 
 package biz
 
@@ -242,11 +242,15 @@ func (s *OrganizationService) access(ctx context.Context, u *ent.User, id int) (
 }
 
 func (s *OrganizationService) admin(ctx context.Context, id int) (OrganizationAccess, error) {
+	u, err := s.actor(ctx)
+	if err != nil {
+		return OrganizationAccess{}, err
+	}
+	return s.adminFor(ctx, u, id)
+}
+
+func (s *OrganizationService) adminFor(ctx context.Context, u *ent.User, id int) (OrganizationAccess, error) {
 	if id > 0 {
-		u, err := s.actor(ctx)
-		if err != nil {
-			return OrganizationAccess{}, err
-		}
 		groups, err := s.access(ctx, u, id)
 		if err != nil {
 			return OrganizationAccess{}, err
@@ -310,15 +314,45 @@ func (s *OrganizationService) AddMemberships(ctx context.Context, id, target int
 
 func (s *OrganizationService) RemoveMember(ctx context.Context, id, target int) error {
 	return s.RunInTransaction(ctx, func(ctx context.Context) error {
-		a, memberships, err := s.memberProjects(ctx, id, target)
+		caller, err := s.actor(ctx)
 		if err != nil {
 			return err
 		}
-		for _, pid := range a.ProjectIDs {
-			if !memberships[pid] {
-				continue
+		if _, err := s.adminFor(ctx, caller, id); err != nil {
+			return err
+		}
+		if target <= 0 || caller.ID == target {
+			return xerrors.ValidationError("invalid member")
+		}
+
+		// Reporting excludes archived projects. Revocation must cover them too.
+		db := s.entFromContext(ctx)
+		memberships, err := authz.RunAsHost(ctx, db, "organization-removal-memberships", func(host context.Context) ([]*ent.UserProject, error) {
+			ids, err := db.OrganizationProject.Query().Where(organizationproject.OrganizationIDEQ(id)).
+				Select(organizationproject.FieldProjectID).Ints(host)
+			if err != nil {
+				return nil, err
 			}
-			if err := s.users.RemoveUserFromProject(contexts.WithProjectUser(ctx, pid), target, pid); err != nil {
+			return db.UserProject.Query().Where(userproject.UserIDEQ(target), userproject.ProjectIDIn(ids...)).
+				Order(ent.Asc(userproject.FieldProjectID)).All(host)
+		})
+		if err != nil {
+			return err
+		}
+		owned := make(map[int]bool, len(caller.Edges.ProjectUsers))
+		for _, m := range caller.Edges.ProjectUsers {
+			owned[m.ProjectID] = m.IsOwner
+		}
+		for _, m := range memberships {
+			if !caller.IsOwner && !owned[m.ProjectID] {
+				return xerrors.ForbiddenError("cannot remove all project memberships")
+			}
+			if m.IsOwner {
+				return xerrors.ForbiddenError("project owners must be managed individually")
+			}
+		}
+		for _, m := range memberships {
+			if err := s.users.RemoveUserFromProject(contexts.WithProjectUser(ctx, m.ProjectID), target, m.ProjectID); err != nil {
 				return fmt.Errorf("remove organization member: %w", err)
 			}
 		}
