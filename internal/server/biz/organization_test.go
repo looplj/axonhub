@@ -223,6 +223,46 @@ func TestOrganizationArchivedProjectDoesNotBlockActiveProjects(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestOrganizationRemoveMemberIncludesArchivedProjects(t *testing.T) {
+	for _, tc := range []struct {
+		name                                              string
+		removeAsOwner, revokeAdmin, targetOwns, wantError bool
+	}{
+		{name: "system owner", removeAsOwner: true},
+		{name: "project owner"},
+		{name: "stale owner cannot partially remove", revokeAdmin: true, wantError: true},
+		{name: "archived owner is protected", removeAsOwner: true, targetOwns: true, wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setupOrganizations(t)
+			r := f.db.Role.Create().SetName("Developer").SetLevel(role.LevelProject).SetProjectID(f.second).SaveX(f.setup)
+			require.NoError(t, f.service.AddMemberships(f.owner, f.org, f.target, []OrganizationGrant{{ProjectID: f.second, RoleID: r.ID}}))
+			f.db.Project.UpdateOneID(f.second).SetStatus(project.StatusArchived).ExecX(f.setup)
+			if tc.revokeAdmin {
+				f.db.UserProject.Update().Where(userproject.UserIDEQ(f.manager), userproject.ProjectIDEQ(f.second)).SetIsOwner(false).ExecX(f.setup)
+			}
+			if tc.targetOwns {
+				f.db.UserProject.Update().Where(userproject.UserIDEQ(f.target), userproject.ProjectIDEQ(f.second)).SetIsOwner(true).ExecX(f.setup)
+			}
+			ctx := f.admin
+			if tc.removeAsOwner {
+				ctx = f.owner
+			}
+			err := f.service.RemoveMember(ctx, f.org, f.target)
+			if tc.wantError {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			f.db.Project.UpdateOneID(f.second).SetStatus(project.StatusActive).ExecX(f.setup)
+			for _, pid := range []int{f.first, f.second} {
+				require.Equal(t, tc.wantError, f.db.UserProject.Query().Where(userproject.UserIDEQ(f.target), userproject.ProjectIDEQ(pid)).ExistX(f.setup))
+			}
+			require.Equal(t, tc.wantError, f.db.User.GetX(f.setup, f.target).QueryRoles().Where(role.IDEQ(r.ID)).ExistX(f.setup))
+		})
+	}
+}
+
 func TestOrganizationIsolation(t *testing.T) {
 	f := setupOrganizations(t)
 	s := f.service
