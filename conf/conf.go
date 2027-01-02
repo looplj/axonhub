@@ -23,6 +23,7 @@ import (
 	"github.com/looplj/axonhub/internal/server/biz"
 	"github.com/looplj/axonhub/internal/server/db"
 	"github.com/looplj/axonhub/internal/server/gc"
+	"github.com/looplj/axonhub/internal/server/plugin"
 )
 
 type Config struct {
@@ -36,6 +37,7 @@ type Config struct {
 	Cache            xcache.Config       `conf:"cache" yaml:"cache" json:"cache"`
 	ProviderQuota    providerQuotaConfig `conf:"provider_quota" yaml:"provider_quota" json:"provider_quota"`
 	OIDC             biz.OIDCConfig      `conf:"oidc" yaml:"oidc" json:"oidc"`
+	Plugin           plugin.Config       `conf:"plugin" yaml:"plugin" json:"plugin"`
 	RequestBodyZstd  bool                `name:"request_body_zstd" conf:"request_body_zstd" yaml:"request_body_zstd" json:"request_body_zstd"`
 	DisableSSLVerify bool                `name:"disable_ssl_verify" yaml:"-" json:"-"`
 	AllowNoAuth      bool                `name:"allow_no_auth" yaml:"-" json:"-"`
@@ -164,6 +166,9 @@ func unmarshal(v *viper.Viper) (Config, error) {
 	}
 
 	if err := config.APIServer.Realtime.Validate(); err != nil {
+		return Config{}, err
+	}
+	if err := config.Plugin.Validate(); err != nil {
 		return Config{}, err
 	}
 	if config.APIServer.LLMRequestTimeout < 0 {
@@ -404,6 +409,9 @@ func setDefaults(v *viper.Viper) {
 
 	// OIDC defaults
 	v.SetDefault("oidc.providers", []biz.OIDCProvider{})
+
+	// Plugin defaults
+	v.SetDefault("plugin.market_proxy", "")
 }
 
 // parseLogLevel converts a string log level to zapcore.Level.

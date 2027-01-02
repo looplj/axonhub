@@ -10,6 +10,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -184,8 +185,12 @@ type Manager struct {
 	callNow func() time.Time
 
 	// marketHTTP, when set, fetches the market index and packages.
-	// Nil uses http.DefaultTransport. The index URL stays MarketIndexURL.
-	marketHTTP *http.Client
+	// Nil uses marketTransport (honoring explicit, env, and system proxy settings).
+	// The index URL stays MarketIndexURL.
+	marketHTTP        *http.Client
+	marketProxy       *url.URL
+	marketSystemProxy func() (systemProxySettings, bool)
+	marketTransport   *http.Transport
 	// marketNow is the clock for the market index cache. Nil means time.Now.
 	marketNow   func() time.Time
 	marketMu    sync.Mutex
@@ -234,6 +239,7 @@ type ManagerParams struct {
 	Bus      *events.Bus
 	Channels *biz.ChannelService
 	Webhooks *biz.WebhookNotifier
+	Config   Config `optional:"true"`
 }
 
 // NewManager creates the process temp root, watcher, and cache, then loads metadata.
@@ -244,6 +250,10 @@ func NewManager(params ManagerParams) (*Manager, error) {
 func newManager(params ManagerParams, cfg managerConfig) (*Manager, error) {
 	if params.Client == nil {
 		return nil, errors.New("plugin manager requires a database client")
+	}
+	marketProxy, err := parseMarketProxyURL(params.Config.MarketProxy)
+	if err != nil {
+		return nil, err
 	}
 	interval := cfg.refreshInterval
 	if interval <= 0 {
@@ -278,6 +288,7 @@ func newManager(params ManagerParams, cfg managerConfig) (*Manager, error) {
 		execs:           map[int]*pluginExec{},
 		channels:        params.Channels,
 		webhooks:        params.Webhooks,
+		marketProxy:     marketProxy,
 		sqlSlots:        make(chan struct{}, pluginSQLConcurrency),
 		tableDDLSlot:    make(chan struct{}, 1),
 		taskSlots:       make(chan struct{}, scheduleWorkers),
@@ -364,6 +375,12 @@ func (m *Manager) stop(ctx context.Context) error {
 	m.callsMu.Unlock()
 	if m.dispatcher != nil {
 		m.dispatcher.close()
+	}
+	m.marketMu.Lock()
+	marketTransport := m.marketTransport
+	m.marketMu.Unlock()
+	if marketTransport != nil {
+		marketTransport.CloseIdleConnections()
 	}
 	// Wait for any extraction already in progress before deleting its directories.
 	m.refreshMu.Lock()
