@@ -253,6 +253,8 @@ func (processor *ChatCompletionOrchestrator) Process(ctx context.Context, reques
 	// a single model-library price lookup instead of repeating it per calculation.
 	ctx = biz.WithModelLibraryPriceMemo(ctx)
 
+	callerCtx := ctx
+
 	// The context is system bypassed to allow the orchestrator to access the system settings.
 	ctx = authz.WithSystemBypass(ctx, "process-chat-completion")
 
@@ -269,6 +271,7 @@ func (processor *ChatCompletionOrchestrator) Process(ctx context.Context, reques
 	}
 
 	state := &PersistenceState{
+		organizationCaller:    callerCtx,
 		ResponsesContinuation: continuation,
 		APIKey:                apiKey,
 		RequestService:        processor.RequestService,
@@ -404,6 +407,8 @@ func (processor *ChatCompletionOrchestrator) Process(ctx context.Context, reques
 		captureResponsesProvider(outbound),
 		// Run first on raw responses (reverse order), before pass-through capture.
 		closeCompletedAnthropicStream(outbound),
+		// This is the last outbound request checkpoint before the provider call.
+		beginOrganizationDispatch(outbound),
 	)
 
 	pipelineOpts = append(pipelineOpts, pipeline.WithMiddlewares(middlewares...))

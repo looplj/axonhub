@@ -14,6 +14,10 @@ import (
 	"github.com/looplj/axonhub/internal/ent/invitation"
 	"github.com/looplj/axonhub/internal/ent/model"
 	"github.com/looplj/axonhub/internal/ent/oidcidentity"
+	"github.com/looplj/axonhub/internal/ent/organization"
+	"github.com/looplj/axonhub/internal/ent/organizationentry"
+	"github.com/looplj/axonhub/internal/ent/organizationproject"
+	"github.com/looplj/axonhub/internal/ent/organizationreservation"
 	"github.com/looplj/axonhub/internal/ent/plugin"
 	"github.com/looplj/axonhub/internal/ent/pluginschedule"
 	"github.com/looplj/axonhub/internal/ent/pluginschedulerun"
@@ -46,7 +50,7 @@ import (
 
 // schemaGraph holds a representation of ent/schema at runtime.
 var schemaGraph = func() *sqlgraph.Schema {
-	graph := &sqlgraph.Schema{Nodes: make([]*sqlgraph.Node, 33)}
+	graph := &sqlgraph.Schema{Nodes: make([]*sqlgraph.Node, 37)}
 	graph.Nodes[0] = &sqlgraph.Node{
 		NodeSpec: sqlgraph.NodeSpec{
 			Table:   apikey.Table,
@@ -308,6 +312,95 @@ var schemaGraph = func() *sqlgraph.Schema {
 	}
 	graph.Nodes[11] = &sqlgraph.Node{
 		NodeSpec: sqlgraph.NodeSpec{
+			Table:   organization.Table,
+			Columns: organization.Columns,
+			ID: &sqlgraph.FieldSpec{
+				Type:   field.TypeInt,
+				Column: organization.FieldID,
+			},
+		},
+		Type: "Organization",
+		Fields: map[string]*sqlgraph.FieldSpec{
+			organization.FieldCreatedAt:     {Type: field.TypeTime, Column: organization.FieldCreatedAt},
+			organization.FieldUpdatedAt:     {Type: field.TypeTime, Column: organization.FieldUpdatedAt},
+			organization.FieldName:          {Type: field.TypeString, Column: organization.FieldName},
+			organization.FieldArchived:      {Type: field.TypeBool, Column: organization.FieldArchived},
+			organization.FieldBalance:       {Type: field.TypeInt64, Column: organization.FieldBalance},
+			organization.FieldHeldBalance:   {Type: field.TypeInt64, Column: organization.FieldHeldBalance},
+			organization.FieldBillingPolicy: {Type: field.TypeJSON, Column: organization.FieldBillingPolicy},
+		},
+	}
+	graph.Nodes[12] = &sqlgraph.Node{
+		NodeSpec: sqlgraph.NodeSpec{
+			Table:   organizationentry.Table,
+			Columns: organizationentry.Columns,
+			ID: &sqlgraph.FieldSpec{
+				Type:   field.TypeInt,
+				Column: organizationentry.FieldID,
+			},
+		},
+		Type: "OrganizationEntry",
+		Fields: map[string]*sqlgraph.FieldSpec{
+			organizationentry.FieldCreatedAt:      {Type: field.TypeTime, Column: organizationentry.FieldCreatedAt},
+			organizationentry.FieldUpdatedAt:      {Type: field.TypeTime, Column: organizationentry.FieldUpdatedAt},
+			organizationentry.FieldOrganizationID: {Type: field.TypeInt, Column: organizationentry.FieldOrganizationID},
+			organizationentry.FieldActorID:        {Type: field.TypeInt, Column: organizationentry.FieldActorID},
+			organizationentry.FieldKind:           {Type: field.TypeEnum, Column: organizationentry.FieldKind},
+			organizationentry.FieldReference:      {Type: field.TypeString, Column: organizationentry.FieldReference},
+			organizationentry.FieldAmount:         {Type: field.TypeInt64, Column: organizationentry.FieldAmount},
+			organizationentry.FieldBalance:        {Type: field.TypeInt64, Column: organizationentry.FieldBalance},
+		},
+	}
+	graph.Nodes[13] = &sqlgraph.Node{
+		NodeSpec: sqlgraph.NodeSpec{
+			Table:   organizationproject.Table,
+			Columns: organizationproject.Columns,
+			ID: &sqlgraph.FieldSpec{
+				Type:   field.TypeInt,
+				Column: organizationproject.FieldID,
+			},
+		},
+		Type: "OrganizationProject",
+		Fields: map[string]*sqlgraph.FieldSpec{
+			organizationproject.FieldCreatedAt:      {Type: field.TypeTime, Column: organizationproject.FieldCreatedAt},
+			organizationproject.FieldUpdatedAt:      {Type: field.TypeTime, Column: organizationproject.FieldUpdatedAt},
+			organizationproject.FieldOrganizationID: {Type: field.TypeInt, Column: organizationproject.FieldOrganizationID},
+			organizationproject.FieldProjectID:      {Type: field.TypeInt, Column: organizationproject.FieldProjectID},
+		},
+	}
+	graph.Nodes[14] = &sqlgraph.Node{
+		NodeSpec: sqlgraph.NodeSpec{
+			Table:   organizationreservation.Table,
+			Columns: organizationreservation.Columns,
+			ID: &sqlgraph.FieldSpec{
+				Type:   field.TypeInt,
+				Column: organizationreservation.FieldID,
+			},
+		},
+		Type: "OrganizationReservation",
+		Fields: map[string]*sqlgraph.FieldSpec{
+			organizationreservation.FieldCreatedAt:        {Type: field.TypeTime, Column: organizationreservation.FieldCreatedAt},
+			organizationreservation.FieldUpdatedAt:        {Type: field.TypeTime, Column: organizationreservation.FieldUpdatedAt},
+			organizationreservation.FieldReservationID:    {Type: field.TypeString, Column: organizationreservation.FieldReservationID},
+			organizationreservation.FieldOrganizationID:   {Type: field.TypeInt, Column: organizationreservation.FieldOrganizationID},
+			organizationreservation.FieldMemberID:         {Type: field.TypeInt, Column: organizationreservation.FieldMemberID},
+			organizationreservation.FieldProjectID:        {Type: field.TypeInt, Column: organizationreservation.FieldProjectID},
+			organizationreservation.FieldModel:            {Type: field.TypeString, Column: organizationreservation.FieldModel},
+			organizationreservation.FieldAmount:           {Type: field.TypeInt64, Column: organizationreservation.FieldAmount},
+			organizationreservation.FieldAPIKeyID:         {Type: field.TypeInt, Column: organizationreservation.FieldAPIKeyID},
+			organizationreservation.FieldPrincipal:        {Type: field.TypeString, Column: organizationreservation.FieldPrincipal},
+			organizationreservation.FieldOperation:        {Type: field.TypeString, Column: organizationreservation.FieldOperation},
+			organizationreservation.FieldQuotaScope:       {Type: field.TypeString, Column: organizationreservation.FieldQuotaScope},
+			organizationreservation.FieldPriceSnapshot:    {Type: field.TypeInt64, Column: organizationreservation.FieldPriceSnapshot},
+			organizationreservation.FieldProviderEvidence: {Type: field.TypeString, Column: organizationreservation.FieldProviderEvidence},
+			organizationreservation.FieldOutcome:          {Type: field.TypeString, Column: organizationreservation.FieldOutcome},
+			organizationreservation.FieldDispatchBefore:   {Type: field.TypeTime, Column: organizationreservation.FieldDispatchBefore},
+			organizationreservation.FieldSettledAmount:    {Type: field.TypeInt64, Column: organizationreservation.FieldSettledAmount},
+			organizationreservation.FieldStatus:           {Type: field.TypeEnum, Column: organizationreservation.FieldStatus},
+		},
+	}
+	graph.Nodes[15] = &sqlgraph.Node{
+		NodeSpec: sqlgraph.NodeSpec{
 			Table:   plugin.Table,
 			Columns: plugin.Columns,
 			ID: &sqlgraph.FieldSpec{
@@ -334,7 +427,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			plugin.FieldConfig:             {Type: field.TypeJSON, Column: plugin.FieldConfig},
 		},
 	}
-	graph.Nodes[12] = &sqlgraph.Node{
+	graph.Nodes[16] = &sqlgraph.Node{
 		NodeSpec: sqlgraph.NodeSpec{
 			Table:   pluginschedule.Table,
 			Columns: pluginschedule.Columns,
@@ -355,7 +448,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			pluginschedule.FieldLeaseUntil:       {Type: field.TypeInt64, Column: pluginschedule.FieldLeaseUntil},
 		},
 	}
-	graph.Nodes[13] = &sqlgraph.Node{
+	graph.Nodes[17] = &sqlgraph.Node{
 		NodeSpec: sqlgraph.NodeSpec{
 			Table:   pluginschedulerun.Table,
 			Columns: pluginschedulerun.Columns,
@@ -373,7 +466,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			pluginschedulerun.FieldStatus:      {Type: field.TypeString, Column: pluginschedulerun.FieldStatus},
 		},
 	}
-	graph.Nodes[14] = &sqlgraph.Node{
+	graph.Nodes[18] = &sqlgraph.Node{
 		NodeSpec: sqlgraph.NodeSpec{
 			Table:   pluginstorage.Table,
 			Columns: pluginstorage.Columns,
@@ -393,7 +486,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			pluginstorage.FieldExpiresAt:      {Type: field.TypeTime, Column: pluginstorage.FieldExpiresAt},
 		},
 	}
-	graph.Nodes[15] = &sqlgraph.Node{
+	graph.Nodes[19] = &sqlgraph.Node{
 		NodeSpec: sqlgraph.NodeSpec{
 			Table:   plugintableoperation.Table,
 			Columns: plugintableoperation.Columns,
@@ -413,7 +506,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			plugintableoperation.FieldRetryAt:    {Type: field.TypeInt64, Column: plugintableoperation.FieldRetryAt},
 		},
 	}
-	graph.Nodes[16] = &sqlgraph.Node{
+	graph.Nodes[20] = &sqlgraph.Node{
 		NodeSpec: sqlgraph.NodeSpec{
 			Table:   plugintablestorage.Table,
 			Columns: plugintablestorage.Columns,
@@ -431,7 +524,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			plugintablestorage.FieldRevision:       {Type: field.TypeInt, Column: plugintablestorage.FieldRevision},
 		},
 	}
-	graph.Nodes[17] = &sqlgraph.Node{
+	graph.Nodes[21] = &sqlgraph.Node{
 		NodeSpec: sqlgraph.NodeSpec{
 			Table:   project.Table,
 			Columns: project.Columns,
@@ -451,7 +544,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			project.FieldProfiles:    {Type: field.TypeJSON, Column: project.FieldProfiles},
 		},
 	}
-	graph.Nodes[18] = &sqlgraph.Node{
+	graph.Nodes[22] = &sqlgraph.Node{
 		NodeSpec: sqlgraph.NodeSpec{
 			Table:   prompt.Table,
 			Columns: prompt.Columns,
@@ -475,7 +568,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			prompt.FieldSettings:    {Type: field.TypeJSON, Column: prompt.FieldSettings},
 		},
 	}
-	graph.Nodes[19] = &sqlgraph.Node{
+	graph.Nodes[23] = &sqlgraph.Node{
 		NodeSpec: sqlgraph.NodeSpec{
 			Table:   promptprotectionrule.Table,
 			Columns: promptprotectionrule.Columns,
@@ -496,7 +589,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			promptprotectionrule.FieldSettings:    {Type: field.TypeJSON, Column: promptprotectionrule.FieldSettings},
 		},
 	}
-	graph.Nodes[20] = &sqlgraph.Node{
+	graph.Nodes[24] = &sqlgraph.Node{
 		NodeSpec: sqlgraph.NodeSpec{
 			Table:   providerquotastatus.Table,
 			Columns: providerquotastatus.Columns,
@@ -520,7 +613,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			providerquotastatus.FieldAccountKey:   {Type: field.TypeString, Column: providerquotastatus.FieldAccountKey},
 		},
 	}
-	graph.Nodes[21] = &sqlgraph.Node{
+	graph.Nodes[25] = &sqlgraph.Node{
 		NodeSpec: sqlgraph.NodeSpec{
 			Table:   request.Table,
 			Columns: request.Columns,
@@ -563,7 +656,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			request.FieldContentSavedAt:             {Type: field.TypeTime, Column: request.FieldContentSavedAt},
 		},
 	}
-	graph.Nodes[22] = &sqlgraph.Node{
+	graph.Nodes[26] = &sqlgraph.Node{
 		NodeSpec: sqlgraph.NodeSpec{
 			Table:   requestbodychunk.Table,
 			Columns: requestbodychunk.Columns,
@@ -581,7 +674,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			requestbodychunk.FieldEncoding:  {Type: field.TypeInt16, Column: requestbodychunk.FieldEncoding},
 		},
 	}
-	graph.Nodes[23] = &sqlgraph.Node{
+	graph.Nodes[27] = &sqlgraph.Node{
 		NodeSpec: sqlgraph.NodeSpec{
 			Table:   requestbodychunkref.Table,
 			Columns: requestbodychunkref.Columns,
@@ -598,7 +691,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			requestbodychunkref.FieldPosition:    {Type: field.TypeInt, Column: requestbodychunkref.FieldPosition},
 		},
 	}
-	graph.Nodes[24] = &sqlgraph.Node{
+	graph.Nodes[28] = &sqlgraph.Node{
 		NodeSpec: sqlgraph.NodeSpec{
 			Table:   requestexecution.Table,
 			Columns: requestexecution.Columns,
@@ -639,7 +732,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			requestexecution.FieldPassThroughApplied:         {Type: field.TypeBool, Column: requestexecution.FieldPassThroughApplied},
 		},
 	}
-	graph.Nodes[25] = &sqlgraph.Node{
+	graph.Nodes[29] = &sqlgraph.Node{
 		NodeSpec: sqlgraph.NodeSpec{
 			Table:   role.Table,
 			Columns: role.Columns,
@@ -659,7 +752,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			role.FieldScopes:    {Type: field.TypeJSON, Column: role.FieldScopes},
 		},
 	}
-	graph.Nodes[26] = &sqlgraph.Node{
+	graph.Nodes[30] = &sqlgraph.Node{
 		NodeSpec: sqlgraph.NodeSpec{
 			Table:   system.Table,
 			Columns: system.Columns,
@@ -677,7 +770,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			system.FieldValue:     {Type: field.TypeString, Column: system.FieldValue},
 		},
 	}
-	graph.Nodes[27] = &sqlgraph.Node{
+	graph.Nodes[31] = &sqlgraph.Node{
 		NodeSpec: sqlgraph.NodeSpec{
 			Table:   thread.Table,
 			Columns: thread.Columns,
@@ -695,7 +788,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			thread.FieldStatus:    {Type: field.TypeEnum, Column: thread.FieldStatus},
 		},
 	}
-	graph.Nodes[28] = &sqlgraph.Node{
+	graph.Nodes[32] = &sqlgraph.Node{
 		NodeSpec: sqlgraph.NodeSpec{
 			Table:   trace.Table,
 			Columns: trace.Columns,
@@ -715,7 +808,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			trace.FieldLastRequestAt: {Type: field.TypeTime, Column: trace.FieldLastRequestAt},
 		},
 	}
-	graph.Nodes[29] = &sqlgraph.Node{
+	graph.Nodes[33] = &sqlgraph.Node{
 		NodeSpec: sqlgraph.NodeSpec{
 			Table:   usagelog.Table,
 			Columns: usagelog.Columns,
@@ -752,7 +845,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			usagelog.FieldCostPriceReferenceID:               {Type: field.TypeString, Column: usagelog.FieldCostPriceReferenceID},
 		},
 	}
-	graph.Nodes[30] = &sqlgraph.Node{
+	graph.Nodes[34] = &sqlgraph.Node{
 		NodeSpec: sqlgraph.NodeSpec{
 			Table:   user.Table,
 			Columns: user.Columns,
@@ -777,7 +870,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			user.FieldScopes:         {Type: field.TypeJSON, Column: user.FieldScopes},
 		},
 	}
-	graph.Nodes[31] = &sqlgraph.Node{
+	graph.Nodes[35] = &sqlgraph.Node{
 		NodeSpec: sqlgraph.NodeSpec{
 			Table:   userproject.Table,
 			Columns: userproject.Columns,
@@ -796,7 +889,7 @@ var schemaGraph = func() *sqlgraph.Schema {
 			userproject.FieldScopes:    {Type: field.TypeJSON, Column: userproject.FieldScopes},
 		},
 	}
-	graph.Nodes[32] = &sqlgraph.Node{
+	graph.Nodes[36] = &sqlgraph.Node{
 		NodeSpec: sqlgraph.NodeSpec{
 			Table:   userrole.Table,
 			Columns: userrole.Columns,
@@ -2949,6 +3042,351 @@ func (f *OIDCIdentityFilter) WhereHasUserWith(preds ...predicate.User) {
 }
 
 // addPredicate implements the predicateAdder interface.
+func (_q *OrganizationQuery) addPredicate(pred func(s *sql.Selector)) {
+	_q.predicates = append(_q.predicates, pred)
+}
+
+// Filter returns a Filter implementation to apply filters on the OrganizationQuery builder.
+func (_q *OrganizationQuery) Filter() *OrganizationFilter {
+	return &OrganizationFilter{config: _q.config, predicateAdder: _q}
+}
+
+// addPredicate implements the predicateAdder interface.
+func (m *OrganizationMutation) addPredicate(pred func(s *sql.Selector)) {
+	m.predicates = append(m.predicates, pred)
+}
+
+// Filter returns an entql.Where implementation to apply filters on the OrganizationMutation builder.
+func (m *OrganizationMutation) Filter() *OrganizationFilter {
+	return &OrganizationFilter{config: m.config, predicateAdder: m}
+}
+
+// OrganizationFilter provides a generic filtering capability at runtime for OrganizationQuery.
+type OrganizationFilter struct {
+	predicateAdder
+	config
+}
+
+// Where applies the entql predicate on the query filter.
+func (f *OrganizationFilter) Where(p entql.P) {
+	f.addPredicate(func(s *sql.Selector) {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[11].Type, p, s); err != nil {
+			s.AddError(err)
+		}
+	})
+}
+
+// WhereID applies the entql int predicate on the id field.
+func (f *OrganizationFilter) WhereID(p entql.IntP) {
+	f.Where(p.Field(organization.FieldID))
+}
+
+// WhereCreatedAt applies the entql time.Time predicate on the created_at field.
+func (f *OrganizationFilter) WhereCreatedAt(p entql.TimeP) {
+	f.Where(p.Field(organization.FieldCreatedAt))
+}
+
+// WhereUpdatedAt applies the entql time.Time predicate on the updated_at field.
+func (f *OrganizationFilter) WhereUpdatedAt(p entql.TimeP) {
+	f.Where(p.Field(organization.FieldUpdatedAt))
+}
+
+// WhereName applies the entql string predicate on the name field.
+func (f *OrganizationFilter) WhereName(p entql.StringP) {
+	f.Where(p.Field(organization.FieldName))
+}
+
+// WhereArchived applies the entql bool predicate on the archived field.
+func (f *OrganizationFilter) WhereArchived(p entql.BoolP) {
+	f.Where(p.Field(organization.FieldArchived))
+}
+
+// WhereBalance applies the entql int64 predicate on the balance field.
+func (f *OrganizationFilter) WhereBalance(p entql.Int64P) {
+	f.Where(p.Field(organization.FieldBalance))
+}
+
+// WhereHeldBalance applies the entql int64 predicate on the held_balance field.
+func (f *OrganizationFilter) WhereHeldBalance(p entql.Int64P) {
+	f.Where(p.Field(organization.FieldHeldBalance))
+}
+
+// WhereBillingPolicy applies the entql json.RawMessage predicate on the billing_policy field.
+func (f *OrganizationFilter) WhereBillingPolicy(p entql.BytesP) {
+	f.Where(p.Field(organization.FieldBillingPolicy))
+}
+
+// addPredicate implements the predicateAdder interface.
+func (_q *OrganizationEntryQuery) addPredicate(pred func(s *sql.Selector)) {
+	_q.predicates = append(_q.predicates, pred)
+}
+
+// Filter returns a Filter implementation to apply filters on the OrganizationEntryQuery builder.
+func (_q *OrganizationEntryQuery) Filter() *OrganizationEntryFilter {
+	return &OrganizationEntryFilter{config: _q.config, predicateAdder: _q}
+}
+
+// addPredicate implements the predicateAdder interface.
+func (m *OrganizationEntryMutation) addPredicate(pred func(s *sql.Selector)) {
+	m.predicates = append(m.predicates, pred)
+}
+
+// Filter returns an entql.Where implementation to apply filters on the OrganizationEntryMutation builder.
+func (m *OrganizationEntryMutation) Filter() *OrganizationEntryFilter {
+	return &OrganizationEntryFilter{config: m.config, predicateAdder: m}
+}
+
+// OrganizationEntryFilter provides a generic filtering capability at runtime for OrganizationEntryQuery.
+type OrganizationEntryFilter struct {
+	predicateAdder
+	config
+}
+
+// Where applies the entql predicate on the query filter.
+func (f *OrganizationEntryFilter) Where(p entql.P) {
+	f.addPredicate(func(s *sql.Selector) {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[12].Type, p, s); err != nil {
+			s.AddError(err)
+		}
+	})
+}
+
+// WhereID applies the entql int predicate on the id field.
+func (f *OrganizationEntryFilter) WhereID(p entql.IntP) {
+	f.Where(p.Field(organizationentry.FieldID))
+}
+
+// WhereCreatedAt applies the entql time.Time predicate on the created_at field.
+func (f *OrganizationEntryFilter) WhereCreatedAt(p entql.TimeP) {
+	f.Where(p.Field(organizationentry.FieldCreatedAt))
+}
+
+// WhereUpdatedAt applies the entql time.Time predicate on the updated_at field.
+func (f *OrganizationEntryFilter) WhereUpdatedAt(p entql.TimeP) {
+	f.Where(p.Field(organizationentry.FieldUpdatedAt))
+}
+
+// WhereOrganizationID applies the entql int predicate on the organization_id field.
+func (f *OrganizationEntryFilter) WhereOrganizationID(p entql.IntP) {
+	f.Where(p.Field(organizationentry.FieldOrganizationID))
+}
+
+// WhereActorID applies the entql int predicate on the actor_id field.
+func (f *OrganizationEntryFilter) WhereActorID(p entql.IntP) {
+	f.Where(p.Field(organizationentry.FieldActorID))
+}
+
+// WhereKind applies the entql string predicate on the kind field.
+func (f *OrganizationEntryFilter) WhereKind(p entql.StringP) {
+	f.Where(p.Field(organizationentry.FieldKind))
+}
+
+// WhereReference applies the entql string predicate on the reference field.
+func (f *OrganizationEntryFilter) WhereReference(p entql.StringP) {
+	f.Where(p.Field(organizationentry.FieldReference))
+}
+
+// WhereAmount applies the entql int64 predicate on the amount field.
+func (f *OrganizationEntryFilter) WhereAmount(p entql.Int64P) {
+	f.Where(p.Field(organizationentry.FieldAmount))
+}
+
+// WhereBalance applies the entql int64 predicate on the balance field.
+func (f *OrganizationEntryFilter) WhereBalance(p entql.Int64P) {
+	f.Where(p.Field(organizationentry.FieldBalance))
+}
+
+// addPredicate implements the predicateAdder interface.
+func (_q *OrganizationProjectQuery) addPredicate(pred func(s *sql.Selector)) {
+	_q.predicates = append(_q.predicates, pred)
+}
+
+// Filter returns a Filter implementation to apply filters on the OrganizationProjectQuery builder.
+func (_q *OrganizationProjectQuery) Filter() *OrganizationProjectFilter {
+	return &OrganizationProjectFilter{config: _q.config, predicateAdder: _q}
+}
+
+// addPredicate implements the predicateAdder interface.
+func (m *OrganizationProjectMutation) addPredicate(pred func(s *sql.Selector)) {
+	m.predicates = append(m.predicates, pred)
+}
+
+// Filter returns an entql.Where implementation to apply filters on the OrganizationProjectMutation builder.
+func (m *OrganizationProjectMutation) Filter() *OrganizationProjectFilter {
+	return &OrganizationProjectFilter{config: m.config, predicateAdder: m}
+}
+
+// OrganizationProjectFilter provides a generic filtering capability at runtime for OrganizationProjectQuery.
+type OrganizationProjectFilter struct {
+	predicateAdder
+	config
+}
+
+// Where applies the entql predicate on the query filter.
+func (f *OrganizationProjectFilter) Where(p entql.P) {
+	f.addPredicate(func(s *sql.Selector) {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[13].Type, p, s); err != nil {
+			s.AddError(err)
+		}
+	})
+}
+
+// WhereID applies the entql int predicate on the id field.
+func (f *OrganizationProjectFilter) WhereID(p entql.IntP) {
+	f.Where(p.Field(organizationproject.FieldID))
+}
+
+// WhereCreatedAt applies the entql time.Time predicate on the created_at field.
+func (f *OrganizationProjectFilter) WhereCreatedAt(p entql.TimeP) {
+	f.Where(p.Field(organizationproject.FieldCreatedAt))
+}
+
+// WhereUpdatedAt applies the entql time.Time predicate on the updated_at field.
+func (f *OrganizationProjectFilter) WhereUpdatedAt(p entql.TimeP) {
+	f.Where(p.Field(organizationproject.FieldUpdatedAt))
+}
+
+// WhereOrganizationID applies the entql int predicate on the organization_id field.
+func (f *OrganizationProjectFilter) WhereOrganizationID(p entql.IntP) {
+	f.Where(p.Field(organizationproject.FieldOrganizationID))
+}
+
+// WhereProjectID applies the entql int predicate on the project_id field.
+func (f *OrganizationProjectFilter) WhereProjectID(p entql.IntP) {
+	f.Where(p.Field(organizationproject.FieldProjectID))
+}
+
+// addPredicate implements the predicateAdder interface.
+func (_q *OrganizationReservationQuery) addPredicate(pred func(s *sql.Selector)) {
+	_q.predicates = append(_q.predicates, pred)
+}
+
+// Filter returns a Filter implementation to apply filters on the OrganizationReservationQuery builder.
+func (_q *OrganizationReservationQuery) Filter() *OrganizationReservationFilter {
+	return &OrganizationReservationFilter{config: _q.config, predicateAdder: _q}
+}
+
+// addPredicate implements the predicateAdder interface.
+func (m *OrganizationReservationMutation) addPredicate(pred func(s *sql.Selector)) {
+	m.predicates = append(m.predicates, pred)
+}
+
+// Filter returns an entql.Where implementation to apply filters on the OrganizationReservationMutation builder.
+func (m *OrganizationReservationMutation) Filter() *OrganizationReservationFilter {
+	return &OrganizationReservationFilter{config: m.config, predicateAdder: m}
+}
+
+// OrganizationReservationFilter provides a generic filtering capability at runtime for OrganizationReservationQuery.
+type OrganizationReservationFilter struct {
+	predicateAdder
+	config
+}
+
+// Where applies the entql predicate on the query filter.
+func (f *OrganizationReservationFilter) Where(p entql.P) {
+	f.addPredicate(func(s *sql.Selector) {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[14].Type, p, s); err != nil {
+			s.AddError(err)
+		}
+	})
+}
+
+// WhereID applies the entql int predicate on the id field.
+func (f *OrganizationReservationFilter) WhereID(p entql.IntP) {
+	f.Where(p.Field(organizationreservation.FieldID))
+}
+
+// WhereCreatedAt applies the entql time.Time predicate on the created_at field.
+func (f *OrganizationReservationFilter) WhereCreatedAt(p entql.TimeP) {
+	f.Where(p.Field(organizationreservation.FieldCreatedAt))
+}
+
+// WhereUpdatedAt applies the entql time.Time predicate on the updated_at field.
+func (f *OrganizationReservationFilter) WhereUpdatedAt(p entql.TimeP) {
+	f.Where(p.Field(organizationreservation.FieldUpdatedAt))
+}
+
+// WhereReservationID applies the entql string predicate on the reservation_id field.
+func (f *OrganizationReservationFilter) WhereReservationID(p entql.StringP) {
+	f.Where(p.Field(organizationreservation.FieldReservationID))
+}
+
+// WhereOrganizationID applies the entql int predicate on the organization_id field.
+func (f *OrganizationReservationFilter) WhereOrganizationID(p entql.IntP) {
+	f.Where(p.Field(organizationreservation.FieldOrganizationID))
+}
+
+// WhereMemberID applies the entql int predicate on the member_id field.
+func (f *OrganizationReservationFilter) WhereMemberID(p entql.IntP) {
+	f.Where(p.Field(organizationreservation.FieldMemberID))
+}
+
+// WhereProjectID applies the entql int predicate on the project_id field.
+func (f *OrganizationReservationFilter) WhereProjectID(p entql.IntP) {
+	f.Where(p.Field(organizationreservation.FieldProjectID))
+}
+
+// WhereModel applies the entql string predicate on the model field.
+func (f *OrganizationReservationFilter) WhereModel(p entql.StringP) {
+	f.Where(p.Field(organizationreservation.FieldModel))
+}
+
+// WhereAmount applies the entql int64 predicate on the amount field.
+func (f *OrganizationReservationFilter) WhereAmount(p entql.Int64P) {
+	f.Where(p.Field(organizationreservation.FieldAmount))
+}
+
+// WhereAPIKeyID applies the entql int predicate on the api_key_id field.
+func (f *OrganizationReservationFilter) WhereAPIKeyID(p entql.IntP) {
+	f.Where(p.Field(organizationreservation.FieldAPIKeyID))
+}
+
+// WherePrincipal applies the entql string predicate on the principal field.
+func (f *OrganizationReservationFilter) WherePrincipal(p entql.StringP) {
+	f.Where(p.Field(organizationreservation.FieldPrincipal))
+}
+
+// WhereOperation applies the entql string predicate on the operation field.
+func (f *OrganizationReservationFilter) WhereOperation(p entql.StringP) {
+	f.Where(p.Field(organizationreservation.FieldOperation))
+}
+
+// WhereQuotaScope applies the entql string predicate on the quota_scope field.
+func (f *OrganizationReservationFilter) WhereQuotaScope(p entql.StringP) {
+	f.Where(p.Field(organizationreservation.FieldQuotaScope))
+}
+
+// WherePriceSnapshot applies the entql int64 predicate on the price_snapshot field.
+func (f *OrganizationReservationFilter) WherePriceSnapshot(p entql.Int64P) {
+	f.Where(p.Field(organizationreservation.FieldPriceSnapshot))
+}
+
+// WhereProviderEvidence applies the entql string predicate on the provider_evidence field.
+func (f *OrganizationReservationFilter) WhereProviderEvidence(p entql.StringP) {
+	f.Where(p.Field(organizationreservation.FieldProviderEvidence))
+}
+
+// WhereOutcome applies the entql string predicate on the outcome field.
+func (f *OrganizationReservationFilter) WhereOutcome(p entql.StringP) {
+	f.Where(p.Field(organizationreservation.FieldOutcome))
+}
+
+// WhereDispatchBefore applies the entql time.Time predicate on the dispatch_before field.
+func (f *OrganizationReservationFilter) WhereDispatchBefore(p entql.TimeP) {
+	f.Where(p.Field(organizationreservation.FieldDispatchBefore))
+}
+
+// WhereSettledAmount applies the entql int64 predicate on the settled_amount field.
+func (f *OrganizationReservationFilter) WhereSettledAmount(p entql.Int64P) {
+	f.Where(p.Field(organizationreservation.FieldSettledAmount))
+}
+
+// WhereStatus applies the entql string predicate on the status field.
+func (f *OrganizationReservationFilter) WhereStatus(p entql.StringP) {
+	f.Where(p.Field(organizationreservation.FieldStatus))
+}
+
+// addPredicate implements the predicateAdder interface.
 func (_q *PluginQuery) addPredicate(pred func(s *sql.Selector)) {
 	_q.predicates = append(_q.predicates, pred)
 }
@@ -2977,7 +3415,7 @@ type PluginFilter struct {
 // Where applies the entql predicate on the query filter.
 func (f *PluginFilter) Where(p entql.P) {
 	f.addPredicate(func(s *sql.Selector) {
-		if err := schemaGraph.EvalP(schemaGraph.Nodes[11].Type, p, s); err != nil {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[15].Type, p, s); err != nil {
 			s.AddError(err)
 		}
 	})
@@ -3092,7 +3530,7 @@ type PluginScheduleFilter struct {
 // Where applies the entql predicate on the query filter.
 func (f *PluginScheduleFilter) Where(p entql.P) {
 	f.addPredicate(func(s *sql.Selector) {
-		if err := schemaGraph.EvalP(schemaGraph.Nodes[12].Type, p, s); err != nil {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[16].Type, p, s); err != nil {
 			s.AddError(err)
 		}
 	})
@@ -3172,7 +3610,7 @@ type PluginScheduleRunFilter struct {
 // Where applies the entql predicate on the query filter.
 func (f *PluginScheduleRunFilter) Where(p entql.P) {
 	f.addPredicate(func(s *sql.Selector) {
-		if err := schemaGraph.EvalP(schemaGraph.Nodes[13].Type, p, s); err != nil {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[17].Type, p, s); err != nil {
 			s.AddError(err)
 		}
 	})
@@ -3237,7 +3675,7 @@ type PluginStorageFilter struct {
 // Where applies the entql predicate on the query filter.
 func (f *PluginStorageFilter) Where(p entql.P) {
 	f.addPredicate(func(s *sql.Selector) {
-		if err := schemaGraph.EvalP(schemaGraph.Nodes[14].Type, p, s); err != nil {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[18].Type, p, s); err != nil {
 			s.AddError(err)
 		}
 	})
@@ -3312,7 +3750,7 @@ type PluginTableOperationFilter struct {
 // Where applies the entql predicate on the query filter.
 func (f *PluginTableOperationFilter) Where(p entql.P) {
 	f.addPredicate(func(s *sql.Selector) {
-		if err := schemaGraph.EvalP(schemaGraph.Nodes[15].Type, p, s); err != nil {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[19].Type, p, s); err != nil {
 			s.AddError(err)
 		}
 	})
@@ -3387,7 +3825,7 @@ type PluginTableStorageFilter struct {
 // Where applies the entql predicate on the query filter.
 func (f *PluginTableStorageFilter) Where(p entql.P) {
 	f.addPredicate(func(s *sql.Selector) {
-		if err := schemaGraph.EvalP(schemaGraph.Nodes[16].Type, p, s); err != nil {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[20].Type, p, s); err != nil {
 			s.AddError(err)
 		}
 	})
@@ -3452,7 +3890,7 @@ type ProjectFilter struct {
 // Where applies the entql predicate on the query filter.
 func (f *ProjectFilter) Where(p entql.P) {
 	f.addPredicate(func(s *sql.Selector) {
-		if err := schemaGraph.EvalP(schemaGraph.Nodes[17].Type, p, s); err != nil {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[21].Type, p, s); err != nil {
 			s.AddError(err)
 		}
 	})
@@ -3681,7 +4119,7 @@ type PromptFilter struct {
 // Where applies the entql predicate on the query filter.
 func (f *PromptFilter) Where(p entql.P) {
 	f.addPredicate(func(s *sql.Selector) {
-		if err := schemaGraph.EvalP(schemaGraph.Nodes[18].Type, p, s); err != nil {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[22].Type, p, s); err != nil {
 			s.AddError(err)
 		}
 	})
@@ -3790,7 +4228,7 @@ type PromptProtectionRuleFilter struct {
 // Where applies the entql predicate on the query filter.
 func (f *PromptProtectionRuleFilter) Where(p entql.P) {
 	f.addPredicate(func(s *sql.Selector) {
-		if err := schemaGraph.EvalP(schemaGraph.Nodes[19].Type, p, s); err != nil {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[23].Type, p, s); err != nil {
 			s.AddError(err)
 		}
 	})
@@ -3870,7 +4308,7 @@ type ProviderQuotaStatusFilter struct {
 // Where applies the entql predicate on the query filter.
 func (f *ProviderQuotaStatusFilter) Where(p entql.P) {
 	f.addPredicate(func(s *sql.Selector) {
-		if err := schemaGraph.EvalP(schemaGraph.Nodes[20].Type, p, s); err != nil {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[24].Type, p, s); err != nil {
 			s.AddError(err)
 		}
 	})
@@ -3979,7 +4417,7 @@ type RequestFilter struct {
 // Where applies the entql predicate on the query filter.
 func (f *RequestFilter) Where(p entql.P) {
 	f.addPredicate(func(s *sql.Selector) {
-		if err := schemaGraph.EvalP(schemaGraph.Nodes[21].Type, p, s); err != nil {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[25].Type, p, s); err != nil {
 			s.AddError(err)
 		}
 	})
@@ -4281,7 +4719,7 @@ type RequestBodyChunkFilter struct {
 // Where applies the entql predicate on the query filter.
 func (f *RequestBodyChunkFilter) Where(p entql.P) {
 	f.addPredicate(func(s *sql.Selector) {
-		if err := schemaGraph.EvalP(schemaGraph.Nodes[22].Type, p, s); err != nil {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[26].Type, p, s); err != nil {
 			s.AddError(err)
 		}
 	})
@@ -4360,7 +4798,7 @@ type RequestBodyChunkRefFilter struct {
 // Where applies the entql predicate on the query filter.
 func (f *RequestBodyChunkRefFilter) Where(p entql.P) {
 	f.addPredicate(func(s *sql.Selector) {
-		if err := schemaGraph.EvalP(schemaGraph.Nodes[23].Type, p, s); err != nil {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[27].Type, p, s); err != nil {
 			s.AddError(err)
 		}
 	})
@@ -4462,7 +4900,7 @@ type RequestExecutionFilter struct {
 // Where applies the entql predicate on the query filter.
 func (f *RequestExecutionFilter) Where(p entql.P) {
 	f.addPredicate(func(s *sql.Selector) {
-		if err := schemaGraph.EvalP(schemaGraph.Nodes[24].Type, p, s); err != nil {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[28].Type, p, s); err != nil {
 			s.AddError(err)
 		}
 	})
@@ -4698,7 +5136,7 @@ type RoleFilter struct {
 // Where applies the entql predicate on the query filter.
 func (f *RoleFilter) Where(p entql.P) {
 	f.addPredicate(func(s *sql.Selector) {
-		if err := schemaGraph.EvalP(schemaGraph.Nodes[25].Type, p, s); err != nil {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[29].Type, p, s); err != nil {
 			s.AddError(err)
 		}
 	})
@@ -4815,7 +5253,7 @@ type SystemFilter struct {
 // Where applies the entql predicate on the query filter.
 func (f *SystemFilter) Where(p entql.P) {
 	f.addPredicate(func(s *sql.Selector) {
-		if err := schemaGraph.EvalP(schemaGraph.Nodes[26].Type, p, s); err != nil {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[30].Type, p, s); err != nil {
 			s.AddError(err)
 		}
 	})
@@ -4880,7 +5318,7 @@ type ThreadFilter struct {
 // Where applies the entql predicate on the query filter.
 func (f *ThreadFilter) Where(p entql.P) {
 	f.addPredicate(func(s *sql.Selector) {
-		if err := schemaGraph.EvalP(schemaGraph.Nodes[27].Type, p, s); err != nil {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[31].Type, p, s); err != nil {
 			s.AddError(err)
 		}
 	})
@@ -4973,7 +5411,7 @@ type TraceFilter struct {
 // Where applies the entql predicate on the query filter.
 func (f *TraceFilter) Where(p entql.P) {
 	f.addPredicate(func(s *sql.Selector) {
-		if err := schemaGraph.EvalP(schemaGraph.Nodes[28].Type, p, s); err != nil {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[32].Type, p, s); err != nil {
 			s.AddError(err)
 		}
 	})
@@ -5090,7 +5528,7 @@ type UsageLogFilter struct {
 // Where applies the entql predicate on the query filter.
 func (f *UsageLogFilter) Where(p entql.P) {
 	f.addPredicate(func(s *sql.Selector) {
-		if err := schemaGraph.EvalP(schemaGraph.Nodes[29].Type, p, s); err != nil {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[33].Type, p, s); err != nil {
 			s.AddError(err)
 		}
 	})
@@ -5292,7 +5730,7 @@ type UserFilter struct {
 // Where applies the entql predicate on the query filter.
 func (f *UserFilter) Where(p entql.P) {
 	f.addPredicate(func(s *sql.Selector) {
-		if err := schemaGraph.EvalP(schemaGraph.Nodes[30].Type, p, s); err != nil {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[34].Type, p, s); err != nil {
 			s.AddError(err)
 		}
 	})
@@ -5490,7 +5928,7 @@ type UserProjectFilter struct {
 // Where applies the entql predicate on the query filter.
 func (f *UserProjectFilter) Where(p entql.P) {
 	f.addPredicate(func(s *sql.Selector) {
-		if err := schemaGraph.EvalP(schemaGraph.Nodes[31].Type, p, s); err != nil {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[35].Type, p, s); err != nil {
 			s.AddError(err)
 		}
 	})
@@ -5588,7 +6026,7 @@ type UserRoleFilter struct {
 // Where applies the entql predicate on the query filter.
 func (f *UserRoleFilter) Where(p entql.P) {
 	f.addPredicate(func(s *sql.Selector) {
-		if err := schemaGraph.EvalP(schemaGraph.Nodes[32].Type, p, s); err != nil {
+		if err := schemaGraph.EvalP(schemaGraph.Nodes[36].Type, p, s); err != nil {
 			s.AddError(err)
 		}
 	})
