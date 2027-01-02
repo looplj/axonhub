@@ -48,6 +48,7 @@ type anthropicInboundStream struct {
 	queueIndex                int
 	err                       error
 	stopReason                *string
+	stopSequence              *string
 	pendingUsage              *Usage
 	// Tool call tracking
 	toolCalls            map[int]*llm.ToolCall // Track tool calls by index
@@ -482,7 +483,8 @@ func (s *anthropicInboundStream) enqueueTerminalEvents() error {
 
 	if s.stopReason != nil {
 		streamEvent.Delta = &StreamDelta{
-			StopReason: s.stopReason,
+			StopReason:   s.stopReason,
+			StopSequence: s.stopSequence,
 		}
 	}
 
@@ -1131,25 +1133,38 @@ func (s *anthropicInboundStream) Next() bool {
 				}
 			}
 
-			// Convert finish reason to Anthropic format
-			var stopReason string
+			// Convert finish reason to Anthropic format. Prefer the
+			// provider-native stop_reason carried in TransformerMetadata so
+			// same-protocol round-trips restore the exact stop reason and any
+			// matched stop_sequence; cross-protocol chunks have no metadata and
+			// keep the standard mapping.
+			if nativeStopSequence, ok := getAnthropicStopSequenceFromMetadata(chunk.TransformerMetadata); ok {
+				s.stopSequence = &nativeStopSequence
+			}
 
-			switch *choice.FinishReason {
-			case "stop":
-				stopReason = "end_turn"
-			case "length":
-				stopReason = "max_tokens"
-			case "tool_calls":
-				stopReason = "tool_use"
-			case "content_filter":
-				stopReason = "refusal"
-			default:
-				stopReason = "end_turn"
+			if nativeStopReason, ok := getAnthropicStopReasonFromMetadata(chunk.TransformerMetadata); ok {
+				s.stopReason = &nativeStopReason
+			} else {
+				var stopReason string
+
+				switch *choice.FinishReason {
+				case "stop":
+					stopReason = "end_turn"
+				case "length":
+					stopReason = "max_tokens"
+				case "tool_calls":
+					stopReason = "tool_use"
+				case "content_filter":
+					stopReason = "refusal"
+				default:
+					stopReason = "end_turn"
+				}
+
+				s.stopReason = &stopReason
 			}
 
 			// Store the stop reason, but don't generate message_delta yet
 			// We'll wait for the usage chunk to combine them
-			s.stopReason = &stopReason
 		}
 	}
 
