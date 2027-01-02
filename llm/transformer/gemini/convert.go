@@ -143,7 +143,7 @@ func convertImageURLToGeminiPart(image *llm.ImageURL) *Part {
 		return &Part{
 			InlineData: &Blob{
 				MIMEType: parsed.MediaType,
-				Data:     parsed.Data,
+				Data:     parsed.Base64Data(),
 			},
 		}
 	}
@@ -165,7 +165,7 @@ func convertVideoURLToGeminiPart(video *llm.VideoURL) *Part {
 		return &Part{
 			InlineData: &Blob{
 				MIMEType: parsed.MediaType,
-				Data:     parsed.Data,
+				Data:     parsed.Base64Data(),
 			},
 		}
 	}
@@ -226,7 +226,7 @@ func convertDocumentURLToGeminiPart(doc *llm.DocumentURL) *Part {
 		return &Part{
 			InlineData: &Blob{
 				MIMEType: mimeType,
-				Data:     parsed.Data,
+				Data:     parsed.Base64Data(),
 			},
 		}
 	}

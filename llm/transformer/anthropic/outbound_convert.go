@@ -887,7 +887,7 @@ func convertImageURLToAnthropicBlock(part llm.MessageContentPart) (MessageConten
 			Source: &ImageSource{
 				Type:      "base64",
 				MediaType: parsed.MediaType,
-				Data:      parsed.Data,
+				Data:      parsed.Base64Data(),
 			},
 			CacheControl: convertToAnthropicCacheControl(part.CacheControl),
 		}, true
@@ -1047,7 +1047,7 @@ func convertMultiplePartContent(msg llm.Message) (MessageContent, bool) {
 						Source: &ImageSource{
 							Type:      "base64",
 							MediaType: parsed.MediaType,
-							Data:      parsed.Data,
+							Data:      parsed.Base64Data(),
 						},
 						CacheControl: convertToAnthropicCacheControl(part.CacheControl),
 					})
