@@ -21,14 +21,18 @@ func TestTokenTariffQuotes(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 23, quote)
 	for _, usage := range []TokenUsage{
-		{}, {Input: -1, Output: 2, Total: 1}, {Input: 1, Output: 2, Total: 4},
-		{Input: 10, Output: 1, Total: 11}, {Input: maxExactUnits, Output: 1, Total: 1},
+		{},
+		{Input: -1, Output: 2, Total: 1},
+		{Input: 1, Output: 2, Total: 4},
+		{Input: 10, Output: 1, Total: 11},
+		{Input: maxExactUnits, Output: 1, Total: 1},
 	} {
 		_, err := tariff.QuoteUnits(usage)
 		require.Error(t, err)
 	}
 	for _, invalid := range []TokenTariff{
-		{}, {InputUnit: -1, OutputUnit: 1, MaxTokens: 1},
+		{},
+		{InputUnit: -1, OutputUnit: 1, MaxTokens: 1},
 		{InputUnit: maxExactUnits, OutputUnit: 1, MaxTokens: 2},
 	} {
 		_, err := invalid.MaximumUnits()
