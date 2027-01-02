@@ -53,6 +53,7 @@ type reconnectDialer struct {
 // processing EOF after CloseNow has closed the gateway end of the socket.
 type reconnectSocket struct {
 	io.ReadWriteCloser
+
 	closeSocket func() error
 }
 
