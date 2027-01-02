@@ -122,6 +122,12 @@ func (s *OrganizationService) SetBillingPolicy(ctx context.Context, id int, p Bi
 	if err != nil {
 		return err
 	}
+	// Reservations require positive units. Keep legacy zero tariffs readable for correction.
+	for _, rate := range p.Tariffs {
+		if rate == 0 {
+			return xerrors.ValidationError("tariffs must have positive unit amounts")
+		}
+	}
 	return s.RunInTransaction(ctx, func(ctx context.Context) error {
 		db := s.entFromContext(ctx)
 		_, runErr := authz.RunAsHost(ctx, db, "organization-billing-write", func(host context.Context) (struct{}, error) {

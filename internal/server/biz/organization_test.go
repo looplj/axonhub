@@ -23,6 +23,7 @@ import (
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/organizationentry"
+	"github.com/looplj/axonhub/internal/ent/project"
 	"github.com/looplj/axonhub/internal/ent/request"
 	"github.com/looplj/axonhub/internal/ent/role"
 	"github.com/looplj/axonhub/internal/ent/user"
@@ -62,6 +63,34 @@ func setupOrganizations(t *testing.T) organizationFixture {
 	otherID, err := s.Create(owner, "Other", []int{other})
 	require.NoError(t, err)
 	return organizationFixture{s, db, setup, owner, as(admin), as(member), first, second, other, id, otherID, member.ID, admin.ID}
+}
+
+func TestOrganizationArchivedProjectDoesNotBlockActiveProjects(t *testing.T) {
+	f := setupOrganizations(t)
+	_, err := f.db.UserProject.Delete().Where(userproject.UserIDEQ(f.manager), userproject.ProjectIDEQ(f.second)).Exec(f.setup)
+	require.NoError(t, err)
+	_, err = f.service.Members(f.admin, f.org, 0)
+	require.Error(t, err)
+
+	f.db.Project.UpdateOneID(f.second).SetStatus(project.StatusArchived).ExecX(f.setup)
+	for _, ctx := range []context.Context{f.owner, f.admin} {
+		a, err := f.service.admin(ctx, f.org)
+		require.NoError(t, err)
+		require.Equal(t, []int{f.first}, a.ProjectIDs)
+		members, err := f.service.Members(ctx, f.org, 0)
+		require.NoError(t, err)
+		require.NotEmpty(t, members)
+		now := time.Now()
+		usage, err := f.service.Usage(ctx, f.org, now.Add(-time.Hour), now)
+		require.NoError(t, err)
+		require.Len(t, usage, 1)
+		require.Equal(t, f.first, usage[0].ProjectID)
+	}
+	_, err = f.service.Members(f.member, f.org, 0)
+	require.Error(t, err)
+	f.db.Project.UpdateOneID(f.second).SetStatus(project.StatusActive).ExecX(f.setup)
+	_, err = f.service.Members(f.admin, f.org, 0)
+	require.Error(t, err)
 }
 
 func TestOrganizationIsolation(t *testing.T) {
@@ -297,4 +326,70 @@ func TestOrganizationRequestRecovery(t *testing.T) {
 		require.Equal(t, int64(90), org.Balance)
 		require.Equal(t, int64(10), org.HeldBalance)
 	}
+}
+
+func TestOrganizationOwnerRetainsEmptyOrganization(t *testing.T) {
+	f := setupOrganizations(t)
+	projects := NewProjectService(ProjectServiceParams{Ent: f.db})
+	require.NoError(t, projects.DeleteProject(f.owner, f.first))
+	require.NoError(t, projects.DeleteProject(f.owner, f.second))
+	require.Error(t, f.service.SetArchived(f.admin, f.org, true))
+	require.NoError(t, f.service.SetArchived(f.owner, f.org, true))
+	list, err := f.service.List(f.owner)
+	require.NoError(t, err)
+	require.Len(t, list, 2)
+	require.Equal(t, f.org, list[0].ID)
+	require.Empty(t, list[0].ProjectIDs)
+	require.True(t, list[0].Archived)
+	require.NoError(t, f.service.SetArchived(f.owner, f.org, false))
+	_, err = f.service.admin(f.owner, f.org)
+	require.NoError(t, err)
+	list, err = f.service.List(f.admin)
+	require.NoError(t, err)
+	require.Empty(t, list)
+}
+
+func TestOrganizationWalletRemainsAfterProjectDeletion(t *testing.T) {
+	f := setupOrganizations(t)
+	_, err := f.service.RecordPayment(f.owner, f.org, UnitPayment{Reference: "credit", Kind: "credit", Amount: 25})
+	require.NoError(t, err)
+	_, err = f.service.Wallet(f.admin, f.org, 0)
+	require.NoError(t, err)
+
+	projects := NewProjectService(ProjectServiceParams{Ent: f.db})
+	require.NoError(t, projects.DeleteProject(f.owner, f.first))
+	require.NoError(t, projects.DeleteProject(f.owner, f.second))
+	_, err = f.service.Wallet(f.admin, f.org, 0)
+	require.Error(t, err)
+
+	wallet, err := f.service.Wallet(f.owner, f.org, 0)
+	require.NoError(t, err)
+	require.EqualValues(t, 25, wallet.Balance)
+	require.Len(t, wallet.Entries, 1)
+	require.Equal(t, "credit", wallet.Entries[0].Reference)
+	require.NoError(t, f.service.SetArchived(f.owner, f.org, true))
+	require.NoError(t, f.service.SetArchived(f.owner, f.org, false))
+	wallet, err = f.service.Wallet(f.owner, f.org, 0)
+	require.NoError(t, err)
+	require.EqualValues(t, 25, wallet.Balance)
+}
+
+func TestOrganizationRejectsZeroTariffOnWrite(t *testing.T) {
+	f := setupOrganizations(t)
+	valid := BillingPolicy{Tariffs: map[string]int64{"model": 1}}
+	require.NoError(t, f.service.SetBillingPolicy(f.owner, f.org, valid))
+	invalid := BillingPolicy{Tariffs: map[string]int64{"model": 0}}
+	require.ErrorContains(t, f.service.SetBillingPolicy(f.owner, f.org, invalid), "positive")
+	got, err := f.service.BillingPolicy(f.owner, f.org)
+	require.NoError(t, err)
+	require.Equal(t, valid.Tariffs, got.Tariffs)
+
+	// Owners must still be able to inspect and correct legacy policies.
+	raw, err := mapBillingPolicy(invalid)
+	require.NoError(t, err)
+	require.NoError(t, f.db.Organization.UpdateOneID(f.org).SetBillingPolicy(raw).Exec(f.setup))
+	got, err = f.service.BillingPolicy(f.owner, f.org)
+	require.NoError(t, err)
+	require.Equal(t, invalid.Tariffs, got.Tariffs)
+	require.NoError(t, f.service.SetBillingPolicy(f.owner, f.org, valid))
 }
