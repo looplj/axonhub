@@ -4,7 +4,7 @@
 //   internal/ent/schema/organization_project.go
 //   internal/server/biz/user.go
 //   internal/server/api/organization.go
-// 注意事项: 组织本身不授予项目权限。组织管理要求拥有所有关联项目或系统所有权。
+// 注意事项: 组织本身不授予项目权限。组织管理要求拥有所有关联的活跃项目或系统所有权。
 
 package biz
 
@@ -205,11 +205,14 @@ func (s *OrganizationService) access(ctx context.Context, u *ent.User, id int) (
 			}
 			a := OrganizationAccess{ID: org.ID, Name: org.Name, Archived: org.Archived, Admin: !org.Archived, ProjectIDs: []int{}}
 			for _, pid := range groups[org.ID] {
+				if !live[pid] {
+					continue
+				}
 				owner, member := owned[pid]
-				if !live[pid] || (!owner && !u.IsOwner) {
+				if !owner && !u.IsOwner {
 					a.Admin = false
 				}
-				if u.IsOwner || (live[pid] && member) {
+				if u.IsOwner || member {
 					a.ProjectIDs = append(a.ProjectIDs, pid)
 				}
 			}
