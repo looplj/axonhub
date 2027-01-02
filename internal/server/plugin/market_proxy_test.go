@@ -20,6 +20,15 @@ import (
 	"github.com/looplj/axonhub/internal/pkg/xcache"
 )
 
+// clearProxyEnv empties every proxy variable httpproxy.FromEnvironment reads,
+// in both cases, so a developer's own settings cannot change the result.
+func clearProxyEnv(t *testing.T) {
+	t.Helper()
+	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"} {
+		t.Setenv(name, "")
+	}
+}
+
 func TestParseMarketProxyURL(t *testing.T) {
 	t.Run("empty returns nil", func(t *testing.T) {
 		parsed, err := parseMarketProxyURL("   ")
@@ -70,6 +79,7 @@ func TestMarketProxyPrecedence(t *testing.T) {
 	}
 
 	t.Run("explicit overrides env and system", func(t *testing.T) {
+		clearProxyEnv(t)
 		t.Setenv("HTTPS_PROXY", "http://127.0.0.1:9002")
 		t.Setenv("NO_PROXY", "")
 
@@ -80,6 +90,7 @@ func TestMarketProxyPrecedence(t *testing.T) {
 	})
 
 	t.Run("env overrides system", func(t *testing.T) {
+		clearProxyEnv(t)
 		t.Setenv("HTTPS_PROXY", "http://127.0.0.1:9002")
 		t.Setenv("NO_PROXY", "")
 
@@ -90,6 +101,7 @@ func TestMarketProxyPrecedence(t *testing.T) {
 	})
 
 	t.Run("env NO_PROXY bypasses without falling back to system", func(t *testing.T) {
+		clearProxyEnv(t)
 		t.Setenv("HTTPS_PROXY", "http://127.0.0.1:9002")
 		t.Setenv("NO_PROXY", "githubusercontent.com")
 
@@ -99,10 +111,28 @@ func TestMarketProxyPrecedence(t *testing.T) {
 		require.Nil(t, got)
 	})
 
+	t.Run("env NO_PROXY alone bypasses the system proxy", func(t *testing.T) {
+		clearProxyEnv(t)
+		t.Setenv("NO_PROXY", "githubusercontent.com")
+
+		fn := buildMarketProxyFunc(nil, sysEnabled)
+		got, err := fn(req)
+		require.NoError(t, err)
+		require.Nil(t, got)
+	})
+
+	t.Run("env NO_PROXY for another host keeps the system proxy", func(t *testing.T) {
+		clearProxyEnv(t)
+		t.Setenv("NO_PROXY", "example.com")
+
+		fn := buildMarketProxyFunc(nil, sysEnabled)
+		got, err := fn(req)
+		require.NoError(t, err)
+		require.Equal(t, "http://127.0.0.1:7890", got.String())
+	})
+
 	t.Run("system proxy used when explicit and env are unset", func(t *testing.T) {
-		t.Setenv("HTTP_PROXY", "")
-		t.Setenv("HTTPS_PROXY", "")
-		t.Setenv("NO_PROXY", "")
+		clearProxyEnv(t)
 
 		fn := buildMarketProxyFunc(nil, sysEnabled)
 		got, err := fn(req)
@@ -111,9 +141,7 @@ func TestMarketProxyPrecedence(t *testing.T) {
 	})
 
 	t.Run("direct when system proxy disabled", func(t *testing.T) {
-		t.Setenv("HTTP_PROXY", "")
-		t.Setenv("HTTPS_PROXY", "")
-		t.Setenv("NO_PROXY", "")
+		clearProxyEnv(t)
 
 		fn := buildMarketProxyFunc(nil, func() (systemProxySettings, bool) {
 			return systemProxySettings{Enabled: false, Server: "127.0.0.1:7890"}, false
@@ -219,9 +247,7 @@ func TestMarketClientUsesConfiguredProxyWithoutMutatingDefaultTransport(t *testi
 }
 
 func TestMarketClientUsesSystemProxyFallback(t *testing.T) {
-	t.Setenv("HTTP_PROXY", "")
-	t.Setenv("HTTPS_PROXY", "")
-	t.Setenv("NO_PROXY", "")
+	clearProxyEnv(t)
 
 	var proxyHits atomic.Int32
 	proxyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

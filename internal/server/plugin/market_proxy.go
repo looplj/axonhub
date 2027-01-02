@@ -85,6 +85,11 @@ func buildMarketProxyFunc(explicit *url.URL, readSystem func() (systemProxySetti
 		if hasEnvProxyForScheme(envCfg, req.URL.Scheme) {
 			return envCfg.ProxyFunc()(req.URL)
 		}
+		// NO_PROXY set on its own still means a direct connection for the hosts
+		// it names, so it is honoured before the system proxy is consulted.
+		if envBypassesProxy(envCfg, req.URL) {
+			return nil, nil
+		}
 		if readSystem != nil {
 			if settings, ok := readSystem(); ok && settings.Enabled {
 				return resolveSystemProxy(req.URL, settings), nil
@@ -106,6 +111,22 @@ func hasEnvProxyForScheme(cfg *httpproxy.Config, scheme string) bool {
 	default:
 		return strings.TrimSpace(cfg.HTTPSProxy) != "" || strings.TrimSpace(cfg.HTTPProxy) != ""
 	}
+}
+
+// envBypassesProxy reports whether NO_PROXY (or no_proxy) names target. The
+// environment's own bypass rules are evaluated with a stand-in proxy, so they
+// match exactly as net/http would match them.
+func envBypassesProxy(cfg *httpproxy.Config, target *url.URL) bool {
+	if cfg == nil || strings.TrimSpace(cfg.NoProxy) == "" {
+		return false
+	}
+	probe := &httpproxy.Config{
+		HTTPProxy:  "http://no-proxy-probe.invalid",
+		HTTPSProxy: "http://no-proxy-probe.invalid",
+		NoProxy:    cfg.NoProxy,
+	}
+	proxy, err := probe.ProxyFunc()(target)
+	return err == nil && proxy == nil
 }
 
 func resolveSystemProxy(target *url.URL, settings systemProxySettings) *url.URL {
@@ -133,7 +154,7 @@ func parseSystemProxyServer(server, targetScheme string) *url.URL {
 	}
 
 	entries := map[string]string{}
-	for _, part := range strings.Split(server, ";") {
+	for part := range strings.SplitSeq(server, ";") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
@@ -179,7 +200,7 @@ func matchesSystemProxyOverride(host, override string) bool {
 	if host == "" || strings.TrimSpace(override) == "" {
 		return false
 	}
-	for _, token := range strings.Split(override, ";") {
+	for token := range strings.SplitSeq(override, ";") {
 		pattern := strings.ToLower(strings.TrimSpace(token))
 		if pattern == "" {
 			continue
