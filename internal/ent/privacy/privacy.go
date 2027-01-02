@@ -375,6 +375,102 @@ func (f OIDCIdentityMutationRuleFunc) EvalMutation(ctx context.Context, m ent.Mu
 	return Denyf("ent/privacy: unexpected mutation type %T, expect *ent.OIDCIdentityMutation", m)
 }
 
+// The OrganizationQueryRuleFunc type is an adapter to allow the use of ordinary
+// functions as a query rule.
+type OrganizationQueryRuleFunc func(context.Context, *ent.OrganizationQuery) error
+
+// EvalQuery return f(ctx, q).
+func (f OrganizationQueryRuleFunc) EvalQuery(ctx context.Context, q ent.Query) error {
+	if q, ok := q.(*ent.OrganizationQuery); ok {
+		return f(ctx, q)
+	}
+	return Denyf("ent/privacy: unexpected query type %T, expect *ent.OrganizationQuery", q)
+}
+
+// The OrganizationMutationRuleFunc type is an adapter to allow the use of ordinary
+// functions as a mutation rule.
+type OrganizationMutationRuleFunc func(context.Context, *ent.OrganizationMutation) error
+
+// EvalMutation calls f(ctx, m).
+func (f OrganizationMutationRuleFunc) EvalMutation(ctx context.Context, m ent.Mutation) error {
+	if m, ok := m.(*ent.OrganizationMutation); ok {
+		return f(ctx, m)
+	}
+	return Denyf("ent/privacy: unexpected mutation type %T, expect *ent.OrganizationMutation", m)
+}
+
+// The OrganizationEntryQueryRuleFunc type is an adapter to allow the use of ordinary
+// functions as a query rule.
+type OrganizationEntryQueryRuleFunc func(context.Context, *ent.OrganizationEntryQuery) error
+
+// EvalQuery return f(ctx, q).
+func (f OrganizationEntryQueryRuleFunc) EvalQuery(ctx context.Context, q ent.Query) error {
+	if q, ok := q.(*ent.OrganizationEntryQuery); ok {
+		return f(ctx, q)
+	}
+	return Denyf("ent/privacy: unexpected query type %T, expect *ent.OrganizationEntryQuery", q)
+}
+
+// The OrganizationEntryMutationRuleFunc type is an adapter to allow the use of ordinary
+// functions as a mutation rule.
+type OrganizationEntryMutationRuleFunc func(context.Context, *ent.OrganizationEntryMutation) error
+
+// EvalMutation calls f(ctx, m).
+func (f OrganizationEntryMutationRuleFunc) EvalMutation(ctx context.Context, m ent.Mutation) error {
+	if m, ok := m.(*ent.OrganizationEntryMutation); ok {
+		return f(ctx, m)
+	}
+	return Denyf("ent/privacy: unexpected mutation type %T, expect *ent.OrganizationEntryMutation", m)
+}
+
+// The OrganizationProjectQueryRuleFunc type is an adapter to allow the use of ordinary
+// functions as a query rule.
+type OrganizationProjectQueryRuleFunc func(context.Context, *ent.OrganizationProjectQuery) error
+
+// EvalQuery return f(ctx, q).
+func (f OrganizationProjectQueryRuleFunc) EvalQuery(ctx context.Context, q ent.Query) error {
+	if q, ok := q.(*ent.OrganizationProjectQuery); ok {
+		return f(ctx, q)
+	}
+	return Denyf("ent/privacy: unexpected query type %T, expect *ent.OrganizationProjectQuery", q)
+}
+
+// The OrganizationProjectMutationRuleFunc type is an adapter to allow the use of ordinary
+// functions as a mutation rule.
+type OrganizationProjectMutationRuleFunc func(context.Context, *ent.OrganizationProjectMutation) error
+
+// EvalMutation calls f(ctx, m).
+func (f OrganizationProjectMutationRuleFunc) EvalMutation(ctx context.Context, m ent.Mutation) error {
+	if m, ok := m.(*ent.OrganizationProjectMutation); ok {
+		return f(ctx, m)
+	}
+	return Denyf("ent/privacy: unexpected mutation type %T, expect *ent.OrganizationProjectMutation", m)
+}
+
+// The OrganizationReservationQueryRuleFunc type is an adapter to allow the use of ordinary
+// functions as a query rule.
+type OrganizationReservationQueryRuleFunc func(context.Context, *ent.OrganizationReservationQuery) error
+
+// EvalQuery return f(ctx, q).
+func (f OrganizationReservationQueryRuleFunc) EvalQuery(ctx context.Context, q ent.Query) error {
+	if q, ok := q.(*ent.OrganizationReservationQuery); ok {
+		return f(ctx, q)
+	}
+	return Denyf("ent/privacy: unexpected query type %T, expect *ent.OrganizationReservationQuery", q)
+}
+
+// The OrganizationReservationMutationRuleFunc type is an adapter to allow the use of ordinary
+// functions as a mutation rule.
+type OrganizationReservationMutationRuleFunc func(context.Context, *ent.OrganizationReservationMutation) error
+
+// EvalMutation calls f(ctx, m).
+func (f OrganizationReservationMutationRuleFunc) EvalMutation(ctx context.Context, m ent.Mutation) error {
+	if m, ok := m.(*ent.OrganizationReservationMutation); ok {
+		return f(ctx, m)
+	}
+	return Denyf("ent/privacy: unexpected mutation type %T, expect *ent.OrganizationReservationMutation", m)
+}
+
 // The PluginQueryRuleFunc type is an adapter to allow the use of ordinary
 // functions as a query rule.
 type PluginQueryRuleFunc func(context.Context, *ent.PluginQuery) error
@@ -960,6 +1056,14 @@ func queryFilter(q ent.Query) (Filter, error) {
 		return q.Filter(), nil
 	case *ent.OIDCIdentityQuery:
 		return q.Filter(), nil
+	case *ent.OrganizationQuery:
+		return q.Filter(), nil
+	case *ent.OrganizationEntryQuery:
+		return q.Filter(), nil
+	case *ent.OrganizationProjectQuery:
+		return q.Filter(), nil
+	case *ent.OrganizationReservationQuery:
+		return q.Filter(), nil
 	case *ent.PluginQuery:
 		return q.Filter(), nil
 	case *ent.PluginScheduleQuery:
@@ -1032,6 +1136,14 @@ func mutationFilter(m ent.Mutation) (Filter, error) {
 	case *ent.ModelMutation:
 		return m.Filter(), nil
 	case *ent.OIDCIdentityMutation:
+		return m.Filter(), nil
+	case *ent.OrganizationMutation:
+		return m.Filter(), nil
+	case *ent.OrganizationEntryMutation:
+		return m.Filter(), nil
+	case *ent.OrganizationProjectMutation:
+		return m.Filter(), nil
+	case *ent.OrganizationReservationMutation:
 		return m.Filter(), nil
 	case *ent.PluginMutation:
 		return m.Filter(), nil

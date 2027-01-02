@@ -234,6 +234,9 @@ func (s *InvitationService) RegisterInvitation(ctx context.Context, token, email
 				return fmt.Errorf("failed to create user: %w", err)
 			}
 
+			if err := checkOrganizationMembershipLimit(ctx, client, invitationRow.ProjectID, createdUser.ID); err != nil {
+				return err
+			}
 			if _, err := client.UserProject.Create().SetUserID(createdUser.ID).SetProjectID(invitationRow.ProjectID).Save(ctx); err != nil {
 				return fmt.Errorf("failed to add user to project: %w", err)
 			}
