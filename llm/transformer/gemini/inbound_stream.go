@@ -164,7 +164,8 @@ func (s *geminiInboundStream) transformChunk(chunk *llm.Response) (*httpclient.S
 		}
 
 		if srcMsg == nil {
-			emitAny = emitAny || hasGrounding
+			// A trailing finishReason-only candidate has no content; keep it so the stream completes.
+			emitAny = emitAny || hasGrounding || outChoice.FinishReason != nil
 			out.Choices = append(out.Choices, outChoice)
 
 			continue
