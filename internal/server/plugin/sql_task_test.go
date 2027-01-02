@@ -291,6 +291,54 @@ func TestPluginTaskTimeoutConfigurable(t *testing.T) {
 		require.Equal(t, time.Hour, manager.taskLease())
 	})
 
+	t.Run("manual run is not cut short by the request deadline", func(t *testing.T) {
+		client := newPluginDB(t)
+		manager, err := newManager(ManagerParams{
+			Client:   client,
+			Cache:    xcache.Config{Mode: xcache.ModeMemory},
+			Timeouts: &TimeoutConfig{FetchTimeout: DefaultFetchTimeout, TaskTimeout: 0},
+		}, managerConfig{refreshInterval: time.Hour, debounce: time.Hour})
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, manager.Stop(context.Background())) })
+		manager.SetOutboundTransport(upstream.Client().Transport)
+
+		installed := installUI(t, manager, makePackage("acme.slow-manual"))
+		require.NoError(t, manager.Enable(ctx, installed.ID, nil, []string{targetURL}))
+
+		// The admin request gives up long before the 120ms upstream answers.
+		requestCtx, requestCancel := context.WithTimeout(ctx, 20*time.Millisecond)
+		defer requestCancel()
+		run, err := manager.RunTask(requestCtx, installed.ID, "slow")
+		require.NoError(t, err)
+		require.Equal(t, "succeeded", run.Status)
+	})
+
+	t.Run("run that lost its lease is canceled", func(t *testing.T) {
+		client := newPluginDB(t)
+		manager, err := newManager(ManagerParams{
+			Client:   client,
+			Cache:    xcache.Config{Mode: xcache.ModeMemory},
+			Timeouts: &TimeoutConfig{FetchTimeout: DefaultFetchTimeout, TaskTimeout: 0},
+		}, managerConfig{refreshInterval: time.Hour, debounce: time.Hour})
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, manager.Stop(context.Background())) })
+		manager.SetOutboundTransport(upstream.Client().Transport)
+		manager.leaseRenewInterval = 10 * time.Millisecond
+
+		installed := installUI(t, manager, makePackage("acme.slow-lease"))
+		require.NoError(t, manager.Enable(ctx, installed.ID, nil, []string{targetURL}))
+
+		// Another instance takes the schedule over while the task runs.
+		go func() {
+			time.Sleep(30 * time.Millisecond)
+			_, _ = client.PluginSchedule.Update().Where(pluginschedule.InstallationIDEQ(installed.ID)).
+				SetActiveRunID(999_999).Save(ctx)
+		}()
+		run, err := manager.RunTask(ctx, installed.ID, "slow")
+		require.NoError(t, err)
+		require.Equal(t, "canceled", run.Status)
+	})
+
 	t.Run("extended task timeout scales lease", func(t *testing.T) {
 		client := newPluginDB(t)
 		manager, err := newManager(ManagerParams{

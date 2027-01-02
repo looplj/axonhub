@@ -215,8 +215,14 @@ type Manager struct {
 	// fetchTimeout and taskTimeout are the configured plugin budgets. Zero disables the timeout.
 	fetchTimeout time.Duration
 	taskTimeout  time.Duration
+	// leaseRenewInterval overrides how often a running task renews its lease
+	// (half the lease when zero). Tests shorten it.
+	leaseRenewInterval time.Duration
 
 	scanningTasks atomic.Bool
+	// pendingTasks holds the schedule rows a scan dispatched that have not
+	// finished, so a later scan does not dispatch the same row again.
+	pendingTasks sync.Map
 	sqlSlots      chan struct{}
 	tableDDLSlot  chan struct{}
 	taskSlots     chan struct{}
