@@ -22,14 +22,16 @@ import (
 	"github.com/looplj/axonhub/internal/server/biz"
 )
 
-//nolint:maintidx // Route registration is kept together as the public organization API contract.\nfunc RegisterOrganizationRoutes(group *gin.RouterGroup, service *biz.OrganizationService) {
+//nolint:maintidx // Route registration is kept together as the public organization API contract.
+func RegisterOrganizationRoutes(group *gin.RouterGroup, service *biz.OrganizationService) {
 	group.GET("", func(c *gin.Context) {
 		list, err := service.List(c.Request.Context())
 		organizationResponse(c, http.StatusOK, list, err)
 	})
 	group.POST("", func(c *gin.Context) {
 		var in struct {
-			biz.OrganizationCreateOptions\n			Name       string `json:"name" binding:"required"`
+			biz.OrganizationCreateOptions
+			Name       string `json:"name" binding:"required"`
 			ProjectIDs []int  `json:"projectIDs" binding:"required"`
 			biz.OrganizationCreateOptions
 		}
