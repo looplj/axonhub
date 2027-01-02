@@ -50,6 +50,7 @@ import { Channel } from '../data/schema';
 import { formatQuotaBalance, parseQuotaBalances, parseQuotaLimits } from '../../system/data/quotas';
 import type { QuotaRoutingMode } from '../../system/data/system';
 import { getChannelQuotaRoutingIndicator } from '../utils/quota-routing-status';
+import { ChannelCooldownBadge } from './channel-cooldown-badge';
 import { ChannelHealthCell } from './channel-health-cell';
 import { ChannelLimiterCell } from './channel-limiter-cell';
 import { ChannelsStatusDialog } from './channels-status-dialog';
@@ -1091,10 +1092,12 @@ export const createColumns = (
       cell: ({ row }: { row: Row<Channel> }) => {
         const probePoints = (row.original as any).probePoints || [];
         const limiterStats = row.original.liveLimiterStats;
+        const cooldownUntil = row.original.cooldownUntil;
         return (
           <div className='flex flex-col items-center gap-1'>
             <ChannelHealthCell points={probePoints} />
             {limiterStats ? <ChannelLimiterCell stats={limiterStats} /> : null}
+            {cooldownUntil ? <ChannelCooldownBadge cooldownUntil={cooldownUntil} /> : null}
           </div>
         );
       },

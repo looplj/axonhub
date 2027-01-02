@@ -832,6 +832,16 @@ const (
 	APIKeyAutoDisableActionUntilCron APIKeyAutoDisableAction = "disable_until_cron"
 )
 
+const (
+	// DefaultMaxRetryAfterHours caps upstream Retry-After disables when a rule
+	// opts into FollowRetryAfter without specifying a custom cap.
+	DefaultMaxRetryAfterHours = 6
+
+	// MinMaxRetryAfterHours and MaxMaxRetryAfterHours bound the per-rule cap.
+	MinMaxRetryAfterHours = 1
+	MaxMaxRetryAfterHours = 72
+)
+
 // APIKeyAutoDisableRule applies to one channel and matches status codes and/or
 // error-message patterns. Empty conditions match any upstream error.
 //
@@ -847,14 +857,37 @@ type APIKeyAutoDisableRule struct {
 	Action          APIKeyAutoDisableAction `json:"action"`
 
 	// DisableDurationMinutes applies to APIKeyAutoDisableActionTemporary. A nil
-	// value disables the credential indefinitely.
+	// value disables the credential indefinitely. When FollowRetryAfter is true,
+	// it acts as the fallback duration if Retry-After is absent, invalid, or past.
 	DisableDurationMinutes *int `json:"disableDurationMinutes,omitempty"`
+
+	// FollowRetryAfter applies to APIKeyAutoDisableActionTemporary. When true and
+	// an upstream 429 includes a valid future Retry-After header, the disable
+	// duration follows the header (clamped to MaxRetryAfterHours) immediately
+	// without waiting for Times consecutive errors.
+	FollowRetryAfter bool `json:"followRetryAfter,omitempty"`
+
+	// MaxRetryAfterHours caps the upstream Retry-After disable duration in hours
+	// when FollowRetryAfter is true. Valid range: 1..72, default 6.
+	MaxRetryAfterHours *int `json:"maxRetryAfterHours,omitempty"`
 
 	// DisableUntilCron and DisableUntilTimezone apply to
 	// APIKeyAutoDisableActionUntilCron. DisableUntilCron uses the standard
 	// 5-field crontab format; an empty timezone means UTC.
 	DisableUntilCron     string `json:"disableUntilCron,omitempty"`
 	DisableUntilTimezone string `json:"disableUntilTimezone,omitempty"`
+}
+
+// EffectiveMaxRetryAfterHours returns the clamped cap in hours for a rule
+// following upstream Retry-After.
+func (r APIKeyAutoDisableRule) EffectiveMaxRetryAfterHours() int {
+	if r.MaxRetryAfterHours == nil || *r.MaxRetryAfterHours < MinMaxRetryAfterHours {
+		return DefaultMaxRetryAfterHours
+	}
+	if *r.MaxRetryAfterHours > MaxMaxRetryAfterHours {
+		return MaxMaxRetryAfterHours
+	}
+	return *r.MaxRetryAfterHours
 }
 
 // ParseOverrideOperations parses the override parameters string.

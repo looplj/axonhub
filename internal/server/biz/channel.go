@@ -242,6 +242,11 @@ type ChannelService struct {
 
 	// perfCh is the channel for performance records for async processing.
 	perfCh chan *PerformanceRecord
+
+	// nowFunc overrides the clock used by auto-disable rule decisions and
+	// scheduling. Nil falls back to time.Now; tests inject it to cross timing
+	// boundaries without sleeping.
+	nowFunc func() time.Time
 }
 
 func (svc *ChannelService) RegisterScheduledTasks(ctx context.Context, s *scheduler.Scheduler) error {
@@ -962,6 +967,22 @@ func normalizeAutoDisableRules(rules []objects.APIKeyAutoDisableRule, allowDelet
 				return nil, fmt.Errorf("API key rule %d disable duration must be at least 1 minute", i+1)
 			}
 
+			if rule.FollowRetryAfter {
+				if rule.MaxRetryAfterHours == nil {
+					defaultCap := objects.DefaultMaxRetryAfterHours
+					rule.MaxRetryAfterHours = &defaultCap
+				} else if *rule.MaxRetryAfterHours < objects.MinMaxRetryAfterHours || *rule.MaxRetryAfterHours > objects.MaxMaxRetryAfterHours {
+					return nil, fmt.Errorf(
+						"API key rule %d max retry-after hours must be between %d and %d",
+						i+1,
+						objects.MinMaxRetryAfterHours,
+						objects.MaxMaxRetryAfterHours,
+					)
+				}
+			} else {
+				rule.MaxRetryAfterHours = nil
+			}
+
 			rule.DisableUntilCron = ""
 			rule.DisableUntilTimezone = ""
 		case objects.APIKeyAutoDisableActionUntilCron:
@@ -983,8 +1004,12 @@ func normalizeAutoDisableRules(rules []objects.APIKeyAutoDisableRule, allowDelet
 			}
 
 			rule.DisableDurationMinutes = nil
+			rule.FollowRetryAfter = false
+			rule.MaxRetryAfterHours = nil
 		case objects.APIKeyAutoDisableActionPermanent:
 			rule.DisableDurationMinutes = nil
+			rule.FollowRetryAfter = false
+			rule.MaxRetryAfterHours = nil
 			rule.DisableUntilCron = ""
 			rule.DisableUntilTimezone = ""
 		case objects.APIKeyAutoDisableActionPermanentDelete:
@@ -992,6 +1017,8 @@ func normalizeAutoDisableRules(rules []objects.APIKeyAutoDisableRule, allowDelet
 				return nil, fmt.Errorf("API key rule %d cannot use permanent_disable_delete in global auto-disable settings", i+1)
 			}
 			rule.DisableDurationMinutes = nil
+			rule.FollowRetryAfter = false
+			rule.MaxRetryAfterHours = nil
 			rule.DisableUntilCron = ""
 			rule.DisableUntilTimezone = ""
 		default:

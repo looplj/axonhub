@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/contexts"
@@ -151,6 +152,20 @@ func (r *channelResolver) LiveLimiterStats(ctx context.Context, obj *ent.Channel
 		Capacity:  int(*rl.MaxConcurrent),
 		QueueSize: queueSize,
 	}, nil
+}
+
+// CooldownUntil is the resolver for the cooldownUntil field.
+func (r *channelResolver) CooldownUntil(ctx context.Context, obj *ent.Channel) (*time.Time, error) {
+	if r.channelLimiterManager == nil || obj == nil {
+		return nil, nil
+	}
+
+	until, ok := r.channelLimiterManager.CooldownUntil(obj.ID)
+	if !ok {
+		return nil, nil
+	}
+
+	return &until, nil
 }
 
 // HeaderOverrideOperations is the resolver for the headerOverrideOperations field.

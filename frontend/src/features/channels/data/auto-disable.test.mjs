@@ -95,6 +95,8 @@ test('availabilityPoliciesPayload clears rules on inherit and keeps them on off'
       times: 3,
       action: 'permanent_disable',
       disableDurationMinutes: null,
+      followRetryAfter: false,
+      maxRetryAfterHours: null,
       disableUntilCron: null,
       disableUntilTimezone: null,
     },
@@ -135,6 +137,8 @@ test('serialize strips schedule fields that do not belong to the selected action
       times: 2,
       action: 'temporary_disable',
       disableDurationMinutes: 15,
+      followRetryAfter: false,
+      maxRetryAfterHours: null,
       disableUntilCron: null,
       disableUntilTimezone: null,
     },
@@ -421,4 +425,81 @@ test('scheduled-disable i18n keys exist in both locales', () => {
     assert.ok(enChannels[key], `${key} missing in en`);
     assert.ok(zhChannels[key], `${key} missing in zh-CN`);
   }
+});
+
+test('followRetryAfter round-trips on temporary_disable and strips on other actions', () => {
+  const formValues = toApiKeyAutoDisableRuleFormValues([
+    {
+      statusCodes: [429],
+      times: 3,
+      action: 'temporary_disable',
+      disableDurationMinutes: 30,
+      followRetryAfter: true,
+      maxRetryAfterHours: 12,
+    },
+    {
+      statusCodes: [401],
+      times: 3,
+      action: 'permanent_disable',
+      followRetryAfter: true,
+      maxRetryAfterHours: 6,
+    },
+  ]);
+
+  assert.equal(formValues[0].followRetryAfter, true);
+  assert.equal(formValues[0].maxRetryAfterHours, 12);
+  assert.equal(formValues[1].followRetryAfter, false);
+  assert.equal(formValues[1].maxRetryAfterHours, null);
+
+  const serialized = serializeApiKeyAutoDisableRules(formValues);
+  assert.equal(serialized[0].followRetryAfter, true);
+  assert.equal(serialized[0].maxRetryAfterHours, 12);
+  assert.equal(serialized[1].followRetryAfter, false);
+  assert.equal(serialized[1].maxRetryAfterHours, null);
+});
+
+test('GraphQL queries select followRetryAfter, maxRetryAfterHours, and cooldownUntil', () => {
+  const channelsSource = read('features/channels/data/channels.ts');
+  const systemSource = read('features/system/data/system.ts');
+
+  const ruleBlocks = channelsSource.match(/apiKeyAutoDisableRules\s*\{[\s\S]*?\}/g) ?? [];
+  assert.ok(ruleBlocks.length >= 5);
+  for (const block of ruleBlocks) {
+    assert.match(block, /followRetryAfter/);
+    assert.match(block, /maxRetryAfterHours/);
+  }
+  assert.match(channelsSource, /cooldownUntil/);
+  assert.match(systemSource, /followRetryAfter/);
+  assert.match(systemSource, /maxRetryAfterHours/);
+});
+
+test('follow-retry-after and soft-cooldown i18n keys exist in both locales', () => {
+  const enChannels = JSON.parse(read('locales/en/channels.json'));
+  const zhChannels = JSON.parse(read('locales/zh-CN/channels.json'));
+  const enSystem = JSON.parse(read('locales/en/system.json'));
+  const zhSystem = JSON.parse(read('locales/zh-CN/system.json'));
+
+  for (const key of [
+    'channels.columns.cooldownBadge',
+    'channels.columns.cooldownTooltip.title',
+    'channels.columns.cooldownTooltip.description',
+    'channels.dialogs.availability.softCooldownNote',
+    'channels.dialogs.apiKeyRules.fields.durationSource',
+    'channels.dialogs.apiKeyRules.fields.followRetryAfterHelp',
+    'channels.dialogs.apiKeyRules.fields.maxRetryAfterHours',
+    'channels.dialogs.apiKeyRules.fields.maxRetryAfterHoursHelp',
+    'channels.dialogs.apiKeyRules.fields.hoursUnit',
+    'channels.dialogs.apiKeyRules.fields.fallbackDuration',
+    'channels.dialogs.apiKeyRules.fields.fallbackDurationHelp',
+    'channels.dialogs.apiKeyRules.fields.followRetryAfterNotice',
+    'channels.dialogs.apiKeyRules.durationModes.fixed',
+    'channels.dialogs.apiKeyRules.durationModes.followUpstream',
+    'channels.dialogs.apiKeyRules.preview.followUpstream',
+  ]) {
+    assert.ok(enChannels[key], `${key} missing in en/channels.json`);
+    assert.ok(zhChannels[key], `${key} missing in zh-CN/channels.json`);
+  }
+
+  assert.ok(enSystem['system.retry.autoDisableChannel.softCooldownNote']);
+  assert.ok(zhSystem['system.retry.autoDisableChannel.softCooldownNote']);
 });

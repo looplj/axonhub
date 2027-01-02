@@ -1222,3 +1222,446 @@ func TestChannelService_KeylessTemporaryDisableAndCleanup(t *testing.T) {
 	require.Equal(t, channel.StatusDisabled, still.Status)
 	require.Nil(t, still.AutoDisabledAt)
 }
+
+func TestChannelService_FollowUpstreamRetryAfter(t *testing.T) {
+	t.Run("first 429 with valid Retry-After disables immediately and skips consecutive threshold", func(t *testing.T) {
+		client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+		defer client.Close()
+
+		ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+		svc := newTestChannelService(client)
+		ch := createTestChannelWithAPIKeys(t, client, ctx, "follow-retry-after-key", []string{"key1", "key2"})
+		fallbackMinutes := 30
+		maxHours := 6
+		withGlobalAutoDisable(t, svc, ctx, ch, []objects.APIKeyAutoDisableRule{{
+			StatusCodes:            []int{429},
+			Times:                  3,
+			Action:                 objects.APIKeyAutoDisableActionTemporary,
+			DisableDurationMinutes: &fallbackMinutes,
+			FollowRetryAfter:       true,
+			MaxRetryAfterHours:     &maxHours,
+		}})
+
+		upstreamUntil := time.Now().Add(2 * time.Hour)
+		_, acted := svc.evaluateAutoDisableForFailure(ctx, &PerformanceRecord{
+			ChannelID:                   ch.ID,
+			APIKey:                      "key1",
+			ResponseStatusCode:          http.StatusTooManyRequests,
+			UpstreamRetryAfterExpiresAt: &upstreamUntil,
+		})
+		require.True(t, acted, "should disable on first 429 when valid upstream Retry-After is present")
+
+		updated, err := client.Channel.Get(ctx, ch.ID)
+		require.NoError(t, err)
+		require.Len(t, updated.DisabledAPIKeys, 1)
+		require.NotNil(t, updated.DisabledAPIKeys[0].ExpiresAt)
+		require.WithinDuration(t, upstreamUntil, *updated.DisabledAPIKeys[0].ExpiresAt, 2*time.Second)
+		require.Contains(t, updated.DisabledAPIKeys[0].Reason, "following upstream Retry-After")
+	})
+
+	t.Run("upstream Retry-After exceeding cap is clamped to MaxRetryAfterHours", func(t *testing.T) {
+		client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+		defer client.Close()
+
+		ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+		svc := newTestChannelService(client)
+		ch := createTestChannelWithAPIKeys(t, client, ctx, "follow-retry-after-cap", []string{"key1", "key2"})
+		fallbackMinutes := 30
+		maxHours := 4
+		withGlobalAutoDisable(t, svc, ctx, ch, []objects.APIKeyAutoDisableRule{{
+			StatusCodes:            []int{429},
+			Times:                  3,
+			Action:                 objects.APIKeyAutoDisableActionTemporary,
+			DisableDurationMinutes: &fallbackMinutes,
+			FollowRetryAfter:       true,
+			MaxRetryAfterHours:     &maxHours,
+		}})
+
+		upstreamUntil := time.Now().Add(12 * time.Hour)
+		_, acted := svc.evaluateAutoDisableForFailure(ctx, &PerformanceRecord{
+			ChannelID:                   ch.ID,
+			APIKey:                      "key1",
+			ResponseStatusCode:          http.StatusTooManyRequests,
+			UpstreamRetryAfterExpiresAt: &upstreamUntil,
+		})
+		require.True(t, acted)
+
+		updated, err := client.Channel.Get(ctx, ch.ID)
+		require.NoError(t, err)
+		require.Len(t, updated.DisabledAPIKeys, 1)
+		require.NotNil(t, updated.DisabledAPIKeys[0].ExpiresAt)
+		require.WithinDuration(t, time.Now().Add(4*time.Hour), *updated.DisabledAPIKeys[0].ExpiresAt, 5*time.Second)
+		require.Contains(t, updated.DisabledAPIKeys[0].Reason, "capped at 4h")
+	})
+
+	t.Run("missing or past Retry-After falls back to fixed duration and respects consecutive threshold", func(t *testing.T) {
+		client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+		defer client.Close()
+
+		ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+		svc := newTestChannelService(client)
+		ch := createTestChannelWithAPIKeys(t, client, ctx, "follow-retry-after-fallback", []string{"key1", "key2"})
+		fallbackMinutes := 20
+		maxHours := 6
+		withGlobalAutoDisable(t, svc, ctx, ch, []objects.APIKeyAutoDisableRule{{
+			StatusCodes:            []int{429},
+			Times:                  3,
+			Action:                 objects.APIKeyAutoDisableActionTemporary,
+			DisableDurationMinutes: &fallbackMinutes,
+			FollowRetryAfter:       true,
+			MaxRetryAfterHours:     &maxHours,
+		}})
+
+		past := time.Now().Add(-time.Minute)
+		_, acted := svc.evaluateAutoDisableForFailure(ctx, &PerformanceRecord{
+			ChannelID:                   ch.ID,
+			APIKey:                      "key1",
+			ResponseStatusCode:          http.StatusTooManyRequests,
+			UpstreamRetryAfterExpiresAt: &past,
+		})
+		require.False(t, acted)
+
+		_, acted = svc.evaluateAutoDisableForFailure(ctx, &PerformanceRecord{
+			ChannelID:          ch.ID,
+			APIKey:             "key1",
+			ResponseStatusCode: http.StatusTooManyRequests,
+		})
+		require.False(t, acted)
+
+		_, acted = svc.evaluateAutoDisableForFailure(ctx, &PerformanceRecord{
+			ChannelID:          ch.ID,
+			APIKey:             "key1",
+			ResponseStatusCode: http.StatusTooManyRequests,
+		})
+		require.True(t, acted)
+
+		updated, err := client.Channel.Get(ctx, ch.ID)
+		require.NoError(t, err)
+		require.Len(t, updated.DisabledAPIKeys, 1)
+		require.NotNil(t, updated.DisabledAPIKeys[0].ExpiresAt)
+		require.WithinDuration(t, time.Now().Add(20*time.Minute), *updated.DisabledAPIKeys[0].ExpiresAt, 5*time.Second)
+		require.Contains(t, updated.DisabledAPIKeys[0].Reason, "20 minutes")
+	})
+
+	t.Run("keyless channel follows upstream Retry-After and sets AutoDisableExpiresAt", func(t *testing.T) {
+		client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+		defer client.Close()
+
+		ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+		svc := newTestChannelService(client)
+		ch := createTestChannelWithAPIKeys(t, client, ctx, "follow-retry-after-keyless", []string{})
+		fallbackMinutes := 30
+		maxHours := 6
+		withGlobalAutoDisable(t, svc, ctx, ch, []objects.APIKeyAutoDisableRule{{
+			StatusCodes:            []int{429},
+			Times:                  3,
+			Action:                 objects.APIKeyAutoDisableActionTemporary,
+			DisableDurationMinutes: &fallbackMinutes,
+			FollowRetryAfter:       true,
+			MaxRetryAfterHours:     &maxHours,
+		}})
+
+		upstreamUntil := time.Now().Add(90 * time.Minute)
+		_, acted := svc.evaluateAutoDisableForFailure(ctx, &PerformanceRecord{
+			ChannelID:                   ch.ID,
+			ResponseStatusCode:          http.StatusTooManyRequests,
+			UpstreamRetryAfterExpiresAt: &upstreamUntil,
+		})
+		require.True(t, acted)
+
+		updated, err := client.Channel.Get(ctx, ch.ID)
+		require.NoError(t, err)
+		require.Equal(t, channel.StatusDisabled, updated.Status)
+		require.NotNil(t, updated.AutoDisableExpiresAt)
+		require.WithinDuration(t, upstreamUntil, *updated.AutoDisableExpiresAt, 2*time.Second)
+	})
+}
+
+func TestPlanAutoDisableAction_FollowUpstreamRetryAfter(t *testing.T) {
+	now := time.Date(2026, 12, 24, 8, 0, 0, 0, time.UTC)
+	fallbackMinutes := 30
+	maxHours := 6
+	rule := objects.APIKeyAutoDisableRule{
+		StatusCodes:            []int{429},
+		Times:                  3,
+		Action:                 objects.APIKeyAutoDisableActionTemporary,
+		DisableDurationMinutes: &fallbackMinutes,
+		FollowRetryAfter:       true,
+		MaxRetryAfterHours:     &maxHours,
+	}
+
+	upstreamUntil := now.Add(90 * time.Minute)
+	plan := planAutoDisableAction(rule, &PerformanceRecord{
+		ResponseStatusCode:          http.StatusTooManyRequests,
+		UpstreamRetryAfterExpiresAt: &upstreamUntil,
+	}, 1, now)
+	require.Equal(t, 1, plan.threshold)
+	require.True(t, plan.followUpstream)
+	require.NotNil(t, plan.expiresAt)
+	require.Equal(t, upstreamUntil, *plan.expiresAt)
+
+	// Past the upstream window the plan falls back to the normal threshold and
+	// fixed duration computed from the same snapshot.
+	past := now.Add(-time.Minute)
+	plan = planAutoDisableAction(rule, &PerformanceRecord{
+		ResponseStatusCode:          http.StatusTooManyRequests,
+		UpstreamRetryAfterExpiresAt: &past,
+	}, 2, now)
+	require.Equal(t, 3, plan.threshold)
+	require.False(t, plan.followUpstream)
+	require.NotNil(t, plan.expiresAt)
+	require.Equal(t, now.Add(30*time.Minute), *plan.expiresAt)
+}
+
+func TestChannelService_FollowUpstreamRetryAfterCrossingExpiry(t *testing.T) {
+	fallbackMinutes := 30
+	maxHours := 6
+	rule := objects.APIKeyAutoDisableRule{
+		StatusCodes:            []int{429},
+		Times:                  3,
+		Action:                 objects.APIKeyAutoDisableActionTemporary,
+		DisableDurationMinutes: &fallbackMinutes,
+		FollowRetryAfter:       true,
+		MaxRetryAfterHours:     &maxHours,
+	}
+
+	t.Run("keyed channel skips expired follow-up decision instead of fixed fallback", func(t *testing.T) {
+		client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+		defer client.Close()
+
+		ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+		svc := newTestChannelService(client)
+		ch := createTestChannelWithAPIKeys(t, client, ctx, "follow-crossed-keyed", []string{"key1", "key2"})
+		withGlobalAutoDisable(t, svc, ctx, ch, []objects.APIKeyAutoDisableRule{rule})
+
+		decisionNow := time.Now()
+		upstreamUntil := decisionNow.Add(10 * time.Minute)
+		executionNow := upstreamUntil.Add(time.Second)
+		calls := 0
+		svc.nowFunc = func() time.Time {
+			calls++
+			if calls == 1 {
+				return decisionNow
+			}
+			return executionNow
+		}
+
+		perf := &PerformanceRecord{
+			ChannelID:                   ch.ID,
+			APIKey:                      "key1",
+			ResponseStatusCode:          http.StatusTooManyRequests,
+			UpstreamRetryAfterExpiresAt: &upstreamUntil,
+		}
+		_, acted := svc.evaluateAutoDisableForFailure(ctx, perf)
+		require.False(t, acted, "expired upstream window must not fall back under the follow-immediate threshold")
+		require.GreaterOrEqual(t, calls, 2, "execution must re-check the absolute expiry with the injected clock")
+
+		updated, err := client.Channel.Get(ctx, ch.ID)
+		require.NoError(t, err)
+		require.Empty(t, updated.DisabledAPIKeys)
+
+		// Streak was restored, so the configured threshold still applies.
+		_, acted = svc.evaluateAutoDisableForFailure(ctx, &PerformanceRecord{
+			ChannelID:          ch.ID,
+			APIKey:             "key1",
+			ResponseStatusCode: http.StatusTooManyRequests,
+		})
+		require.False(t, acted)
+		_, acted = svc.evaluateAutoDisableForFailure(ctx, &PerformanceRecord{
+			ChannelID:          ch.ID,
+			APIKey:             "key1",
+			ResponseStatusCode: http.StatusTooManyRequests,
+		})
+		require.True(t, acted)
+
+		updated, err = client.Channel.Get(ctx, ch.ID)
+		require.NoError(t, err)
+		require.Len(t, updated.DisabledAPIKeys, 1)
+		require.NotNil(t, updated.DisabledAPIKeys[0].ExpiresAt)
+		require.WithinDuration(t, executionNow.Add(30*time.Minute), *updated.DisabledAPIKeys[0].ExpiresAt, 2*time.Second)
+	})
+
+	t.Run("keyless channel skips expired follow-up decision instead of fixed fallback", func(t *testing.T) {
+		client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+		defer client.Close()
+
+		ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+		svc := newTestChannelService(client)
+		ch := createTestChannelWithAPIKeys(t, client, ctx, "follow-crossed-keyless", []string{})
+		withGlobalAutoDisable(t, svc, ctx, ch, []objects.APIKeyAutoDisableRule{rule})
+
+		decisionNow := time.Now()
+		upstreamUntil := decisionNow.Add(10 * time.Minute)
+		executionNow := upstreamUntil.Add(time.Second)
+		calls := 0
+		svc.nowFunc = func() time.Time {
+			calls++
+			if calls == 1 {
+				return decisionNow
+			}
+			return executionNow
+		}
+
+		perf := &PerformanceRecord{
+			ChannelID:                   ch.ID,
+			ResponseStatusCode:          http.StatusTooManyRequests,
+			UpstreamRetryAfterExpiresAt: &upstreamUntil,
+		}
+		_, acted := svc.evaluateAutoDisableForFailure(ctx, perf)
+		require.False(t, acted)
+		require.GreaterOrEqual(t, calls, 2, "execution must re-check the absolute expiry with the injected clock")
+
+		updated, err := client.Channel.Get(ctx, ch.ID)
+		require.NoError(t, err)
+		require.Equal(t, channel.StatusEnabled, updated.Status)
+		require.Nil(t, updated.AutoDisableExpiresAt)
+
+		_, acted = svc.evaluateAutoDisableForFailure(ctx, &PerformanceRecord{
+			ChannelID:          ch.ID,
+			ResponseStatusCode: http.StatusTooManyRequests,
+		})
+		require.False(t, acted)
+		_, acted = svc.evaluateAutoDisableForFailure(ctx, &PerformanceRecord{
+			ChannelID:          ch.ID,
+			ResponseStatusCode: http.StatusTooManyRequests,
+		})
+		require.True(t, acted)
+
+		updated, err = client.Channel.Get(ctx, ch.ID)
+		require.NoError(t, err)
+		require.Equal(t, channel.StatusDisabled, updated.Status)
+		require.NotNil(t, updated.AutoDisableExpiresAt)
+		require.WithinDuration(t, executionNow.Add(30*time.Minute), *updated.AutoDisableExpiresAt, 2*time.Second)
+	})
+}
+
+func TestChannelService_FollowUpstreamRetryAfterResetsAccumulatedStreak(t *testing.T) {
+	client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+	defer client.Close()
+
+	ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+	svc := newTestChannelService(client)
+	ch := createTestChannelWithAPIKeys(t, client, ctx, "follow-reset-streak", []string{"key1", "key2"})
+	fallbackMinutes := 30
+	maxHours := 6
+	rule := objects.APIKeyAutoDisableRule{
+		StatusCodes:            []int{429},
+		Times:                  3,
+		Action:                 objects.APIKeyAutoDisableActionTemporary,
+		DisableDurationMinutes: &fallbackMinutes,
+		FollowRetryAfter:       true,
+		MaxRetryAfterHours:     &maxHours,
+	}
+	withGlobalAutoDisable(t, svc, ctx, ch, []objects.APIKeyAutoDisableRule{rule})
+
+	_, acted := svc.evaluateAutoDisableForFailure(ctx, &PerformanceRecord{
+		ChannelID:          ch.ID,
+		APIKey:             "key1",
+		ResponseStatusCode: http.StatusTooManyRequests,
+	})
+	require.False(t, acted)
+	_, acted = svc.evaluateAutoDisableForFailure(ctx, &PerformanceRecord{
+		ChannelID:          ch.ID,
+		APIKey:             "key1",
+		ResponseStatusCode: http.StatusTooManyRequests,
+	})
+	require.False(t, acted)
+
+	upstreamUntil := time.Now().Add(2 * time.Hour)
+	_, acted = svc.evaluateAutoDisableForFailure(ctx, &PerformanceRecord{
+		ChannelID:                   ch.ID,
+		APIKey:                      "key1",
+		ResponseStatusCode:          http.StatusTooManyRequests,
+		UpstreamRetryAfterExpiresAt: &upstreamUntil,
+	})
+	require.True(t, acted)
+
+	updated, err := client.Channel.Get(ctx, ch.ID)
+	require.NoError(t, err)
+	require.Len(t, updated.DisabledAPIKeys, 1)
+	require.NotNil(t, updated.DisabledAPIKeys[0].ExpiresAt)
+	require.WithinDuration(t, upstreamUntil, *updated.DisabledAPIKeys[0].ExpiresAt, 2*time.Second)
+
+	ruleKey := apiKeyRuleCounterKey("key1", autoDisableScopeGlobal, 0, rule)
+	svc.apiKeyErrorCountsLock.Lock()
+	count := svc.apiKeyErrorCounts[ch.ID][ruleKey][0]
+	svc.apiKeyErrorCountsLock.Unlock()
+	require.Zero(t, count, "follow-upstream disable must consume the accumulated streak")
+}
+
+func TestCloneAPIKeyAutoDisableRules_DeepCopiesMaxRetryAfterHours(t *testing.T) {
+	minutes := 30
+	hours := 6
+	rules := []objects.APIKeyAutoDisableRule{{
+		StatusCodes:            []int{429},
+		Times:                  3,
+		Action:                 objects.APIKeyAutoDisableActionTemporary,
+		DisableDurationMinutes: &minutes,
+		FollowRetryAfter:       true,
+		MaxRetryAfterHours:     &hours,
+	}}
+
+	cloned := cloneAPIKeyAutoDisableRules(rules)
+	require.NotSame(t, rules[0].MaxRetryAfterHours, cloned[0].MaxRetryAfterHours)
+	*cloned[0].MaxRetryAfterHours = 12
+	require.Equal(t, 6, *rules[0].MaxRetryAfterHours)
+}
+
+func TestNormalizeAutoDisableRules_FollowRetryAfter(t *testing.T) {
+	mins := 30
+	tooLow := 0
+	tooHigh := 73
+	validCap := 12
+
+	normalized, err := normalizeAutoDisableRules([]objects.APIKeyAutoDisableRule{{
+		StatusCodes:            []int{429},
+		Times:                  3,
+		Action:                 objects.APIKeyAutoDisableActionTemporary,
+		DisableDurationMinutes: &mins,
+		FollowRetryAfter:       true,
+	}}, true)
+	require.NoError(t, err)
+	require.True(t, normalized[0].FollowRetryAfter)
+	require.NotNil(t, normalized[0].MaxRetryAfterHours)
+	require.Equal(t, objects.DefaultMaxRetryAfterHours, *normalized[0].MaxRetryAfterHours)
+
+	normalized, err = normalizeAutoDisableRules([]objects.APIKeyAutoDisableRule{{
+		StatusCodes:            []int{429},
+		Times:                  3,
+		Action:                 objects.APIKeyAutoDisableActionTemporary,
+		DisableDurationMinutes: &mins,
+		FollowRetryAfter:       false,
+		MaxRetryAfterHours:     &validCap,
+	}}, true)
+	require.NoError(t, err)
+	require.Nil(t, normalized[0].MaxRetryAfterHours, "cap must be cleared when followRetryAfter is false")
+
+	_, err = normalizeAutoDisableRules([]objects.APIKeyAutoDisableRule{{
+		StatusCodes:            []int{429},
+		Times:                  3,
+		Action:                 objects.APIKeyAutoDisableActionTemporary,
+		DisableDurationMinutes: &mins,
+		FollowRetryAfter:       true,
+		MaxRetryAfterHours:     &tooLow,
+	}}, true)
+	require.Error(t, err)
+
+	_, err = normalizeAutoDisableRules([]objects.APIKeyAutoDisableRule{{
+		StatusCodes:            []int{429},
+		Times:                  3,
+		Action:                 objects.APIKeyAutoDisableActionTemporary,
+		DisableDurationMinutes: &mins,
+		FollowRetryAfter:       true,
+		MaxRetryAfterHours:     &tooHigh,
+	}}, true)
+	require.Error(t, err)
+
+	// Counter keys must differ when FollowRetryAfter or cap changes.
+	k1 := apiKeyRuleCounterKey("k", autoDisableScopeGlobal, 0, objects.APIKeyAutoDisableRule{
+		StatusCodes: []int{429}, Times: 3, Action: objects.APIKeyAutoDisableActionTemporary, DisableDurationMinutes: &mins,
+	})
+	k2 := apiKeyRuleCounterKey("k", autoDisableScopeGlobal, 0, objects.APIKeyAutoDisableRule{
+		StatusCodes: []int{429}, Times: 3, Action: objects.APIKeyAutoDisableActionTemporary, DisableDurationMinutes: &mins, FollowRetryAfter: true, MaxRetryAfterHours: &validCap,
+	})
+	require.NotEqual(t, k1, k2)
+}

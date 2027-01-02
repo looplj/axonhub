@@ -5,6 +5,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { IconPlus, IconTrash } from '@tabler/icons-react';
 import { Info } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
@@ -12,7 +13,12 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { type ApiKeyAutoDisableRuleFormValue } from '../data/auto-disable';
+import {
+  type ApiKeyAutoDisableRuleFormValue,
+  DEFAULT_MAX_RETRY_AFTER_HOURS,
+  MAX_MAX_RETRY_AFTER_HOURS,
+  MIN_MAX_RETRY_AFTER_HOURS,
+} from '../data/auto-disable';
 import { type APIKeyAutoDisableRule, apiKeyAutoDisableRuleFormSchema } from '../data/schema';
 
 const formSchema = z.object({
@@ -143,6 +149,7 @@ export function ApiKeyAutoDisableRulesEditor({ rules, onChange, allowDelete = tr
         {ruleFields.map((field, index) => {
           const action = form.watch(`rules.${index}.action`);
           const duration = form.watch(`rules.${index}.disableDurationMinutes`);
+          const followRetryAfter = Boolean(form.watch(`rules.${index}.followRetryAfter`));
           const customDuration = !!customDurationModes[field.id] || (duration != null && !PRESET_DISABLE_DURATIONS.includes(duration));
           const durationValue = customDuration ? 'custom' : String(duration ?? 30);
           const timezone = form.watch(`rules.${index}.disableUntilTimezone`) || 'UTC';
@@ -263,9 +270,14 @@ export function ApiKeyAutoDisableRulesEditor({ rules, onChange, allowDelete = tr
                             if (!form.getValues(`rules.${index}.disableDurationMinutes`)) {
                               form.setValue(`rules.${index}.disableDurationMinutes`, 30);
                             }
+                            if (form.getValues(`rules.${index}.followRetryAfter`) && !form.getValues(`rules.${index}.maxRetryAfterHours`)) {
+                              form.setValue(`rules.${index}.maxRetryAfterHours`, DEFAULT_MAX_RETRY_AFTER_HOURS);
+                            }
                           } else {
                             setModeFlag(setCustomDurationModes, field.id, false);
                             form.setValue(`rules.${index}.disableDurationMinutes`, null);
+                            form.setValue(`rules.${index}.followRetryAfter`, false);
+                            form.setValue(`rules.${index}.maxRetryAfterHours`, null);
                           }
                           if (value === 'disable_until_cron') {
                             if (!form.getValues(`rules.${index}.disableUntilCron`)) {
@@ -304,49 +316,51 @@ export function ApiKeyAutoDisableRulesEditor({ rules, onChange, allowDelete = tr
                 {action === 'temporary_disable' && (
                   <FormField
                     control={form.control}
-                    name={`rules.${index}.disableDurationMinutes`}
+                    name={`rules.${index}.followRetryAfter`}
                     render={({ field: input }) => (
                       <FormItem>
-                        <FormLabel>{t('channels.dialogs.apiKeyRules.fields.disableDuration')}</FormLabel>
-                        <div className='flex gap-2'>
-                          <Select
-                            value={durationValue}
-                            onValueChange={(value) => {
-                              if (value === 'custom') {
-                                setModeFlag(setCustomDurationModes, field.id, true);
-                                if (!input.value) input.onChange(30);
-                              } else {
-                                setModeFlag(setCustomDurationModes, field.id, false);
-                                input.onChange(Number.parseInt(value, 10));
-                              }
-                            }}
-                          >
-                            <SelectTrigger className={customDuration ? 'w-1/2' : undefined}>
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {PRESET_DISABLE_DURATIONS.map((minutes) => (
-                                <SelectItem key={minutes} value={String(minutes)}>
-                                  {t(`channels.dialogs.apiKeyRules.durations.${minutes}`)}
-                                </SelectItem>
-                              ))}
-                              <SelectItem value='custom'>{t('channels.dialogs.apiKeyRules.fields.disableDurationCustom')}</SelectItem>
-                            </SelectContent>
-                          </Select>
-                          {customDuration && (
-                            <Input
-                              type='number'
-                              min={1}
-                              className='w-1/2'
-                              value={input.value ?? ''}
-                              placeholder={t('channels.dialogs.apiKeyRules.fields.disableDurationCustomPlaceholder')}
-                              onChange={(event) => {
-                                const value = Number.parseInt(event.target.value, 10);
-                                input.onChange(Number.isInteger(value) && value > 0 ? value : null);
+                        <FormLabel className='flex items-center gap-2'>
+                          {t('channels.dialogs.apiKeyRules.fields.durationSource')}
+                          <HelpTooltip>
+                            <p className='text-xs'>{t('channels.dialogs.apiKeyRules.fields.followRetryAfterHelp')}</p>
+                          </HelpTooltip>
+                        </FormLabel>
+                        <FormControl>
+                          <div className='bg-muted grid h-9 grid-cols-2 rounded-md p-0.5 text-sm'>
+                            <button
+                              type='button'
+                              className={cn(
+                                'rounded-sm px-2.5 font-medium transition-colors',
+                                !input.value
+                                  ? 'bg-background text-foreground shadow-xs'
+                                  : 'text-muted-foreground hover:text-foreground'
+                              )}
+                              onClick={() => {
+                                input.onChange(false);
+                                form.setValue(`rules.${index}.maxRetryAfterHours`, null);
                               }}
-                            />
-                          )}
-                        </div>
+                            >
+                              {t('channels.dialogs.apiKeyRules.durationModes.fixed')}
+                            </button>
+                            <button
+                              type='button'
+                              className={cn(
+                                'rounded-sm px-2.5 font-medium transition-colors',
+                                input.value
+                                  ? 'bg-background text-foreground shadow-xs'
+                                  : 'text-muted-foreground hover:text-foreground'
+                              )}
+                              onClick={() => {
+                                input.onChange(true);
+                                if (!form.getValues(`rules.${index}.maxRetryAfterHours`)) {
+                                  form.setValue(`rules.${index}.maxRetryAfterHours`, DEFAULT_MAX_RETRY_AFTER_HOURS);
+                                }
+                              }}
+                            >
+                              {t('channels.dialogs.apiKeyRules.durationModes.followUpstream')}
+                            </button>
+                          </div>
+                        </FormControl>
                         <FormMessage />
                       </FormItem>
                     )}
@@ -408,6 +422,157 @@ export function ApiKeyAutoDisableRulesEditor({ rules, onChange, allowDelete = tr
                 )}
               </div>
 
+              {action === 'temporary_disable' && !followRetryAfter && (
+                <FormField
+                  control={form.control}
+                  name={`rules.${index}.disableDurationMinutes`}
+                  render={({ field: input }) => (
+                    <FormItem>
+                      <FormLabel>{t('channels.dialogs.apiKeyRules.fields.disableDuration')}</FormLabel>
+                      <div className='flex gap-2'>
+                        <Select
+                          value={durationValue}
+                          onValueChange={(value) => {
+                            if (value === 'custom') {
+                              setModeFlag(setCustomDurationModes, field.id, true);
+                              if (!input.value) input.onChange(30);
+                            } else {
+                              setModeFlag(setCustomDurationModes, field.id, false);
+                              input.onChange(Number.parseInt(value, 10));
+                            }
+                          }}
+                        >
+                          <SelectTrigger className={customDuration ? 'w-1/2' : undefined}>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {PRESET_DISABLE_DURATIONS.map((minutes) => (
+                              <SelectItem key={minutes} value={String(minutes)}>
+                                {t(`channels.dialogs.apiKeyRules.durations.${minutes}`)}
+                              </SelectItem>
+                            ))}
+                            <SelectItem value='custom'>{t('channels.dialogs.apiKeyRules.fields.disableDurationCustom')}</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        {customDuration && (
+                          <Input
+                            type='number'
+                            min={1}
+                            className='w-1/2'
+                            value={input.value ?? ''}
+                            placeholder={t('channels.dialogs.apiKeyRules.fields.disableDurationCustomPlaceholder')}
+                            onChange={(event) => {
+                              const value = Number.parseInt(event.target.value, 10);
+                              input.onChange(Number.isInteger(value) && value > 0 ? value : null);
+                            }}
+                          />
+                        )}
+                      </div>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              )}
+
+              {action === 'temporary_disable' && followRetryAfter && (
+                <div className='bg-muted/30 space-y-3 rounded-md border p-3'>
+                  <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
+                    <FormField
+                      control={form.control}
+                      name={`rules.${index}.maxRetryAfterHours`}
+                      render={({ field: input }) => (
+                        <FormItem>
+                          <FormLabel className='flex items-center gap-2'>
+                            {t('channels.dialogs.apiKeyRules.fields.maxRetryAfterHours')}
+                            <HelpTooltip>
+                              <p className='text-xs'>{t('channels.dialogs.apiKeyRules.fields.maxRetryAfterHoursHelp')}</p>
+                            </HelpTooltip>
+                          </FormLabel>
+                          <FormControl>
+                            <div className='flex items-center gap-2'>
+                              <Input
+                                type='number'
+                                min={MIN_MAX_RETRY_AFTER_HOURS}
+                                max={MAX_MAX_RETRY_AFTER_HOURS}
+                                value={input.value ?? ''}
+                                onChange={(event) => {
+                                  const raw = event.target.value;
+                                  input.onChange(raw === '' ? null : Number.parseInt(raw, 10));
+                                }}
+                              />
+                              <span className='text-muted-foreground shrink-0 text-sm'>
+                                {t('channels.dialogs.apiKeyRules.fields.hoursUnit')}
+                              </span>
+                            </div>
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+
+                    <FormField
+                      control={form.control}
+                      name={`rules.${index}.disableDurationMinutes`}
+                      render={({ field: input }) => (
+                        <FormItem>
+                          <FormLabel className='flex items-center gap-2'>
+                            {t('channels.dialogs.apiKeyRules.fields.fallbackDuration')}
+                            <HelpTooltip>
+                              <p className='text-xs'>{t('channels.dialogs.apiKeyRules.fields.fallbackDurationHelp')}</p>
+                            </HelpTooltip>
+                          </FormLabel>
+                          <div className='flex gap-2'>
+                            <Select
+                              value={durationValue}
+                              onValueChange={(value) => {
+                                if (value === 'custom') {
+                                  setModeFlag(setCustomDurationModes, field.id, true);
+                                  if (!input.value) input.onChange(30);
+                                } else {
+                                  setModeFlag(setCustomDurationModes, field.id, false);
+                                  input.onChange(Number.parseInt(value, 10));
+                                }
+                              }}
+                            >
+                              <SelectTrigger className={customDuration ? 'w-1/2' : undefined}>
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {PRESET_DISABLE_DURATIONS.map((minutes) => (
+                                  <SelectItem key={minutes} value={String(minutes)}>
+                                    {t(`channels.dialogs.apiKeyRules.durations.${minutes}`)}
+                                  </SelectItem>
+                                ))}
+                                <SelectItem value='custom'>{t('channels.dialogs.apiKeyRules.fields.disableDurationCustom')}</SelectItem>
+                              </SelectContent>
+                            </Select>
+                            {customDuration && (
+                              <Input
+                                type='number'
+                                min={1}
+                                className='w-1/2'
+                                value={input.value ?? ''}
+                                placeholder={t('channels.dialogs.apiKeyRules.fields.disableDurationCustomPlaceholder')}
+                                onChange={(event) => {
+                                  const value = Number.parseInt(event.target.value, 10);
+                                  input.onChange(Number.isInteger(value) && value > 0 ? value : null);
+                                }}
+                              />
+                            )}
+                          </div>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </div>
+
+                  <p className='text-muted-foreground flex items-start gap-1.5 text-xs leading-relaxed'>
+                    <Info className='mt-0.5 h-3.5 w-3.5 shrink-0' />
+                    <span>{t('channels.dialogs.apiKeyRules.fields.followRetryAfterNotice')}</span>
+                  </p>
+                </div>
+              )}
+
               {action === 'disable_until_cron' && (
                 <FormField
                   control={form.control}
@@ -453,6 +618,8 @@ export function ApiKeyAutoDisableRulesEditor({ rules, onChange, allowDelete = tr
               times: 3,
               action: 'temporary_disable',
               disableDurationMinutes: 30,
+              followRetryAfter: false,
+              maxRetryAfterHours: null,
               disableUntilCron: null,
               disableUntilTimezone: null,
             })
@@ -493,6 +660,15 @@ export function ApiKeyAutoDisableRulesPreview({ rules, emptyLabel, inactiveHint 
             </div>
             <div>
               {t('channels.dialogs.apiKeyRules.fields.action')}: {t(actionLabelKey(rule.action))}
+              {rule.action === 'temporary_disable' && rule.followRetryAfter && (
+                <span>
+                  {' · '}
+                  {t('channels.dialogs.apiKeyRules.preview.followUpstream', {
+                    maxHours: rule.maxRetryAfterHours ?? DEFAULT_MAX_RETRY_AFTER_HOURS,
+                    fallbackMinutes: rule.disableDurationMinutes ?? 30,
+                  })}
+                </span>
+              )}
             </div>
             {rule.keywordPatterns && rule.keywordPatterns.length > 0 && (
               <div>

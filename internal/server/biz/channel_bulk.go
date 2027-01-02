@@ -335,6 +335,10 @@ func cloneAPIKeyAutoDisableRules(rules []objects.APIKeyAutoDisableRule) []object
 			minutes := *cloned[i].DisableDurationMinutes
 			cloned[i].DisableDurationMinutes = &minutes
 		}
+		if cloned[i].MaxRetryAfterHours != nil {
+			hours := *cloned[i].MaxRetryAfterHours
+			cloned[i].MaxRetryAfterHours = &hours
+		}
 	}
 
 	return cloned

@@ -96,6 +96,8 @@ const CREATE_CHANNEL_MUTATION = `
           times
           action
           disableDurationMinutes
+          followRetryAfter
+          maxRetryAfterHours
           disableUntilCron
           disableUntilTimezone
         }
@@ -211,6 +213,8 @@ const DUPLICATE_CHANNEL_MUTATION = `
           times
           action
           disableDurationMinutes
+          followRetryAfter
+          maxRetryAfterHours
           disableUntilCron
           disableUntilTimezone
         }
@@ -326,6 +330,8 @@ const BULK_CREATE_CHANNELS_MUTATION = `
           times
           action
           disableDurationMinutes
+          followRetryAfter
+          maxRetryAfterHours
           disableUntilCron
           disableUntilTimezone
         }
@@ -440,6 +446,8 @@ const CHANNEL_FIELDS_FRAGMENT = `
           times
           action
           disableDurationMinutes
+          followRetryAfter
+          maxRetryAfterHours
           disableUntilCron
           disableUntilTimezone
         }
@@ -1078,6 +1086,8 @@ const CHANNEL_AUTO_DISABLE_COPY_SOURCES_QUERY = `
           times
           action
           disableDurationMinutes
+          followRetryAfter
+          maxRetryAfterHours
           disableUntilCron
           disableUntilTimezone
         }
@@ -1111,6 +1121,8 @@ const BULK_UPDATE_CHANNEL_AUTO_DISABLE_MUTATION = `
             times
             action
             disableDurationMinutes
+            followRetryAfter
+            maxRetryAfterHours
             disableUntilCron
             disableUntilTimezone
           }
@@ -1235,6 +1247,8 @@ const CHANNEL_QUERY_FULL_NODE_SELECTION = `
               times
               action
               disableDurationMinutes
+              followRetryAfter
+              maxRetryAfterHours
               disableUntilCron
               disableUntilTimezone
             }
@@ -1398,6 +1412,7 @@ const CHANNEL_QUERY_FULL_NODE_SELECTION = `
             capacity
             queueSize
           }
+          cooldownUntil
           providerQuotaStatus {
             status
             nextResetAt
@@ -1476,6 +1491,7 @@ const CHANNEL_QUERY_HEALTH_SELECTION = `
             capacity
             queueSize
           }
+          cooldownUntil
 `;
 
 const CHANNEL_QUERY_QUOTA_SELECTION = `

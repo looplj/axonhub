@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"sync"
+	"time"
 
 	"github.com/looplj/axonhub/internal/server/biz"
 )
@@ -185,4 +186,14 @@ func (m *ChannelLimiterManager) Stats(channelID int) (inFlight, waiting int, ok 
 	inFlight, waiting = e.limiter.Stats()
 
 	return inFlight, waiting, true
+}
+
+// CooldownUntil returns the active in-memory 429 soft-cooldown expiration time
+// for a channel on the current instance, if any.
+func (m *ChannelLimiterManager) CooldownUntil(channelID int) (time.Time, bool) {
+	if m == nil || m.requestTracker == nil {
+		return time.Time{}, false
+	}
+
+	return m.requestTracker.GetCooldownUntil(channelID)
 }

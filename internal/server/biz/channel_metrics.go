@@ -698,6 +698,11 @@ type PerformanceRecord struct {
 	ResponseStatusCode int
 	ErrorMessage       string
 	CompletionTokens   int64
+
+	// UpstreamRetryAfterExpiresAt records the absolute expiration derived from a
+	// valid future Retry-After header on an upstream 429 response, already
+	// bounded by MaxMaxRetryAfterHours at response time.
+	UpstreamRetryAfterExpiresAt *time.Time
 }
 
 // Calculate calculates performance metrics from collected data.
