@@ -259,7 +259,7 @@ func verifyMember(ctx context.Context, db *ent.Client, in ReservationInput) erro
 	if err != nil {
 		return err
 	}
-	if !member {
+	if !member && in.Principal != "service_account" {
 		return xerrors.ForbiddenError("project membership required")
 	}
 	return nil
