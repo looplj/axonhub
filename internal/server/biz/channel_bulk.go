@@ -165,35 +165,101 @@ func (svc *ChannelService) bulkUpdateChannelStatus(ctx context.Context, ids []in
 		return nil
 	}
 
-	client := svc.entFromContext(ctx)
+	if status == channel.StatusEnabled {
+		svc.apiKeyOpsLock.Lock()
+		defer svc.apiKeyOpsLock.Unlock()
+	}
 
-	// Verify all channels exist
-	count, err := client.Channel.Query().
-		Where(channel.IDIn(ids...)).
-		Count(ctx)
+	type clearedChannelKeys struct {
+		ch   *ent.Channel
+		keys []string
+	}
+	var cleared []clearedChannelKeys
+
+	err := svc.RunInTransaction(ctx, func(ctx context.Context) error {
+		client := svc.entFromContext(ctx)
+
+		var idsToKeepDisabledKeys []int
+		var idsToClearDisabledKeys []int
+
+		if status == channel.StatusEnabled {
+			channels, err := client.Channel.Query().
+				Where(channel.IDIn(ids...)).
+				All(ctx)
+			if err != nil {
+				return fmt.Errorf("failed to query channels: %w", err)
+			}
+			if len(channels) != len(ids) {
+				return fmt.Errorf("expected to find %d channels, but found %d", len(ids), len(channels))
+			}
+
+			for _, ch := range channels {
+				if len(ch.DisabledAPIKeys) > 0 && hasAtMostOneCredential(ch.Credentials) {
+					idsToClearDisabledKeys = append(idsToClearDisabledKeys, ch.ID)
+					enabledSnapshot := *ch
+					enabledSnapshot.Status = channel.StatusEnabled
+					cleared = append(cleared, clearedChannelKeys{
+						ch:   &enabledSnapshot,
+						keys: disabledKeyValues(ch.DisabledAPIKeys),
+					})
+				} else {
+					idsToKeepDisabledKeys = append(idsToKeepDisabledKeys, ch.ID)
+				}
+			}
+		} else {
+			// Verify all channels exist
+			count, err := client.Channel.Query().
+				Where(channel.IDIn(ids...)).
+				Count(ctx)
+			if err != nil {
+				return fmt.Errorf("failed to query channels: %w", err)
+			}
+			if count != len(ids) {
+				return fmt.Errorf("expected to find %d channels, but found %d", len(ids), count)
+			}
+			idsToKeepDisabledKeys = ids
+		}
+
+		// Any manual status change hands the channel back to the operator, so the
+		// auto-disable marker is dropped: a manually disabled channel must not be
+		// picked up by the auto-enable schedule.
+		applyUpdate := func(targetIDs []int, clearDisabledKeys bool) error {
+			if len(targetIDs) == 0 {
+				return nil
+			}
+			updater := client.Channel.Update().
+				Where(channel.IDIn(targetIDs...)).
+				SetStatus(status).
+				ClearAutoDisabledAt().
+				ClearAutoDisableExpiresAt()
+			if clearErrorMessage {
+				updater.ClearErrorMessage()
+			}
+			if clearDisabledKeys {
+				updater.SetDisabledAPIKeys([]objects.DisabledAPIKey{})
+			}
+			if _, err := updater.Save(ctx); err != nil {
+				return fmt.Errorf("failed to %s channels: %w", action, err)
+			}
+			return nil
+		}
+
+		if err := applyUpdate(idsToKeepDisabledKeys, false); err != nil {
+			return err
+		}
+		return applyUpdate(idsToClearDisabledKeys, true)
+	})
 	if err != nil {
-		return fmt.Errorf("failed to query channels: %w", err)
+		return err
 	}
 
-	if count != len(ids) {
-		return fmt.Errorf("expected to find %d channels, but found %d", len(ids), count)
-	}
-
-	// Any manual status change hands the channel back to the operator, so the
-	// auto-disable marker is dropped: a manually disabled channel must not be
-	// picked up by the auto-enable schedule.
-	updater := client.Channel.Update().
-		Where(channel.IDIn(ids...)).
-		SetStatus(status).
-		ClearAutoDisabledAt().
-		ClearAutoDisableExpiresAt()
-
-	if clearErrorMessage {
-		updater.ClearErrorMessage()
-	}
-
-	if _, err = updater.Save(ctx); err != nil {
-		return fmt.Errorf("failed to %s channels: %w", action, err)
+	if len(cleared) > 0 {
+		items := cleared
+		runAfterCommit(ctx, func(commitCtx context.Context) {
+			for _, item := range items {
+				svc.publishCredentialEnabled(commitCtx, item.ch, item.keys, nil, credentialTriggerManual)
+			}
+		})
 	}
 
 	// Refresh only after the surrounding transaction commits, otherwise a reload

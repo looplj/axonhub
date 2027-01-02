@@ -34,7 +34,8 @@ func (svc *ChannelService) markChannelUnavailable(
 	actualCount int,
 	expiresAt *time.Time,
 	reason string,
-) {
+	expectedUpdatedAt ...*time.Time,
+) bool {
 	ctx, cancel := xcontext.DetachWithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
@@ -42,10 +43,12 @@ func (svc *ChannelService) markChannelUnavailable(
 		reason = deriveErrorMessage(responseStatusCode)
 	}
 
+	client := svc.entFromContext(ctx)
+
 	// Only disable channels that are currently enabled to avoid repeated disabling
 	// of the same channel under sustained error traffic, which would keep resetting
 	// the cache debounce timer and prevent the cache from ever refreshing.
-	update := svc.db.Channel.Update().
+	update := client.Channel.Update().
 		Where(
 			channel.ID(channelID),
 			channel.StatusEQ(channel.StatusEnabled),
@@ -53,6 +56,9 @@ func (svc *ChannelService) markChannelUnavailable(
 		SetStatus(channel.StatusDisabled).
 		SetErrorMessage(reason).
 		SetAutoDisabledAt(time.Now())
+	if len(expectedUpdatedAt) > 0 && expectedUpdatedAt[0] != nil {
+		update.Where(channel.UpdatedAtEQ(*expectedUpdatedAt[0]))
+	}
 	if expiresAt != nil {
 		update.SetAutoDisableExpiresAt(*expiresAt)
 	} else {
@@ -67,11 +73,11 @@ func (svc *ChannelService) markChannelUnavailable(
 			log.Cause(err),
 		)
 
-		return
+		return false
 	}
 
 	if affected == 0 {
-		log.Debug(ctx, "Channel already disabled, skipping",
+		log.Debug(ctx, "Channel already disabled or updated concurrently, skipping",
 			log.Int("channel_id", channelID),
 			log.Int("error_code", responseStatusCode),
 		)
@@ -79,14 +85,16 @@ func (svc *ChannelService) markChannelUnavailable(
 		// Another instance may have already disabled the channel in DB while this
 		// instance still serves it from a stale in-memory cache. Force a local
 		// refresh so candidate selection stops using the channel immediately.
-		if err := svc.enabledChannelsCache.Load(ctx, true); err != nil {
-			log.Warn(ctx, "Failed to refresh local cache for already-disabled channel",
-				log.Int("channel_id", channelID),
-				log.Cause(err),
-			)
+		if svc.enabledChannelsCache != nil {
+			if err := svc.enabledChannelsCache.Load(ctx, true); err != nil {
+				log.Warn(ctx, "Failed to refresh local cache for already-disabled channel",
+					log.Int("channel_id", channelID),
+					log.Cause(err),
+				)
+			}
 		}
 
-		return
+		return true
 	}
 
 	log.Warn(ctx, "Channel disabled due to unrecoverable error",
@@ -95,7 +103,7 @@ func (svc *ChannelService) markChannelUnavailable(
 	)
 
 	// Fetch the updated channel for webhook notification
-	updatedChannel, err := svc.db.Channel.Get(ctx, channelID)
+	updatedChannel, err := client.Channel.Get(ctx, channelID)
 	if err != nil {
 		log.Error(ctx, "Failed to fetch disabled channel for webhook notification",
 			log.Int("channel_id", channelID),
@@ -118,15 +126,19 @@ func (svc *ChannelService) markChannelUnavailable(
 
 	// Synchronously reload the local cache to immediately stop selecting this channel.
 	// This avoids the debounce delay that could keep the disabled channel in the candidate pool.
-	if err := svc.enabledChannelsCache.Load(ctx, true); err != nil {
-		log.Warn(ctx, "Failed to synchronously reload channels after auto-disable",
-			log.Int("channel_id", channelID),
-			log.Cause(err),
-		)
+	if svc.enabledChannelsCache != nil {
+		if err := svc.enabledChannelsCache.Load(ctx, true); err != nil {
+			log.Warn(ctx, "Failed to synchronously reload channels after auto-disable",
+				log.Int("channel_id", channelID),
+				log.Cause(err),
+			)
+		}
 	}
 
 	// Also notify other instances via the watcher for cross-instance cache invalidation.
 	svc.asyncReloadChannels()
+
+	return true
 }
 
 func (svc *ChannelService) asyncNotifyChannelAutoDisabled(ctx context.Context, event ChannelAutoDisabledEvent) {
@@ -394,6 +406,26 @@ func nextAPIKeyRuleCronOccurrence(rule objects.APIKeyAutoDisableRule, now time.T
 	return next, nil
 }
 
+func countDistinctCredentialRefs(refs []string) int {
+	if len(refs) == 0 {
+		return 0
+	}
+
+	seen := make(map[string]struct{}, len(refs))
+	for _, ref := range refs {
+		if ref == "" {
+			continue
+		}
+		seen[ref] = struct{}{}
+	}
+
+	return len(seen)
+}
+
+func hasAtMostOneCredential(creds objects.ChannelCredentials) bool {
+	return countDistinctCredentialRefs(creds.GetAllCredentialRefs()) <= 1
+}
+
 func (svc *ChannelService) executeMatchedRuleAction(
 	ctx context.Context,
 	perf *PerformanceRecord,
@@ -401,8 +433,31 @@ func (svc *ChannelService) executeMatchedRuleAction(
 	count int,
 ) bool {
 	if perf.APIKey == "" {
-		return svc.executeChannelRuleAction(ctx, perf, rule, count)
+		return svc.executeChannelRuleAction(ctx, perf, rule, count, nil)
 	}
+
+	svc.apiKeyOpsLock.Lock()
+	ch, err := svc.entFromContext(ctx).Channel.Get(ctx, perf.ChannelID)
+	if err != nil {
+		svc.apiKeyOpsLock.Unlock()
+		log.Error(ctx, "Failed to load channel for auto-disable rule action",
+			log.Int("channel_id", perf.ChannelID),
+			log.Cause(err),
+		)
+		return false
+	}
+
+	refs := ch.Credentials.GetAllCredentialRefs()
+	if !slices.Contains(refs, perf.APIKey) {
+		svc.apiKeyOpsLock.Unlock()
+		return true
+	}
+
+	if countDistinctCredentialRefs(refs) <= 1 {
+		defer svc.apiKeyOpsLock.Unlock()
+		return svc.executeChannelRuleAction(ctx, perf, rule, count, &ch.UpdatedAt)
+	}
+	svc.apiKeyOpsLock.Unlock()
 
 	return svc.executeAPIKeyRuleAction(ctx, perf, rule, count)
 }
@@ -487,18 +542,11 @@ func (svc *ChannelService) executeAPIKeyRuleAction(
 			return false
 		}
 
-		// Channels must retain at least one credential. Keep that last key
-		// permanently disabled when deletion cannot remove it, otherwise the
-		// delete helper would make the rule a no-op by re-enabling the channel.
+		// Channels must retain at least one credential. If a concurrent edit
+		// left this key as the only credential, disable the channel directly
+		// rather than parking its sole key in DisabledAPIKeys.
 		if result.Message == "ONE_KEY_PRESERVED" {
-			if err := svc.DisableAPIKey(ctx, perf.ChannelID, perf.APIKey, perf.ResponseStatusCode, reason); err != nil {
-				log.Error(ctx, "Failed to keep preserved API key disabled by auto-disable rule",
-					log.Int("channel_id", perf.ChannelID),
-					log.Cause(err),
-				)
-
-				return false
-			}
+			return svc.markChannelUnavailable(ctx, perf.ChannelID, perf.ResponseStatusCode, max(rule.Times, 1), count, nil, reason)
 		}
 
 		return true
@@ -527,11 +575,12 @@ func (svc *ChannelService) executeChannelRuleAction(
 	perf *PerformanceRecord,
 	rule objects.APIKeyAutoDisableRule,
 	count int,
+	expectedUpdatedAt *time.Time,
 ) bool {
 	reason := fmt.Sprintf("Disabled by auto-disable rule after %d consecutive errors", count)
 	action := rule.Action
 	if action == objects.APIKeyAutoDisableActionPermanentDelete {
-		log.Warn(ctx, "permanent_disable_delete degraded to permanent_disable for keyless channel",
+		log.Warn(ctx, "permanent_disable_delete degraded to permanent_disable for single-credential or keyless channel",
 			log.Int("channel_id", perf.ChannelID),
 		)
 		action = objects.APIKeyAutoDisableActionPermanent
@@ -560,6 +609,5 @@ func (svc *ChannelService) executeChannelRuleAction(
 		}
 	}
 
-	svc.markChannelUnavailable(ctx, perf.ChannelID, perf.ResponseStatusCode, max(rule.Times, 1), count, expiresAt, reason)
-	return true
+	return svc.markChannelUnavailable(ctx, perf.ChannelID, perf.ResponseStatusCode, max(rule.Times, 1), count, expiresAt, reason, expectedUpdatedAt)
 }
