@@ -11,6 +11,7 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"github.com/samber/lo"
 
+	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/apikey"
@@ -30,29 +31,19 @@ import (
 // Restore decodes the backup from data. It reads the whole payload into memory
 // as it decodes, so callers should not buffer it first.
 func (svc *BackupService) Restore(ctx context.Context, data io.Reader, opts RestoreOptions) error {
-	user, ok := contexts.GetUser(ctx)
-	if !ok || user == nil {
-		return fmt.Errorf("user not found in context")
-	}
-
-	if !user.IsOwner {
-		return fmt.Errorf("only owners can perform restore operations")
-	}
-
-	var backupData BackupData
-
-	dec := json.NewDecoder(data)
-	if err := dec.Decode(&backupData); err != nil {
+	// Reject non-owners before reading the upload. checkBackupOwner runs again
+	// inside the write transaction to catch ownership changes during decoding.
+	if err := svc.requireBackupOwner(ctx); err != nil {
 		return err
 	}
 
-	// json.Unmarshal used to reject trailing content; keep that contract now that
-	// the payload arrives as a stream.
-	if _, err := dec.Token(); err != io.EOF {
-		return fmt.Errorf("unexpected trailing data after backup")
+	backupData, ledger, cleanup, err := decodeBackup(data, opts.IncludeProjects)
+	if err != nil {
+		return err
 	}
+	defer cleanup()
 
-	if !lo.Contains([]string{BackupVersion, BackupVersionV4, BackupVersionV3, BackupVersionV2, BackupVersionV1}, backupData.Version) {
+	if !lo.Contains([]string{BackupVersion, BackupVersionV5, BackupVersionV4, BackupVersionV3, BackupVersionV2, BackupVersionV1}, backupData.Version) {
 		log.Warn(ctx, "backup version mismatch",
 			log.String("expected", BackupVersion),
 			log.String("got", backupData.Version))
@@ -76,7 +67,22 @@ func (svc *BackupService) Restore(ctx context.Context, data io.Reader, opts Rest
 	txClient := tx.Client()
 	txCtx := ent.NewContext(ent.NewTxContext(ctx, tx), txClient)
 
-	if err := svc.restore(txCtx, txClient, backupData, opts); err != nil {
+	if err := checkBackupOwner(txCtx, txClient); err != nil {
+		return err
+	}
+	if !opts.IncludeProjects && len(opts.OrganizationUserMappings) > 0 {
+		return fmt.Errorf("organization user mappings require project restore")
+	}
+	if opts.IncludeProjects {
+		if _, err := authz.RunAsHost(txCtx, txClient, "validate-organization-ledger-actors", func(host context.Context) (struct{}, error) {
+			return struct{}{}, backupData.resolveOrganizationUsers(host, txClient, ledger, opts)
+		}); err != nil {
+			return err
+		}
+	}
+
+	changedProjects := make(map[int]struct{})
+	if err := svc.restore(txCtx, txClient, backupData, opts, ledger, changedProjects); err != nil {
 		return err
 	}
 
@@ -86,6 +92,12 @@ func (svc *BackupService) Restore(ctx context.Context, data io.Reader, opts Rest
 
 	committed = true
 
+	// Evict only committed destination IDs. The upload may use different IDs.
+	cacheCtx := context.WithoutCancel(ctx)
+	for id := range changedProjects {
+		svc.projectService.InvalidateProjectCache(cacheCtx, id)
+	}
+
 	if opts.IncludeSystemConfigs {
 		svc.systemService.InvalidateSystemValueCaches(ctx, systemConfigBackupKeys...)
 	}
@@ -93,7 +105,7 @@ func (svc *BackupService) Restore(ctx context.Context, data io.Reader, opts Rest
 	return nil
 }
 
-func (svc *BackupService) restore(ctx context.Context, db *ent.Client, backupData BackupData, opts RestoreOptions) error {
+func (svc *BackupService) restore(ctx context.Context, db *ent.Client, backupData BackupData, opts RestoreOptions, ledger io.ReadSeeker, changedProjects map[int]struct{}) error {
 	if opts.IncludeSystemConfigs {
 		if err := svc.restoreSystemConfigs(ctx, db, backupData.SystemConfigs); err != nil {
 			return err
@@ -137,7 +149,18 @@ func (svc *BackupService) restore(ctx context.Context, db *ent.Client, backupDat
 			remapProjectProfilesChannelIDs(projData.Profiles, channelIDMap)
 		}
 
-		if err := svc.restoreProjects(ctx, db, backupData.Projects, opts); err != nil {
+		wallets, err := authz.RunAsHost(ctx, db, "restore-organization-wallets", func(host context.Context) (map[int]*ent.Organization, error) {
+			return restoreWallets(host, db, backupData, ledger)
+		})
+		if err != nil {
+			return err
+		}
+		if err := svc.restoreProjects(ctx, db, backupData.Projects, opts, changedProjects); err != nil {
+			return err
+		}
+		if _, err := authz.RunAsHost(ctx, db, "restore-project-organizations", func(host context.Context) (struct{}, error) {
+			return struct{}{}, restoreOrganizationLinks(host, db, backupData, wallets)
+		}); err != nil {
 			return err
 		}
 	}
@@ -491,7 +514,7 @@ func remapProjectProfilesChannelIDs(profiles *objects.ProjectProfiles, channelID
 	}
 }
 
-func (svc *BackupService) restoreProjects(ctx context.Context, db *ent.Client, projectsData []*BackupProject, opts RestoreOptions) error {
+func (svc *BackupService) restoreProjects(ctx context.Context, db *ent.Client, projectsData []*BackupProject, opts RestoreOptions, changedProjects map[int]struct{}) error {
 	if len(projectsData) == 0 {
 		return nil
 	}
@@ -526,12 +549,13 @@ func (svc *BackupService) restoreProjects(ctx context.Context, db *ent.Client, p
 				if err != nil {
 					return fmt.Errorf("failed to restore project %s: %w", projData.Name, err)
 				}
+				changedProjects[existing.ID] = struct{}{}
 			}
 
 			continue
 		}
 
-		_, err = db.Project.Create().
+		created, err := db.Project.Create().
 			SetName(projData.Name).
 			SetDescription(projData.Description).
 			SetStatus(projData.Status).
@@ -540,6 +564,7 @@ func (svc *BackupService) restoreProjects(ctx context.Context, db *ent.Client, p
 		if err != nil {
 			return fmt.Errorf("failed to create project %s: %w", projData.Name, err)
 		}
+		changedProjects[created.ID] = struct{}{}
 	}
 
 	return nil

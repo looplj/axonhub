@@ -1,4 +1,4 @@
-// 职责: 验证已计费响应审计失败后能够收尾且不会重复记账。
+// 职责: 验证实时响应审计在计费、拒绝及会话关闭时正确收尾。
 // 关联文件:
 //
 //	internal/server/orchestrator/realtime.go
@@ -22,12 +22,135 @@ import (
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/request"
 	"github.com/looplj/axonhub/internal/objects"
+	"github.com/looplj/axonhub/internal/pkg/xcache"
 	"github.com/looplj/axonhub/internal/server/biz"
 	rt "github.com/looplj/axonhub/internal/server/realtime"
 	"github.com/looplj/axonhub/llm"
 	protocol "github.com/looplj/axonhub/llm/realtime"
 	openairt "github.com/looplj/axonhub/llm/transformer/openai/realtime"
 )
+
+func TestRealtimeOrganizationAdmissionFailureFinalizesAudit(t *testing.T) {
+	for _, tt := range []struct {
+		name           string
+		translation    bool
+		cancelOnCreate bool
+		failAuditOnce  bool
+	}{
+		{name: "realtime"},
+		{name: "realtime with canceled context", cancelOnCreate: true},
+		{name: "realtime with audit outage", failAuditOnce: true},
+		{name: "translation with audit outage", translation: true, failAuditOnce: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, db := setupTest(t)
+			project := db.Project.Create().SetName("denied-realtime").SaveX(ctx)
+			key := db.APIKey.Create().SetName("realtime").SetKey("synthetic").SetProjectID(project.ID).SetType("user").SaveX(ctx)
+			org := db.Organization.Create().SetName("denied-realtime").SetArchived(true).SetBalance(20).
+				SetBillingPolicy(map[string]any{"enableInference": true}).SaveX(ctx)
+			db.OrganizationProject.Create().SetOrganizationID(org.ID).SetProjectID(project.ID).SaveX(ctx)
+			ctx = contexts.WithAPIKey(contexts.WithProjectID(ctx, project.ID), key)
+			sessionCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+
+			channels := newTestChannelServiceForChannels(db)
+			system := newTestSystemService(db)
+			usage := biz.NewUsageLogService(db, system, channels)
+			requests := biz.NewOrganizationRequestService(db, xcache.Config{Mode: xcache.ModeMemory}, system, usage, nil, nil, biz.NewOrganizationService(db, nil))
+			model := "gpt-realtime-2.1-mini"
+			adapter, err := openairt.NewAdapter(model)
+			require.NoError(t, err)
+			state := rt.NewState()
+			require.NoError(t, state.Connecting())
+			require.NoError(t, state.ObserveServer("session.created"))
+			require.NoError(t, state.ObserveServer("session.updated"))
+			channel := &biz.Channel{Channel: &ent.Channel{ID: 1}}
+			channels.SetEnabledChannelsForTest([]*biz.Channel{channel})
+			c := &RealtimeConversation{
+				ctx: sessionCtx, state: state, adapter: adapter, lastCheck: time.Now(),
+				service: &RealtimeService{Channels: channels, Requests: requests, Usage: usage},
+				target: &RealtimeTarget{
+					APIKey: key, Channel: channel, Model: model, ClientModel: "voice",
+					SessionID: "denied-session", APIFormat: llm.APIFormatOpenAIRealtimeWebSocket,
+				},
+				responses: map[string]*realtimeResponse{}, auditsCreated: 511,
+				closeStats: &realtimeCloseStats{Code: int(websocket.StatusNormalClosure), Reason: "normal_closure"},
+			}
+			failNextAudit := tt.failAuditOnce
+			db.Request.Use(func(next ent.Mutator) ent.Mutator {
+				return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+					if m.Op().Is(ent.OpUpdate) && failNextAudit {
+						failNextAudit = false
+						return nil, errors.New("synthetic audit outage")
+					}
+					value, err := next.Mutate(ctx, m)
+					if err == nil && m.Op().Is(ent.OpCreate) && tt.cancelOnCreate {
+						cancel()
+					}
+					return value, err
+				})
+			})
+
+			operation := "realtime"
+			if tt.translation {
+				operation = "realtime_translation"
+				c.target.Translation = true
+				c.target.Model = openairt.TranslationModel
+				c.adapter = &openairt.Translation{}
+				c.translation = &translationAccounting{}
+				_, err = c.Server([]byte(`{"type":"session.created","session":{"type":"translation","model":"gpt-realtime-translate","audio":{"output":{"language":"en"}}}}`))
+				require.NoError(t, err)
+				wire, err := c.Client([]byte(`{"type":"session.input_audio_buffer.append","audio":"AAA="}`))
+				require.ErrorIs(t, err, rt.ErrAccountingUnavailable)
+				require.Nil(t, wire)
+				require.Nil(t, c.translation.audit)
+				_, err = c.Server([]byte(`{"type":"session.closed"}`))
+				require.NoError(t, err)
+			} else {
+				wire, err := c.Server([]byte(`{"type":"response.created","response":{"id":"denied-response"}}`))
+				if tt.cancelOnCreate {
+					require.ErrorIs(t, err, context.Canceled)
+				} else {
+					require.ErrorContains(t, err, "archived organization")
+				}
+				require.Nil(t, wire)
+				require.Empty(t, c.responses)
+				_, err = c.Server([]byte(`{"type":"response.done","response":{"id":"denied-response","status":"completed","usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2,"input_token_details":{"text_tokens":1},"output_token_details":{"text_tokens":1}}}}`))
+				require.ErrorContains(t, err, "response.done without response.created")
+			}
+
+			row := db.Request.Query().OnlyX(ctx)
+			require.Equal(t, []int{row.ID}, c.auditIDs)
+			require.Equal(t, 512, c.auditsCreated)
+			c.mu.Lock()
+			_, limitErr := c.createResponse("another-turn")
+			c.mu.Unlock()
+			require.ErrorContains(t, limitErr, "realtime audit limit reached")
+			if tt.failAuditOnce {
+				require.Equal(t, request.StatusProcessing, row.Status)
+				require.Len(t, c.deniedAudits, 1)
+			} else {
+				require.Equal(t, request.StatusFailed, row.Status)
+			}
+
+			cancel()
+			c.Close()
+			require.Empty(t, c.deniedAudits)
+			row = db.Request.Query().OnlyX(ctx)
+			require.Equal(t, request.StatusFailed, row.Status)
+			require.Equal(t, "denied-session", row.ExternalID)
+			require.Contains(t, string(row.ResponseBody), `"error_code":"organization_admission_failed"`)
+			require.Contains(t, string(row.ResponseBody), `"operation":"`+operation+`"`)
+			require.Contains(t, string(row.ResponseBody), `"usage_confirmed":false`)
+			require.Zero(t, db.UsageLog.Query().CountX(ctx))
+			require.Zero(t, db.OrganizationReservation.Query().CountX(ctx))
+			require.Zero(t, db.OrganizationEntry.Query().CountX(ctx))
+			wallet := db.Organization.GetX(ctx, org.ID)
+			require.EqualValues(t, 20, wallet.Balance)
+			require.Zero(t, wallet.HeldBalance)
+		})
+	}
+}
 
 func TestRealtimeAuditRetryDoesNotRepeatUsage(t *testing.T) {
 	ctx, db := setupTest(t)

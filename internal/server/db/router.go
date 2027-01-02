@@ -41,6 +41,10 @@ func (d *routerDriver) Tx(ctx context.Context) (dialect.Tx, error) {
 	return d.master.Tx(ctx)
 }
 
+func (d *routerDriver) BeginTx(ctx context.Context, opts *sql.TxOptions) (dialect.Tx, error) {
+	return d.master.BeginTx(ctx, opts)
+}
+
 func (d *routerDriver) Close() error {
 	err1 := d.master.Close()
 	var err2 error

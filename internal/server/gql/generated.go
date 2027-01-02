@@ -13980,6 +13980,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputOIDCIdentityOrder,
 		ec.unmarshalInputOIDCIdentityWhereInput,
 		ec.unmarshalInputOllamaQuotaSettingsInput,
+		ec.unmarshalInputOrganizationUserMappingInput,
 		ec.unmarshalInputOverrideMatchInput,
 		ec.unmarshalInputOverrideOperationInput,
 		ec.unmarshalInputOverrideWhenInput,
@@ -77374,6 +77375,9 @@ func (ec *executionContext) unmarshalInputBackupOptionsInput(ctx context.Context
 		asMap[k] = v
 	}
 
+	if _, present := asMap["includeProjects"]; !present {
+		asMap["includeProjects"] = false
+	}
 	if _, present := asMap["includeSystemConfigs"]; !present {
 		asMap["includeSystemConfigs"] = false
 	}
@@ -77387,13 +77391,20 @@ func (ec *executionContext) unmarshalInputBackupOptionsInput(ctx context.Context
 		asMap["includeRequestLogs"] = false
 	}
 
-	fieldsInOrder := [...]string{"includeSystemConfigs", "includeChannels", "includeModelPrices", "includeModels", "includeAPIKeys", "includeUsageStats", "includeRequestLogs"}
+	fieldsInOrder := [...]string{"includeProjects", "includeSystemConfigs", "includeChannels", "includeModelPrices", "includeModels", "includeAPIKeys", "includeUsageStats", "includeRequestLogs"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
 			continue
 		}
 		switch k {
+		case "includeProjects":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("includeProjects"))
+			data, err := ec.unmarshalNBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.IncludeProjects = data
 		case "includeSystemConfigs":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("includeSystemConfigs"))
 			data, err := ec.unmarshalNBoolean2bool(ctx, v)
@@ -87707,6 +87718,40 @@ func (ec *executionContext) unmarshalInputOllamaQuotaSettingsInput(ctx context.C
 	return it, nil
 }
 
+func (ec *executionContext) unmarshalInputOrganizationUserMappingInput(ctx context.Context, obj any) (backup.OrganizationUserMapping, error) {
+	var it backup.OrganizationUserMapping
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"sourceEmail", "destinationEmail"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "sourceEmail":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("sourceEmail"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.SourceEmail = data
+		case "destinationEmail":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("destinationEmail"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.DestinationEmail = data
+		}
+	}
+
+	return it, nil
+}
+
 func (ec *executionContext) unmarshalInputOverrideMatchInput(ctx context.Context, obj any) (objects.OverrideMatch, error) {
 	var it objects.OverrideMatch
 	asMap := map[string]any{}
@@ -94698,6 +94743,12 @@ func (ec *executionContext) unmarshalInputRestoreOptionsInput(ctx context.Contex
 		asMap[k] = v
 	}
 
+	if _, present := asMap["includeProjects"]; !present {
+		asMap["includeProjects"] = false
+	}
+	if _, present := asMap["projectConflictStrategy"]; !present {
+		asMap["projectConflictStrategy"] = "error"
+	}
 	if _, present := asMap["includeSystemConfigs"]; !present {
 		asMap["includeSystemConfigs"] = false
 	}
@@ -94711,13 +94762,34 @@ func (ec *executionContext) unmarshalInputRestoreOptionsInput(ctx context.Contex
 		asMap["includeRequestLogs"] = false
 	}
 
-	fieldsInOrder := [...]string{"includeSystemConfigs", "includeChannels", "includeModelPrices", "includeModels", "includeAPIKeys", "includeUsageStats", "includeRequestLogs", "channelConflictStrategy", "modelConflictStrategy", "modelPriceConflictStrategy", "apiKeyConflictStrategy"}
+	fieldsInOrder := [...]string{"includeProjects", "projectConflictStrategy", "organizationUserMappings", "includeSystemConfigs", "includeChannels", "includeModelPrices", "includeModels", "includeAPIKeys", "includeUsageStats", "includeRequestLogs", "channelConflictStrategy", "modelConflictStrategy", "modelPriceConflictStrategy", "apiKeyConflictStrategy"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
 			continue
 		}
 		switch k {
+		case "includeProjects":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("includeProjects"))
+			data, err := ec.unmarshalNBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.IncludeProjects = data
+		case "projectConflictStrategy":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("projectConflictStrategy"))
+			data, err := ec.unmarshalNBackupConflictStrategy2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbackupᚐConflictStrategy(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ProjectConflictStrategy = data
+		case "organizationUserMappings":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("organizationUserMappings"))
+			data, err := ec.unmarshalOOrganizationUserMappingInput2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbackupᚐOrganizationUserMappingᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.OrganizationUserMappings = data
 		case "includeSystemConfigs":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("includeSystemConfigs"))
 			data, err := ec.unmarshalNBoolean2bool(ctx, v)
@@ -131162,6 +131234,11 @@ func (ec *executionContext) marshalNOrderDirection2entgoᚗioᚋcontribᚋentgql
 	return v
 }
 
+func (ec *executionContext) unmarshalNOrganizationUserMappingInput2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbackupᚐOrganizationUserMapping(ctx context.Context, v any) (*backup.OrganizationUserMapping, error) {
+	res, err := ec.unmarshalInputOrganizationUserMappingInput(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
 func (ec *executionContext) marshalNOverrideOperation2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐOverrideOperationᚄ(ctx context.Context, sel ast.SelectionSet, v []*objects.OverrideOperation) graphql.Marshaler {
 	ret := make(graphql.Array, len(v))
 	var wg sync.WaitGroup
@@ -138417,6 +138494,24 @@ func (ec *executionContext) marshalOOnboardingInfo2ᚖgithubᚗcomᚋloopljᚋax
 		return graphql.Null
 	}
 	return ec._OnboardingInfo(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalOOrganizationUserMappingInput2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbackupᚐOrganizationUserMappingᚄ(ctx context.Context, v any) ([]*backup.OrganizationUserMapping, error) {
+	if v == nil {
+		return nil, nil
+	}
+	var vSlice []any
+	vSlice = graphql.CoerceList(v)
+	var err error
+	res := make([]*backup.OrganizationUserMapping, len(vSlice))
+	for i := range vSlice {
+		ctx := graphql.WithPathContext(ctx, graphql.NewPathWithIndex(i))
+		res[i], err = ec.unmarshalNOrganizationUserMappingInput2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbackupᚐOrganizationUserMapping(ctx, vSlice[i])
+		if err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
 }
 
 func (ec *executionContext) unmarshalOOverrideApplyMode2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋgqlᚐOverrideApplyMode(ctx context.Context, v any) (*OverrideApplyMode, error) {
