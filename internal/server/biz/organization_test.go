@@ -947,3 +947,33 @@ func TestOrganizationCreateModelGrants(t *testing.T) {
 	_, err = f.service.CreateWithOptions(f.owner, "invalid", []int{project.ID}, OrganizationCreateOptions{ModelGrants: []string{" "}})
 	require.Error(t, err)
 }
+
+func TestOrganizationKeyLifecycle(t *testing.T) {
+	f := setupOrganizations(t)
+	projects := NewProjectService(ProjectServiceParams{Ent: f.db})
+	keys := NewAPIKeyService(APIKeyServiceParams{Ent: f.db, ProjectService: projects, KeyPrefix: "test"})
+	defer keys.Stop()
+	f.service.keys = keys
+	s := f.service
+	in := OrganizationKeyInput{Name: "automation", Scopes: []string{"write_requests"}}
+	_, err := s.IssueOrganizationKey(f.member, f.org, f.first, in)
+	require.Error(t, err)
+	_, err = s.IssueOrganizationKey(f.admin, f.org, f.other, in)
+	require.Error(t, err)
+	key, err := s.IssueOrganizationKey(f.admin, f.org, f.first, in)
+	require.NoError(t, err)
+	require.NotEmpty(t, key.Key)
+	list, err := s.OrganizationKeys(f.admin, f.org)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	require.Empty(t, list[0].Key)
+	require.Error(t, s.RevokeOrganizationKey(f.admin, f.org, f.second, key.ID))
+	rotated, err := s.RotateOrganizationKey(f.admin, f.org, f.first, key.ID)
+	require.NoError(t, err)
+	require.NotEqual(t, key.Key, rotated.Key)
+	require.False(t, f.db.APIKey.Query().Where(apikey.KeyEQ(key.Key)).ExistX(f.setup))
+	require.NoError(t, s.RevokeOrganizationKey(f.admin, f.org, f.first, key.ID))
+	require.Equal(t, apikey.StatusArchived, f.db.APIKey.GetX(f.setup, key.ID).Status)
+	_, err = s.RotateOrganizationKey(f.admin, f.org, f.first, key.ID)
+	require.Error(t, err)
+}

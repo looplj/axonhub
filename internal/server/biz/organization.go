@@ -31,10 +31,17 @@ type OrganizationService struct {
 	*AbstractService
 
 	users *UserService
+	keys  *APIKeyService
 }
 
 func NewOrganizationService(db *ent.Client, users *UserService) *OrganizationService {
 	return &OrganizationService{AbstractService: &AbstractService{db: db}, users: users}
+}
+
+func NewOrganizationServiceWithKeys(db *ent.Client, users *UserService, keys *APIKeyService) *OrganizationService {
+	s := NewOrganizationService(db, users)
+	s.keys = keys
+	return s
 }
 
 type OrganizationAccess struct {

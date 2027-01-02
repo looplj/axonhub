@@ -51,6 +51,39 @@ func RegisterOrganizationRoutes(group *gin.RouterGroup, service *biz.Organizatio
 		err := service.SetArchived(c.Request.Context(), organizationID(c), *in.Archived)
 		organizationResponse(c, http.StatusNoContent, nil, err)
 	})
+	org.GET("/keys", func(c *gin.Context) {
+		keys, err := service.OrganizationKeys(c.Request.Context(), organizationID(c))
+		organizationResponse(c, http.StatusOK, keys, err)
+	})
+	org.POST("/projects/:project/keys", func(c *gin.Context) {
+		pid, err := strconv.Atoi(c.Param("project"))
+		if err != nil || pid <= 0 {
+			JSONError(c, http.StatusBadRequest, errors.New("invalid project ID"))
+			return
+		}
+		var in biz.OrganizationKeyInput
+		if !organizationBody(c, &in) {
+			return
+		}
+		key, err := service.IssueOrganizationKey(c.Request.Context(), organizationID(c), pid, in)
+		organizationResponse(c, http.StatusCreated, key, err)
+	})
+	org.POST("/projects/:project/keys/:key/rotate", func(c *gin.Context) {
+		pid, kid, ok := organizationKeyIDs(c)
+		if !ok {
+			return
+		}
+		key, err := service.RotateOrganizationKey(c.Request.Context(), organizationID(c), pid, kid)
+		organizationResponse(c, http.StatusOK, key, err)
+	})
+	org.DELETE("/projects/:project/keys/:key", func(c *gin.Context) {
+		pid, kid, ok := organizationKeyIDs(c)
+		if !ok {
+			return
+		}
+		err := service.RevokeOrganizationKey(c.Request.Context(), organizationID(c), pid, kid)
+		organizationResponse(c, http.StatusNoContent, nil, err)
+	})
 	org.GET("/members", func(c *gin.Context) {
 		var in struct {
 			After int `form:"after" binding:"min=0"`
@@ -184,6 +217,16 @@ func RegisterOrganizationRoutes(group *gin.RouterGroup, service *biz.Organizatio
 		receipt, err := service.RecordPayment(c.Request.Context(), organizationID(c), in)
 		organizationResponse(c, http.StatusOK, receipt, err)
 	})
+}
+
+func organizationKeyIDs(c *gin.Context) (int, int, bool) {
+	pid, pe := strconv.Atoi(c.Param("project"))
+	kid, ke := strconv.Atoi(c.Param("key"))
+	if pe != nil || ke != nil || pid <= 0 || kid <= 0 {
+		JSONError(c, http.StatusBadRequest, errors.New("invalid project or key ID"))
+		return 0, 0, false
+	}
+	return pid, kid, true
 }
 
 func organizationID(c *gin.Context) int {
