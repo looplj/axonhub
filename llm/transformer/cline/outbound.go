@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
 	"github.com/looplj/axonhub/llm"
@@ -62,12 +63,22 @@ func (t *OutboundTransformer) TransformRequest(ctx context.Context, llmReq *llm.
 		return nil, err
 	}
 
-	if httpReq.APIFormat == string(llm.APIFormatOpenAIChatCompletion) {
-		httpReq.Headers.Set("X-Client-Type", "cline-cli")
+	if httpReq.APIFormat != string(llm.APIFormatOpenAIChatCompletion) {
+		return httpReq, nil
 	}
 
-	for i, message := range llmReq.Messages {
-		if !clineRequiresContent(message.Role) || !isEmptyClineContent(message.Content) {
+	if httpReq.Headers == nil {
+		httpReq.Headers = make(http.Header)
+	}
+	httpReq.Headers.Set("X-Client-Type", "cline-cli")
+
+	messages := gjson.GetBytes(httpReq.Body, "messages")
+	if !messages.IsArray() {
+		return httpReq, nil
+	}
+
+	for i, message := range messages.Array() {
+		if !clineRequiresContent(message.Get("role").String()) || !isEmptyClineJSONContent(message.Get("content")) {
 			continue
 		}
 
@@ -89,14 +100,28 @@ func clineRequiresContent(role string) bool {
 	}
 }
 
-func isEmptyClineContent(content llm.MessageContent) bool {
-	if len(content.MultipleContent) > 0 {
-		return len(content.MultipleContent) == 1 &&
-			content.MultipleContent[0].Type == "text" &&
-			(content.MultipleContent[0].Text == nil || *content.MultipleContent[0].Text == "")
+func isEmptyClineJSONContent(content gjson.Result) bool {
+	if !content.Exists() || content.Type == gjson.Null {
+		return true
 	}
 
-	return content.Content == nil || *content.Content == ""
+	if content.Type == gjson.String {
+		return content.String() == ""
+	}
+
+	if content.IsArray() {
+		parts := content.Array()
+		if len(parts) == 0 {
+			return true
+		}
+
+		if len(parts) == 1 && parts[0].Get("type").String() == "text" {
+			text := parts[0].Get("text")
+			return !text.Exists() || text.Type == gjson.Null || (text.Type == gjson.String && text.String() == "")
+		}
+	}
+
+	return false
 }
 
 // TransformResponse transforms the HTTP response to llm.Response.
