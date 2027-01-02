@@ -290,6 +290,9 @@ func (p *pipeline) applyLlmStreamMiddlewares(ctx context.Context, stream streams
 	return stream, nil
 }
 
+// singleAttemptError marks a dispatched request whose failure cannot be replayed.
+type singleAttemptError struct{ error }
+
 func (p *pipeline) Process(ctx context.Context, request *httpclient.Request) (*Result, error) {
 	// Register separately so every middleware is cleaned up even if another
 	// OnProcessEnd panics. Defers execute in reverse registration order.
@@ -326,6 +329,10 @@ func (p *pipeline) Process(ctx context.Context, request *httpclient.Request) (*R
 		result, err := p.processRequest(ctx, llmRequest)
 		if err == nil {
 			return result, nil
+		}
+
+		if single, ok := err.(singleAttemptError); ok {
+			return nil, single.error
 		}
 
 		lastErr = err
@@ -486,6 +493,9 @@ func (p *pipeline) processRequest(ctx context.Context, request *llm.Request) (*R
 			Stream: false,
 		}
 
+		if nonStreamTimeout > 0 && nonStreamTimeout < httpReq.MinResponseTimeout {
+			nonStreamTimeout = httpReq.MinResponseTimeout
+		}
 		timeoutCtx, cancel := withNonStreamTimeout(ctx, nonStreamTimeout)
 		response, err := p.notStream(timeoutCtx, executor, httpReq)
 		cancel()
@@ -504,7 +514,10 @@ func (p *pipeline) processRequest(ctx context.Context, request *llm.Request) (*R
 				}
 			}
 			if isNonStreamTimeout(timeoutCtx, nonStreamTimeout) {
-				return nil, ErrNonStreamResponseTimeout
+				err = ErrNonStreamResponseTimeout
+			}
+			if httpReq.DisableRetries {
+				return nil, singleAttemptError{err}
 			}
 
 			return nil, err

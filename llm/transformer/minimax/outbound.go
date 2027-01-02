@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -73,6 +74,9 @@ func (t *OutboundTransformer) buildImageRequest(ctx context.Context, req *llm.Re
 	if model == "" || model == "dall-e-2" && !req.Image.ModelSpecified {
 		model = "image-01"
 	}
+	if isH3Image(model) {
+		return t.buildH3ImageRequest(ctx, model, req.Image)
+	}
 	body := map[string]any{"model": model, "prompt": req.Image.Prompt}
 	if len(req.Image.SubjectReference) > 0 {
 		var refs any
@@ -121,13 +125,53 @@ func (t *OutboundTransformer) buildImageRequest(ctx context.Context, req *llm.Re
 		format = "url"
 	}
 	body["response_format"] = format
+	return t.imageHTTPRequest(ctx, model, "/image_generation", body)
+}
+
+func isH3Image(model string) bool {
+	return model == "MiniMax-H3-Image" || model == "MiniMax-H3-Image-Highspeed"
+}
+
+func (t *OutboundTransformer) buildH3ImageRequest(ctx context.Context, model string, img *llm.ImageRequest) (*httpclient.Request, error) {
+	if len(img.Images) > 0 || len(img.ImageReferences) > 0 || len(img.SubjectReference) > 0 {
+		return nil, fmt.Errorf("%w: H3 generation requires text input", transformer.ErrInvalidRequest)
+	}
+	if img.AIGCWatermark != nil {
+		base, err := url.Parse(t.baseURL)
+		if err != nil || !strings.EqualFold(base.Hostname(), "api.minimax.cn") {
+			return nil, fmt.Errorf("%w: aigc_watermark requires the MiniMax CN endpoint", transformer.ErrInvalidRequest)
+		}
+	}
+	body := openai.ImageGenerationRequest{
+		Model:                 model,
+		Prompt:                img.Prompt,
+		N:                     img.N,
+		Size:                  img.Size,
+		AspectRatio:           img.AspectRatio,
+		Area:                  img.Area,
+		DisablePromptEnhanced: img.DisablePromptEnhanced,
+		ResponseFormat:        img.ResponseFormat,
+		OutputFormat:          img.OutputFormat,
+		OutputCompression:     img.OutputCompression,
+		AIGCWatermark:         img.AIGCWatermark,
+	}
+	req, err := t.imageHTTPRequest(ctx, model, "/images/generations", body)
+	if err != nil {
+		return nil, err
+	}
+	req.DisableRetries = true
+	req.MinResponseTimeout = 10 * time.Minute
+	return req, nil
+}
+
+func (t *OutboundTransformer) imageHTTPRequest(ctx context.Context, model, defaultPath string, body any) (*httpclient.Request, error) {
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal MiniMax image request: %w", err)
 	}
 	path := t.endpointPath
 	if path == "" {
-		path = "/image_generation"
+		path = defaultPath
 	}
 	url := t.baseURL + path
 	if strings.HasPrefix(path, "/v1/") && strings.HasSuffix(t.baseURL, "/v1") {
@@ -147,6 +191,27 @@ func (t *OutboundTransformer) buildImageRequest(ctx context.Context, req *llm.Re
 func (t *OutboundTransformer) TransformResponse(ctx context.Context, resp *httpclient.Response) (*llm.Response, error) {
 	if resp == nil || resp.Request == nil || resp.Request.RequestType != llm.RequestTypeImage.String() {
 		return t.Outbound.TransformResponse(ctx, resp)
+	}
+	model, _ := resp.Request.TransformerMetadata["model"].(string)
+	if isH3Image(model) {
+		result, err := t.Outbound.TransformResponse(ctx, resp)
+		if err != nil {
+			return nil, err
+		}
+		if result.Image == nil {
+			return nil, fmt.Errorf("%w: missing H3 image response", transformer.ErrInvalidResponse)
+		}
+		for _, item := range result.Image.Data {
+			if item.Error == nil && (item.URL != "" || item.B64JSON != "") {
+				if result.Image.RequestID != "" {
+					result.ID = result.Image.RequestID
+				}
+				result.Object = "image.generation"
+				result.APIFormat = llm.APIFormatOpenAIImageGeneration
+				return result, nil
+			}
+		}
+		return nil, fmt.Errorf("%w: H3 response contained no successful images", transformer.ErrInvalidResponse)
 	}
 	if resp.StatusCode >= 400 {
 		return nil, fmt.Errorf("MiniMax image API returned HTTP %d", resp.StatusCode)
@@ -173,9 +238,8 @@ func (t *OutboundTransformer) TransformResponse(ctx context.Context, resp *httpc
 	if created == 0 {
 		created = time.Now().Unix()
 	}
-	model := "image-01"
-	if m, ok := resp.Request.TransformerMetadata["model"].(string); ok && m != "" {
-		model = m
+	if model == "" {
+		model = "image-01"
 	}
 	data := make([]llm.ImageData, 0, len(payload.Data.ImageURLs)+len(payload.Data.ImageBase64))
 	for _, url := range payload.Data.ImageURLs {
