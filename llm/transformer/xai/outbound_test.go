@@ -648,3 +648,70 @@ func TestOutboundTransformer_TransformRequest_StripsUnsupportedReasoningParams(t
 		})
 	}
 }
+
+func TestOutboundTransformer_TransformRequest_DoesNotMutateCallerRequest(t *testing.T) {
+	outbound, err := NewOutboundTransformerWithConfig(&Config{
+		BaseURL:        DefaultBaseURL,
+		APIKeyProvider: auth.NewStaticKeyProvider("test-key"),
+	})
+	require.NoError(t, err)
+
+	tests := []struct {
+		model           string
+		wantStripEffort bool
+	}{
+		{model: "grok-4", wantStripEffort: true},
+		{model: "grok-3", wantStripEffort: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.model, func(t *testing.T) {
+			req := &llm.Request{
+				Model: tt.model,
+				Messages: []llm.Message{
+					{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("hi")}},
+				},
+				ReasoningEffort:  "high",
+				PresencePenalty:  lo.ToPtr(0.5),
+				FrequencyPenalty: lo.ToPtr(0.3),
+				Stop:             &llm.Stop{Stop: lo.ToPtr("END")},
+			}
+
+			httpReq, err := outbound.TransformRequest(context.Background(), req)
+			require.NoError(t, err)
+
+			var body map[string]any
+			require.NoError(t, json.Unmarshal(httpReq.Body, &body))
+
+			if tt.wantStripEffort {
+				assert.NotContains(t, body, "reasoning_effort")
+			} else {
+				assert.Equal(t, "high", body["reasoning_effort"])
+			}
+			assert.NotContains(t, body, "presence_penalty")
+			assert.NotContains(t, body, "frequency_penalty")
+			assert.NotContains(t, body, "stop")
+
+			// Caller's request remains intact across subsequent transforms.
+			assert.Equal(t, "high", req.ReasoningEffort)
+			require.NotNil(t, req.PresencePenalty)
+			assert.Equal(t, 0.5, *req.PresencePenalty)
+			require.NotNil(t, req.FrequencyPenalty)
+			assert.Equal(t, 0.3, *req.FrequencyPenalty)
+			require.NotNil(t, req.Stop)
+			require.NotNil(t, req.Stop.Stop)
+			assert.Equal(t, "END", *req.Stop.Stop)
+
+			req.Model = "grok-4-fast-non-reasoning"
+			secondReq, err := outbound.TransformRequest(context.Background(), req)
+			require.NoError(t, err)
+
+			var secondBody map[string]any
+			require.NoError(t, json.Unmarshal(secondReq.Body, &secondBody))
+			assert.Equal(t, "high", secondBody["reasoning_effort"])
+			assert.Equal(t, 0.5, secondBody["presence_penalty"])
+			assert.Equal(t, 0.3, secondBody["frequency_penalty"])
+			assert.Equal(t, "END", secondBody["stop"])
+		})
+	}
+}
