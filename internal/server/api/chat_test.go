@@ -10,11 +10,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 
 	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/contexts"
@@ -26,11 +28,95 @@ import (
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/pipeline"
 	"github.com/looplj/axonhub/llm/streams"
+	"github.com/looplj/axonhub/llm/transformer"
+	"github.com/looplj/axonhub/llm/transformer/anthropic"
+	"github.com/looplj/axonhub/llm/transformer/doubao"
+	"github.com/looplj/axonhub/llm/transformer/gemini"
+	"github.com/looplj/axonhub/llm/transformer/openai"
 	"github.com/looplj/axonhub/llm/transformer/openai/codex"
+	"github.com/looplj/axonhub/llm/transformer/openai/responses"
 )
 
 func init() {
 	gin.SetMode(gin.TestMode)
+}
+
+func TestModelHTTPRequestReadErrors(t *testing.T) {
+	newChat := func(inbound transformer.Inbound) *ChatCompletionHandlers {
+		return NewChatCompletionHandlers(&orchestrator.ChatCompletionOrchestrator{Inbound: inbound})
+	}
+	openAI := &OpenAIHandlers{
+		ResponseCompletionHandlers: newChat(responses.NewInboundTransformer()),
+		SpeechHandlers:             newChat(openai.NewSpeechInboundTransformer()),
+		VideoHandlers:              newChat(openai.NewVideoInboundTransformer()),
+	}
+	claude := &AnthropicHandlers{ChatCompletionHandlers: newChat(anthropic.NewInboundTransformer())}
+	geminiAPI := &GeminiHandlers{ChatCompletionHandlers: newChat(gemini.NewInboundTransformer())}
+	doubaoAPI := &DoubaoHandlers{
+		CreateOrchestrator: &orchestrator.ChatCompletionOrchestrator{Inbound: doubao.NewVideoInboundTransformer()},
+	}
+	playground := &PlaygroundHandlers{}
+
+	tests := []struct {
+		path       string
+		handler    gin.HandlerFunc
+		readErr    error
+		wantStatus int
+		wantFields map[string]string
+	}{
+		{
+			"/v1/responses", openAI.CreateResponse, httpclient.ErrRequestBodyTooLarge, http.StatusRequestEntityTooLarge,
+			map[string]string{"error.type": "request_too_large"},
+		},
+		{
+			"/v1/responses", openAI.CreateResponse, io.ErrUnexpectedEOF, http.StatusInternalServerError,
+			map[string]string{"error.type": "internal_error"},
+		},
+		{
+			"/v1/audio/speech", openAI.CreateSpeech, httpclient.ErrRequestBodyTooLarge, http.StatusRequestEntityTooLarge,
+			map[string]string{"error.type": "request_too_large"},
+		},
+		{
+			"/v1/videos", openAI.CreateVideo, httpclient.ErrRequestBodyTooLarge, http.StatusRequestEntityTooLarge,
+			map[string]string{"error.type": "request_too_large"},
+		},
+		{
+			"/v1/messages", claude.CreateMessage, httpclient.ErrRequestBodyTooLarge, http.StatusRequestEntityTooLarge,
+			map[string]string{"type": "error", "error.type": "request_too_large"},
+		},
+		{
+			"/v1beta/models/example:generateContent", geminiAPI.GenerateContent, httpclient.ErrRequestBodyTooLarge, http.StatusRequestEntityTooLarge,
+			map[string]string{"error.code": "413", "error.status": "INVALID_ARGUMENT"},
+		},
+		{
+			"/api/v3/contents/generations/tasks", doubaoAPI.CreateTask, httpclient.ErrRequestBodyTooLarge, http.StatusRequestEntityTooLarge,
+			map[string]string{"error.type": "request_too_large"},
+		},
+		{
+			"/playground", playground.ChatCompletion, httpclient.ErrRequestBodyTooLarge, http.StatusRequestEntityTooLarge,
+			map[string]string{"error.code": "413"},
+		},
+		{
+			"/playground", playground.ChatCompletion, io.ErrUnexpectedEOF, http.StatusBadRequest,
+			map[string]string{"error.code": "400"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.path+"/"+http.StatusText(tt.wantStatus), func(t *testing.T) {
+			router := gin.New()
+			router.POST("/*path", tt.handler)
+			req := httptest.NewRequest(http.MethodPost, tt.path, iotest.ErrReader(tt.readErr))
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+
+			require.Equal(t, tt.wantStatus, rec.Code, rec.Body.String())
+			require.Contains(t, gjson.Get(rec.Body.String(), "error.message").String(), tt.readErr.Error())
+			for field, expected := range tt.wantFields {
+				assert.Equal(t, expected, gjson.Get(rec.Body.String(), field).String(), field)
+			}
+		})
+	}
 }
 
 func TestPrimeCodexTurnStateHeader(t *testing.T) {
