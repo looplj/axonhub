@@ -897,3 +897,18 @@ func TestOrganizationGatewayReusedCountersAfterRestore(t *testing.T) {
 	require.Zero(t, wallet.HeldBalance)
 	require.EqualValues(t, 88, wallet.Balance)
 }
+
+func TestOrganizationMemberCountLimit(t *testing.T) {
+	f := setupOrganizations(t)
+	s := f.service
+	require.Error(t, s.SetBillingPolicy(f.owner, f.org, BillingPolicy{MemberCountLimit: 1}))
+	require.NoError(t, s.SetBillingPolicy(f.owner, f.org, BillingPolicy{MemberCountLimit: 2}))
+	r := f.db.Role.Create().SetName("Member").SetLevel(role.LevelProject).SetProjectID(f.second).SaveX(f.setup)
+	// Adding an existing organization member to another project does not consume a slot.
+	require.NoError(t, s.AddMemberships(f.owner, f.org, f.target, []OrganizationGrant{{f.second, r.ID}}))
+	other := f.db.User.Create().SetEmail("another@example.com").SetPassword("unused").SaveX(f.setup)
+	require.ErrorContains(t, s.AddMemberships(f.owner, f.org, other.ID, []OrganizationGrant{{f.second, r.ID}}), "member limit")
+	require.False(t, f.db.UserProject.Query().Where(userproject.UserIDEQ(other.ID)).ExistX(f.setup))
+	require.NoError(t, s.SetBillingPolicy(f.owner, f.org, BillingPolicy{}))
+	require.NoError(t, s.AddMemberships(f.owner, f.org, other.ID, []OrganizationGrant{{f.second, r.ID}}))
+}

@@ -464,6 +464,9 @@ func (s *UserService) AddUserToProject(ctx context.Context, userID, projectID in
 	var userProject *ent.UserProject
 	err = s.RunInTransaction(ctx, func(ctx context.Context) error {
 		client := s.entFromContext(ctx)
+		if err := checkOrganizationMembershipLimit(ctx, client, projectID, userID); err != nil {
+			return err
+		}
 		mut := client.UserProject.Create().
 			SetUserID(userID).
 			SetProjectID(projectID).

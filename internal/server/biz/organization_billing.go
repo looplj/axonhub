@@ -48,6 +48,7 @@ type MemberLimit struct {
 type BillingPolicy struct {
 	EnableInference   bool                   `json:"enableInference,omitempty"`
 	OrganizationLimit int64                  `json:"organizationLimit,omitempty"`
+	MemberCountLimit  int                    `json:"memberCountLimit,omitempty"`
 	Tariffs           map[string]int64       `json:"tariffs"`
 	TokenTariffs      map[string]TokenTariff `json:"tokenTariffs,omitempty"`
 	Groups            []AccessGroup          `json:"accessGroups"`
@@ -60,6 +61,9 @@ type ReservationInput struct {
 }
 
 func normalizePolicy(p BillingPolicy) (BillingPolicy, error) {
+	if p.MemberCountLimit < 0 {
+		return BillingPolicy{}, xerrors.ValidationError("invalid member count limit")
+	}
 	if p.OrganizationLimit < 0 || p.OrganizationLimit > 1<<53-1 {
 		return BillingPolicy{}, xerrors.ValidationError("invalid organization limit")
 	}
@@ -126,7 +130,6 @@ func decodeBillingPolicy(raw map[string]any, out *BillingPolicy) error {
 }
 
 func (s *OrganizationService) SetBillingPolicy(ctx context.Context, id int, p BillingPolicy) error {
-	// A pre-existing transaction may retain a snapshot older than the wallet lock.
 	if _, nested := s.entFromContext(ctx).Driver().(dialect.Tx); nested || ent.TxFromContext(ctx) != nil {
 		return xerrors.ValidationError("billing policy requires an independent transaction")
 	}
@@ -145,8 +148,6 @@ func (s *OrganizationService) SetBillingPolicy(ctx context.Context, id int, p Bi
 		if err := decodeBillingPolicy(org.BillingPolicy, &current); err != nil {
 			return err
 		}
-		// Token prices remain immutable until every associated hold is closed.
-		// The wallet lock also serializes admission and settlement with this check.
 		rows, err := db.OrganizationReservation.Query().Where(
 			organizationreservation.OrganizationIDEQ(id),
 			organizationreservation.QuotaScopeEQ(tokenQuotaScope),
@@ -160,6 +161,15 @@ func (s *OrganizationService) SetBillingPolicy(ctx context.Context, id int, p Bi
 			after, exists := p.TokenTariffs[row.Model]
 			if !ok || !exists || before != after {
 				return xerrors.ValidationError("token tariff has outstanding reservations")
+			}
+		}
+		if p.MemberCountLimit > 0 {
+			count, err := organizationMemberCount(host, db, id, 0)
+			if err != nil {
+				return err
+			}
+			if count > p.MemberCountLimit {
+				return xerrors.ValidationError("member count exceeds limit")
 			}
 		}
 		raw, err := mapBillingPolicy(p)
