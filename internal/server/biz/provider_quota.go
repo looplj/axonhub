@@ -2,8 +2,13 @@ package biz
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
+	"io"
+	"net"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +38,12 @@ const maxConcurrentQuotaChecks = 8
 const (
 	quotaErrorCodeCheckFailed        = "check_failed"
 	quotaErrorCodeMissingCredentials = "missing_credentials"
+	quotaProbeErrorAuthFailed        = "auth_failed"
+	quotaProbeErrorUpstream5xx       = "upstream_5xx"
+	quotaProbeErrorUpstream4xx       = "upstream_4xx"
+	quotaProbeErrorRateLimited       = "rate_limited"
+	quotaProbeErrorParseFailed       = "parse_failed"
+	quotaProbeErrorNetworkFailed     = "network_failed"
 
 	// maxQuotaErrorBackoffMultiplier caps the backoff growth at 8x the base
 	// interval, matching the circuit breaker's probe backoff cap.
@@ -42,6 +53,9 @@ const (
 	// multiplier saturates (1, 2, 4, 8). The persisted error_count is clamped
 	// here so it stays bounded for a channel that never recovers.
 	maxQuotaErrorBackoffSteps = 4
+
+	minQuotaRecoveryJitter = time.Second
+	maxQuotaRecoveryJitter = 30 * time.Second
 )
 
 func quotaErrorCode(err error) string {
@@ -50,6 +64,97 @@ func quotaErrorCode(err error) string {
 	}
 
 	return quotaErrorCodeCheckFailed
+}
+
+// classifyQuotaProbeError maps a probe failure into a stable, finite error code
+// and a sanitized short message that never includes credentials or raw upstream
+// response bodies.
+func classifyQuotaProbeError(err error) (code, message string) {
+	if err == nil {
+		return "", ""
+	}
+	if err.Error() == "channel has no credentials" {
+		return quotaErrorCodeMissingCredentials, "channel has no quota credentials"
+	}
+
+	var httpErr *httpclient.Error
+	hasHTTPErr := errors.As(err, &httpErr) && httpErr != nil && httpErr.StatusCode > 0
+
+	if errors.Is(err, provider_quota.ErrInvalidCredentials) ||
+		(hasHTTPErr && (httpErr.StatusCode == http.StatusUnauthorized || httpErr.StatusCode == http.StatusForbidden)) {
+		if hasHTTPErr {
+			return quotaProbeErrorAuthFailed, fmt.Sprintf("quota probe authentication failed (HTTP %d)", httpErr.StatusCode)
+		}
+		return quotaProbeErrorAuthFailed, "quota probe authentication failed"
+	}
+
+	if hasHTTPErr {
+		switch {
+		case httpErr.StatusCode == http.StatusTooManyRequests:
+			return quotaProbeErrorRateLimited, "upstream quota endpoint rate limited (HTTP 429)"
+		case httpErr.StatusCode >= 500 && httpErr.StatusCode <= 599:
+			return quotaProbeErrorUpstream5xx, fmt.Sprintf("upstream quota endpoint returned HTTP %d", httpErr.StatusCode)
+		case httpErr.StatusCode >= 400 && httpErr.StatusCode < 500:
+			return quotaProbeErrorUpstream4xx, fmt.Sprintf("upstream quota endpoint returned HTTP %d", httpErr.StatusCode)
+		}
+	}
+
+	var syntaxErr *json.SyntaxError
+	var unmarshalTypeErr *json.UnmarshalTypeError
+	if errors.As(err, &syntaxErr) || errors.As(err, &unmarshalTypeErr) {
+		return quotaProbeErrorParseFailed, "failed to parse upstream quota response"
+	}
+
+	var netErr net.Error
+	if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return quotaProbeErrorNetworkFailed, "quota probe network request failed"
+	}
+
+	return quotaErrorCodeCheckFailed, "quota probe failed"
+}
+
+// quotaRecoveryJitter returns a deterministic positive delay in [1s, 30s] so
+// channels resetting at the same boundary spread out their active recovery probes.
+func quotaRecoveryJitter(channelID int, dueAt time.Time) time.Duration {
+	h := fnv.New32a()
+	_, _ = fmt.Fprintf(h, "%d/%d", channelID, dueAt.Unix())
+	const spanSeconds = uint32((maxQuotaRecoveryJitter - minQuotaRecoveryJitter) / time.Second)
+	return minQuotaRecoveryJitter + time.Duration(h.Sum32()%(spanSeconds+1))*time.Second
+}
+
+// quotaRecoveryDueAt is when an exhausted channel's quota resets. A
+// multi-key channel whose exhausted keys were all disabled by reconciliation
+// no longer lists them in its Limits, so their own observations are read too:
+// the earliest reset among them is the recovery time.
+func quotaRecoveryDueAt(quotaData provider_quota.QuotaData, now time.Time) *time.Time {
+	if due := provider_quota.ComputeRecoveryDueAt(quotaData.Status, quotaData.Limits, now); due != nil {
+		return due
+	}
+	if quotaData.Status != string(providerquotastatus.StatusExhausted) {
+		return nil
+	}
+	var earliest *time.Time
+	for _, account := range quotaData.APIKeyQuotas {
+		due := provider_quota.ComputeRecoveryDueAt(account.Data.Status, account.Data.Limits, now)
+		if due != nil && (earliest == nil || due.Before(*earliest)) {
+			earliest = due
+		}
+	}
+	return earliest
+}
+
+func scheduleNextQuotaCheck(ch *ent.Channel, baseNextCheck time.Time, recoveryDueAt *time.Time, now time.Time) time.Time {
+	if !isQuotaAutoDisabledChannel(ch) || recoveryDueAt == nil || !recoveryDueAt.After(now) {
+		return baseNextCheck
+	}
+
+	recoveryProbeAt := recoveryDueAt.Add(quotaRecoveryJitter(ch.ID, *recoveryDueAt))
+	if recoveryProbeAt.Before(baseNextCheck) {
+		return recoveryProbeAt
+	}
+
+	return baseNextCheck
 }
 
 var providerQuotaChannelTypes = []channel.Type{
@@ -131,11 +236,19 @@ func nextQuotaErrorCount(prev int) int {
 }
 
 type QuotaChannelStatus struct {
-	ProviderType string
-	Status       providerquotastatus.Status
-	Ready        bool
-	Limits       []provider_quota.QuotaLimitStatus
-	NextResetAt  *time.Time
+	ProviderType        string
+	Status              providerquotastatus.Status
+	Ready               bool
+	Limits              []provider_quota.QuotaLimitStatus
+	NextResetAt         *time.Time
+	ProbeStatus         providerquotastatus.ProbeStatus
+	LastProbeAt         *time.Time
+	LastSuccessAt       *time.Time
+	LastErrorAt         *time.Time
+	LastErrorCode       string
+	LastErrorMessage    string
+	ConsecutiveFailures int
+	QuotaRecoveryDueAt  *time.Time
 
 	// LastKnownStatus is the newest non-unknown status persisted by this
 	// service for the channel: the status itself when it is not `unknown`,
@@ -145,6 +258,113 @@ type QuotaChannelStatus struct {
 	// selected previous status is `unknown` (the stale pre-reset channel
 	// edge's carry must not win).
 	LastKnownStatus string
+}
+
+// IsObservationStale reports whether an exhausted observation has crossed the
+// trusted reset boundaries of all its exhausted periodic windows.
+func (s *QuotaChannelStatus) IsObservationStale(now time.Time) bool {
+	if s == nil || s.Status != providerquotastatus.StatusExhausted {
+		return false
+	}
+
+	return provider_quota.IsExhaustionExpired(s.Limits, s.ProviderType, now)
+}
+
+// EffectiveProbeStatus returns the probe health at now: error when the latest
+// probe failed, stale when the latest probe succeeded but all exhausted windows
+// have crossed their reset boundaries, and healthy otherwise.
+func (s *QuotaChannelStatus) EffectiveProbeStatus(now time.Time) providerquotastatus.ProbeStatus {
+	if s == nil {
+		return providerquotastatus.ProbeStatusHealthy
+	}
+	if s.ProbeStatus == providerquotastatus.ProbeStatusError {
+		return providerquotastatus.ProbeStatusError
+	}
+	if s.IsObservationStale(now) {
+		return providerquotastatus.ProbeStatusStale
+	}
+	if s.ProbeStatus == "" {
+		return providerquotastatus.ProbeStatusHealthy
+	}
+
+	return s.ProbeStatus
+}
+
+type quotaProbeHealth struct {
+	probeStatus         providerquotastatus.ProbeStatus
+	lastProbeAt         *time.Time
+	lastSuccessAt       *time.Time
+	lastErrorAt         *time.Time
+	lastErrorCode       string
+	lastErrorMessage    string
+	consecutiveFailures int
+	quotaRecoveryDueAt  *time.Time
+}
+
+func cloneTimePtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+
+	return lo.ToPtr(*t)
+}
+
+func resolveStoredProbeHealth(r *ent.ProviderQuotaStatus) quotaProbeHealth {
+	health := quotaProbeHealth{
+		probeStatus:         r.ProbeStatus,
+		lastProbeAt:         cloneTimePtr(r.LastProbeAt),
+		lastSuccessAt:       cloneTimePtr(r.LastSuccessAt),
+		lastErrorAt:         cloneTimePtr(r.LastErrorAt),
+		lastErrorCode:       r.LastErrorCode,
+		lastErrorMessage:    r.LastErrorMessage,
+		consecutiveFailures: r.ConsecutiveFailures,
+		quotaRecoveryDueAt:  cloneTimePtr(r.QuotaRecoveryDueAt),
+	}
+	if health.probeStatus == "" {
+		health.probeStatus = providerquotastatus.ProbeStatusHealthy
+	}
+
+	// Legacy rows written before probe health columns existed carry error state
+	// only in quota_data. Backfill on read without fabricating last_success_at.
+	if r.LastProbeAt == nil && health.probeStatus == providerquotastatus.ProbeStatusHealthy {
+		legacyErrCode, _ := r.QuotaData["error_code"].(string)
+		legacyErrCount := quotaErrorCount(r.QuotaData)
+		if legacyErrCode != "" || legacyErrCount > 0 {
+			health.probeStatus = providerquotastatus.ProbeStatusError
+			if health.lastErrorCode == "" {
+				health.lastErrorCode = legacyErrCode
+			}
+			if health.consecutiveFailures == 0 {
+				health.consecutiveFailures = legacyErrCount
+			}
+		}
+	}
+
+	return health
+}
+
+// NormalizeProviderQuotaStatusForRead returns a copy of pqs with legacy probe
+// error fields backfilled and stale probe status derived for expired exhausted
+// observations.
+func NormalizeProviderQuotaStatusForRead(pqs *ent.ProviderQuotaStatus, now time.Time) *ent.ProviderQuotaStatus {
+	if pqs == nil {
+		return nil
+	}
+
+	out := *pqs
+	health := resolveStoredProbeHealth(pqs)
+	out.ProbeStatus = health.probeStatus
+	out.LastErrorCode = health.lastErrorCode
+	out.ConsecutiveFailures = health.consecutiveFailures
+
+	if out.ProbeStatus == providerquotastatus.ProbeStatusHealthy && out.Status == providerquotastatus.StatusExhausted {
+		limits := extractLimitsFromQuotaData(out.QuotaData)
+		if provider_quota.IsExhaustionExpired(limits, out.ProviderType.String(), now) {
+			out.ProbeStatus = providerquotastatus.ProbeStatusStale
+		}
+	}
+
+	return &out
 }
 
 func cloneQuotaLimitStatus(limit provider_quota.QuotaLimitStatus) provider_quota.QuotaLimitStatus {
@@ -601,13 +821,22 @@ func (svc *ProviderQuotaService) loadQuotaCache(ctx context.Context) {
 	}
 
 	for _, r := range records {
+		health := resolveStoredProbeHealth(r)
 		svc.quotaCache.Store(r.ChannelID, &QuotaChannelStatus{
-			ProviderType:    r.ProviderType.String(),
-			Status:          r.Status,
-			Ready:           r.Ready,
-			Limits:          cloneLimits(extractLimitsFromQuotaData(r.QuotaData)),
-			NextResetAt:     r.NextResetAt,
-			LastKnownStatus: lastKnownQuotaStatusFromEntry(r.Status, r.QuotaData),
+			ProviderType:        r.ProviderType.String(),
+			Status:              r.Status,
+			Ready:               r.Ready,
+			Limits:              cloneLimits(extractLimitsFromQuotaData(r.QuotaData)),
+			NextResetAt:         cloneTimePtr(r.NextResetAt),
+			ProbeStatus:         health.probeStatus,
+			LastProbeAt:         health.lastProbeAt,
+			LastSuccessAt:       health.lastSuccessAt,
+			LastErrorAt:         health.lastErrorAt,
+			LastErrorCode:       health.lastErrorCode,
+			LastErrorMessage:    health.lastErrorMessage,
+			ConsecutiveFailures: health.consecutiveFailures,
+			QuotaRecoveryDueAt:  health.quotaRecoveryDueAt,
+			LastKnownStatus:     lastKnownQuotaStatusFromEntry(r.Status, r.QuotaData),
 		})
 	}
 
@@ -631,18 +860,21 @@ func (svc *ProviderQuotaService) GetQuotaStatus(ctx context.Context, channelID i
 		}
 	}
 
-	var nextResetAt *time.Time
-	if status.NextResetAt != nil {
-		nextResetAt = lo.ToPtr(*status.NextResetAt)
-	}
-
 	return &QuotaChannelStatus{
-		ProviderType:    status.ProviderType,
-		Status:          status.Status,
-		Ready:           status.Ready,
-		Limits:          cloneLimits(status.Limits),
-		NextResetAt:     nextResetAt,
-		LastKnownStatus: status.LastKnownStatus,
+		ProviderType:        status.ProviderType,
+		Status:              status.Status,
+		Ready:               status.Ready,
+		Limits:              cloneLimits(status.Limits),
+		NextResetAt:         cloneTimePtr(status.NextResetAt),
+		ProbeStatus:         status.ProbeStatus,
+		LastProbeAt:         cloneTimePtr(status.LastProbeAt),
+		LastSuccessAt:       cloneTimePtr(status.LastSuccessAt),
+		LastErrorAt:         cloneTimePtr(status.LastErrorAt),
+		LastErrorCode:       status.LastErrorCode,
+		LastErrorMessage:    status.LastErrorMessage,
+		ConsecutiveFailures: status.ConsecutiveFailures,
+		QuotaRecoveryDueAt:  cloneTimePtr(status.QuotaRecoveryDueAt),
+		LastKnownStatus:     status.LastKnownStatus,
 	}
 }
 
@@ -654,18 +886,41 @@ func (svc *ProviderQuotaService) updateQuotaCache(channelID int, providerType st
 }
 
 func (svc *ProviderQuotaService) updateQuotaCacheWithReset(channelID int, providerType string, status providerquotastatus.Status, ready bool, lastKnown string, limits []provider_quota.QuotaLimitStatus, nextResetAt *time.Time) {
-	var resetAt *time.Time
-	if nextResetAt != nil {
-		resetAt = lo.ToPtr(*nextResetAt)
+	svc.updateQuotaCacheWithHealth(channelID, providerType, status, ready, lastKnown, limits, nextResetAt, quotaProbeHealth{
+		probeStatus: providerquotastatus.ProbeStatusHealthy,
+	})
+}
+
+func (svc *ProviderQuotaService) updateQuotaCacheWithHealth(
+	channelID int,
+	providerType string,
+	status providerquotastatus.Status,
+	ready bool,
+	lastKnown string,
+	limits []provider_quota.QuotaLimitStatus,
+	nextResetAt *time.Time,
+	health quotaProbeHealth,
+) {
+	probeStatus := health.probeStatus
+	if probeStatus == "" {
+		probeStatus = providerquotastatus.ProbeStatusHealthy
 	}
 
 	svc.quotaCache.Store(channelID, &QuotaChannelStatus{
-		ProviderType:    providerType,
-		Status:          status,
-		Ready:           ready,
-		Limits:          cloneLimits(limits),
-		NextResetAt:     resetAt,
-		LastKnownStatus: lastKnown,
+		ProviderType:        providerType,
+		Status:              status,
+		Ready:               ready,
+		Limits:              cloneLimits(limits),
+		NextResetAt:         cloneTimePtr(nextResetAt),
+		ProbeStatus:         probeStatus,
+		LastProbeAt:         cloneTimePtr(health.lastProbeAt),
+		LastSuccessAt:       cloneTimePtr(health.lastSuccessAt),
+		LastErrorAt:         cloneTimePtr(health.lastErrorAt),
+		LastErrorCode:       health.lastErrorCode,
+		LastErrorMessage:    health.lastErrorMessage,
+		ConsecutiveFailures: health.consecutiveFailures,
+		QuotaRecoveryDueAt:  cloneTimePtr(health.quotaRecoveryDueAt),
+		LastKnownStatus:     lastKnown,
 	})
 }
 
@@ -915,7 +1170,12 @@ func isQuotaPollableChannel(ch *ent.Channel) bool {
 		return true
 	}
 
-	return ch.Status == channel.StatusDisabled &&
+	return isQuotaAutoDisabledChannel(ch)
+}
+
+func isQuotaAutoDisabledChannel(ch *ent.Channel) bool {
+	return ch != nil &&
+		ch.Status == channel.StatusDisabled &&
 		ch.AutoDisabledAt != nil &&
 		ch.ErrorMessage != nil &&
 		strings.HasPrefix(*ch.ErrorMessage, allKeysDisabledErrorPrefix) &&
@@ -1004,7 +1264,7 @@ func (svc *ProviderQuotaService) applyQuotaKeyReconciliation(
 	quotaData provider_quota.QuotaData,
 	providerType string,
 	now time.Time,
-) (provider_quota.QuotaData, bool) {
+) (provider_quota.QuotaData, *ent.Channel, bool) {
 	reconciled, err := svc.reconcileQuotaKeyDisables(ctx, member, quotaData.APIKeyQuotas)
 	if err != nil {
 		// Only identifiers and the reconciler's own sanitized cause: the error
@@ -1014,14 +1274,20 @@ func (svc *ProviderQuotaService) applyQuotaKeyReconciliation(
 			log.String("provider", providerType),
 			log.Cause(err))
 
-		return provider_quota.QuotaData{}, false
+		return provider_quota.QuotaData{}, nil, false
+	}
+
+	if reconciled != nil {
+		reconciled.Edges.ProviderQuotaStatus = member.Edges.ProviderQuotaStatus
+	} else {
+		reconciled = member
 	}
 
 	accounts := refreshAPIKeyQuotaOwnership(reconciled, quotaData.APIKeyQuotas)
 	memberQuotaData := provider_quota.AggregateAPIKeyQuotas(providerType, accounts, now)
 	memberQuotaData.Resets = quotaData.Resets
 
-	return memberQuotaData, true
+	return memberQuotaData, reconciled, true
 }
 
 // checkChannelQuota runs under svc.mu, held by both scheduled and manual checks.
@@ -1104,12 +1370,13 @@ func (svc *ProviderQuotaService) checkChannelQuota(ctx context.Context, group qu
 		memberQuotaData.Balances = cloneBalances(quotaData.Balances)
 
 		if len(quotaData.APIKeyQuotas) > 0 && svc.quotaKeyReconciler != nil {
-			reconciledQuotaData, ok := svc.applyQuotaKeyReconciliation(ctx, member, quotaData, providerType, now)
+			reconciledQuotaData, reconciledMember, ok := svc.applyQuotaKeyReconciliation(ctx, member, quotaData, providerType, now)
 			if !ok {
 				continue
 			}
 
 			memberQuotaData = reconciledQuotaData
+			member = reconciledMember
 		}
 
 		// saveQuotaStatus may write _previous_status into RawData, which is a
@@ -1140,7 +1407,11 @@ func (svc *ProviderQuotaService) saveQuotaStatus(
 	now time.Time,
 	suppressWebhooks bool,
 ) {
-	nextCheck := now.Add(svc.nextCheckIntervalForStatus(providerquotastatus.Status(quotaData.Status)))
+	probeNow := now.UTC()
+	newStatus := providerquotastatus.Status(quotaData.Status)
+	recoveryDueAt := quotaRecoveryDueAt(quotaData, probeNow)
+	baseNextCheck := probeNow.Add(svc.nextCheckIntervalForStatus(newStatus))
+	nextCheck := scheduleNextQuotaCheck(ch, baseNextCheck, recoveryDueAt, probeNow)
 	pt := providerquotastatus.ProviderType(providerType)
 
 	// The previous status is read from the channel's loaded edge (or the
@@ -1206,7 +1477,6 @@ func (svc *ProviderQuotaService) saveQuotaStatus(
 	// came from: a cached `unknown` has no persisted quota_data of its own,
 	// so its LastKnownStatus (recorded by every save) is monotonically
 	// fresher than the stale pre-reset channel edge's carried value.
-	newStatus := providerquotastatus.Status(quotaData.Status)
 	cacheLastKnown := ""
 	if previousCache != nil {
 		cacheLastKnown = previousCache.LastKnownStatus
@@ -1220,17 +1490,31 @@ func (svc *ProviderQuotaService) saveQuotaStatus(
 		delete(quotaData.RawData, "_previous_status")
 	}
 
+	var prevLastErrorAt *time.Time
+	if existing := ch.Edges.ProviderQuotaStatus; existing != nil && existing.ProviderType == pt {
+		prevLastErrorAt = cloneTimePtr(existing.LastErrorAt)
+	}
+
 	create := svc.db.ProviderQuotaStatus.Create().
 		SetChannelID(ch.ID).
 		SetProviderType(pt).
 		SetAccountKey(accountKey).
-		SetStatus(providerquotastatus.Status(quotaData.Status)).
+		SetStatus(newStatus).
 		SetQuotaData(svc.mergeLimitsIntoQuotaData(quotaData)).
-		SetNextCheckAt(nextCheck)
+		SetNextCheckAt(nextCheck).
+		SetProbeStatus(providerquotastatus.ProbeStatusHealthy).
+		SetLastProbeAt(probeNow).
+		SetLastSuccessAt(probeNow).
+		SetLastErrorCode("").
+		SetLastErrorMessage("").
+		SetConsecutiveFailures(0)
 
 	// Only set next_reset_at if it exists (it's optional in schema)
 	if quotaData.NextResetAt != nil {
-		create.SetNextResetAt(*quotaData.NextResetAt)
+		create.SetNextResetAt(quotaData.NextResetAt.UTC())
+	}
+	if recoveryDueAt != nil {
+		create.SetQuotaRecoveryDueAt(recoveryDueAt.UTC())
 	}
 
 	// Set ready based on status
@@ -1244,6 +1528,9 @@ func (svc *ProviderQuotaService) saveQuotaStatus(
 	if quotaData.NextResetAt == nil {
 		upsert.ClearNextResetAt()
 	}
+	if recoveryDueAt == nil {
+		upsert.ClearQuotaRecoveryDueAt()
+	}
 
 	err := upsert.Exec(ctx)
 	if err != nil {
@@ -1253,7 +1540,33 @@ func (svc *ProviderQuotaService) saveQuotaStatus(
 		return
 	}
 
-	svc.updateQuotaCacheWithReset(ch.ID, providerType, newStatus, quotaData.Ready, lastKnownQuotaStatusFromEntry(newStatus, quotaData.RawData), quotaData.Limits, quotaData.NextResetAt)
+	var cachedResetAt *time.Time
+	if quotaData.NextResetAt != nil {
+		t := quotaData.NextResetAt.UTC()
+		cachedResetAt = &t
+	}
+	var cachedRecoveryDueAt *time.Time
+	if recoveryDueAt != nil {
+		t := recoveryDueAt.UTC()
+		cachedRecoveryDueAt = &t
+	}
+	svc.updateQuotaCacheWithHealth(
+		ch.ID,
+		providerType,
+		newStatus,
+		quotaData.Ready,
+		lastKnownQuotaStatusFromEntry(newStatus, quotaData.RawData),
+		quotaData.Limits,
+		cachedResetAt,
+		quotaProbeHealth{
+			probeStatus:         providerquotastatus.ProbeStatusHealthy,
+			lastProbeAt:         &probeNow,
+			lastSuccessAt:       &probeNow,
+			lastErrorAt:         prevLastErrorAt,
+			consecutiveFailures: 0,
+			quotaRecoveryDueAt:  cachedRecoveryDueAt,
+		},
+	)
 
 	// The transition is selected against the last known status of the source
 	// `previous` came from: the cache's monotonically fresh LastKnownStatus
@@ -1265,7 +1578,7 @@ func (svc *ProviderQuotaService) saveQuotaStatus(
 		freshLastKnown = previousCache.LastKnownStatus
 	}
 	if havePrevious && (!suppressWebhooks || quotaStatusTransitionEvent(freshLastKnown, newStatus) != "") {
-		svc.notifyQuotaStatusChange(ctx, ch, rawPrevious, freshLastKnown, quotaData)
+		svc.notifyQuotaStatusChange(ctx, ch, rawPrevious, freshLastKnown, quotaData, probeNow, prevLastErrorAt)
 	}
 }
 
@@ -1351,6 +1664,8 @@ func (svc *ProviderQuotaService) notifyQuotaStatusChange(
 	rawPrevious string,
 	previousLastKnown string,
 	quotaData provider_quota.QuotaData,
+	probedAt time.Time,
+	lastErrorAt *time.Time,
 ) {
 	// previousLastKnown == "" means the channel has no previous status of any
 	// kind (first-ever detection): nothing fires.
@@ -1412,6 +1727,9 @@ func (svc *ProviderQuotaService) notifyQuotaStatusChange(
 		ChannelStatus:   ch.Status.String(),
 		PreviousStatus:  rawPrevious,
 		NewStatus:       newStatus.String(),
+		ProbeStatus:     providerquotastatus.ProbeStatusHealthy.String(),
+		LastSuccessAt:   probedAt.UTC().Format(time.RFC3339),
+		LastErrorAt:     formatOptionalRFC3339(lastErrorAt),
 		UsageRatio:      usageRatio,
 		NextResetAt:     nextResetAt,
 		Limits:          limits,
@@ -1437,6 +1755,14 @@ func (svc *ProviderQuotaService) notifyQuotaStatusChange(
 	}()
 }
 
+// formatOptionalRFC3339 formats t as RFC3339 in UTC, or "" when t is nil.
+func formatOptionalRFC3339(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
 func (svc *ProviderQuotaService) saveQuotaError(
 	ctx context.Context,
 	ch *ent.Channel,
@@ -1447,16 +1773,18 @@ func (svc *ProviderQuotaService) saveQuotaError(
 	now time.Time,
 	accounts []provider_quota.APIKeyQuota,
 ) {
+	probeNow := now.UTC()
 	pt := providerquotastatus.ProviderType(providerType)
-	nextCheck := now.Add(quotaErrorBackoff(svc.getCheckInterval(), failures))
+	nextCheck := probeNow.Add(quotaErrorBackoff(svc.getCheckInterval(), failures))
 	errorCode := quotaErrorCode(quotaErr)
+	probeErrCode, probeErrMsg := classifyQuotaProbeError(quotaErr)
 
 	if ch.Edges.ProviderQuotaStatus != nil {
 		existing := ch.Edges.ProviderQuotaStatus
 		providerChanged := existing.ProviderType != pt
 		invalidCredentials := errors.Is(quotaErr, provider_quota.ErrInvalidCredentials)
 		if providerChanged || invalidCredentials {
-			nextCheck := now.Add(quotaErrorBackoff(svc.getCheckInterval(), 1))
+			nextCheck := probeNow.Add(quotaErrorBackoff(svc.getCheckInterval(), 1))
 			quotaData := map[string]any{
 				"error_code":  errorCode,
 				"error_count": 1,
@@ -1470,7 +1798,9 @@ func (svc *ProviderQuotaService) saveQuotaError(
 			// _previous_status and let webhook recovery detection keep
 			// working.
 			lastKnown := ""
+			var preservedLastSuccessAt *time.Time
 			if !providerChanged {
+				preservedLastSuccessAt = cloneTimePtr(existing.LastSuccessAt)
 				lastKnown = existing.Status.String()
 				if lastKnown == providerquotastatus.StatusUnknown.String() {
 					lastKnown, _ = existing.QuotaData["_previous_status"].(string)
@@ -1483,7 +1813,7 @@ func (svc *ProviderQuotaService) saveQuotaError(
 				}
 			}
 
-			err := svc.db.ProviderQuotaStatus.UpdateOne(existing).
+			update := svc.db.ProviderQuotaStatus.UpdateOne(existing).
 				SetProviderType(pt).
 				SetAccountKey(accountKey).
 				SetStatus(providerquotastatus.StatusUnknown).
@@ -1491,7 +1821,18 @@ func (svc *ProviderQuotaService) saveQuotaError(
 				SetQuotaData(quotaData).
 				ClearNextResetAt().
 				SetNextCheckAt(nextCheck).
-				Exec(ctx)
+				SetProbeStatus(providerquotastatus.ProbeStatusError).
+				SetLastProbeAt(probeNow).
+				SetLastErrorAt(probeNow).
+				SetLastErrorCode(probeErrCode).
+				SetLastErrorMessage(probeErrMsg).
+				SetConsecutiveFailures(1).
+				ClearQuotaRecoveryDueAt()
+			if providerChanged {
+				update.ClearLastSuccessAt()
+			}
+
+			err := update.Exec(ctx)
 			if err != nil {
 				log.Error(ctx, "Failed to reset quota status after quota check error",
 					log.Int("channel_id", ch.ID),
@@ -1501,7 +1842,24 @@ func (svc *ProviderQuotaService) saveQuotaError(
 				return
 			}
 
-			svc.updateQuotaCacheWithReset(ch.ID, providerType, providerquotastatus.StatusUnknown, false, lastKnown, nil, nil)
+			svc.updateQuotaCacheWithHealth(
+				ch.ID,
+				providerType,
+				providerquotastatus.StatusUnknown,
+				false,
+				lastKnown,
+				nil,
+				nil,
+				quotaProbeHealth{
+					probeStatus:         providerquotastatus.ProbeStatusError,
+					lastProbeAt:         &probeNow,
+					lastSuccessAt:       preservedLastSuccessAt,
+					lastErrorAt:         &probeNow,
+					lastErrorCode:       probeErrCode,
+					lastErrorMessage:    probeErrMsg,
+					consecutiveFailures: 1,
+				},
+			)
 			return
 		}
 
@@ -1527,11 +1885,31 @@ func (svc *ProviderQuotaService) saveQuotaError(
 			}
 		}
 
-		err := svc.db.ProviderQuotaStatus.UpdateOne(existing).
+		existingLimits := extractLimitsFromQuotaData(existing.QuotaData)
+		recoveryDueAt := provider_quota.ComputeRecoveryDueAt(existing.Status.String(), existingLimits, probeNow)
+		if recoveryDueAt == nil && existing.QuotaRecoveryDueAt != nil && existing.QuotaRecoveryDueAt.After(probeNow) {
+			t := existing.QuotaRecoveryDueAt.UTC()
+			recoveryDueAt = &t
+		}
+		nextCheck = scheduleNextQuotaCheck(ch, nextCheck, recoveryDueAt, probeNow)
+
+		update := svc.db.ProviderQuotaStatus.UpdateOne(existing).
 			SetAccountKey(accountKey).
 			SetQuotaData(merged).
 			SetNextCheckAt(nextCheck).
-			Exec(ctx)
+			SetProbeStatus(providerquotastatus.ProbeStatusError).
+			SetLastProbeAt(probeNow).
+			SetLastErrorAt(probeNow).
+			SetLastErrorCode(probeErrCode).
+			SetLastErrorMessage(probeErrMsg).
+			SetConsecutiveFailures(failures)
+		if recoveryDueAt != nil {
+			update.SetQuotaRecoveryDueAt(recoveryDueAt.UTC())
+		} else {
+			update.ClearQuotaRecoveryDueAt()
+		}
+
+		err := update.Exec(ctx)
 		if err != nil {
 			log.Error(ctx, "Failed to save quota error",
 				log.Int("channel_id", ch.ID),
@@ -1539,8 +1917,30 @@ func (svc *ProviderQuotaService) saveQuotaError(
 			return
 		}
 
-		existingLimits := extractLimitsFromQuotaData(existing.QuotaData)
-		svc.updateQuotaCacheWithReset(ch.ID, providerType, existing.Status, existing.Ready, lastKnownQuotaStatusFromEntry(existing.Status, merged), existingLimits, existing.NextResetAt)
+		var cachedRecoveryDueAt *time.Time
+		if recoveryDueAt != nil {
+			t := recoveryDueAt.UTC()
+			cachedRecoveryDueAt = &t
+		}
+		svc.updateQuotaCacheWithHealth(
+			ch.ID,
+			providerType,
+			existing.Status,
+			existing.Ready,
+			lastKnownQuotaStatusFromEntry(existing.Status, merged),
+			existingLimits,
+			existing.NextResetAt,
+			quotaProbeHealth{
+				probeStatus:         providerquotastatus.ProbeStatusError,
+				lastProbeAt:         &probeNow,
+				lastSuccessAt:       cloneTimePtr(existing.LastSuccessAt),
+				lastErrorAt:         &probeNow,
+				lastErrorCode:       probeErrCode,
+				lastErrorMessage:    probeErrMsg,
+				consecutiveFailures: failures,
+				quotaRecoveryDueAt:  cachedRecoveryDueAt,
+			},
+		)
 
 		return
 	}
@@ -1563,6 +1963,12 @@ func (svc *ProviderQuotaService) saveQuotaError(
 		SetReady(false).
 		SetQuotaData(errorData).
 		SetNextCheckAt(nextCheck).
+		SetProbeStatus(providerquotastatus.ProbeStatusError).
+		SetLastProbeAt(probeNow).
+		SetLastErrorAt(probeNow).
+		SetLastErrorCode(probeErrCode).
+		SetLastErrorMessage(probeErrMsg).
+		SetConsecutiveFailures(failures).
 		Exec(ctx)
 	if err != nil {
 		log.Error(ctx, "Failed to save quota status",
@@ -1571,7 +1977,23 @@ func (svc *ProviderQuotaService) saveQuotaError(
 		return
 	}
 
-	svc.updateQuotaCacheWithReset(ch.ID, providerType, providerquotastatus.StatusUnknown, false, "", nil, nil)
+	svc.updateQuotaCacheWithHealth(
+		ch.ID,
+		providerType,
+		providerquotastatus.StatusUnknown,
+		false,
+		"",
+		nil,
+		nil,
+		quotaProbeHealth{
+			probeStatus:         providerquotastatus.ProbeStatusError,
+			lastProbeAt:         &probeNow,
+			lastErrorAt:         &probeNow,
+			lastErrorCode:       probeErrCode,
+			lastErrorMessage:    probeErrMsg,
+			consecutiveFailures: failures,
+		},
+	)
 }
 
 // getProviderType maps a channel to the provider quota key used by the checker

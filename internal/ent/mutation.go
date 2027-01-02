@@ -20291,26 +20291,35 @@ func (m *PromptProtectionRuleMutation) ResetEdge(name string) error {
 // ProviderQuotaStatusMutation represents an operation that mutates the ProviderQuotaStatus nodes in the graph.
 type ProviderQuotaStatusMutation struct {
 	config
-	op             Op
-	typ            string
-	id             *int
-	created_at     *time.Time
-	updated_at     *time.Time
-	deleted_at     *int
-	adddeleted_at  *int
-	provider_type  *providerquotastatus.ProviderType
-	status         *providerquotastatus.Status
-	quota_data     *map[string]interface{}
-	next_reset_at  *time.Time
-	ready          *bool
-	next_check_at  *time.Time
-	account_key    *string
-	clearedFields  map[string]struct{}
-	channel        *int
-	clearedchannel bool
-	done           bool
-	oldValue       func(context.Context) (*ProviderQuotaStatus, error)
-	predicates     []predicate.ProviderQuotaStatus
+	op                      Op
+	typ                     string
+	id                      *int
+	created_at              *time.Time
+	updated_at              *time.Time
+	deleted_at              *int
+	adddeleted_at           *int
+	provider_type           *providerquotastatus.ProviderType
+	status                  *providerquotastatus.Status
+	quota_data              *map[string]interface{}
+	next_reset_at           *time.Time
+	ready                   *bool
+	next_check_at           *time.Time
+	account_key             *string
+	probe_status            *providerquotastatus.ProbeStatus
+	last_probe_at           *time.Time
+	last_success_at         *time.Time
+	last_error_at           *time.Time
+	last_error_code         *string
+	last_error_message      *string
+	consecutive_failures    *int
+	addconsecutive_failures *int
+	quota_recovery_due_at   *time.Time
+	clearedFields           map[string]struct{}
+	channel                 *int
+	clearedchannel          bool
+	done                    bool
+	oldValue                func(context.Context) (*ProviderQuotaStatus, error)
+	predicates              []predicate.ProviderQuotaStatus
 }
 
 var _ ent.Mutation = (*ProviderQuotaStatusMutation)(nil)
@@ -20853,6 +20862,392 @@ func (m *ProviderQuotaStatusMutation) ResetAccountKey() {
 	delete(m.clearedFields, providerquotastatus.FieldAccountKey)
 }
 
+// SetProbeStatus sets the "probe_status" field.
+func (m *ProviderQuotaStatusMutation) SetProbeStatus(ps providerquotastatus.ProbeStatus) {
+	m.probe_status = &ps
+}
+
+// ProbeStatus returns the value of the "probe_status" field in the mutation.
+func (m *ProviderQuotaStatusMutation) ProbeStatus() (r providerquotastatus.ProbeStatus, exists bool) {
+	v := m.probe_status
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldProbeStatus returns the old "probe_status" field's value of the ProviderQuotaStatus entity.
+// If the ProviderQuotaStatus object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ProviderQuotaStatusMutation) OldProbeStatus(ctx context.Context) (v providerquotastatus.ProbeStatus, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldProbeStatus is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldProbeStatus requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldProbeStatus: %w", err)
+	}
+	return oldValue.ProbeStatus, nil
+}
+
+// ResetProbeStatus resets all changes to the "probe_status" field.
+func (m *ProviderQuotaStatusMutation) ResetProbeStatus() {
+	m.probe_status = nil
+}
+
+// SetLastProbeAt sets the "last_probe_at" field.
+func (m *ProviderQuotaStatusMutation) SetLastProbeAt(t time.Time) {
+	m.last_probe_at = &t
+}
+
+// LastProbeAt returns the value of the "last_probe_at" field in the mutation.
+func (m *ProviderQuotaStatusMutation) LastProbeAt() (r time.Time, exists bool) {
+	v := m.last_probe_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLastProbeAt returns the old "last_probe_at" field's value of the ProviderQuotaStatus entity.
+// If the ProviderQuotaStatus object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ProviderQuotaStatusMutation) OldLastProbeAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLastProbeAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLastProbeAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLastProbeAt: %w", err)
+	}
+	return oldValue.LastProbeAt, nil
+}
+
+// ClearLastProbeAt clears the value of the "last_probe_at" field.
+func (m *ProviderQuotaStatusMutation) ClearLastProbeAt() {
+	m.last_probe_at = nil
+	m.clearedFields[providerquotastatus.FieldLastProbeAt] = struct{}{}
+}
+
+// LastProbeAtCleared returns if the "last_probe_at" field was cleared in this mutation.
+func (m *ProviderQuotaStatusMutation) LastProbeAtCleared() bool {
+	_, ok := m.clearedFields[providerquotastatus.FieldLastProbeAt]
+	return ok
+}
+
+// ResetLastProbeAt resets all changes to the "last_probe_at" field.
+func (m *ProviderQuotaStatusMutation) ResetLastProbeAt() {
+	m.last_probe_at = nil
+	delete(m.clearedFields, providerquotastatus.FieldLastProbeAt)
+}
+
+// SetLastSuccessAt sets the "last_success_at" field.
+func (m *ProviderQuotaStatusMutation) SetLastSuccessAt(t time.Time) {
+	m.last_success_at = &t
+}
+
+// LastSuccessAt returns the value of the "last_success_at" field in the mutation.
+func (m *ProviderQuotaStatusMutation) LastSuccessAt() (r time.Time, exists bool) {
+	v := m.last_success_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLastSuccessAt returns the old "last_success_at" field's value of the ProviderQuotaStatus entity.
+// If the ProviderQuotaStatus object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ProviderQuotaStatusMutation) OldLastSuccessAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLastSuccessAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLastSuccessAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLastSuccessAt: %w", err)
+	}
+	return oldValue.LastSuccessAt, nil
+}
+
+// ClearLastSuccessAt clears the value of the "last_success_at" field.
+func (m *ProviderQuotaStatusMutation) ClearLastSuccessAt() {
+	m.last_success_at = nil
+	m.clearedFields[providerquotastatus.FieldLastSuccessAt] = struct{}{}
+}
+
+// LastSuccessAtCleared returns if the "last_success_at" field was cleared in this mutation.
+func (m *ProviderQuotaStatusMutation) LastSuccessAtCleared() bool {
+	_, ok := m.clearedFields[providerquotastatus.FieldLastSuccessAt]
+	return ok
+}
+
+// ResetLastSuccessAt resets all changes to the "last_success_at" field.
+func (m *ProviderQuotaStatusMutation) ResetLastSuccessAt() {
+	m.last_success_at = nil
+	delete(m.clearedFields, providerquotastatus.FieldLastSuccessAt)
+}
+
+// SetLastErrorAt sets the "last_error_at" field.
+func (m *ProviderQuotaStatusMutation) SetLastErrorAt(t time.Time) {
+	m.last_error_at = &t
+}
+
+// LastErrorAt returns the value of the "last_error_at" field in the mutation.
+func (m *ProviderQuotaStatusMutation) LastErrorAt() (r time.Time, exists bool) {
+	v := m.last_error_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLastErrorAt returns the old "last_error_at" field's value of the ProviderQuotaStatus entity.
+// If the ProviderQuotaStatus object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ProviderQuotaStatusMutation) OldLastErrorAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLastErrorAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLastErrorAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLastErrorAt: %w", err)
+	}
+	return oldValue.LastErrorAt, nil
+}
+
+// ClearLastErrorAt clears the value of the "last_error_at" field.
+func (m *ProviderQuotaStatusMutation) ClearLastErrorAt() {
+	m.last_error_at = nil
+	m.clearedFields[providerquotastatus.FieldLastErrorAt] = struct{}{}
+}
+
+// LastErrorAtCleared returns if the "last_error_at" field was cleared in this mutation.
+func (m *ProviderQuotaStatusMutation) LastErrorAtCleared() bool {
+	_, ok := m.clearedFields[providerquotastatus.FieldLastErrorAt]
+	return ok
+}
+
+// ResetLastErrorAt resets all changes to the "last_error_at" field.
+func (m *ProviderQuotaStatusMutation) ResetLastErrorAt() {
+	m.last_error_at = nil
+	delete(m.clearedFields, providerquotastatus.FieldLastErrorAt)
+}
+
+// SetLastErrorCode sets the "last_error_code" field.
+func (m *ProviderQuotaStatusMutation) SetLastErrorCode(s string) {
+	m.last_error_code = &s
+}
+
+// LastErrorCode returns the value of the "last_error_code" field in the mutation.
+func (m *ProviderQuotaStatusMutation) LastErrorCode() (r string, exists bool) {
+	v := m.last_error_code
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLastErrorCode returns the old "last_error_code" field's value of the ProviderQuotaStatus entity.
+// If the ProviderQuotaStatus object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ProviderQuotaStatusMutation) OldLastErrorCode(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLastErrorCode is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLastErrorCode requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLastErrorCode: %w", err)
+	}
+	return oldValue.LastErrorCode, nil
+}
+
+// ClearLastErrorCode clears the value of the "last_error_code" field.
+func (m *ProviderQuotaStatusMutation) ClearLastErrorCode() {
+	m.last_error_code = nil
+	m.clearedFields[providerquotastatus.FieldLastErrorCode] = struct{}{}
+}
+
+// LastErrorCodeCleared returns if the "last_error_code" field was cleared in this mutation.
+func (m *ProviderQuotaStatusMutation) LastErrorCodeCleared() bool {
+	_, ok := m.clearedFields[providerquotastatus.FieldLastErrorCode]
+	return ok
+}
+
+// ResetLastErrorCode resets all changes to the "last_error_code" field.
+func (m *ProviderQuotaStatusMutation) ResetLastErrorCode() {
+	m.last_error_code = nil
+	delete(m.clearedFields, providerquotastatus.FieldLastErrorCode)
+}
+
+// SetLastErrorMessage sets the "last_error_message" field.
+func (m *ProviderQuotaStatusMutation) SetLastErrorMessage(s string) {
+	m.last_error_message = &s
+}
+
+// LastErrorMessage returns the value of the "last_error_message" field in the mutation.
+func (m *ProviderQuotaStatusMutation) LastErrorMessage() (r string, exists bool) {
+	v := m.last_error_message
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLastErrorMessage returns the old "last_error_message" field's value of the ProviderQuotaStatus entity.
+// If the ProviderQuotaStatus object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ProviderQuotaStatusMutation) OldLastErrorMessage(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLastErrorMessage is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLastErrorMessage requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLastErrorMessage: %w", err)
+	}
+	return oldValue.LastErrorMessage, nil
+}
+
+// ClearLastErrorMessage clears the value of the "last_error_message" field.
+func (m *ProviderQuotaStatusMutation) ClearLastErrorMessage() {
+	m.last_error_message = nil
+	m.clearedFields[providerquotastatus.FieldLastErrorMessage] = struct{}{}
+}
+
+// LastErrorMessageCleared returns if the "last_error_message" field was cleared in this mutation.
+func (m *ProviderQuotaStatusMutation) LastErrorMessageCleared() bool {
+	_, ok := m.clearedFields[providerquotastatus.FieldLastErrorMessage]
+	return ok
+}
+
+// ResetLastErrorMessage resets all changes to the "last_error_message" field.
+func (m *ProviderQuotaStatusMutation) ResetLastErrorMessage() {
+	m.last_error_message = nil
+	delete(m.clearedFields, providerquotastatus.FieldLastErrorMessage)
+}
+
+// SetConsecutiveFailures sets the "consecutive_failures" field.
+func (m *ProviderQuotaStatusMutation) SetConsecutiveFailures(i int) {
+	m.consecutive_failures = &i
+	m.addconsecutive_failures = nil
+}
+
+// ConsecutiveFailures returns the value of the "consecutive_failures" field in the mutation.
+func (m *ProviderQuotaStatusMutation) ConsecutiveFailures() (r int, exists bool) {
+	v := m.consecutive_failures
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldConsecutiveFailures returns the old "consecutive_failures" field's value of the ProviderQuotaStatus entity.
+// If the ProviderQuotaStatus object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ProviderQuotaStatusMutation) OldConsecutiveFailures(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldConsecutiveFailures is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldConsecutiveFailures requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldConsecutiveFailures: %w", err)
+	}
+	return oldValue.ConsecutiveFailures, nil
+}
+
+// AddConsecutiveFailures adds i to the "consecutive_failures" field.
+func (m *ProviderQuotaStatusMutation) AddConsecutiveFailures(i int) {
+	if m.addconsecutive_failures != nil {
+		*m.addconsecutive_failures += i
+	} else {
+		m.addconsecutive_failures = &i
+	}
+}
+
+// AddedConsecutiveFailures returns the value that was added to the "consecutive_failures" field in this mutation.
+func (m *ProviderQuotaStatusMutation) AddedConsecutiveFailures() (r int, exists bool) {
+	v := m.addconsecutive_failures
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetConsecutiveFailures resets all changes to the "consecutive_failures" field.
+func (m *ProviderQuotaStatusMutation) ResetConsecutiveFailures() {
+	m.consecutive_failures = nil
+	m.addconsecutive_failures = nil
+}
+
+// SetQuotaRecoveryDueAt sets the "quota_recovery_due_at" field.
+func (m *ProviderQuotaStatusMutation) SetQuotaRecoveryDueAt(t time.Time) {
+	m.quota_recovery_due_at = &t
+}
+
+// QuotaRecoveryDueAt returns the value of the "quota_recovery_due_at" field in the mutation.
+func (m *ProviderQuotaStatusMutation) QuotaRecoveryDueAt() (r time.Time, exists bool) {
+	v := m.quota_recovery_due_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldQuotaRecoveryDueAt returns the old "quota_recovery_due_at" field's value of the ProviderQuotaStatus entity.
+// If the ProviderQuotaStatus object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ProviderQuotaStatusMutation) OldQuotaRecoveryDueAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldQuotaRecoveryDueAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldQuotaRecoveryDueAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldQuotaRecoveryDueAt: %w", err)
+	}
+	return oldValue.QuotaRecoveryDueAt, nil
+}
+
+// ClearQuotaRecoveryDueAt clears the value of the "quota_recovery_due_at" field.
+func (m *ProviderQuotaStatusMutation) ClearQuotaRecoveryDueAt() {
+	m.quota_recovery_due_at = nil
+	m.clearedFields[providerquotastatus.FieldQuotaRecoveryDueAt] = struct{}{}
+}
+
+// QuotaRecoveryDueAtCleared returns if the "quota_recovery_due_at" field was cleared in this mutation.
+func (m *ProviderQuotaStatusMutation) QuotaRecoveryDueAtCleared() bool {
+	_, ok := m.clearedFields[providerquotastatus.FieldQuotaRecoveryDueAt]
+	return ok
+}
+
+// ResetQuotaRecoveryDueAt resets all changes to the "quota_recovery_due_at" field.
+func (m *ProviderQuotaStatusMutation) ResetQuotaRecoveryDueAt() {
+	m.quota_recovery_due_at = nil
+	delete(m.clearedFields, providerquotastatus.FieldQuotaRecoveryDueAt)
+}
+
 // ClearChannel clears the "channel" edge to the Channel entity.
 func (m *ProviderQuotaStatusMutation) ClearChannel() {
 	m.clearedchannel = true
@@ -20914,7 +21309,7 @@ func (m *ProviderQuotaStatusMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ProviderQuotaStatusMutation) Fields() []string {
-	fields := make([]string, 0, 11)
+	fields := make([]string, 0, 19)
 	if m.created_at != nil {
 		fields = append(fields, providerquotastatus.FieldCreatedAt)
 	}
@@ -20948,6 +21343,30 @@ func (m *ProviderQuotaStatusMutation) Fields() []string {
 	if m.account_key != nil {
 		fields = append(fields, providerquotastatus.FieldAccountKey)
 	}
+	if m.probe_status != nil {
+		fields = append(fields, providerquotastatus.FieldProbeStatus)
+	}
+	if m.last_probe_at != nil {
+		fields = append(fields, providerquotastatus.FieldLastProbeAt)
+	}
+	if m.last_success_at != nil {
+		fields = append(fields, providerquotastatus.FieldLastSuccessAt)
+	}
+	if m.last_error_at != nil {
+		fields = append(fields, providerquotastatus.FieldLastErrorAt)
+	}
+	if m.last_error_code != nil {
+		fields = append(fields, providerquotastatus.FieldLastErrorCode)
+	}
+	if m.last_error_message != nil {
+		fields = append(fields, providerquotastatus.FieldLastErrorMessage)
+	}
+	if m.consecutive_failures != nil {
+		fields = append(fields, providerquotastatus.FieldConsecutiveFailures)
+	}
+	if m.quota_recovery_due_at != nil {
+		fields = append(fields, providerquotastatus.FieldQuotaRecoveryDueAt)
+	}
 	return fields
 }
 
@@ -20978,6 +21397,22 @@ func (m *ProviderQuotaStatusMutation) Field(name string) (ent.Value, bool) {
 		return m.NextCheckAt()
 	case providerquotastatus.FieldAccountKey:
 		return m.AccountKey()
+	case providerquotastatus.FieldProbeStatus:
+		return m.ProbeStatus()
+	case providerquotastatus.FieldLastProbeAt:
+		return m.LastProbeAt()
+	case providerquotastatus.FieldLastSuccessAt:
+		return m.LastSuccessAt()
+	case providerquotastatus.FieldLastErrorAt:
+		return m.LastErrorAt()
+	case providerquotastatus.FieldLastErrorCode:
+		return m.LastErrorCode()
+	case providerquotastatus.FieldLastErrorMessage:
+		return m.LastErrorMessage()
+	case providerquotastatus.FieldConsecutiveFailures:
+		return m.ConsecutiveFailures()
+	case providerquotastatus.FieldQuotaRecoveryDueAt:
+		return m.QuotaRecoveryDueAt()
 	}
 	return nil, false
 }
@@ -21009,6 +21444,22 @@ func (m *ProviderQuotaStatusMutation) OldField(ctx context.Context, name string)
 		return m.OldNextCheckAt(ctx)
 	case providerquotastatus.FieldAccountKey:
 		return m.OldAccountKey(ctx)
+	case providerquotastatus.FieldProbeStatus:
+		return m.OldProbeStatus(ctx)
+	case providerquotastatus.FieldLastProbeAt:
+		return m.OldLastProbeAt(ctx)
+	case providerquotastatus.FieldLastSuccessAt:
+		return m.OldLastSuccessAt(ctx)
+	case providerquotastatus.FieldLastErrorAt:
+		return m.OldLastErrorAt(ctx)
+	case providerquotastatus.FieldLastErrorCode:
+		return m.OldLastErrorCode(ctx)
+	case providerquotastatus.FieldLastErrorMessage:
+		return m.OldLastErrorMessage(ctx)
+	case providerquotastatus.FieldConsecutiveFailures:
+		return m.OldConsecutiveFailures(ctx)
+	case providerquotastatus.FieldQuotaRecoveryDueAt:
+		return m.OldQuotaRecoveryDueAt(ctx)
 	}
 	return nil, fmt.Errorf("unknown ProviderQuotaStatus field %s", name)
 }
@@ -21095,6 +21546,62 @@ func (m *ProviderQuotaStatusMutation) SetField(name string, value ent.Value) err
 		}
 		m.SetAccountKey(v)
 		return nil
+	case providerquotastatus.FieldProbeStatus:
+		v, ok := value.(providerquotastatus.ProbeStatus)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetProbeStatus(v)
+		return nil
+	case providerquotastatus.FieldLastProbeAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLastProbeAt(v)
+		return nil
+	case providerquotastatus.FieldLastSuccessAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLastSuccessAt(v)
+		return nil
+	case providerquotastatus.FieldLastErrorAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLastErrorAt(v)
+		return nil
+	case providerquotastatus.FieldLastErrorCode:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLastErrorCode(v)
+		return nil
+	case providerquotastatus.FieldLastErrorMessage:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLastErrorMessage(v)
+		return nil
+	case providerquotastatus.FieldConsecutiveFailures:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetConsecutiveFailures(v)
+		return nil
+	case providerquotastatus.FieldQuotaRecoveryDueAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetQuotaRecoveryDueAt(v)
+		return nil
 	}
 	return fmt.Errorf("unknown ProviderQuotaStatus field %s", name)
 }
@@ -21106,6 +21613,9 @@ func (m *ProviderQuotaStatusMutation) AddedFields() []string {
 	if m.adddeleted_at != nil {
 		fields = append(fields, providerquotastatus.FieldDeletedAt)
 	}
+	if m.addconsecutive_failures != nil {
+		fields = append(fields, providerquotastatus.FieldConsecutiveFailures)
+	}
 	return fields
 }
 
@@ -21116,6 +21626,8 @@ func (m *ProviderQuotaStatusMutation) AddedField(name string) (ent.Value, bool) 
 	switch name {
 	case providerquotastatus.FieldDeletedAt:
 		return m.AddedDeletedAt()
+	case providerquotastatus.FieldConsecutiveFailures:
+		return m.AddedConsecutiveFailures()
 	}
 	return nil, false
 }
@@ -21132,6 +21644,13 @@ func (m *ProviderQuotaStatusMutation) AddField(name string, value ent.Value) err
 		}
 		m.AddDeletedAt(v)
 		return nil
+	case providerquotastatus.FieldConsecutiveFailures:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddConsecutiveFailures(v)
+		return nil
 	}
 	return fmt.Errorf("unknown ProviderQuotaStatus numeric field %s", name)
 }
@@ -21145,6 +21664,24 @@ func (m *ProviderQuotaStatusMutation) ClearedFields() []string {
 	}
 	if m.FieldCleared(providerquotastatus.FieldAccountKey) {
 		fields = append(fields, providerquotastatus.FieldAccountKey)
+	}
+	if m.FieldCleared(providerquotastatus.FieldLastProbeAt) {
+		fields = append(fields, providerquotastatus.FieldLastProbeAt)
+	}
+	if m.FieldCleared(providerquotastatus.FieldLastSuccessAt) {
+		fields = append(fields, providerquotastatus.FieldLastSuccessAt)
+	}
+	if m.FieldCleared(providerquotastatus.FieldLastErrorAt) {
+		fields = append(fields, providerquotastatus.FieldLastErrorAt)
+	}
+	if m.FieldCleared(providerquotastatus.FieldLastErrorCode) {
+		fields = append(fields, providerquotastatus.FieldLastErrorCode)
+	}
+	if m.FieldCleared(providerquotastatus.FieldLastErrorMessage) {
+		fields = append(fields, providerquotastatus.FieldLastErrorMessage)
+	}
+	if m.FieldCleared(providerquotastatus.FieldQuotaRecoveryDueAt) {
+		fields = append(fields, providerquotastatus.FieldQuotaRecoveryDueAt)
 	}
 	return fields
 }
@@ -21165,6 +21702,24 @@ func (m *ProviderQuotaStatusMutation) ClearField(name string) error {
 		return nil
 	case providerquotastatus.FieldAccountKey:
 		m.ClearAccountKey()
+		return nil
+	case providerquotastatus.FieldLastProbeAt:
+		m.ClearLastProbeAt()
+		return nil
+	case providerquotastatus.FieldLastSuccessAt:
+		m.ClearLastSuccessAt()
+		return nil
+	case providerquotastatus.FieldLastErrorAt:
+		m.ClearLastErrorAt()
+		return nil
+	case providerquotastatus.FieldLastErrorCode:
+		m.ClearLastErrorCode()
+		return nil
+	case providerquotastatus.FieldLastErrorMessage:
+		m.ClearLastErrorMessage()
+		return nil
+	case providerquotastatus.FieldQuotaRecoveryDueAt:
+		m.ClearQuotaRecoveryDueAt()
 		return nil
 	}
 	return fmt.Errorf("unknown ProviderQuotaStatus nullable field %s", name)
@@ -21206,6 +21761,30 @@ func (m *ProviderQuotaStatusMutation) ResetField(name string) error {
 		return nil
 	case providerquotastatus.FieldAccountKey:
 		m.ResetAccountKey()
+		return nil
+	case providerquotastatus.FieldProbeStatus:
+		m.ResetProbeStatus()
+		return nil
+	case providerquotastatus.FieldLastProbeAt:
+		m.ResetLastProbeAt()
+		return nil
+	case providerquotastatus.FieldLastSuccessAt:
+		m.ResetLastSuccessAt()
+		return nil
+	case providerquotastatus.FieldLastErrorAt:
+		m.ResetLastErrorAt()
+		return nil
+	case providerquotastatus.FieldLastErrorCode:
+		m.ResetLastErrorCode()
+		return nil
+	case providerquotastatus.FieldLastErrorMessage:
+		m.ResetLastErrorMessage()
+		return nil
+	case providerquotastatus.FieldConsecutiveFailures:
+		m.ResetConsecutiveFailures()
+		return nil
+	case providerquotastatus.FieldQuotaRecoveryDueAt:
+		m.ResetQuotaRecoveryDueAt()
 		return nil
 	}
 	return fmt.Errorf("unknown ProviderQuotaStatus field %s", name)

@@ -1694,18 +1694,26 @@ type ComplexityRoot struct {
 	}
 
 	ProviderQuotaStatus struct {
-		AccountKey   func(childComplexity int) int
-		Channel      func(childComplexity int) int
-		ChannelID    func(childComplexity int) int
-		CreatedAt    func(childComplexity int) int
-		ID           func(childComplexity int) int
-		NextCheckAt  func(childComplexity int) int
-		NextResetAt  func(childComplexity int) int
-		ProviderType func(childComplexity int) int
-		QuotaData    func(childComplexity int) int
-		Ready        func(childComplexity int) int
-		Status       func(childComplexity int) int
-		UpdatedAt    func(childComplexity int) int
+		AccountKey          func(childComplexity int) int
+		Channel             func(childComplexity int) int
+		ChannelID           func(childComplexity int) int
+		ConsecutiveFailures func(childComplexity int) int
+		CreatedAt           func(childComplexity int) int
+		ID                  func(childComplexity int) int
+		LastErrorAt         func(childComplexity int) int
+		LastErrorCode       func(childComplexity int) int
+		LastErrorMessage    func(childComplexity int) int
+		LastProbeAt         func(childComplexity int) int
+		LastSuccessAt       func(childComplexity int) int
+		NextCheckAt         func(childComplexity int) int
+		NextResetAt         func(childComplexity int) int
+		ProbeStatus         func(childComplexity int) int
+		ProviderType        func(childComplexity int) int
+		QuotaData           func(childComplexity int) int
+		QuotaRecoveryDueAt  func(childComplexity int) int
+		Ready               func(childComplexity int) int
+		Status              func(childComplexity int) int
+		UpdatedAt           func(childComplexity int) int
 	}
 
 	ProvidersCatalog struct {
@@ -10047,6 +10055,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.ProviderQuotaStatus.ChannelID(childComplexity), true
+	case "ProviderQuotaStatus.consecutiveFailures":
+		if e.complexity.ProviderQuotaStatus.ConsecutiveFailures == nil {
+			break
+		}
+
+		return e.complexity.ProviderQuotaStatus.ConsecutiveFailures(childComplexity), true
 	case "ProviderQuotaStatus.createdAt":
 		if e.complexity.ProviderQuotaStatus.CreatedAt == nil {
 			break
@@ -10059,6 +10073,36 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.ProviderQuotaStatus.ID(childComplexity), true
+	case "ProviderQuotaStatus.lastErrorAt":
+		if e.complexity.ProviderQuotaStatus.LastErrorAt == nil {
+			break
+		}
+
+		return e.complexity.ProviderQuotaStatus.LastErrorAt(childComplexity), true
+	case "ProviderQuotaStatus.lastErrorCode":
+		if e.complexity.ProviderQuotaStatus.LastErrorCode == nil {
+			break
+		}
+
+		return e.complexity.ProviderQuotaStatus.LastErrorCode(childComplexity), true
+	case "ProviderQuotaStatus.lastErrorMessage":
+		if e.complexity.ProviderQuotaStatus.LastErrorMessage == nil {
+			break
+		}
+
+		return e.complexity.ProviderQuotaStatus.LastErrorMessage(childComplexity), true
+	case "ProviderQuotaStatus.lastProbeAt":
+		if e.complexity.ProviderQuotaStatus.LastProbeAt == nil {
+			break
+		}
+
+		return e.complexity.ProviderQuotaStatus.LastProbeAt(childComplexity), true
+	case "ProviderQuotaStatus.lastSuccessAt":
+		if e.complexity.ProviderQuotaStatus.LastSuccessAt == nil {
+			break
+		}
+
+		return e.complexity.ProviderQuotaStatus.LastSuccessAt(childComplexity), true
 	case "ProviderQuotaStatus.nextCheckAt":
 		if e.complexity.ProviderQuotaStatus.NextCheckAt == nil {
 			break
@@ -10071,6 +10115,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.ProviderQuotaStatus.NextResetAt(childComplexity), true
+	case "ProviderQuotaStatus.probeStatus":
+		if e.complexity.ProviderQuotaStatus.ProbeStatus == nil {
+			break
+		}
+
+		return e.complexity.ProviderQuotaStatus.ProbeStatus(childComplexity), true
 	case "ProviderQuotaStatus.providerType":
 		if e.complexity.ProviderQuotaStatus.ProviderType == nil {
 			break
@@ -10083,6 +10133,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.ProviderQuotaStatus.QuotaData(childComplexity), true
+	case "ProviderQuotaStatus.quotaRecoveryDueAt":
+		if e.complexity.ProviderQuotaStatus.QuotaRecoveryDueAt == nil {
+			break
+		}
+
+		return e.complexity.ProviderQuotaStatus.QuotaRecoveryDueAt(childComplexity), true
 	case "ProviderQuotaStatus.ready":
 		if e.complexity.ProviderQuotaStatus.Ready == nil {
 			break
@@ -25435,6 +25491,22 @@ func (ec *executionContext) fieldContext_Channel_providerQuotaStatus(_ context.C
 				return ec.fieldContext_ProviderQuotaStatus_nextCheckAt(ctx, field)
 			case "accountKey":
 				return ec.fieldContext_ProviderQuotaStatus_accountKey(ctx, field)
+			case "probeStatus":
+				return ec.fieldContext_ProviderQuotaStatus_probeStatus(ctx, field)
+			case "lastProbeAt":
+				return ec.fieldContext_ProviderQuotaStatus_lastProbeAt(ctx, field)
+			case "lastSuccessAt":
+				return ec.fieldContext_ProviderQuotaStatus_lastSuccessAt(ctx, field)
+			case "lastErrorAt":
+				return ec.fieldContext_ProviderQuotaStatus_lastErrorAt(ctx, field)
+			case "lastErrorCode":
+				return ec.fieldContext_ProviderQuotaStatus_lastErrorCode(ctx, field)
+			case "lastErrorMessage":
+				return ec.fieldContext_ProviderQuotaStatus_lastErrorMessage(ctx, field)
+			case "consecutiveFailures":
+				return ec.fieldContext_ProviderQuotaStatus_consecutiveFailures(ctx, field)
+			case "quotaRecoveryDueAt":
+				return ec.fieldContext_ProviderQuotaStatus_quotaRecoveryDueAt(ctx, field)
 			case "channel":
 				return ec.fieldContext_ProviderQuotaStatus_channel(ctx, field)
 			}
@@ -54283,6 +54355,238 @@ func (ec *executionContext) fieldContext_ProviderQuotaStatus_accountKey(_ contex
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProviderQuotaStatus_probeStatus(ctx context.Context, field graphql.CollectedField, obj *ent.ProviderQuotaStatus) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProviderQuotaStatus_probeStatus,
+		func(ctx context.Context) (any, error) {
+			return obj.ProbeStatus, nil
+		},
+		nil,
+		ec.marshalNProviderQuotaStatusProbeStatus2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚋproviderquotastatusᚐProbeStatus,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProviderQuotaStatus_probeStatus(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProviderQuotaStatus",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ProviderQuotaStatusProbeStatus does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProviderQuotaStatus_lastProbeAt(ctx context.Context, field graphql.CollectedField, obj *ent.ProviderQuotaStatus) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProviderQuotaStatus_lastProbeAt,
+		func(ctx context.Context) (any, error) {
+			return obj.LastProbeAt, nil
+		},
+		nil,
+		ec.marshalOTime2ᚖtimeᚐTime,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProviderQuotaStatus_lastProbeAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProviderQuotaStatus",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Time does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProviderQuotaStatus_lastSuccessAt(ctx context.Context, field graphql.CollectedField, obj *ent.ProviderQuotaStatus) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProviderQuotaStatus_lastSuccessAt,
+		func(ctx context.Context) (any, error) {
+			return obj.LastSuccessAt, nil
+		},
+		nil,
+		ec.marshalOTime2ᚖtimeᚐTime,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProviderQuotaStatus_lastSuccessAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProviderQuotaStatus",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Time does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProviderQuotaStatus_lastErrorAt(ctx context.Context, field graphql.CollectedField, obj *ent.ProviderQuotaStatus) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProviderQuotaStatus_lastErrorAt,
+		func(ctx context.Context) (any, error) {
+			return obj.LastErrorAt, nil
+		},
+		nil,
+		ec.marshalOTime2ᚖtimeᚐTime,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProviderQuotaStatus_lastErrorAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProviderQuotaStatus",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Time does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProviderQuotaStatus_lastErrorCode(ctx context.Context, field graphql.CollectedField, obj *ent.ProviderQuotaStatus) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProviderQuotaStatus_lastErrorCode,
+		func(ctx context.Context) (any, error) {
+			return obj.LastErrorCode, nil
+		},
+		nil,
+		ec.marshalOString2string,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProviderQuotaStatus_lastErrorCode(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProviderQuotaStatus",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProviderQuotaStatus_lastErrorMessage(ctx context.Context, field graphql.CollectedField, obj *ent.ProviderQuotaStatus) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProviderQuotaStatus_lastErrorMessage,
+		func(ctx context.Context) (any, error) {
+			return obj.LastErrorMessage, nil
+		},
+		nil,
+		ec.marshalOString2string,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProviderQuotaStatus_lastErrorMessage(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProviderQuotaStatus",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProviderQuotaStatus_consecutiveFailures(ctx context.Context, field graphql.CollectedField, obj *ent.ProviderQuotaStatus) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProviderQuotaStatus_consecutiveFailures,
+		func(ctx context.Context) (any, error) {
+			return obj.ConsecutiveFailures, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProviderQuotaStatus_consecutiveFailures(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProviderQuotaStatus",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProviderQuotaStatus_quotaRecoveryDueAt(ctx context.Context, field graphql.CollectedField, obj *ent.ProviderQuotaStatus) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProviderQuotaStatus_quotaRecoveryDueAt,
+		func(ctx context.Context) (any, error) {
+			return obj.QuotaRecoveryDueAt, nil
+		},
+		nil,
+		ec.marshalOTime2ᚖtimeᚐTime,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProviderQuotaStatus_quotaRecoveryDueAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProviderQuotaStatus",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Time does not have child fields")
 		},
 	}
 	return fc, nil
@@ -90402,7 +90706,7 @@ func (ec *executionContext) unmarshalInputProviderQuotaStatusWhereInput(ctx cont
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"not", "and", "or", "id", "idNEQ", "idIn", "idNotIn", "idGT", "idGTE", "idLT", "idLTE", "createdAt", "createdAtNEQ", "createdAtIn", "createdAtNotIn", "createdAtGT", "createdAtGTE", "createdAtLT", "createdAtLTE", "updatedAt", "updatedAtNEQ", "updatedAtIn", "updatedAtNotIn", "updatedAtGT", "updatedAtGTE", "updatedAtLT", "updatedAtLTE", "channelID", "channelIDNEQ", "channelIDIn", "channelIDNotIn", "providerType", "providerTypeNEQ", "providerTypeIn", "providerTypeNotIn", "status", "statusNEQ", "statusIn", "statusNotIn", "nextResetAt", "nextResetAtNEQ", "nextResetAtIn", "nextResetAtNotIn", "nextResetAtGT", "nextResetAtGTE", "nextResetAtLT", "nextResetAtLTE", "nextResetAtIsNil", "nextResetAtNotNil", "ready", "readyNEQ", "nextCheckAt", "nextCheckAtNEQ", "nextCheckAtIn", "nextCheckAtNotIn", "nextCheckAtGT", "nextCheckAtGTE", "nextCheckAtLT", "nextCheckAtLTE", "accountKey", "accountKeyNEQ", "accountKeyIn", "accountKeyNotIn", "accountKeyGT", "accountKeyGTE", "accountKeyLT", "accountKeyLTE", "accountKeyContains", "accountKeyHasPrefix", "accountKeyHasSuffix", "accountKeyIsNil", "accountKeyNotNil", "accountKeyEqualFold", "accountKeyContainsFold", "hasChannel", "hasChannelWith"}
+	fieldsInOrder := [...]string{"not", "and", "or", "id", "idNEQ", "idIn", "idNotIn", "idGT", "idGTE", "idLT", "idLTE", "createdAt", "createdAtNEQ", "createdAtIn", "createdAtNotIn", "createdAtGT", "createdAtGTE", "createdAtLT", "createdAtLTE", "updatedAt", "updatedAtNEQ", "updatedAtIn", "updatedAtNotIn", "updatedAtGT", "updatedAtGTE", "updatedAtLT", "updatedAtLTE", "channelID", "channelIDNEQ", "channelIDIn", "channelIDNotIn", "providerType", "providerTypeNEQ", "providerTypeIn", "providerTypeNotIn", "status", "statusNEQ", "statusIn", "statusNotIn", "nextResetAt", "nextResetAtNEQ", "nextResetAtIn", "nextResetAtNotIn", "nextResetAtGT", "nextResetAtGTE", "nextResetAtLT", "nextResetAtLTE", "nextResetAtIsNil", "nextResetAtNotNil", "ready", "readyNEQ", "nextCheckAt", "nextCheckAtNEQ", "nextCheckAtIn", "nextCheckAtNotIn", "nextCheckAtGT", "nextCheckAtGTE", "nextCheckAtLT", "nextCheckAtLTE", "accountKey", "accountKeyNEQ", "accountKeyIn", "accountKeyNotIn", "accountKeyGT", "accountKeyGTE", "accountKeyLT", "accountKeyLTE", "accountKeyContains", "accountKeyHasPrefix", "accountKeyHasSuffix", "accountKeyIsNil", "accountKeyNotNil", "accountKeyEqualFold", "accountKeyContainsFold", "probeStatus", "probeStatusNEQ", "probeStatusIn", "probeStatusNotIn", "lastProbeAt", "lastProbeAtNEQ", "lastProbeAtIn", "lastProbeAtNotIn", "lastProbeAtGT", "lastProbeAtGTE", "lastProbeAtLT", "lastProbeAtLTE", "lastProbeAtIsNil", "lastProbeAtNotNil", "lastSuccessAt", "lastSuccessAtNEQ", "lastSuccessAtIn", "lastSuccessAtNotIn", "lastSuccessAtGT", "lastSuccessAtGTE", "lastSuccessAtLT", "lastSuccessAtLTE", "lastSuccessAtIsNil", "lastSuccessAtNotNil", "lastErrorAt", "lastErrorAtNEQ", "lastErrorAtIn", "lastErrorAtNotIn", "lastErrorAtGT", "lastErrorAtGTE", "lastErrorAtLT", "lastErrorAtLTE", "lastErrorAtIsNil", "lastErrorAtNotNil", "lastErrorCode", "lastErrorCodeNEQ", "lastErrorCodeIn", "lastErrorCodeNotIn", "lastErrorCodeGT", "lastErrorCodeGTE", "lastErrorCodeLT", "lastErrorCodeLTE", "lastErrorCodeContains", "lastErrorCodeHasPrefix", "lastErrorCodeHasSuffix", "lastErrorCodeIsNil", "lastErrorCodeNotNil", "lastErrorCodeEqualFold", "lastErrorCodeContainsFold", "lastErrorMessage", "lastErrorMessageNEQ", "lastErrorMessageIn", "lastErrorMessageNotIn", "lastErrorMessageGT", "lastErrorMessageGTE", "lastErrorMessageLT", "lastErrorMessageLTE", "lastErrorMessageContains", "lastErrorMessageHasPrefix", "lastErrorMessageHasSuffix", "lastErrorMessageIsNil", "lastErrorMessageNotNil", "lastErrorMessageEqualFold", "lastErrorMessageContainsFold", "consecutiveFailures", "consecutiveFailuresNEQ", "consecutiveFailuresIn", "consecutiveFailuresNotIn", "consecutiveFailuresGT", "consecutiveFailuresGTE", "consecutiveFailuresLT", "consecutiveFailuresLTE", "quotaRecoveryDueAt", "quotaRecoveryDueAtNEQ", "quotaRecoveryDueAtIn", "quotaRecoveryDueAtNotIn", "quotaRecoveryDueAtGT", "quotaRecoveryDueAtGTE", "quotaRecoveryDueAtLT", "quotaRecoveryDueAtLTE", "quotaRecoveryDueAtIsNil", "quotaRecoveryDueAtNotNil", "hasChannel", "hasChannelWith"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -90975,6 +91279,580 @@ func (ec *executionContext) unmarshalInputProviderQuotaStatusWhereInput(ctx cont
 				return it, err
 			}
 			it.AccountKeyContainsFold = data
+		case "probeStatus":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("probeStatus"))
+			data, err := ec.unmarshalOProviderQuotaStatusProbeStatus2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚋproviderquotastatusᚐProbeStatus(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ProbeStatus = data
+		case "probeStatusNEQ":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("probeStatusNEQ"))
+			data, err := ec.unmarshalOProviderQuotaStatusProbeStatus2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚋproviderquotastatusᚐProbeStatus(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ProbeStatusNEQ = data
+		case "probeStatusIn":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("probeStatusIn"))
+			data, err := ec.unmarshalOProviderQuotaStatusProbeStatus2ᚕgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚋproviderquotastatusᚐProbeStatusᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ProbeStatusIn = data
+		case "probeStatusNotIn":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("probeStatusNotIn"))
+			data, err := ec.unmarshalOProviderQuotaStatusProbeStatus2ᚕgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚋproviderquotastatusᚐProbeStatusᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ProbeStatusNotIn = data
+		case "lastProbeAt":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastProbeAt"))
+			data, err := ec.unmarshalOTime2ᚖtimeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastProbeAt = data
+		case "lastProbeAtNEQ":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastProbeAtNEQ"))
+			data, err := ec.unmarshalOTime2ᚖtimeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastProbeAtNEQ = data
+		case "lastProbeAtIn":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastProbeAtIn"))
+			data, err := ec.unmarshalOTime2ᚕtimeᚐTimeᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastProbeAtIn = data
+		case "lastProbeAtNotIn":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastProbeAtNotIn"))
+			data, err := ec.unmarshalOTime2ᚕtimeᚐTimeᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastProbeAtNotIn = data
+		case "lastProbeAtGT":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastProbeAtGT"))
+			data, err := ec.unmarshalOTime2ᚖtimeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastProbeAtGT = data
+		case "lastProbeAtGTE":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastProbeAtGTE"))
+			data, err := ec.unmarshalOTime2ᚖtimeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastProbeAtGTE = data
+		case "lastProbeAtLT":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastProbeAtLT"))
+			data, err := ec.unmarshalOTime2ᚖtimeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastProbeAtLT = data
+		case "lastProbeAtLTE":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastProbeAtLTE"))
+			data, err := ec.unmarshalOTime2ᚖtimeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastProbeAtLTE = data
+		case "lastProbeAtIsNil":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastProbeAtIsNil"))
+			data, err := ec.unmarshalOBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastProbeAtIsNil = data
+		case "lastProbeAtNotNil":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastProbeAtNotNil"))
+			data, err := ec.unmarshalOBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastProbeAtNotNil = data
+		case "lastSuccessAt":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastSuccessAt"))
+			data, err := ec.unmarshalOTime2ᚖtimeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastSuccessAt = data
+		case "lastSuccessAtNEQ":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastSuccessAtNEQ"))
+			data, err := ec.unmarshalOTime2ᚖtimeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastSuccessAtNEQ = data
+		case "lastSuccessAtIn":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastSuccessAtIn"))
+			data, err := ec.unmarshalOTime2ᚕtimeᚐTimeᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastSuccessAtIn = data
+		case "lastSuccessAtNotIn":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastSuccessAtNotIn"))
+			data, err := ec.unmarshalOTime2ᚕtimeᚐTimeᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastSuccessAtNotIn = data
+		case "lastSuccessAtGT":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastSuccessAtGT"))
+			data, err := ec.unmarshalOTime2ᚖtimeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastSuccessAtGT = data
+		case "lastSuccessAtGTE":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastSuccessAtGTE"))
+			data, err := ec.unmarshalOTime2ᚖtimeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastSuccessAtGTE = data
+		case "lastSuccessAtLT":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastSuccessAtLT"))
+			data, err := ec.unmarshalOTime2ᚖtimeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastSuccessAtLT = data
+		case "lastSuccessAtLTE":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastSuccessAtLTE"))
+			data, err := ec.unmarshalOTime2ᚖtimeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastSuccessAtLTE = data
+		case "lastSuccessAtIsNil":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastSuccessAtIsNil"))
+			data, err := ec.unmarshalOBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastSuccessAtIsNil = data
+		case "lastSuccessAtNotNil":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastSuccessAtNotNil"))
+			data, err := ec.unmarshalOBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastSuccessAtNotNil = data
+		case "lastErrorAt":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorAt"))
+			data, err := ec.unmarshalOTime2ᚖtimeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorAt = data
+		case "lastErrorAtNEQ":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorAtNEQ"))
+			data, err := ec.unmarshalOTime2ᚖtimeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorAtNEQ = data
+		case "lastErrorAtIn":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorAtIn"))
+			data, err := ec.unmarshalOTime2ᚕtimeᚐTimeᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorAtIn = data
+		case "lastErrorAtNotIn":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorAtNotIn"))
+			data, err := ec.unmarshalOTime2ᚕtimeᚐTimeᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorAtNotIn = data
+		case "lastErrorAtGT":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorAtGT"))
+			data, err := ec.unmarshalOTime2ᚖtimeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorAtGT = data
+		case "lastErrorAtGTE":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorAtGTE"))
+			data, err := ec.unmarshalOTime2ᚖtimeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorAtGTE = data
+		case "lastErrorAtLT":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorAtLT"))
+			data, err := ec.unmarshalOTime2ᚖtimeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorAtLT = data
+		case "lastErrorAtLTE":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorAtLTE"))
+			data, err := ec.unmarshalOTime2ᚖtimeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorAtLTE = data
+		case "lastErrorAtIsNil":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorAtIsNil"))
+			data, err := ec.unmarshalOBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorAtIsNil = data
+		case "lastErrorAtNotNil":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorAtNotNil"))
+			data, err := ec.unmarshalOBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorAtNotNil = data
+		case "lastErrorCode":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorCode"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorCode = data
+		case "lastErrorCodeNEQ":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorCodeNEQ"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorCodeNEQ = data
+		case "lastErrorCodeIn":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorCodeIn"))
+			data, err := ec.unmarshalOString2ᚕstringᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorCodeIn = data
+		case "lastErrorCodeNotIn":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorCodeNotIn"))
+			data, err := ec.unmarshalOString2ᚕstringᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorCodeNotIn = data
+		case "lastErrorCodeGT":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorCodeGT"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorCodeGT = data
+		case "lastErrorCodeGTE":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorCodeGTE"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorCodeGTE = data
+		case "lastErrorCodeLT":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorCodeLT"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorCodeLT = data
+		case "lastErrorCodeLTE":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorCodeLTE"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorCodeLTE = data
+		case "lastErrorCodeContains":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorCodeContains"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorCodeContains = data
+		case "lastErrorCodeHasPrefix":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorCodeHasPrefix"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorCodeHasPrefix = data
+		case "lastErrorCodeHasSuffix":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorCodeHasSuffix"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorCodeHasSuffix = data
+		case "lastErrorCodeIsNil":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorCodeIsNil"))
+			data, err := ec.unmarshalOBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorCodeIsNil = data
+		case "lastErrorCodeNotNil":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorCodeNotNil"))
+			data, err := ec.unmarshalOBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorCodeNotNil = data
+		case "lastErrorCodeEqualFold":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorCodeEqualFold"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorCodeEqualFold = data
+		case "lastErrorCodeContainsFold":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorCodeContainsFold"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorCodeContainsFold = data
+		case "lastErrorMessage":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorMessage"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorMessage = data
+		case "lastErrorMessageNEQ":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorMessageNEQ"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorMessageNEQ = data
+		case "lastErrorMessageIn":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorMessageIn"))
+			data, err := ec.unmarshalOString2ᚕstringᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorMessageIn = data
+		case "lastErrorMessageNotIn":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorMessageNotIn"))
+			data, err := ec.unmarshalOString2ᚕstringᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorMessageNotIn = data
+		case "lastErrorMessageGT":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorMessageGT"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorMessageGT = data
+		case "lastErrorMessageGTE":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorMessageGTE"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorMessageGTE = data
+		case "lastErrorMessageLT":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorMessageLT"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorMessageLT = data
+		case "lastErrorMessageLTE":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorMessageLTE"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorMessageLTE = data
+		case "lastErrorMessageContains":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorMessageContains"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorMessageContains = data
+		case "lastErrorMessageHasPrefix":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorMessageHasPrefix"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorMessageHasPrefix = data
+		case "lastErrorMessageHasSuffix":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorMessageHasSuffix"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorMessageHasSuffix = data
+		case "lastErrorMessageIsNil":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorMessageIsNil"))
+			data, err := ec.unmarshalOBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorMessageIsNil = data
+		case "lastErrorMessageNotNil":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorMessageNotNil"))
+			data, err := ec.unmarshalOBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorMessageNotNil = data
+		case "lastErrorMessageEqualFold":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorMessageEqualFold"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorMessageEqualFold = data
+		case "lastErrorMessageContainsFold":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lastErrorMessageContainsFold"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LastErrorMessageContainsFold = data
+		case "consecutiveFailures":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("consecutiveFailures"))
+			data, err := ec.unmarshalOInt2ᚖint(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ConsecutiveFailures = data
+		case "consecutiveFailuresNEQ":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("consecutiveFailuresNEQ"))
+			data, err := ec.unmarshalOInt2ᚖint(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ConsecutiveFailuresNEQ = data
+		case "consecutiveFailuresIn":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("consecutiveFailuresIn"))
+			data, err := ec.unmarshalOInt2ᚕintᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ConsecutiveFailuresIn = data
+		case "consecutiveFailuresNotIn":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("consecutiveFailuresNotIn"))
+			data, err := ec.unmarshalOInt2ᚕintᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ConsecutiveFailuresNotIn = data
+		case "consecutiveFailuresGT":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("consecutiveFailuresGT"))
+			data, err := ec.unmarshalOInt2ᚖint(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ConsecutiveFailuresGT = data
+		case "consecutiveFailuresGTE":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("consecutiveFailuresGTE"))
+			data, err := ec.unmarshalOInt2ᚖint(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ConsecutiveFailuresGTE = data
+		case "consecutiveFailuresLT":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("consecutiveFailuresLT"))
+			data, err := ec.unmarshalOInt2ᚖint(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ConsecutiveFailuresLT = data
+		case "consecutiveFailuresLTE":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("consecutiveFailuresLTE"))
+			data, err := ec.unmarshalOInt2ᚖint(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ConsecutiveFailuresLTE = data
+		case "quotaRecoveryDueAt":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("quotaRecoveryDueAt"))
+			data, err := ec.unmarshalOTime2ᚖtimeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.QuotaRecoveryDueAt = data
+		case "quotaRecoveryDueAtNEQ":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("quotaRecoveryDueAtNEQ"))
+			data, err := ec.unmarshalOTime2ᚖtimeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.QuotaRecoveryDueAtNEQ = data
+		case "quotaRecoveryDueAtIn":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("quotaRecoveryDueAtIn"))
+			data, err := ec.unmarshalOTime2ᚕtimeᚐTimeᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.QuotaRecoveryDueAtIn = data
+		case "quotaRecoveryDueAtNotIn":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("quotaRecoveryDueAtNotIn"))
+			data, err := ec.unmarshalOTime2ᚕtimeᚐTimeᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.QuotaRecoveryDueAtNotIn = data
+		case "quotaRecoveryDueAtGT":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("quotaRecoveryDueAtGT"))
+			data, err := ec.unmarshalOTime2ᚖtimeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.QuotaRecoveryDueAtGT = data
+		case "quotaRecoveryDueAtGTE":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("quotaRecoveryDueAtGTE"))
+			data, err := ec.unmarshalOTime2ᚖtimeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.QuotaRecoveryDueAtGTE = data
+		case "quotaRecoveryDueAtLT":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("quotaRecoveryDueAtLT"))
+			data, err := ec.unmarshalOTime2ᚖtimeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.QuotaRecoveryDueAtLT = data
+		case "quotaRecoveryDueAtLTE":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("quotaRecoveryDueAtLTE"))
+			data, err := ec.unmarshalOTime2ᚖtimeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.QuotaRecoveryDueAtLTE = data
+		case "quotaRecoveryDueAtIsNil":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("quotaRecoveryDueAtIsNil"))
+			data, err := ec.unmarshalOBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.QuotaRecoveryDueAtIsNil = data
+		case "quotaRecoveryDueAtNotNil":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("quotaRecoveryDueAtNotNil"))
+			data, err := ec.unmarshalOBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.QuotaRecoveryDueAtNotNil = data
 		case "hasChannel":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("hasChannel"))
 			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
@@ -116885,6 +117763,28 @@ func (ec *executionContext) _ProviderQuotaStatus(ctx context.Context, sel ast.Se
 			}
 		case "accountKey":
 			out.Values[i] = ec._ProviderQuotaStatus_accountKey(ctx, field, obj)
+		case "probeStatus":
+			out.Values[i] = ec._ProviderQuotaStatus_probeStatus(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				atomic.AddUint32(&out.Invalids, 1)
+			}
+		case "lastProbeAt":
+			out.Values[i] = ec._ProviderQuotaStatus_lastProbeAt(ctx, field, obj)
+		case "lastSuccessAt":
+			out.Values[i] = ec._ProviderQuotaStatus_lastSuccessAt(ctx, field, obj)
+		case "lastErrorAt":
+			out.Values[i] = ec._ProviderQuotaStatus_lastErrorAt(ctx, field, obj)
+		case "lastErrorCode":
+			out.Values[i] = ec._ProviderQuotaStatus_lastErrorCode(ctx, field, obj)
+		case "lastErrorMessage":
+			out.Values[i] = ec._ProviderQuotaStatus_lastErrorMessage(ctx, field, obj)
+		case "consecutiveFailures":
+			out.Values[i] = ec._ProviderQuotaStatus_consecutiveFailures(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				atomic.AddUint32(&out.Invalids, 1)
+			}
+		case "quotaRecoveryDueAt":
+			out.Values[i] = ec._ProviderQuotaStatus_quotaRecoveryDueAt(ctx, field, obj)
 		case "channel":
 			field := field
 
@@ -132566,6 +133466,16 @@ func (ec *executionContext) marshalNProviderQuotaStatusOrderField2ᚖgithubᚗco
 	return v
 }
 
+func (ec *executionContext) unmarshalNProviderQuotaStatusProbeStatus2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚋproviderquotastatusᚐProbeStatus(ctx context.Context, v any) (providerquotastatus.ProbeStatus, error) {
+	var res providerquotastatus.ProbeStatus
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNProviderQuotaStatusProbeStatus2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚋproviderquotastatusᚐProbeStatus(ctx context.Context, sel ast.SelectionSet, v providerquotastatus.ProbeStatus) graphql.Marshaler {
+	return v
+}
+
 func (ec *executionContext) unmarshalNProviderQuotaStatusProviderType2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚋproviderquotastatusᚐProviderType(ctx context.Context, v any) (providerquotastatus.ProviderType, error) {
 	var res providerquotastatus.ProviderType
 	err := res.UnmarshalGQL(v)
@@ -139453,6 +140363,87 @@ func (ec *executionContext) marshalOProviderQuotaStatus2ᚖgithubᚗcomᚋlooplj
 		return graphql.Null
 	}
 	return ec._ProviderQuotaStatus(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalOProviderQuotaStatusProbeStatus2ᚕgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚋproviderquotastatusᚐProbeStatusᚄ(ctx context.Context, v any) ([]providerquotastatus.ProbeStatus, error) {
+	if v == nil {
+		return nil, nil
+	}
+	var vSlice []any
+	vSlice = graphql.CoerceList(v)
+	var err error
+	res := make([]providerquotastatus.ProbeStatus, len(vSlice))
+	for i := range vSlice {
+		ctx := graphql.WithPathContext(ctx, graphql.NewPathWithIndex(i))
+		res[i], err = ec.unmarshalNProviderQuotaStatusProbeStatus2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚋproviderquotastatusᚐProbeStatus(ctx, vSlice[i])
+		if err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
+}
+
+func (ec *executionContext) marshalOProviderQuotaStatusProbeStatus2ᚕgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚋproviderquotastatusᚐProbeStatusᚄ(ctx context.Context, sel ast.SelectionSet, v []providerquotastatus.ProbeStatus) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNProviderQuotaStatusProbeStatus2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚋproviderquotastatusᚐProbeStatus(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) unmarshalOProviderQuotaStatusProbeStatus2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚋproviderquotastatusᚐProbeStatus(ctx context.Context, v any) (*providerquotastatus.ProbeStatus, error) {
+	if v == nil {
+		return nil, nil
+	}
+	var res = new(providerquotastatus.ProbeStatus)
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalOProviderQuotaStatusProbeStatus2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚋproviderquotastatusᚐProbeStatus(ctx context.Context, sel ast.SelectionSet, v *providerquotastatus.ProbeStatus) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return v
 }
 
 func (ec *executionContext) unmarshalOProviderQuotaStatusProviderType2ᚕgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚋproviderquotastatusᚐProviderTypeᚄ(ctx context.Context, v any) ([]providerquotastatus.ProviderType, error) {

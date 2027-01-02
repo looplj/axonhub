@@ -40,6 +40,22 @@ const (
 	FieldNextCheckAt = "next_check_at"
 	// FieldAccountKey holds the string denoting the account_key field in the database.
 	FieldAccountKey = "account_key"
+	// FieldProbeStatus holds the string denoting the probe_status field in the database.
+	FieldProbeStatus = "probe_status"
+	// FieldLastProbeAt holds the string denoting the last_probe_at field in the database.
+	FieldLastProbeAt = "last_probe_at"
+	// FieldLastSuccessAt holds the string denoting the last_success_at field in the database.
+	FieldLastSuccessAt = "last_success_at"
+	// FieldLastErrorAt holds the string denoting the last_error_at field in the database.
+	FieldLastErrorAt = "last_error_at"
+	// FieldLastErrorCode holds the string denoting the last_error_code field in the database.
+	FieldLastErrorCode = "last_error_code"
+	// FieldLastErrorMessage holds the string denoting the last_error_message field in the database.
+	FieldLastErrorMessage = "last_error_message"
+	// FieldConsecutiveFailures holds the string denoting the consecutive_failures field in the database.
+	FieldConsecutiveFailures = "consecutive_failures"
+	// FieldQuotaRecoveryDueAt holds the string denoting the quota_recovery_due_at field in the database.
+	FieldQuotaRecoveryDueAt = "quota_recovery_due_at"
 	// EdgeChannel holds the string denoting the channel edge name in mutations.
 	EdgeChannel = "channel"
 	// Table holds the table name of the providerquotastatus in the database.
@@ -67,6 +83,14 @@ var Columns = []string{
 	FieldReady,
 	FieldNextCheckAt,
 	FieldAccountKey,
+	FieldProbeStatus,
+	FieldLastProbeAt,
+	FieldLastSuccessAt,
+	FieldLastErrorAt,
+	FieldLastErrorCode,
+	FieldLastErrorMessage,
+	FieldConsecutiveFailures,
+	FieldQuotaRecoveryDueAt,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -99,6 +123,12 @@ var (
 	DefaultReady bool
 	// DefaultAccountKey holds the default value on creation for the "account_key" field.
 	DefaultAccountKey string
+	// DefaultLastErrorCode holds the default value on creation for the "last_error_code" field.
+	DefaultLastErrorCode string
+	// DefaultLastErrorMessage holds the default value on creation for the "last_error_message" field.
+	DefaultLastErrorMessage string
+	// DefaultConsecutiveFailures holds the default value on creation for the "consecutive_failures" field.
+	DefaultConsecutiveFailures int
 )
 
 // ProviderType defines the type for the "provider_type" enum field.
@@ -168,6 +198,33 @@ func StatusValidator(s Status) error {
 	}
 }
 
+// ProbeStatus defines the type for the "probe_status" enum field.
+type ProbeStatus string
+
+// ProbeStatusHealthy is the default value of the ProbeStatus enum.
+const DefaultProbeStatus = ProbeStatusHealthy
+
+// ProbeStatus values.
+const (
+	ProbeStatusHealthy ProbeStatus = "healthy"
+	ProbeStatusError   ProbeStatus = "error"
+	ProbeStatusStale   ProbeStatus = "stale"
+)
+
+func (ps ProbeStatus) String() string {
+	return string(ps)
+}
+
+// ProbeStatusValidator is a validator for the "probe_status" field enum values. It is called by the builders before save.
+func ProbeStatusValidator(ps ProbeStatus) error {
+	switch ps {
+	case ProbeStatusHealthy, ProbeStatusError, ProbeStatusStale:
+		return nil
+	default:
+		return fmt.Errorf("providerquotastatus: invalid enum value for probe_status field: %q", ps)
+	}
+}
+
 // OrderOption defines the ordering options for the ProviderQuotaStatus queries.
 type OrderOption func(*sql.Selector)
 
@@ -226,6 +283,46 @@ func ByAccountKey(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldAccountKey, opts...).ToFunc()
 }
 
+// ByProbeStatus orders the results by the probe_status field.
+func ByProbeStatus(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldProbeStatus, opts...).ToFunc()
+}
+
+// ByLastProbeAt orders the results by the last_probe_at field.
+func ByLastProbeAt(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldLastProbeAt, opts...).ToFunc()
+}
+
+// ByLastSuccessAt orders the results by the last_success_at field.
+func ByLastSuccessAt(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldLastSuccessAt, opts...).ToFunc()
+}
+
+// ByLastErrorAt orders the results by the last_error_at field.
+func ByLastErrorAt(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldLastErrorAt, opts...).ToFunc()
+}
+
+// ByLastErrorCode orders the results by the last_error_code field.
+func ByLastErrorCode(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldLastErrorCode, opts...).ToFunc()
+}
+
+// ByLastErrorMessage orders the results by the last_error_message field.
+func ByLastErrorMessage(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldLastErrorMessage, opts...).ToFunc()
+}
+
+// ByConsecutiveFailures orders the results by the consecutive_failures field.
+func ByConsecutiveFailures(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldConsecutiveFailures, opts...).ToFunc()
+}
+
+// ByQuotaRecoveryDueAt orders the results by the quota_recovery_due_at field.
+func ByQuotaRecoveryDueAt(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldQuotaRecoveryDueAt, opts...).ToFunc()
+}
+
 // ByChannelField orders the results by channel field.
 func ByChannelField(field string, opts ...sql.OrderTermOption) OrderOption {
 	return func(s *sql.Selector) {
@@ -272,6 +369,24 @@ func (e *Status) UnmarshalGQL(val interface{}) error {
 	*e = Status(str)
 	if err := StatusValidator(*e); err != nil {
 		return fmt.Errorf("%s is not a valid Status", str)
+	}
+	return nil
+}
+
+// MarshalGQL implements graphql.Marshaler interface.
+func (e ProbeStatus) MarshalGQL(w io.Writer) {
+	io.WriteString(w, strconv.Quote(e.String()))
+}
+
+// UnmarshalGQL implements graphql.Unmarshaler interface.
+func (e *ProbeStatus) UnmarshalGQL(val interface{}) error {
+	str, ok := val.(string)
+	if !ok {
+		return fmt.Errorf("enum %T must be a string", val)
+	}
+	*e = ProbeStatus(str)
+	if err := ProbeStatusValidator(*e); err != nil {
+		return fmt.Errorf("%s is not a valid ProbeStatus", str)
 	}
 	return nil
 }

@@ -6173,6 +6173,104 @@ type ProviderQuotaStatusWhereInput struct {
 	AccountKeyEqualFold    *string  `json:"accountKeyEqualFold,omitempty"`
 	AccountKeyContainsFold *string  `json:"accountKeyContainsFold,omitempty"`
 
+	// "probe_status" field predicates.
+	ProbeStatus      *providerquotastatus.ProbeStatus  `json:"probeStatus,omitempty"`
+	ProbeStatusNEQ   *providerquotastatus.ProbeStatus  `json:"probeStatusNEQ,omitempty"`
+	ProbeStatusIn    []providerquotastatus.ProbeStatus `json:"probeStatusIn,omitempty"`
+	ProbeStatusNotIn []providerquotastatus.ProbeStatus `json:"probeStatusNotIn,omitempty"`
+
+	// "last_probe_at" field predicates.
+	LastProbeAt       *time.Time  `json:"lastProbeAt,omitempty"`
+	LastProbeAtNEQ    *time.Time  `json:"lastProbeAtNEQ,omitempty"`
+	LastProbeAtIn     []time.Time `json:"lastProbeAtIn,omitempty"`
+	LastProbeAtNotIn  []time.Time `json:"lastProbeAtNotIn,omitempty"`
+	LastProbeAtGT     *time.Time  `json:"lastProbeAtGT,omitempty"`
+	LastProbeAtGTE    *time.Time  `json:"lastProbeAtGTE,omitempty"`
+	LastProbeAtLT     *time.Time  `json:"lastProbeAtLT,omitempty"`
+	LastProbeAtLTE    *time.Time  `json:"lastProbeAtLTE,omitempty"`
+	LastProbeAtIsNil  bool        `json:"lastProbeAtIsNil,omitempty"`
+	LastProbeAtNotNil bool        `json:"lastProbeAtNotNil,omitempty"`
+
+	// "last_success_at" field predicates.
+	LastSuccessAt       *time.Time  `json:"lastSuccessAt,omitempty"`
+	LastSuccessAtNEQ    *time.Time  `json:"lastSuccessAtNEQ,omitempty"`
+	LastSuccessAtIn     []time.Time `json:"lastSuccessAtIn,omitempty"`
+	LastSuccessAtNotIn  []time.Time `json:"lastSuccessAtNotIn,omitempty"`
+	LastSuccessAtGT     *time.Time  `json:"lastSuccessAtGT,omitempty"`
+	LastSuccessAtGTE    *time.Time  `json:"lastSuccessAtGTE,omitempty"`
+	LastSuccessAtLT     *time.Time  `json:"lastSuccessAtLT,omitempty"`
+	LastSuccessAtLTE    *time.Time  `json:"lastSuccessAtLTE,omitempty"`
+	LastSuccessAtIsNil  bool        `json:"lastSuccessAtIsNil,omitempty"`
+	LastSuccessAtNotNil bool        `json:"lastSuccessAtNotNil,omitempty"`
+
+	// "last_error_at" field predicates.
+	LastErrorAt       *time.Time  `json:"lastErrorAt,omitempty"`
+	LastErrorAtNEQ    *time.Time  `json:"lastErrorAtNEQ,omitempty"`
+	LastErrorAtIn     []time.Time `json:"lastErrorAtIn,omitempty"`
+	LastErrorAtNotIn  []time.Time `json:"lastErrorAtNotIn,omitempty"`
+	LastErrorAtGT     *time.Time  `json:"lastErrorAtGT,omitempty"`
+	LastErrorAtGTE    *time.Time  `json:"lastErrorAtGTE,omitempty"`
+	LastErrorAtLT     *time.Time  `json:"lastErrorAtLT,omitempty"`
+	LastErrorAtLTE    *time.Time  `json:"lastErrorAtLTE,omitempty"`
+	LastErrorAtIsNil  bool        `json:"lastErrorAtIsNil,omitempty"`
+	LastErrorAtNotNil bool        `json:"lastErrorAtNotNil,omitempty"`
+
+	// "last_error_code" field predicates.
+	LastErrorCode             *string  `json:"lastErrorCode,omitempty"`
+	LastErrorCodeNEQ          *string  `json:"lastErrorCodeNEQ,omitempty"`
+	LastErrorCodeIn           []string `json:"lastErrorCodeIn,omitempty"`
+	LastErrorCodeNotIn        []string `json:"lastErrorCodeNotIn,omitempty"`
+	LastErrorCodeGT           *string  `json:"lastErrorCodeGT,omitempty"`
+	LastErrorCodeGTE          *string  `json:"lastErrorCodeGTE,omitempty"`
+	LastErrorCodeLT           *string  `json:"lastErrorCodeLT,omitempty"`
+	LastErrorCodeLTE          *string  `json:"lastErrorCodeLTE,omitempty"`
+	LastErrorCodeContains     *string  `json:"lastErrorCodeContains,omitempty"`
+	LastErrorCodeHasPrefix    *string  `json:"lastErrorCodeHasPrefix,omitempty"`
+	LastErrorCodeHasSuffix    *string  `json:"lastErrorCodeHasSuffix,omitempty"`
+	LastErrorCodeIsNil        bool     `json:"lastErrorCodeIsNil,omitempty"`
+	LastErrorCodeNotNil       bool     `json:"lastErrorCodeNotNil,omitempty"`
+	LastErrorCodeEqualFold    *string  `json:"lastErrorCodeEqualFold,omitempty"`
+	LastErrorCodeContainsFold *string  `json:"lastErrorCodeContainsFold,omitempty"`
+
+	// "last_error_message" field predicates.
+	LastErrorMessage             *string  `json:"lastErrorMessage,omitempty"`
+	LastErrorMessageNEQ          *string  `json:"lastErrorMessageNEQ,omitempty"`
+	LastErrorMessageIn           []string `json:"lastErrorMessageIn,omitempty"`
+	LastErrorMessageNotIn        []string `json:"lastErrorMessageNotIn,omitempty"`
+	LastErrorMessageGT           *string  `json:"lastErrorMessageGT,omitempty"`
+	LastErrorMessageGTE          *string  `json:"lastErrorMessageGTE,omitempty"`
+	LastErrorMessageLT           *string  `json:"lastErrorMessageLT,omitempty"`
+	LastErrorMessageLTE          *string  `json:"lastErrorMessageLTE,omitempty"`
+	LastErrorMessageContains     *string  `json:"lastErrorMessageContains,omitempty"`
+	LastErrorMessageHasPrefix    *string  `json:"lastErrorMessageHasPrefix,omitempty"`
+	LastErrorMessageHasSuffix    *string  `json:"lastErrorMessageHasSuffix,omitempty"`
+	LastErrorMessageIsNil        bool     `json:"lastErrorMessageIsNil,omitempty"`
+	LastErrorMessageNotNil       bool     `json:"lastErrorMessageNotNil,omitempty"`
+	LastErrorMessageEqualFold    *string  `json:"lastErrorMessageEqualFold,omitempty"`
+	LastErrorMessageContainsFold *string  `json:"lastErrorMessageContainsFold,omitempty"`
+
+	// "consecutive_failures" field predicates.
+	ConsecutiveFailures      *int  `json:"consecutiveFailures,omitempty"`
+	ConsecutiveFailuresNEQ   *int  `json:"consecutiveFailuresNEQ,omitempty"`
+	ConsecutiveFailuresIn    []int `json:"consecutiveFailuresIn,omitempty"`
+	ConsecutiveFailuresNotIn []int `json:"consecutiveFailuresNotIn,omitempty"`
+	ConsecutiveFailuresGT    *int  `json:"consecutiveFailuresGT,omitempty"`
+	ConsecutiveFailuresGTE   *int  `json:"consecutiveFailuresGTE,omitempty"`
+	ConsecutiveFailuresLT    *int  `json:"consecutiveFailuresLT,omitempty"`
+	ConsecutiveFailuresLTE   *int  `json:"consecutiveFailuresLTE,omitempty"`
+
+	// "quota_recovery_due_at" field predicates.
+	QuotaRecoveryDueAt       *time.Time  `json:"quotaRecoveryDueAt,omitempty"`
+	QuotaRecoveryDueAtNEQ    *time.Time  `json:"quotaRecoveryDueAtNEQ,omitempty"`
+	QuotaRecoveryDueAtIn     []time.Time `json:"quotaRecoveryDueAtIn,omitempty"`
+	QuotaRecoveryDueAtNotIn  []time.Time `json:"quotaRecoveryDueAtNotIn,omitempty"`
+	QuotaRecoveryDueAtGT     *time.Time  `json:"quotaRecoveryDueAtGT,omitempty"`
+	QuotaRecoveryDueAtGTE    *time.Time  `json:"quotaRecoveryDueAtGTE,omitempty"`
+	QuotaRecoveryDueAtLT     *time.Time  `json:"quotaRecoveryDueAtLT,omitempty"`
+	QuotaRecoveryDueAtLTE    *time.Time  `json:"quotaRecoveryDueAtLTE,omitempty"`
+	QuotaRecoveryDueAtIsNil  bool        `json:"quotaRecoveryDueAtIsNil,omitempty"`
+	QuotaRecoveryDueAtNotNil bool        `json:"quotaRecoveryDueAtNotNil,omitempty"`
+
 	// "channel" edge predicates.
 	HasChannel     *bool                `json:"hasChannel,omitempty"`
 	HasChannelWith []*ChannelWhereInput `json:"hasChannelWith,omitempty"`
@@ -6461,6 +6559,252 @@ func (i *ProviderQuotaStatusWhereInput) P() (predicate.ProviderQuotaStatus, erro
 	}
 	if i.AccountKeyContainsFold != nil {
 		predicates = append(predicates, providerquotastatus.AccountKeyContainsFold(*i.AccountKeyContainsFold))
+	}
+	if i.ProbeStatus != nil {
+		predicates = append(predicates, providerquotastatus.ProbeStatusEQ(*i.ProbeStatus))
+	}
+	if i.ProbeStatusNEQ != nil {
+		predicates = append(predicates, providerquotastatus.ProbeStatusNEQ(*i.ProbeStatusNEQ))
+	}
+	if len(i.ProbeStatusIn) > 0 {
+		predicates = append(predicates, providerquotastatus.ProbeStatusIn(i.ProbeStatusIn...))
+	}
+	if len(i.ProbeStatusNotIn) > 0 {
+		predicates = append(predicates, providerquotastatus.ProbeStatusNotIn(i.ProbeStatusNotIn...))
+	}
+	if i.LastProbeAt != nil {
+		predicates = append(predicates, providerquotastatus.LastProbeAtEQ(*i.LastProbeAt))
+	}
+	if i.LastProbeAtNEQ != nil {
+		predicates = append(predicates, providerquotastatus.LastProbeAtNEQ(*i.LastProbeAtNEQ))
+	}
+	if len(i.LastProbeAtIn) > 0 {
+		predicates = append(predicates, providerquotastatus.LastProbeAtIn(i.LastProbeAtIn...))
+	}
+	if len(i.LastProbeAtNotIn) > 0 {
+		predicates = append(predicates, providerquotastatus.LastProbeAtNotIn(i.LastProbeAtNotIn...))
+	}
+	if i.LastProbeAtGT != nil {
+		predicates = append(predicates, providerquotastatus.LastProbeAtGT(*i.LastProbeAtGT))
+	}
+	if i.LastProbeAtGTE != nil {
+		predicates = append(predicates, providerquotastatus.LastProbeAtGTE(*i.LastProbeAtGTE))
+	}
+	if i.LastProbeAtLT != nil {
+		predicates = append(predicates, providerquotastatus.LastProbeAtLT(*i.LastProbeAtLT))
+	}
+	if i.LastProbeAtLTE != nil {
+		predicates = append(predicates, providerquotastatus.LastProbeAtLTE(*i.LastProbeAtLTE))
+	}
+	if i.LastProbeAtIsNil {
+		predicates = append(predicates, providerquotastatus.LastProbeAtIsNil())
+	}
+	if i.LastProbeAtNotNil {
+		predicates = append(predicates, providerquotastatus.LastProbeAtNotNil())
+	}
+	if i.LastSuccessAt != nil {
+		predicates = append(predicates, providerquotastatus.LastSuccessAtEQ(*i.LastSuccessAt))
+	}
+	if i.LastSuccessAtNEQ != nil {
+		predicates = append(predicates, providerquotastatus.LastSuccessAtNEQ(*i.LastSuccessAtNEQ))
+	}
+	if len(i.LastSuccessAtIn) > 0 {
+		predicates = append(predicates, providerquotastatus.LastSuccessAtIn(i.LastSuccessAtIn...))
+	}
+	if len(i.LastSuccessAtNotIn) > 0 {
+		predicates = append(predicates, providerquotastatus.LastSuccessAtNotIn(i.LastSuccessAtNotIn...))
+	}
+	if i.LastSuccessAtGT != nil {
+		predicates = append(predicates, providerquotastatus.LastSuccessAtGT(*i.LastSuccessAtGT))
+	}
+	if i.LastSuccessAtGTE != nil {
+		predicates = append(predicates, providerquotastatus.LastSuccessAtGTE(*i.LastSuccessAtGTE))
+	}
+	if i.LastSuccessAtLT != nil {
+		predicates = append(predicates, providerquotastatus.LastSuccessAtLT(*i.LastSuccessAtLT))
+	}
+	if i.LastSuccessAtLTE != nil {
+		predicates = append(predicates, providerquotastatus.LastSuccessAtLTE(*i.LastSuccessAtLTE))
+	}
+	if i.LastSuccessAtIsNil {
+		predicates = append(predicates, providerquotastatus.LastSuccessAtIsNil())
+	}
+	if i.LastSuccessAtNotNil {
+		predicates = append(predicates, providerquotastatus.LastSuccessAtNotNil())
+	}
+	if i.LastErrorAt != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorAtEQ(*i.LastErrorAt))
+	}
+	if i.LastErrorAtNEQ != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorAtNEQ(*i.LastErrorAtNEQ))
+	}
+	if len(i.LastErrorAtIn) > 0 {
+		predicates = append(predicates, providerquotastatus.LastErrorAtIn(i.LastErrorAtIn...))
+	}
+	if len(i.LastErrorAtNotIn) > 0 {
+		predicates = append(predicates, providerquotastatus.LastErrorAtNotIn(i.LastErrorAtNotIn...))
+	}
+	if i.LastErrorAtGT != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorAtGT(*i.LastErrorAtGT))
+	}
+	if i.LastErrorAtGTE != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorAtGTE(*i.LastErrorAtGTE))
+	}
+	if i.LastErrorAtLT != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorAtLT(*i.LastErrorAtLT))
+	}
+	if i.LastErrorAtLTE != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorAtLTE(*i.LastErrorAtLTE))
+	}
+	if i.LastErrorAtIsNil {
+		predicates = append(predicates, providerquotastatus.LastErrorAtIsNil())
+	}
+	if i.LastErrorAtNotNil {
+		predicates = append(predicates, providerquotastatus.LastErrorAtNotNil())
+	}
+	if i.LastErrorCode != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorCodeEQ(*i.LastErrorCode))
+	}
+	if i.LastErrorCodeNEQ != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorCodeNEQ(*i.LastErrorCodeNEQ))
+	}
+	if len(i.LastErrorCodeIn) > 0 {
+		predicates = append(predicates, providerquotastatus.LastErrorCodeIn(i.LastErrorCodeIn...))
+	}
+	if len(i.LastErrorCodeNotIn) > 0 {
+		predicates = append(predicates, providerquotastatus.LastErrorCodeNotIn(i.LastErrorCodeNotIn...))
+	}
+	if i.LastErrorCodeGT != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorCodeGT(*i.LastErrorCodeGT))
+	}
+	if i.LastErrorCodeGTE != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorCodeGTE(*i.LastErrorCodeGTE))
+	}
+	if i.LastErrorCodeLT != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorCodeLT(*i.LastErrorCodeLT))
+	}
+	if i.LastErrorCodeLTE != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorCodeLTE(*i.LastErrorCodeLTE))
+	}
+	if i.LastErrorCodeContains != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorCodeContains(*i.LastErrorCodeContains))
+	}
+	if i.LastErrorCodeHasPrefix != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorCodeHasPrefix(*i.LastErrorCodeHasPrefix))
+	}
+	if i.LastErrorCodeHasSuffix != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorCodeHasSuffix(*i.LastErrorCodeHasSuffix))
+	}
+	if i.LastErrorCodeIsNil {
+		predicates = append(predicates, providerquotastatus.LastErrorCodeIsNil())
+	}
+	if i.LastErrorCodeNotNil {
+		predicates = append(predicates, providerquotastatus.LastErrorCodeNotNil())
+	}
+	if i.LastErrorCodeEqualFold != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorCodeEqualFold(*i.LastErrorCodeEqualFold))
+	}
+	if i.LastErrorCodeContainsFold != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorCodeContainsFold(*i.LastErrorCodeContainsFold))
+	}
+	if i.LastErrorMessage != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorMessageEQ(*i.LastErrorMessage))
+	}
+	if i.LastErrorMessageNEQ != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorMessageNEQ(*i.LastErrorMessageNEQ))
+	}
+	if len(i.LastErrorMessageIn) > 0 {
+		predicates = append(predicates, providerquotastatus.LastErrorMessageIn(i.LastErrorMessageIn...))
+	}
+	if len(i.LastErrorMessageNotIn) > 0 {
+		predicates = append(predicates, providerquotastatus.LastErrorMessageNotIn(i.LastErrorMessageNotIn...))
+	}
+	if i.LastErrorMessageGT != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorMessageGT(*i.LastErrorMessageGT))
+	}
+	if i.LastErrorMessageGTE != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorMessageGTE(*i.LastErrorMessageGTE))
+	}
+	if i.LastErrorMessageLT != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorMessageLT(*i.LastErrorMessageLT))
+	}
+	if i.LastErrorMessageLTE != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorMessageLTE(*i.LastErrorMessageLTE))
+	}
+	if i.LastErrorMessageContains != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorMessageContains(*i.LastErrorMessageContains))
+	}
+	if i.LastErrorMessageHasPrefix != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorMessageHasPrefix(*i.LastErrorMessageHasPrefix))
+	}
+	if i.LastErrorMessageHasSuffix != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorMessageHasSuffix(*i.LastErrorMessageHasSuffix))
+	}
+	if i.LastErrorMessageIsNil {
+		predicates = append(predicates, providerquotastatus.LastErrorMessageIsNil())
+	}
+	if i.LastErrorMessageNotNil {
+		predicates = append(predicates, providerquotastatus.LastErrorMessageNotNil())
+	}
+	if i.LastErrorMessageEqualFold != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorMessageEqualFold(*i.LastErrorMessageEqualFold))
+	}
+	if i.LastErrorMessageContainsFold != nil {
+		predicates = append(predicates, providerquotastatus.LastErrorMessageContainsFold(*i.LastErrorMessageContainsFold))
+	}
+	if i.ConsecutiveFailures != nil {
+		predicates = append(predicates, providerquotastatus.ConsecutiveFailuresEQ(*i.ConsecutiveFailures))
+	}
+	if i.ConsecutiveFailuresNEQ != nil {
+		predicates = append(predicates, providerquotastatus.ConsecutiveFailuresNEQ(*i.ConsecutiveFailuresNEQ))
+	}
+	if len(i.ConsecutiveFailuresIn) > 0 {
+		predicates = append(predicates, providerquotastatus.ConsecutiveFailuresIn(i.ConsecutiveFailuresIn...))
+	}
+	if len(i.ConsecutiveFailuresNotIn) > 0 {
+		predicates = append(predicates, providerquotastatus.ConsecutiveFailuresNotIn(i.ConsecutiveFailuresNotIn...))
+	}
+	if i.ConsecutiveFailuresGT != nil {
+		predicates = append(predicates, providerquotastatus.ConsecutiveFailuresGT(*i.ConsecutiveFailuresGT))
+	}
+	if i.ConsecutiveFailuresGTE != nil {
+		predicates = append(predicates, providerquotastatus.ConsecutiveFailuresGTE(*i.ConsecutiveFailuresGTE))
+	}
+	if i.ConsecutiveFailuresLT != nil {
+		predicates = append(predicates, providerquotastatus.ConsecutiveFailuresLT(*i.ConsecutiveFailuresLT))
+	}
+	if i.ConsecutiveFailuresLTE != nil {
+		predicates = append(predicates, providerquotastatus.ConsecutiveFailuresLTE(*i.ConsecutiveFailuresLTE))
+	}
+	if i.QuotaRecoveryDueAt != nil {
+		predicates = append(predicates, providerquotastatus.QuotaRecoveryDueAtEQ(*i.QuotaRecoveryDueAt))
+	}
+	if i.QuotaRecoveryDueAtNEQ != nil {
+		predicates = append(predicates, providerquotastatus.QuotaRecoveryDueAtNEQ(*i.QuotaRecoveryDueAtNEQ))
+	}
+	if len(i.QuotaRecoveryDueAtIn) > 0 {
+		predicates = append(predicates, providerquotastatus.QuotaRecoveryDueAtIn(i.QuotaRecoveryDueAtIn...))
+	}
+	if len(i.QuotaRecoveryDueAtNotIn) > 0 {
+		predicates = append(predicates, providerquotastatus.QuotaRecoveryDueAtNotIn(i.QuotaRecoveryDueAtNotIn...))
+	}
+	if i.QuotaRecoveryDueAtGT != nil {
+		predicates = append(predicates, providerquotastatus.QuotaRecoveryDueAtGT(*i.QuotaRecoveryDueAtGT))
+	}
+	if i.QuotaRecoveryDueAtGTE != nil {
+		predicates = append(predicates, providerquotastatus.QuotaRecoveryDueAtGTE(*i.QuotaRecoveryDueAtGTE))
+	}
+	if i.QuotaRecoveryDueAtLT != nil {
+		predicates = append(predicates, providerquotastatus.QuotaRecoveryDueAtLT(*i.QuotaRecoveryDueAtLT))
+	}
+	if i.QuotaRecoveryDueAtLTE != nil {
+		predicates = append(predicates, providerquotastatus.QuotaRecoveryDueAtLTE(*i.QuotaRecoveryDueAtLTE))
+	}
+	if i.QuotaRecoveryDueAtIsNil {
+		predicates = append(predicates, providerquotastatus.QuotaRecoveryDueAtIsNil())
+	}
+	if i.QuotaRecoveryDueAtNotNil {
+		predicates = append(predicates, providerquotastatus.QuotaRecoveryDueAtNotNil())
 	}
 
 	if i.HasChannel != nil {

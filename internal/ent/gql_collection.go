@@ -3404,6 +3404,46 @@ func (_q *ProviderQuotaStatusQuery) collectField(ctx context.Context, oneNode bo
 				selectedFields = append(selectedFields, providerquotastatus.FieldAccountKey)
 				fieldSeen[providerquotastatus.FieldAccountKey] = struct{}{}
 			}
+		case "probeStatus":
+			if _, ok := fieldSeen[providerquotastatus.FieldProbeStatus]; !ok {
+				selectedFields = append(selectedFields, providerquotastatus.FieldProbeStatus)
+				fieldSeen[providerquotastatus.FieldProbeStatus] = struct{}{}
+			}
+		case "lastProbeAt":
+			if _, ok := fieldSeen[providerquotastatus.FieldLastProbeAt]; !ok {
+				selectedFields = append(selectedFields, providerquotastatus.FieldLastProbeAt)
+				fieldSeen[providerquotastatus.FieldLastProbeAt] = struct{}{}
+			}
+		case "lastSuccessAt":
+			if _, ok := fieldSeen[providerquotastatus.FieldLastSuccessAt]; !ok {
+				selectedFields = append(selectedFields, providerquotastatus.FieldLastSuccessAt)
+				fieldSeen[providerquotastatus.FieldLastSuccessAt] = struct{}{}
+			}
+		case "lastErrorAt":
+			if _, ok := fieldSeen[providerquotastatus.FieldLastErrorAt]; !ok {
+				selectedFields = append(selectedFields, providerquotastatus.FieldLastErrorAt)
+				fieldSeen[providerquotastatus.FieldLastErrorAt] = struct{}{}
+			}
+		case "lastErrorCode":
+			if _, ok := fieldSeen[providerquotastatus.FieldLastErrorCode]; !ok {
+				selectedFields = append(selectedFields, providerquotastatus.FieldLastErrorCode)
+				fieldSeen[providerquotastatus.FieldLastErrorCode] = struct{}{}
+			}
+		case "lastErrorMessage":
+			if _, ok := fieldSeen[providerquotastatus.FieldLastErrorMessage]; !ok {
+				selectedFields = append(selectedFields, providerquotastatus.FieldLastErrorMessage)
+				fieldSeen[providerquotastatus.FieldLastErrorMessage] = struct{}{}
+			}
+		case "consecutiveFailures":
+			if _, ok := fieldSeen[providerquotastatus.FieldConsecutiveFailures]; !ok {
+				selectedFields = append(selectedFields, providerquotastatus.FieldConsecutiveFailures)
+				fieldSeen[providerquotastatus.FieldConsecutiveFailures] = struct{}{}
+			}
+		case "quotaRecoveryDueAt":
+			if _, ok := fieldSeen[providerquotastatus.FieldQuotaRecoveryDueAt]; !ok {
+				selectedFields = append(selectedFields, providerquotastatus.FieldQuotaRecoveryDueAt)
+				fieldSeen[providerquotastatus.FieldQuotaRecoveryDueAt] = struct{}{}
+			}
 		case "id":
 		case "__typename":
 		default:

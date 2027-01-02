@@ -41,6 +41,22 @@ type ProviderQuotaStatus struct {
 	NextCheckAt time.Time `json:"next_check_at,omitempty"`
 	// Quota account identity shared by channels drawing from the same provider account (e.g. the same ZenMux management key). Empty means the channel has its own quota account. Never stores the raw credential.
 	AccountKey string `json:"account_key,omitempty"`
+	// Health of the latest quota probe: healthy, error, stale
+	ProbeStatus providerquotastatus.ProbeStatus `json:"probe_status,omitempty"`
+	// Timestamp of the latest quota probe attempt
+	LastProbeAt *time.Time `json:"last_probe_at,omitempty"`
+	// Timestamp of the latest successful quota probe
+	LastSuccessAt *time.Time `json:"last_success_at,omitempty"`
+	// Timestamp of the latest failed quota probe
+	LastErrorAt *time.Time `json:"last_error_at,omitempty"`
+	// Stable error code from the latest failed quota probe
+	LastErrorCode string `json:"last_error_code,omitempty"`
+	// Sanitized short error message from the latest failed quota probe
+	LastErrorMessage string `json:"last_error_message,omitempty"`
+	// Consecutive quota probe failure count for exponential backoff
+	ConsecutiveFailures int `json:"consecutive_failures,omitempty"`
+	// Earliest future reset timestamp among still-exhausted windows for active recovery probing
+	QuotaRecoveryDueAt *time.Time `json:"quota_recovery_due_at,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
 	// The values are being populated by the ProviderQuotaStatusQuery when eager-loading is set.
 	Edges        ProviderQuotaStatusEdges `json:"edges"`
@@ -78,11 +94,11 @@ func (*ProviderQuotaStatus) scanValues(columns []string) ([]any, error) {
 			values[i] = new([]byte)
 		case providerquotastatus.FieldReady:
 			values[i] = new(sql.NullBool)
-		case providerquotastatus.FieldID, providerquotastatus.FieldDeletedAt, providerquotastatus.FieldChannelID:
+		case providerquotastatus.FieldID, providerquotastatus.FieldDeletedAt, providerquotastatus.FieldChannelID, providerquotastatus.FieldConsecutiveFailures:
 			values[i] = new(sql.NullInt64)
-		case providerquotastatus.FieldProviderType, providerquotastatus.FieldStatus, providerquotastatus.FieldAccountKey:
+		case providerquotastatus.FieldProviderType, providerquotastatus.FieldStatus, providerquotastatus.FieldAccountKey, providerquotastatus.FieldProbeStatus, providerquotastatus.FieldLastErrorCode, providerquotastatus.FieldLastErrorMessage:
 			values[i] = new(sql.NullString)
-		case providerquotastatus.FieldCreatedAt, providerquotastatus.FieldUpdatedAt, providerquotastatus.FieldNextResetAt, providerquotastatus.FieldNextCheckAt:
+		case providerquotastatus.FieldCreatedAt, providerquotastatus.FieldUpdatedAt, providerquotastatus.FieldNextResetAt, providerquotastatus.FieldNextCheckAt, providerquotastatus.FieldLastProbeAt, providerquotastatus.FieldLastSuccessAt, providerquotastatus.FieldLastErrorAt, providerquotastatus.FieldQuotaRecoveryDueAt:
 			values[i] = new(sql.NullTime)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -174,6 +190,58 @@ func (_m *ProviderQuotaStatus) assignValues(columns []string, values []any) erro
 			} else if value.Valid {
 				_m.AccountKey = value.String
 			}
+		case providerquotastatus.FieldProbeStatus:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field probe_status", values[i])
+			} else if value.Valid {
+				_m.ProbeStatus = providerquotastatus.ProbeStatus(value.String)
+			}
+		case providerquotastatus.FieldLastProbeAt:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field last_probe_at", values[i])
+			} else if value.Valid {
+				_m.LastProbeAt = new(time.Time)
+				*_m.LastProbeAt = value.Time
+			}
+		case providerquotastatus.FieldLastSuccessAt:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field last_success_at", values[i])
+			} else if value.Valid {
+				_m.LastSuccessAt = new(time.Time)
+				*_m.LastSuccessAt = value.Time
+			}
+		case providerquotastatus.FieldLastErrorAt:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field last_error_at", values[i])
+			} else if value.Valid {
+				_m.LastErrorAt = new(time.Time)
+				*_m.LastErrorAt = value.Time
+			}
+		case providerquotastatus.FieldLastErrorCode:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field last_error_code", values[i])
+			} else if value.Valid {
+				_m.LastErrorCode = value.String
+			}
+		case providerquotastatus.FieldLastErrorMessage:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field last_error_message", values[i])
+			} else if value.Valid {
+				_m.LastErrorMessage = value.String
+			}
+		case providerquotastatus.FieldConsecutiveFailures:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field consecutive_failures", values[i])
+			} else if value.Valid {
+				_m.ConsecutiveFailures = int(value.Int64)
+			}
+		case providerquotastatus.FieldQuotaRecoveryDueAt:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field quota_recovery_due_at", values[i])
+			} else if value.Valid {
+				_m.QuotaRecoveryDueAt = new(time.Time)
+				*_m.QuotaRecoveryDueAt = value.Time
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -249,6 +317,38 @@ func (_m *ProviderQuotaStatus) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("account_key=")
 	builder.WriteString(_m.AccountKey)
+	builder.WriteString(", ")
+	builder.WriteString("probe_status=")
+	builder.WriteString(fmt.Sprintf("%v", _m.ProbeStatus))
+	builder.WriteString(", ")
+	if v := _m.LastProbeAt; v != nil {
+		builder.WriteString("last_probe_at=")
+		builder.WriteString(v.Format(time.ANSIC))
+	}
+	builder.WriteString(", ")
+	if v := _m.LastSuccessAt; v != nil {
+		builder.WriteString("last_success_at=")
+		builder.WriteString(v.Format(time.ANSIC))
+	}
+	builder.WriteString(", ")
+	if v := _m.LastErrorAt; v != nil {
+		builder.WriteString("last_error_at=")
+		builder.WriteString(v.Format(time.ANSIC))
+	}
+	builder.WriteString(", ")
+	builder.WriteString("last_error_code=")
+	builder.WriteString(_m.LastErrorCode)
+	builder.WriteString(", ")
+	builder.WriteString("last_error_message=")
+	builder.WriteString(_m.LastErrorMessage)
+	builder.WriteString(", ")
+	builder.WriteString("consecutive_failures=")
+	builder.WriteString(fmt.Sprintf("%v", _m.ConsecutiveFailures))
+	builder.WriteString(", ")
+	if v := _m.QuotaRecoveryDueAt; v != nil {
+		builder.WriteString("quota_recovery_due_at=")
+		builder.WriteString(v.Format(time.ANSIC))
+	}
 	builder.WriteByte(')')
 	return builder.String()
 }

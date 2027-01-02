@@ -654,6 +654,14 @@ var (
 		{Name: "ready", Type: field.TypeBool, Default: true},
 		{Name: "next_check_at", Type: field.TypeTime},
 		{Name: "account_key", Type: field.TypeString, Nullable: true, Default: ""},
+		{Name: "probe_status", Type: field.TypeEnum, Enums: []string{"healthy", "error", "stale"}, Default: "healthy"},
+		{Name: "last_probe_at", Type: field.TypeTime, Nullable: true},
+		{Name: "last_success_at", Type: field.TypeTime, Nullable: true},
+		{Name: "last_error_at", Type: field.TypeTime, Nullable: true},
+		{Name: "last_error_code", Type: field.TypeString, Nullable: true, Default: ""},
+		{Name: "last_error_message", Type: field.TypeString, Nullable: true, Default: ""},
+		{Name: "consecutive_failures", Type: field.TypeInt, Default: 0},
+		{Name: "quota_recovery_due_at", Type: field.TypeTime, Nullable: true},
 		{Name: "channel_id", Type: field.TypeInt, Unique: true},
 	}
 	// ProviderQuotaStatusTable holds the schema information for the "provider_quota_status" table.
@@ -664,7 +672,7 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "provider_quota_status_channels_provider_quota_status",
-				Columns:    []*schema.Column{ProviderQuotaStatusColumns[11]},
+				Columns:    []*schema.Column{ProviderQuotaStatusColumns[19]},
 				RefColumns: []*schema.Column{ChannelsColumns[0]},
 				OnDelete:   schema.NoAction,
 			},
@@ -673,7 +681,7 @@ var (
 			{
 				Name:    "providerquotastatus_channel_id",
 				Unique:  true,
-				Columns: []*schema.Column{ProviderQuotaStatusColumns[11]},
+				Columns: []*schema.Column{ProviderQuotaStatusColumns[19]},
 			},
 			{
 				Name:    "providerquotastatus_next_check_at",

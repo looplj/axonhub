@@ -51,6 +51,37 @@ func (ProviderQuotaStatus) Fields() []ent.Field {
 			Optional().
 			Default("").
 			Comment("Quota account identity shared by channels drawing from the same provider account (e.g. the same ZenMux management key). Empty means the channel has its own quota account. Never stores the raw credential."),
+		field.Enum("probe_status").
+			Values("healthy", "error", "stale").
+			Default("healthy").
+			Comment("Health of the latest quota probe: healthy, error, stale"),
+		field.Time("last_probe_at").
+			Optional().
+			Nillable().
+			Comment("Timestamp of the latest quota probe attempt"),
+		field.Time("last_success_at").
+			Optional().
+			Nillable().
+			Comment("Timestamp of the latest successful quota probe"),
+		field.Time("last_error_at").
+			Optional().
+			Nillable().
+			Comment("Timestamp of the latest failed quota probe"),
+		field.String("last_error_code").
+			Optional().
+			Default("").
+			Comment("Stable error code from the latest failed quota probe"),
+		field.String("last_error_message").
+			Optional().
+			Default("").
+			Comment("Sanitized short error message from the latest failed quota probe"),
+		field.Int("consecutive_failures").
+			Default(0).
+			Comment("Consecutive quota probe failure count for exponential backoff"),
+		field.Time("quota_recovery_due_at").
+			Optional().
+			Nillable().
+			Comment("Earliest future reset timestamp among still-exhausted windows for active recovery probing"),
 	}
 }
 

@@ -137,6 +137,118 @@ func (_c *ProviderQuotaStatusCreate) SetNillableAccountKey(v *string) *ProviderQ
 	return _c
 }
 
+// SetProbeStatus sets the "probe_status" field.
+func (_c *ProviderQuotaStatusCreate) SetProbeStatus(v providerquotastatus.ProbeStatus) *ProviderQuotaStatusCreate {
+	_c.mutation.SetProbeStatus(v)
+	return _c
+}
+
+// SetNillableProbeStatus sets the "probe_status" field if the given value is not nil.
+func (_c *ProviderQuotaStatusCreate) SetNillableProbeStatus(v *providerquotastatus.ProbeStatus) *ProviderQuotaStatusCreate {
+	if v != nil {
+		_c.SetProbeStatus(*v)
+	}
+	return _c
+}
+
+// SetLastProbeAt sets the "last_probe_at" field.
+func (_c *ProviderQuotaStatusCreate) SetLastProbeAt(v time.Time) *ProviderQuotaStatusCreate {
+	_c.mutation.SetLastProbeAt(v)
+	return _c
+}
+
+// SetNillableLastProbeAt sets the "last_probe_at" field if the given value is not nil.
+func (_c *ProviderQuotaStatusCreate) SetNillableLastProbeAt(v *time.Time) *ProviderQuotaStatusCreate {
+	if v != nil {
+		_c.SetLastProbeAt(*v)
+	}
+	return _c
+}
+
+// SetLastSuccessAt sets the "last_success_at" field.
+func (_c *ProviderQuotaStatusCreate) SetLastSuccessAt(v time.Time) *ProviderQuotaStatusCreate {
+	_c.mutation.SetLastSuccessAt(v)
+	return _c
+}
+
+// SetNillableLastSuccessAt sets the "last_success_at" field if the given value is not nil.
+func (_c *ProviderQuotaStatusCreate) SetNillableLastSuccessAt(v *time.Time) *ProviderQuotaStatusCreate {
+	if v != nil {
+		_c.SetLastSuccessAt(*v)
+	}
+	return _c
+}
+
+// SetLastErrorAt sets the "last_error_at" field.
+func (_c *ProviderQuotaStatusCreate) SetLastErrorAt(v time.Time) *ProviderQuotaStatusCreate {
+	_c.mutation.SetLastErrorAt(v)
+	return _c
+}
+
+// SetNillableLastErrorAt sets the "last_error_at" field if the given value is not nil.
+func (_c *ProviderQuotaStatusCreate) SetNillableLastErrorAt(v *time.Time) *ProviderQuotaStatusCreate {
+	if v != nil {
+		_c.SetLastErrorAt(*v)
+	}
+	return _c
+}
+
+// SetLastErrorCode sets the "last_error_code" field.
+func (_c *ProviderQuotaStatusCreate) SetLastErrorCode(v string) *ProviderQuotaStatusCreate {
+	_c.mutation.SetLastErrorCode(v)
+	return _c
+}
+
+// SetNillableLastErrorCode sets the "last_error_code" field if the given value is not nil.
+func (_c *ProviderQuotaStatusCreate) SetNillableLastErrorCode(v *string) *ProviderQuotaStatusCreate {
+	if v != nil {
+		_c.SetLastErrorCode(*v)
+	}
+	return _c
+}
+
+// SetLastErrorMessage sets the "last_error_message" field.
+func (_c *ProviderQuotaStatusCreate) SetLastErrorMessage(v string) *ProviderQuotaStatusCreate {
+	_c.mutation.SetLastErrorMessage(v)
+	return _c
+}
+
+// SetNillableLastErrorMessage sets the "last_error_message" field if the given value is not nil.
+func (_c *ProviderQuotaStatusCreate) SetNillableLastErrorMessage(v *string) *ProviderQuotaStatusCreate {
+	if v != nil {
+		_c.SetLastErrorMessage(*v)
+	}
+	return _c
+}
+
+// SetConsecutiveFailures sets the "consecutive_failures" field.
+func (_c *ProviderQuotaStatusCreate) SetConsecutiveFailures(v int) *ProviderQuotaStatusCreate {
+	_c.mutation.SetConsecutiveFailures(v)
+	return _c
+}
+
+// SetNillableConsecutiveFailures sets the "consecutive_failures" field if the given value is not nil.
+func (_c *ProviderQuotaStatusCreate) SetNillableConsecutiveFailures(v *int) *ProviderQuotaStatusCreate {
+	if v != nil {
+		_c.SetConsecutiveFailures(*v)
+	}
+	return _c
+}
+
+// SetQuotaRecoveryDueAt sets the "quota_recovery_due_at" field.
+func (_c *ProviderQuotaStatusCreate) SetQuotaRecoveryDueAt(v time.Time) *ProviderQuotaStatusCreate {
+	_c.mutation.SetQuotaRecoveryDueAt(v)
+	return _c
+}
+
+// SetNillableQuotaRecoveryDueAt sets the "quota_recovery_due_at" field if the given value is not nil.
+func (_c *ProviderQuotaStatusCreate) SetNillableQuotaRecoveryDueAt(v *time.Time) *ProviderQuotaStatusCreate {
+	if v != nil {
+		_c.SetQuotaRecoveryDueAt(*v)
+	}
+	return _c
+}
+
 // SetChannel sets the "channel" edge to the Channel entity.
 func (_c *ProviderQuotaStatusCreate) SetChannel(v *Channel) *ProviderQuotaStatusCreate {
 	return _c.SetChannelID(v.ID)
@@ -205,6 +317,22 @@ func (_c *ProviderQuotaStatusCreate) defaults() error {
 		v := providerquotastatus.DefaultAccountKey
 		_c.mutation.SetAccountKey(v)
 	}
+	if _, ok := _c.mutation.ProbeStatus(); !ok {
+		v := providerquotastatus.DefaultProbeStatus
+		_c.mutation.SetProbeStatus(v)
+	}
+	if _, ok := _c.mutation.LastErrorCode(); !ok {
+		v := providerquotastatus.DefaultLastErrorCode
+		_c.mutation.SetLastErrorCode(v)
+	}
+	if _, ok := _c.mutation.LastErrorMessage(); !ok {
+		v := providerquotastatus.DefaultLastErrorMessage
+		_c.mutation.SetLastErrorMessage(v)
+	}
+	if _, ok := _c.mutation.ConsecutiveFailures(); !ok {
+		v := providerquotastatus.DefaultConsecutiveFailures
+		_c.mutation.SetConsecutiveFailures(v)
+	}
 	return nil
 }
 
@@ -240,6 +368,17 @@ func (_c *ProviderQuotaStatusCreate) check() error {
 	}
 	if _, ok := _c.mutation.NextCheckAt(); !ok {
 		return &ValidationError{Name: "next_check_at", err: errors.New(`ent: missing required field "ProviderQuotaStatus.next_check_at"`)}
+	}
+	if _, ok := _c.mutation.ProbeStatus(); !ok {
+		return &ValidationError{Name: "probe_status", err: errors.New(`ent: missing required field "ProviderQuotaStatus.probe_status"`)}
+	}
+	if v, ok := _c.mutation.ProbeStatus(); ok {
+		if err := providerquotastatus.ProbeStatusValidator(v); err != nil {
+			return &ValidationError{Name: "probe_status", err: fmt.Errorf(`ent: validator failed for field "ProviderQuotaStatus.probe_status": %w`, err)}
+		}
+	}
+	if _, ok := _c.mutation.ConsecutiveFailures(); !ok {
+		return &ValidationError{Name: "consecutive_failures", err: errors.New(`ent: missing required field "ProviderQuotaStatus.consecutive_failures"`)}
 	}
 	if len(_c.mutation.ChannelIDs()) == 0 {
 		return &ValidationError{Name: "channel", err: errors.New(`ent: missing required edge "ProviderQuotaStatus.channel"`)}
@@ -310,6 +449,38 @@ func (_c *ProviderQuotaStatusCreate) createSpec() (*ProviderQuotaStatus, *sqlgra
 	if value, ok := _c.mutation.AccountKey(); ok {
 		_spec.SetField(providerquotastatus.FieldAccountKey, field.TypeString, value)
 		_node.AccountKey = value
+	}
+	if value, ok := _c.mutation.ProbeStatus(); ok {
+		_spec.SetField(providerquotastatus.FieldProbeStatus, field.TypeEnum, value)
+		_node.ProbeStatus = value
+	}
+	if value, ok := _c.mutation.LastProbeAt(); ok {
+		_spec.SetField(providerquotastatus.FieldLastProbeAt, field.TypeTime, value)
+		_node.LastProbeAt = &value
+	}
+	if value, ok := _c.mutation.LastSuccessAt(); ok {
+		_spec.SetField(providerquotastatus.FieldLastSuccessAt, field.TypeTime, value)
+		_node.LastSuccessAt = &value
+	}
+	if value, ok := _c.mutation.LastErrorAt(); ok {
+		_spec.SetField(providerquotastatus.FieldLastErrorAt, field.TypeTime, value)
+		_node.LastErrorAt = &value
+	}
+	if value, ok := _c.mutation.LastErrorCode(); ok {
+		_spec.SetField(providerquotastatus.FieldLastErrorCode, field.TypeString, value)
+		_node.LastErrorCode = value
+	}
+	if value, ok := _c.mutation.LastErrorMessage(); ok {
+		_spec.SetField(providerquotastatus.FieldLastErrorMessage, field.TypeString, value)
+		_node.LastErrorMessage = value
+	}
+	if value, ok := _c.mutation.ConsecutiveFailures(); ok {
+		_spec.SetField(providerquotastatus.FieldConsecutiveFailures, field.TypeInt, value)
+		_node.ConsecutiveFailures = value
+	}
+	if value, ok := _c.mutation.QuotaRecoveryDueAt(); ok {
+		_spec.SetField(providerquotastatus.FieldQuotaRecoveryDueAt, field.TypeTime, value)
+		_node.QuotaRecoveryDueAt = &value
 	}
 	if nodes := _c.mutation.ChannelIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{
@@ -506,6 +677,144 @@ func (u *ProviderQuotaStatusUpsert) ClearAccountKey() *ProviderQuotaStatusUpsert
 	return u
 }
 
+// SetProbeStatus sets the "probe_status" field.
+func (u *ProviderQuotaStatusUpsert) SetProbeStatus(v providerquotastatus.ProbeStatus) *ProviderQuotaStatusUpsert {
+	u.Set(providerquotastatus.FieldProbeStatus, v)
+	return u
+}
+
+// UpdateProbeStatus sets the "probe_status" field to the value that was provided on create.
+func (u *ProviderQuotaStatusUpsert) UpdateProbeStatus() *ProviderQuotaStatusUpsert {
+	u.SetExcluded(providerquotastatus.FieldProbeStatus)
+	return u
+}
+
+// SetLastProbeAt sets the "last_probe_at" field.
+func (u *ProviderQuotaStatusUpsert) SetLastProbeAt(v time.Time) *ProviderQuotaStatusUpsert {
+	u.Set(providerquotastatus.FieldLastProbeAt, v)
+	return u
+}
+
+// UpdateLastProbeAt sets the "last_probe_at" field to the value that was provided on create.
+func (u *ProviderQuotaStatusUpsert) UpdateLastProbeAt() *ProviderQuotaStatusUpsert {
+	u.SetExcluded(providerquotastatus.FieldLastProbeAt)
+	return u
+}
+
+// ClearLastProbeAt clears the value of the "last_probe_at" field.
+func (u *ProviderQuotaStatusUpsert) ClearLastProbeAt() *ProviderQuotaStatusUpsert {
+	u.SetNull(providerquotastatus.FieldLastProbeAt)
+	return u
+}
+
+// SetLastSuccessAt sets the "last_success_at" field.
+func (u *ProviderQuotaStatusUpsert) SetLastSuccessAt(v time.Time) *ProviderQuotaStatusUpsert {
+	u.Set(providerquotastatus.FieldLastSuccessAt, v)
+	return u
+}
+
+// UpdateLastSuccessAt sets the "last_success_at" field to the value that was provided on create.
+func (u *ProviderQuotaStatusUpsert) UpdateLastSuccessAt() *ProviderQuotaStatusUpsert {
+	u.SetExcluded(providerquotastatus.FieldLastSuccessAt)
+	return u
+}
+
+// ClearLastSuccessAt clears the value of the "last_success_at" field.
+func (u *ProviderQuotaStatusUpsert) ClearLastSuccessAt() *ProviderQuotaStatusUpsert {
+	u.SetNull(providerquotastatus.FieldLastSuccessAt)
+	return u
+}
+
+// SetLastErrorAt sets the "last_error_at" field.
+func (u *ProviderQuotaStatusUpsert) SetLastErrorAt(v time.Time) *ProviderQuotaStatusUpsert {
+	u.Set(providerquotastatus.FieldLastErrorAt, v)
+	return u
+}
+
+// UpdateLastErrorAt sets the "last_error_at" field to the value that was provided on create.
+func (u *ProviderQuotaStatusUpsert) UpdateLastErrorAt() *ProviderQuotaStatusUpsert {
+	u.SetExcluded(providerquotastatus.FieldLastErrorAt)
+	return u
+}
+
+// ClearLastErrorAt clears the value of the "last_error_at" field.
+func (u *ProviderQuotaStatusUpsert) ClearLastErrorAt() *ProviderQuotaStatusUpsert {
+	u.SetNull(providerquotastatus.FieldLastErrorAt)
+	return u
+}
+
+// SetLastErrorCode sets the "last_error_code" field.
+func (u *ProviderQuotaStatusUpsert) SetLastErrorCode(v string) *ProviderQuotaStatusUpsert {
+	u.Set(providerquotastatus.FieldLastErrorCode, v)
+	return u
+}
+
+// UpdateLastErrorCode sets the "last_error_code" field to the value that was provided on create.
+func (u *ProviderQuotaStatusUpsert) UpdateLastErrorCode() *ProviderQuotaStatusUpsert {
+	u.SetExcluded(providerquotastatus.FieldLastErrorCode)
+	return u
+}
+
+// ClearLastErrorCode clears the value of the "last_error_code" field.
+func (u *ProviderQuotaStatusUpsert) ClearLastErrorCode() *ProviderQuotaStatusUpsert {
+	u.SetNull(providerquotastatus.FieldLastErrorCode)
+	return u
+}
+
+// SetLastErrorMessage sets the "last_error_message" field.
+func (u *ProviderQuotaStatusUpsert) SetLastErrorMessage(v string) *ProviderQuotaStatusUpsert {
+	u.Set(providerquotastatus.FieldLastErrorMessage, v)
+	return u
+}
+
+// UpdateLastErrorMessage sets the "last_error_message" field to the value that was provided on create.
+func (u *ProviderQuotaStatusUpsert) UpdateLastErrorMessage() *ProviderQuotaStatusUpsert {
+	u.SetExcluded(providerquotastatus.FieldLastErrorMessage)
+	return u
+}
+
+// ClearLastErrorMessage clears the value of the "last_error_message" field.
+func (u *ProviderQuotaStatusUpsert) ClearLastErrorMessage() *ProviderQuotaStatusUpsert {
+	u.SetNull(providerquotastatus.FieldLastErrorMessage)
+	return u
+}
+
+// SetConsecutiveFailures sets the "consecutive_failures" field.
+func (u *ProviderQuotaStatusUpsert) SetConsecutiveFailures(v int) *ProviderQuotaStatusUpsert {
+	u.Set(providerquotastatus.FieldConsecutiveFailures, v)
+	return u
+}
+
+// UpdateConsecutiveFailures sets the "consecutive_failures" field to the value that was provided on create.
+func (u *ProviderQuotaStatusUpsert) UpdateConsecutiveFailures() *ProviderQuotaStatusUpsert {
+	u.SetExcluded(providerquotastatus.FieldConsecutiveFailures)
+	return u
+}
+
+// AddConsecutiveFailures adds v to the "consecutive_failures" field.
+func (u *ProviderQuotaStatusUpsert) AddConsecutiveFailures(v int) *ProviderQuotaStatusUpsert {
+	u.Add(providerquotastatus.FieldConsecutiveFailures, v)
+	return u
+}
+
+// SetQuotaRecoveryDueAt sets the "quota_recovery_due_at" field.
+func (u *ProviderQuotaStatusUpsert) SetQuotaRecoveryDueAt(v time.Time) *ProviderQuotaStatusUpsert {
+	u.Set(providerquotastatus.FieldQuotaRecoveryDueAt, v)
+	return u
+}
+
+// UpdateQuotaRecoveryDueAt sets the "quota_recovery_due_at" field to the value that was provided on create.
+func (u *ProviderQuotaStatusUpsert) UpdateQuotaRecoveryDueAt() *ProviderQuotaStatusUpsert {
+	u.SetExcluded(providerquotastatus.FieldQuotaRecoveryDueAt)
+	return u
+}
+
+// ClearQuotaRecoveryDueAt clears the value of the "quota_recovery_due_at" field.
+func (u *ProviderQuotaStatusUpsert) ClearQuotaRecoveryDueAt() *ProviderQuotaStatusUpsert {
+	u.SetNull(providerquotastatus.FieldQuotaRecoveryDueAt)
+	return u
+}
+
 // UpdateNewValues updates the mutable fields using the new values that were set on create.
 // Using this option is equivalent to using:
 //
@@ -698,6 +1007,167 @@ func (u *ProviderQuotaStatusUpsertOne) UpdateAccountKey() *ProviderQuotaStatusUp
 func (u *ProviderQuotaStatusUpsertOne) ClearAccountKey() *ProviderQuotaStatusUpsertOne {
 	return u.Update(func(s *ProviderQuotaStatusUpsert) {
 		s.ClearAccountKey()
+	})
+}
+
+// SetProbeStatus sets the "probe_status" field.
+func (u *ProviderQuotaStatusUpsertOne) SetProbeStatus(v providerquotastatus.ProbeStatus) *ProviderQuotaStatusUpsertOne {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.SetProbeStatus(v)
+	})
+}
+
+// UpdateProbeStatus sets the "probe_status" field to the value that was provided on create.
+func (u *ProviderQuotaStatusUpsertOne) UpdateProbeStatus() *ProviderQuotaStatusUpsertOne {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.UpdateProbeStatus()
+	})
+}
+
+// SetLastProbeAt sets the "last_probe_at" field.
+func (u *ProviderQuotaStatusUpsertOne) SetLastProbeAt(v time.Time) *ProviderQuotaStatusUpsertOne {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.SetLastProbeAt(v)
+	})
+}
+
+// UpdateLastProbeAt sets the "last_probe_at" field to the value that was provided on create.
+func (u *ProviderQuotaStatusUpsertOne) UpdateLastProbeAt() *ProviderQuotaStatusUpsertOne {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.UpdateLastProbeAt()
+	})
+}
+
+// ClearLastProbeAt clears the value of the "last_probe_at" field.
+func (u *ProviderQuotaStatusUpsertOne) ClearLastProbeAt() *ProviderQuotaStatusUpsertOne {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.ClearLastProbeAt()
+	})
+}
+
+// SetLastSuccessAt sets the "last_success_at" field.
+func (u *ProviderQuotaStatusUpsertOne) SetLastSuccessAt(v time.Time) *ProviderQuotaStatusUpsertOne {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.SetLastSuccessAt(v)
+	})
+}
+
+// UpdateLastSuccessAt sets the "last_success_at" field to the value that was provided on create.
+func (u *ProviderQuotaStatusUpsertOne) UpdateLastSuccessAt() *ProviderQuotaStatusUpsertOne {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.UpdateLastSuccessAt()
+	})
+}
+
+// ClearLastSuccessAt clears the value of the "last_success_at" field.
+func (u *ProviderQuotaStatusUpsertOne) ClearLastSuccessAt() *ProviderQuotaStatusUpsertOne {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.ClearLastSuccessAt()
+	})
+}
+
+// SetLastErrorAt sets the "last_error_at" field.
+func (u *ProviderQuotaStatusUpsertOne) SetLastErrorAt(v time.Time) *ProviderQuotaStatusUpsertOne {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.SetLastErrorAt(v)
+	})
+}
+
+// UpdateLastErrorAt sets the "last_error_at" field to the value that was provided on create.
+func (u *ProviderQuotaStatusUpsertOne) UpdateLastErrorAt() *ProviderQuotaStatusUpsertOne {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.UpdateLastErrorAt()
+	})
+}
+
+// ClearLastErrorAt clears the value of the "last_error_at" field.
+func (u *ProviderQuotaStatusUpsertOne) ClearLastErrorAt() *ProviderQuotaStatusUpsertOne {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.ClearLastErrorAt()
+	})
+}
+
+// SetLastErrorCode sets the "last_error_code" field.
+func (u *ProviderQuotaStatusUpsertOne) SetLastErrorCode(v string) *ProviderQuotaStatusUpsertOne {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.SetLastErrorCode(v)
+	})
+}
+
+// UpdateLastErrorCode sets the "last_error_code" field to the value that was provided on create.
+func (u *ProviderQuotaStatusUpsertOne) UpdateLastErrorCode() *ProviderQuotaStatusUpsertOne {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.UpdateLastErrorCode()
+	})
+}
+
+// ClearLastErrorCode clears the value of the "last_error_code" field.
+func (u *ProviderQuotaStatusUpsertOne) ClearLastErrorCode() *ProviderQuotaStatusUpsertOne {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.ClearLastErrorCode()
+	})
+}
+
+// SetLastErrorMessage sets the "last_error_message" field.
+func (u *ProviderQuotaStatusUpsertOne) SetLastErrorMessage(v string) *ProviderQuotaStatusUpsertOne {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.SetLastErrorMessage(v)
+	})
+}
+
+// UpdateLastErrorMessage sets the "last_error_message" field to the value that was provided on create.
+func (u *ProviderQuotaStatusUpsertOne) UpdateLastErrorMessage() *ProviderQuotaStatusUpsertOne {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.UpdateLastErrorMessage()
+	})
+}
+
+// ClearLastErrorMessage clears the value of the "last_error_message" field.
+func (u *ProviderQuotaStatusUpsertOne) ClearLastErrorMessage() *ProviderQuotaStatusUpsertOne {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.ClearLastErrorMessage()
+	})
+}
+
+// SetConsecutiveFailures sets the "consecutive_failures" field.
+func (u *ProviderQuotaStatusUpsertOne) SetConsecutiveFailures(v int) *ProviderQuotaStatusUpsertOne {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.SetConsecutiveFailures(v)
+	})
+}
+
+// AddConsecutiveFailures adds v to the "consecutive_failures" field.
+func (u *ProviderQuotaStatusUpsertOne) AddConsecutiveFailures(v int) *ProviderQuotaStatusUpsertOne {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.AddConsecutiveFailures(v)
+	})
+}
+
+// UpdateConsecutiveFailures sets the "consecutive_failures" field to the value that was provided on create.
+func (u *ProviderQuotaStatusUpsertOne) UpdateConsecutiveFailures() *ProviderQuotaStatusUpsertOne {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.UpdateConsecutiveFailures()
+	})
+}
+
+// SetQuotaRecoveryDueAt sets the "quota_recovery_due_at" field.
+func (u *ProviderQuotaStatusUpsertOne) SetQuotaRecoveryDueAt(v time.Time) *ProviderQuotaStatusUpsertOne {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.SetQuotaRecoveryDueAt(v)
+	})
+}
+
+// UpdateQuotaRecoveryDueAt sets the "quota_recovery_due_at" field to the value that was provided on create.
+func (u *ProviderQuotaStatusUpsertOne) UpdateQuotaRecoveryDueAt() *ProviderQuotaStatusUpsertOne {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.UpdateQuotaRecoveryDueAt()
+	})
+}
+
+// ClearQuotaRecoveryDueAt clears the value of the "quota_recovery_due_at" field.
+func (u *ProviderQuotaStatusUpsertOne) ClearQuotaRecoveryDueAt() *ProviderQuotaStatusUpsertOne {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.ClearQuotaRecoveryDueAt()
 	})
 }
 
@@ -1059,6 +1529,167 @@ func (u *ProviderQuotaStatusUpsertBulk) UpdateAccountKey() *ProviderQuotaStatusU
 func (u *ProviderQuotaStatusUpsertBulk) ClearAccountKey() *ProviderQuotaStatusUpsertBulk {
 	return u.Update(func(s *ProviderQuotaStatusUpsert) {
 		s.ClearAccountKey()
+	})
+}
+
+// SetProbeStatus sets the "probe_status" field.
+func (u *ProviderQuotaStatusUpsertBulk) SetProbeStatus(v providerquotastatus.ProbeStatus) *ProviderQuotaStatusUpsertBulk {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.SetProbeStatus(v)
+	})
+}
+
+// UpdateProbeStatus sets the "probe_status" field to the value that was provided on create.
+func (u *ProviderQuotaStatusUpsertBulk) UpdateProbeStatus() *ProviderQuotaStatusUpsertBulk {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.UpdateProbeStatus()
+	})
+}
+
+// SetLastProbeAt sets the "last_probe_at" field.
+func (u *ProviderQuotaStatusUpsertBulk) SetLastProbeAt(v time.Time) *ProviderQuotaStatusUpsertBulk {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.SetLastProbeAt(v)
+	})
+}
+
+// UpdateLastProbeAt sets the "last_probe_at" field to the value that was provided on create.
+func (u *ProviderQuotaStatusUpsertBulk) UpdateLastProbeAt() *ProviderQuotaStatusUpsertBulk {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.UpdateLastProbeAt()
+	})
+}
+
+// ClearLastProbeAt clears the value of the "last_probe_at" field.
+func (u *ProviderQuotaStatusUpsertBulk) ClearLastProbeAt() *ProviderQuotaStatusUpsertBulk {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.ClearLastProbeAt()
+	})
+}
+
+// SetLastSuccessAt sets the "last_success_at" field.
+func (u *ProviderQuotaStatusUpsertBulk) SetLastSuccessAt(v time.Time) *ProviderQuotaStatusUpsertBulk {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.SetLastSuccessAt(v)
+	})
+}
+
+// UpdateLastSuccessAt sets the "last_success_at" field to the value that was provided on create.
+func (u *ProviderQuotaStatusUpsertBulk) UpdateLastSuccessAt() *ProviderQuotaStatusUpsertBulk {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.UpdateLastSuccessAt()
+	})
+}
+
+// ClearLastSuccessAt clears the value of the "last_success_at" field.
+func (u *ProviderQuotaStatusUpsertBulk) ClearLastSuccessAt() *ProviderQuotaStatusUpsertBulk {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.ClearLastSuccessAt()
+	})
+}
+
+// SetLastErrorAt sets the "last_error_at" field.
+func (u *ProviderQuotaStatusUpsertBulk) SetLastErrorAt(v time.Time) *ProviderQuotaStatusUpsertBulk {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.SetLastErrorAt(v)
+	})
+}
+
+// UpdateLastErrorAt sets the "last_error_at" field to the value that was provided on create.
+func (u *ProviderQuotaStatusUpsertBulk) UpdateLastErrorAt() *ProviderQuotaStatusUpsertBulk {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.UpdateLastErrorAt()
+	})
+}
+
+// ClearLastErrorAt clears the value of the "last_error_at" field.
+func (u *ProviderQuotaStatusUpsertBulk) ClearLastErrorAt() *ProviderQuotaStatusUpsertBulk {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.ClearLastErrorAt()
+	})
+}
+
+// SetLastErrorCode sets the "last_error_code" field.
+func (u *ProviderQuotaStatusUpsertBulk) SetLastErrorCode(v string) *ProviderQuotaStatusUpsertBulk {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.SetLastErrorCode(v)
+	})
+}
+
+// UpdateLastErrorCode sets the "last_error_code" field to the value that was provided on create.
+func (u *ProviderQuotaStatusUpsertBulk) UpdateLastErrorCode() *ProviderQuotaStatusUpsertBulk {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.UpdateLastErrorCode()
+	})
+}
+
+// ClearLastErrorCode clears the value of the "last_error_code" field.
+func (u *ProviderQuotaStatusUpsertBulk) ClearLastErrorCode() *ProviderQuotaStatusUpsertBulk {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.ClearLastErrorCode()
+	})
+}
+
+// SetLastErrorMessage sets the "last_error_message" field.
+func (u *ProviderQuotaStatusUpsertBulk) SetLastErrorMessage(v string) *ProviderQuotaStatusUpsertBulk {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.SetLastErrorMessage(v)
+	})
+}
+
+// UpdateLastErrorMessage sets the "last_error_message" field to the value that was provided on create.
+func (u *ProviderQuotaStatusUpsertBulk) UpdateLastErrorMessage() *ProviderQuotaStatusUpsertBulk {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.UpdateLastErrorMessage()
+	})
+}
+
+// ClearLastErrorMessage clears the value of the "last_error_message" field.
+func (u *ProviderQuotaStatusUpsertBulk) ClearLastErrorMessage() *ProviderQuotaStatusUpsertBulk {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.ClearLastErrorMessage()
+	})
+}
+
+// SetConsecutiveFailures sets the "consecutive_failures" field.
+func (u *ProviderQuotaStatusUpsertBulk) SetConsecutiveFailures(v int) *ProviderQuotaStatusUpsertBulk {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.SetConsecutiveFailures(v)
+	})
+}
+
+// AddConsecutiveFailures adds v to the "consecutive_failures" field.
+func (u *ProviderQuotaStatusUpsertBulk) AddConsecutiveFailures(v int) *ProviderQuotaStatusUpsertBulk {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.AddConsecutiveFailures(v)
+	})
+}
+
+// UpdateConsecutiveFailures sets the "consecutive_failures" field to the value that was provided on create.
+func (u *ProviderQuotaStatusUpsertBulk) UpdateConsecutiveFailures() *ProviderQuotaStatusUpsertBulk {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.UpdateConsecutiveFailures()
+	})
+}
+
+// SetQuotaRecoveryDueAt sets the "quota_recovery_due_at" field.
+func (u *ProviderQuotaStatusUpsertBulk) SetQuotaRecoveryDueAt(v time.Time) *ProviderQuotaStatusUpsertBulk {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.SetQuotaRecoveryDueAt(v)
+	})
+}
+
+// UpdateQuotaRecoveryDueAt sets the "quota_recovery_due_at" field to the value that was provided on create.
+func (u *ProviderQuotaStatusUpsertBulk) UpdateQuotaRecoveryDueAt() *ProviderQuotaStatusUpsertBulk {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.UpdateQuotaRecoveryDueAt()
+	})
+}
+
+// ClearQuotaRecoveryDueAt clears the value of the "quota_recovery_due_at" field.
+func (u *ProviderQuotaStatusUpsertBulk) ClearQuotaRecoveryDueAt() *ProviderQuotaStatusUpsertBulk {
+	return u.Update(func(s *ProviderQuotaStatusUpsert) {
+		s.ClearQuotaRecoveryDueAt()
 	})
 }
 

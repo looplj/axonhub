@@ -507,17 +507,25 @@ var schemaGraph = func() *sqlgraph.Schema {
 		},
 		Type: "ProviderQuotaStatus",
 		Fields: map[string]*sqlgraph.FieldSpec{
-			providerquotastatus.FieldCreatedAt:    {Type: field.TypeTime, Column: providerquotastatus.FieldCreatedAt},
-			providerquotastatus.FieldUpdatedAt:    {Type: field.TypeTime, Column: providerquotastatus.FieldUpdatedAt},
-			providerquotastatus.FieldDeletedAt:    {Type: field.TypeInt, Column: providerquotastatus.FieldDeletedAt},
-			providerquotastatus.FieldChannelID:    {Type: field.TypeInt, Column: providerquotastatus.FieldChannelID},
-			providerquotastatus.FieldProviderType: {Type: field.TypeEnum, Column: providerquotastatus.FieldProviderType},
-			providerquotastatus.FieldStatus:       {Type: field.TypeEnum, Column: providerquotastatus.FieldStatus},
-			providerquotastatus.FieldQuotaData:    {Type: field.TypeJSON, Column: providerquotastatus.FieldQuotaData},
-			providerquotastatus.FieldNextResetAt:  {Type: field.TypeTime, Column: providerquotastatus.FieldNextResetAt},
-			providerquotastatus.FieldReady:        {Type: field.TypeBool, Column: providerquotastatus.FieldReady},
-			providerquotastatus.FieldNextCheckAt:  {Type: field.TypeTime, Column: providerquotastatus.FieldNextCheckAt},
-			providerquotastatus.FieldAccountKey:   {Type: field.TypeString, Column: providerquotastatus.FieldAccountKey},
+			providerquotastatus.FieldCreatedAt:           {Type: field.TypeTime, Column: providerquotastatus.FieldCreatedAt},
+			providerquotastatus.FieldUpdatedAt:           {Type: field.TypeTime, Column: providerquotastatus.FieldUpdatedAt},
+			providerquotastatus.FieldDeletedAt:           {Type: field.TypeInt, Column: providerquotastatus.FieldDeletedAt},
+			providerquotastatus.FieldChannelID:           {Type: field.TypeInt, Column: providerquotastatus.FieldChannelID},
+			providerquotastatus.FieldProviderType:        {Type: field.TypeEnum, Column: providerquotastatus.FieldProviderType},
+			providerquotastatus.FieldStatus:              {Type: field.TypeEnum, Column: providerquotastatus.FieldStatus},
+			providerquotastatus.FieldQuotaData:           {Type: field.TypeJSON, Column: providerquotastatus.FieldQuotaData},
+			providerquotastatus.FieldNextResetAt:         {Type: field.TypeTime, Column: providerquotastatus.FieldNextResetAt},
+			providerquotastatus.FieldReady:               {Type: field.TypeBool, Column: providerquotastatus.FieldReady},
+			providerquotastatus.FieldNextCheckAt:         {Type: field.TypeTime, Column: providerquotastatus.FieldNextCheckAt},
+			providerquotastatus.FieldAccountKey:          {Type: field.TypeString, Column: providerquotastatus.FieldAccountKey},
+			providerquotastatus.FieldProbeStatus:         {Type: field.TypeEnum, Column: providerquotastatus.FieldProbeStatus},
+			providerquotastatus.FieldLastProbeAt:         {Type: field.TypeTime, Column: providerquotastatus.FieldLastProbeAt},
+			providerquotastatus.FieldLastSuccessAt:       {Type: field.TypeTime, Column: providerquotastatus.FieldLastSuccessAt},
+			providerquotastatus.FieldLastErrorAt:         {Type: field.TypeTime, Column: providerquotastatus.FieldLastErrorAt},
+			providerquotastatus.FieldLastErrorCode:       {Type: field.TypeString, Column: providerquotastatus.FieldLastErrorCode},
+			providerquotastatus.FieldLastErrorMessage:    {Type: field.TypeString, Column: providerquotastatus.FieldLastErrorMessage},
+			providerquotastatus.FieldConsecutiveFailures: {Type: field.TypeInt, Column: providerquotastatus.FieldConsecutiveFailures},
+			providerquotastatus.FieldQuotaRecoveryDueAt:  {Type: field.TypeTime, Column: providerquotastatus.FieldQuotaRecoveryDueAt},
 		},
 	}
 	graph.Nodes[21] = &sqlgraph.Node{
@@ -3934,6 +3942,46 @@ func (f *ProviderQuotaStatusFilter) WhereNextCheckAt(p entql.TimeP) {
 // WhereAccountKey applies the entql string predicate on the account_key field.
 func (f *ProviderQuotaStatusFilter) WhereAccountKey(p entql.StringP) {
 	f.Where(p.Field(providerquotastatus.FieldAccountKey))
+}
+
+// WhereProbeStatus applies the entql string predicate on the probe_status field.
+func (f *ProviderQuotaStatusFilter) WhereProbeStatus(p entql.StringP) {
+	f.Where(p.Field(providerquotastatus.FieldProbeStatus))
+}
+
+// WhereLastProbeAt applies the entql time.Time predicate on the last_probe_at field.
+func (f *ProviderQuotaStatusFilter) WhereLastProbeAt(p entql.TimeP) {
+	f.Where(p.Field(providerquotastatus.FieldLastProbeAt))
+}
+
+// WhereLastSuccessAt applies the entql time.Time predicate on the last_success_at field.
+func (f *ProviderQuotaStatusFilter) WhereLastSuccessAt(p entql.TimeP) {
+	f.Where(p.Field(providerquotastatus.FieldLastSuccessAt))
+}
+
+// WhereLastErrorAt applies the entql time.Time predicate on the last_error_at field.
+func (f *ProviderQuotaStatusFilter) WhereLastErrorAt(p entql.TimeP) {
+	f.Where(p.Field(providerquotastatus.FieldLastErrorAt))
+}
+
+// WhereLastErrorCode applies the entql string predicate on the last_error_code field.
+func (f *ProviderQuotaStatusFilter) WhereLastErrorCode(p entql.StringP) {
+	f.Where(p.Field(providerquotastatus.FieldLastErrorCode))
+}
+
+// WhereLastErrorMessage applies the entql string predicate on the last_error_message field.
+func (f *ProviderQuotaStatusFilter) WhereLastErrorMessage(p entql.StringP) {
+	f.Where(p.Field(providerquotastatus.FieldLastErrorMessage))
+}
+
+// WhereConsecutiveFailures applies the entql int predicate on the consecutive_failures field.
+func (f *ProviderQuotaStatusFilter) WhereConsecutiveFailures(p entql.IntP) {
+	f.Where(p.Field(providerquotastatus.FieldConsecutiveFailures))
+}
+
+// WhereQuotaRecoveryDueAt applies the entql time.Time predicate on the quota_recovery_due_at field.
+func (f *ProviderQuotaStatusFilter) WhereQuotaRecoveryDueAt(p entql.TimeP) {
+	f.Where(p.Field(providerquotastatus.FieldQuotaRecoveryDueAt))
 }
 
 // WhereHasChannel applies a predicate to check if query has an edge channel.

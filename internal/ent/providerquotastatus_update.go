@@ -158,6 +158,161 @@ func (_u *ProviderQuotaStatusUpdate) ClearAccountKey() *ProviderQuotaStatusUpdat
 	return _u
 }
 
+// SetProbeStatus sets the "probe_status" field.
+func (_u *ProviderQuotaStatusUpdate) SetProbeStatus(v providerquotastatus.ProbeStatus) *ProviderQuotaStatusUpdate {
+	_u.mutation.SetProbeStatus(v)
+	return _u
+}
+
+// SetNillableProbeStatus sets the "probe_status" field if the given value is not nil.
+func (_u *ProviderQuotaStatusUpdate) SetNillableProbeStatus(v *providerquotastatus.ProbeStatus) *ProviderQuotaStatusUpdate {
+	if v != nil {
+		_u.SetProbeStatus(*v)
+	}
+	return _u
+}
+
+// SetLastProbeAt sets the "last_probe_at" field.
+func (_u *ProviderQuotaStatusUpdate) SetLastProbeAt(v time.Time) *ProviderQuotaStatusUpdate {
+	_u.mutation.SetLastProbeAt(v)
+	return _u
+}
+
+// SetNillableLastProbeAt sets the "last_probe_at" field if the given value is not nil.
+func (_u *ProviderQuotaStatusUpdate) SetNillableLastProbeAt(v *time.Time) *ProviderQuotaStatusUpdate {
+	if v != nil {
+		_u.SetLastProbeAt(*v)
+	}
+	return _u
+}
+
+// ClearLastProbeAt clears the value of the "last_probe_at" field.
+func (_u *ProviderQuotaStatusUpdate) ClearLastProbeAt() *ProviderQuotaStatusUpdate {
+	_u.mutation.ClearLastProbeAt()
+	return _u
+}
+
+// SetLastSuccessAt sets the "last_success_at" field.
+func (_u *ProviderQuotaStatusUpdate) SetLastSuccessAt(v time.Time) *ProviderQuotaStatusUpdate {
+	_u.mutation.SetLastSuccessAt(v)
+	return _u
+}
+
+// SetNillableLastSuccessAt sets the "last_success_at" field if the given value is not nil.
+func (_u *ProviderQuotaStatusUpdate) SetNillableLastSuccessAt(v *time.Time) *ProviderQuotaStatusUpdate {
+	if v != nil {
+		_u.SetLastSuccessAt(*v)
+	}
+	return _u
+}
+
+// ClearLastSuccessAt clears the value of the "last_success_at" field.
+func (_u *ProviderQuotaStatusUpdate) ClearLastSuccessAt() *ProviderQuotaStatusUpdate {
+	_u.mutation.ClearLastSuccessAt()
+	return _u
+}
+
+// SetLastErrorAt sets the "last_error_at" field.
+func (_u *ProviderQuotaStatusUpdate) SetLastErrorAt(v time.Time) *ProviderQuotaStatusUpdate {
+	_u.mutation.SetLastErrorAt(v)
+	return _u
+}
+
+// SetNillableLastErrorAt sets the "last_error_at" field if the given value is not nil.
+func (_u *ProviderQuotaStatusUpdate) SetNillableLastErrorAt(v *time.Time) *ProviderQuotaStatusUpdate {
+	if v != nil {
+		_u.SetLastErrorAt(*v)
+	}
+	return _u
+}
+
+// ClearLastErrorAt clears the value of the "last_error_at" field.
+func (_u *ProviderQuotaStatusUpdate) ClearLastErrorAt() *ProviderQuotaStatusUpdate {
+	_u.mutation.ClearLastErrorAt()
+	return _u
+}
+
+// SetLastErrorCode sets the "last_error_code" field.
+func (_u *ProviderQuotaStatusUpdate) SetLastErrorCode(v string) *ProviderQuotaStatusUpdate {
+	_u.mutation.SetLastErrorCode(v)
+	return _u
+}
+
+// SetNillableLastErrorCode sets the "last_error_code" field if the given value is not nil.
+func (_u *ProviderQuotaStatusUpdate) SetNillableLastErrorCode(v *string) *ProviderQuotaStatusUpdate {
+	if v != nil {
+		_u.SetLastErrorCode(*v)
+	}
+	return _u
+}
+
+// ClearLastErrorCode clears the value of the "last_error_code" field.
+func (_u *ProviderQuotaStatusUpdate) ClearLastErrorCode() *ProviderQuotaStatusUpdate {
+	_u.mutation.ClearLastErrorCode()
+	return _u
+}
+
+// SetLastErrorMessage sets the "last_error_message" field.
+func (_u *ProviderQuotaStatusUpdate) SetLastErrorMessage(v string) *ProviderQuotaStatusUpdate {
+	_u.mutation.SetLastErrorMessage(v)
+	return _u
+}
+
+// SetNillableLastErrorMessage sets the "last_error_message" field if the given value is not nil.
+func (_u *ProviderQuotaStatusUpdate) SetNillableLastErrorMessage(v *string) *ProviderQuotaStatusUpdate {
+	if v != nil {
+		_u.SetLastErrorMessage(*v)
+	}
+	return _u
+}
+
+// ClearLastErrorMessage clears the value of the "last_error_message" field.
+func (_u *ProviderQuotaStatusUpdate) ClearLastErrorMessage() *ProviderQuotaStatusUpdate {
+	_u.mutation.ClearLastErrorMessage()
+	return _u
+}
+
+// SetConsecutiveFailures sets the "consecutive_failures" field.
+func (_u *ProviderQuotaStatusUpdate) SetConsecutiveFailures(v int) *ProviderQuotaStatusUpdate {
+	_u.mutation.ResetConsecutiveFailures()
+	_u.mutation.SetConsecutiveFailures(v)
+	return _u
+}
+
+// SetNillableConsecutiveFailures sets the "consecutive_failures" field if the given value is not nil.
+func (_u *ProviderQuotaStatusUpdate) SetNillableConsecutiveFailures(v *int) *ProviderQuotaStatusUpdate {
+	if v != nil {
+		_u.SetConsecutiveFailures(*v)
+	}
+	return _u
+}
+
+// AddConsecutiveFailures adds value to the "consecutive_failures" field.
+func (_u *ProviderQuotaStatusUpdate) AddConsecutiveFailures(v int) *ProviderQuotaStatusUpdate {
+	_u.mutation.AddConsecutiveFailures(v)
+	return _u
+}
+
+// SetQuotaRecoveryDueAt sets the "quota_recovery_due_at" field.
+func (_u *ProviderQuotaStatusUpdate) SetQuotaRecoveryDueAt(v time.Time) *ProviderQuotaStatusUpdate {
+	_u.mutation.SetQuotaRecoveryDueAt(v)
+	return _u
+}
+
+// SetNillableQuotaRecoveryDueAt sets the "quota_recovery_due_at" field if the given value is not nil.
+func (_u *ProviderQuotaStatusUpdate) SetNillableQuotaRecoveryDueAt(v *time.Time) *ProviderQuotaStatusUpdate {
+	if v != nil {
+		_u.SetQuotaRecoveryDueAt(*v)
+	}
+	return _u
+}
+
+// ClearQuotaRecoveryDueAt clears the value of the "quota_recovery_due_at" field.
+func (_u *ProviderQuotaStatusUpdate) ClearQuotaRecoveryDueAt() *ProviderQuotaStatusUpdate {
+	_u.mutation.ClearQuotaRecoveryDueAt()
+	return _u
+}
+
 // Mutation returns the ProviderQuotaStatusMutation object of the builder.
 func (_u *ProviderQuotaStatusUpdate) Mutation() *ProviderQuotaStatusMutation {
 	return _u.mutation
@@ -215,6 +370,11 @@ func (_u *ProviderQuotaStatusUpdate) check() error {
 	if v, ok := _u.mutation.Status(); ok {
 		if err := providerquotastatus.StatusValidator(v); err != nil {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "ProviderQuotaStatus.status": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.ProbeStatus(); ok {
+		if err := providerquotastatus.ProbeStatusValidator(v); err != nil {
+			return &ValidationError{Name: "probe_status", err: fmt.Errorf(`ent: validator failed for field "ProviderQuotaStatus.probe_status": %w`, err)}
 		}
 	}
 	if _u.mutation.ChannelCleared() && len(_u.mutation.ChannelIDs()) > 0 {
@@ -276,6 +436,51 @@ func (_u *ProviderQuotaStatusUpdate) sqlSave(ctx context.Context) (_node int, er
 	}
 	if _u.mutation.AccountKeyCleared() {
 		_spec.ClearField(providerquotastatus.FieldAccountKey, field.TypeString)
+	}
+	if value, ok := _u.mutation.ProbeStatus(); ok {
+		_spec.SetField(providerquotastatus.FieldProbeStatus, field.TypeEnum, value)
+	}
+	if value, ok := _u.mutation.LastProbeAt(); ok {
+		_spec.SetField(providerquotastatus.FieldLastProbeAt, field.TypeTime, value)
+	}
+	if _u.mutation.LastProbeAtCleared() {
+		_spec.ClearField(providerquotastatus.FieldLastProbeAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.LastSuccessAt(); ok {
+		_spec.SetField(providerquotastatus.FieldLastSuccessAt, field.TypeTime, value)
+	}
+	if _u.mutation.LastSuccessAtCleared() {
+		_spec.ClearField(providerquotastatus.FieldLastSuccessAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.LastErrorAt(); ok {
+		_spec.SetField(providerquotastatus.FieldLastErrorAt, field.TypeTime, value)
+	}
+	if _u.mutation.LastErrorAtCleared() {
+		_spec.ClearField(providerquotastatus.FieldLastErrorAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.LastErrorCode(); ok {
+		_spec.SetField(providerquotastatus.FieldLastErrorCode, field.TypeString, value)
+	}
+	if _u.mutation.LastErrorCodeCleared() {
+		_spec.ClearField(providerquotastatus.FieldLastErrorCode, field.TypeString)
+	}
+	if value, ok := _u.mutation.LastErrorMessage(); ok {
+		_spec.SetField(providerquotastatus.FieldLastErrorMessage, field.TypeString, value)
+	}
+	if _u.mutation.LastErrorMessageCleared() {
+		_spec.ClearField(providerquotastatus.FieldLastErrorMessage, field.TypeString)
+	}
+	if value, ok := _u.mutation.ConsecutiveFailures(); ok {
+		_spec.SetField(providerquotastatus.FieldConsecutiveFailures, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedConsecutiveFailures(); ok {
+		_spec.AddField(providerquotastatus.FieldConsecutiveFailures, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.QuotaRecoveryDueAt(); ok {
+		_spec.SetField(providerquotastatus.FieldQuotaRecoveryDueAt, field.TypeTime, value)
+	}
+	if _u.mutation.QuotaRecoveryDueAtCleared() {
+		_spec.ClearField(providerquotastatus.FieldQuotaRecoveryDueAt, field.TypeTime)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
@@ -428,6 +633,161 @@ func (_u *ProviderQuotaStatusUpdateOne) ClearAccountKey() *ProviderQuotaStatusUp
 	return _u
 }
 
+// SetProbeStatus sets the "probe_status" field.
+func (_u *ProviderQuotaStatusUpdateOne) SetProbeStatus(v providerquotastatus.ProbeStatus) *ProviderQuotaStatusUpdateOne {
+	_u.mutation.SetProbeStatus(v)
+	return _u
+}
+
+// SetNillableProbeStatus sets the "probe_status" field if the given value is not nil.
+func (_u *ProviderQuotaStatusUpdateOne) SetNillableProbeStatus(v *providerquotastatus.ProbeStatus) *ProviderQuotaStatusUpdateOne {
+	if v != nil {
+		_u.SetProbeStatus(*v)
+	}
+	return _u
+}
+
+// SetLastProbeAt sets the "last_probe_at" field.
+func (_u *ProviderQuotaStatusUpdateOne) SetLastProbeAt(v time.Time) *ProviderQuotaStatusUpdateOne {
+	_u.mutation.SetLastProbeAt(v)
+	return _u
+}
+
+// SetNillableLastProbeAt sets the "last_probe_at" field if the given value is not nil.
+func (_u *ProviderQuotaStatusUpdateOne) SetNillableLastProbeAt(v *time.Time) *ProviderQuotaStatusUpdateOne {
+	if v != nil {
+		_u.SetLastProbeAt(*v)
+	}
+	return _u
+}
+
+// ClearLastProbeAt clears the value of the "last_probe_at" field.
+func (_u *ProviderQuotaStatusUpdateOne) ClearLastProbeAt() *ProviderQuotaStatusUpdateOne {
+	_u.mutation.ClearLastProbeAt()
+	return _u
+}
+
+// SetLastSuccessAt sets the "last_success_at" field.
+func (_u *ProviderQuotaStatusUpdateOne) SetLastSuccessAt(v time.Time) *ProviderQuotaStatusUpdateOne {
+	_u.mutation.SetLastSuccessAt(v)
+	return _u
+}
+
+// SetNillableLastSuccessAt sets the "last_success_at" field if the given value is not nil.
+func (_u *ProviderQuotaStatusUpdateOne) SetNillableLastSuccessAt(v *time.Time) *ProviderQuotaStatusUpdateOne {
+	if v != nil {
+		_u.SetLastSuccessAt(*v)
+	}
+	return _u
+}
+
+// ClearLastSuccessAt clears the value of the "last_success_at" field.
+func (_u *ProviderQuotaStatusUpdateOne) ClearLastSuccessAt() *ProviderQuotaStatusUpdateOne {
+	_u.mutation.ClearLastSuccessAt()
+	return _u
+}
+
+// SetLastErrorAt sets the "last_error_at" field.
+func (_u *ProviderQuotaStatusUpdateOne) SetLastErrorAt(v time.Time) *ProviderQuotaStatusUpdateOne {
+	_u.mutation.SetLastErrorAt(v)
+	return _u
+}
+
+// SetNillableLastErrorAt sets the "last_error_at" field if the given value is not nil.
+func (_u *ProviderQuotaStatusUpdateOne) SetNillableLastErrorAt(v *time.Time) *ProviderQuotaStatusUpdateOne {
+	if v != nil {
+		_u.SetLastErrorAt(*v)
+	}
+	return _u
+}
+
+// ClearLastErrorAt clears the value of the "last_error_at" field.
+func (_u *ProviderQuotaStatusUpdateOne) ClearLastErrorAt() *ProviderQuotaStatusUpdateOne {
+	_u.mutation.ClearLastErrorAt()
+	return _u
+}
+
+// SetLastErrorCode sets the "last_error_code" field.
+func (_u *ProviderQuotaStatusUpdateOne) SetLastErrorCode(v string) *ProviderQuotaStatusUpdateOne {
+	_u.mutation.SetLastErrorCode(v)
+	return _u
+}
+
+// SetNillableLastErrorCode sets the "last_error_code" field if the given value is not nil.
+func (_u *ProviderQuotaStatusUpdateOne) SetNillableLastErrorCode(v *string) *ProviderQuotaStatusUpdateOne {
+	if v != nil {
+		_u.SetLastErrorCode(*v)
+	}
+	return _u
+}
+
+// ClearLastErrorCode clears the value of the "last_error_code" field.
+func (_u *ProviderQuotaStatusUpdateOne) ClearLastErrorCode() *ProviderQuotaStatusUpdateOne {
+	_u.mutation.ClearLastErrorCode()
+	return _u
+}
+
+// SetLastErrorMessage sets the "last_error_message" field.
+func (_u *ProviderQuotaStatusUpdateOne) SetLastErrorMessage(v string) *ProviderQuotaStatusUpdateOne {
+	_u.mutation.SetLastErrorMessage(v)
+	return _u
+}
+
+// SetNillableLastErrorMessage sets the "last_error_message" field if the given value is not nil.
+func (_u *ProviderQuotaStatusUpdateOne) SetNillableLastErrorMessage(v *string) *ProviderQuotaStatusUpdateOne {
+	if v != nil {
+		_u.SetLastErrorMessage(*v)
+	}
+	return _u
+}
+
+// ClearLastErrorMessage clears the value of the "last_error_message" field.
+func (_u *ProviderQuotaStatusUpdateOne) ClearLastErrorMessage() *ProviderQuotaStatusUpdateOne {
+	_u.mutation.ClearLastErrorMessage()
+	return _u
+}
+
+// SetConsecutiveFailures sets the "consecutive_failures" field.
+func (_u *ProviderQuotaStatusUpdateOne) SetConsecutiveFailures(v int) *ProviderQuotaStatusUpdateOne {
+	_u.mutation.ResetConsecutiveFailures()
+	_u.mutation.SetConsecutiveFailures(v)
+	return _u
+}
+
+// SetNillableConsecutiveFailures sets the "consecutive_failures" field if the given value is not nil.
+func (_u *ProviderQuotaStatusUpdateOne) SetNillableConsecutiveFailures(v *int) *ProviderQuotaStatusUpdateOne {
+	if v != nil {
+		_u.SetConsecutiveFailures(*v)
+	}
+	return _u
+}
+
+// AddConsecutiveFailures adds value to the "consecutive_failures" field.
+func (_u *ProviderQuotaStatusUpdateOne) AddConsecutiveFailures(v int) *ProviderQuotaStatusUpdateOne {
+	_u.mutation.AddConsecutiveFailures(v)
+	return _u
+}
+
+// SetQuotaRecoveryDueAt sets the "quota_recovery_due_at" field.
+func (_u *ProviderQuotaStatusUpdateOne) SetQuotaRecoveryDueAt(v time.Time) *ProviderQuotaStatusUpdateOne {
+	_u.mutation.SetQuotaRecoveryDueAt(v)
+	return _u
+}
+
+// SetNillableQuotaRecoveryDueAt sets the "quota_recovery_due_at" field if the given value is not nil.
+func (_u *ProviderQuotaStatusUpdateOne) SetNillableQuotaRecoveryDueAt(v *time.Time) *ProviderQuotaStatusUpdateOne {
+	if v != nil {
+		_u.SetQuotaRecoveryDueAt(*v)
+	}
+	return _u
+}
+
+// ClearQuotaRecoveryDueAt clears the value of the "quota_recovery_due_at" field.
+func (_u *ProviderQuotaStatusUpdateOne) ClearQuotaRecoveryDueAt() *ProviderQuotaStatusUpdateOne {
+	_u.mutation.ClearQuotaRecoveryDueAt()
+	return _u
+}
+
 // Mutation returns the ProviderQuotaStatusMutation object of the builder.
 func (_u *ProviderQuotaStatusUpdateOne) Mutation() *ProviderQuotaStatusMutation {
 	return _u.mutation
@@ -498,6 +858,11 @@ func (_u *ProviderQuotaStatusUpdateOne) check() error {
 	if v, ok := _u.mutation.Status(); ok {
 		if err := providerquotastatus.StatusValidator(v); err != nil {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "ProviderQuotaStatus.status": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.ProbeStatus(); ok {
+		if err := providerquotastatus.ProbeStatusValidator(v); err != nil {
+			return &ValidationError{Name: "probe_status", err: fmt.Errorf(`ent: validator failed for field "ProviderQuotaStatus.probe_status": %w`, err)}
 		}
 	}
 	if _u.mutation.ChannelCleared() && len(_u.mutation.ChannelIDs()) > 0 {
@@ -576,6 +941,51 @@ func (_u *ProviderQuotaStatusUpdateOne) sqlSave(ctx context.Context) (_node *Pro
 	}
 	if _u.mutation.AccountKeyCleared() {
 		_spec.ClearField(providerquotastatus.FieldAccountKey, field.TypeString)
+	}
+	if value, ok := _u.mutation.ProbeStatus(); ok {
+		_spec.SetField(providerquotastatus.FieldProbeStatus, field.TypeEnum, value)
+	}
+	if value, ok := _u.mutation.LastProbeAt(); ok {
+		_spec.SetField(providerquotastatus.FieldLastProbeAt, field.TypeTime, value)
+	}
+	if _u.mutation.LastProbeAtCleared() {
+		_spec.ClearField(providerquotastatus.FieldLastProbeAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.LastSuccessAt(); ok {
+		_spec.SetField(providerquotastatus.FieldLastSuccessAt, field.TypeTime, value)
+	}
+	if _u.mutation.LastSuccessAtCleared() {
+		_spec.ClearField(providerquotastatus.FieldLastSuccessAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.LastErrorAt(); ok {
+		_spec.SetField(providerquotastatus.FieldLastErrorAt, field.TypeTime, value)
+	}
+	if _u.mutation.LastErrorAtCleared() {
+		_spec.ClearField(providerquotastatus.FieldLastErrorAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.LastErrorCode(); ok {
+		_spec.SetField(providerquotastatus.FieldLastErrorCode, field.TypeString, value)
+	}
+	if _u.mutation.LastErrorCodeCleared() {
+		_spec.ClearField(providerquotastatus.FieldLastErrorCode, field.TypeString)
+	}
+	if value, ok := _u.mutation.LastErrorMessage(); ok {
+		_spec.SetField(providerquotastatus.FieldLastErrorMessage, field.TypeString, value)
+	}
+	if _u.mutation.LastErrorMessageCleared() {
+		_spec.ClearField(providerquotastatus.FieldLastErrorMessage, field.TypeString)
+	}
+	if value, ok := _u.mutation.ConsecutiveFailures(); ok {
+		_spec.SetField(providerquotastatus.FieldConsecutiveFailures, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedConsecutiveFailures(); ok {
+		_spec.AddField(providerquotastatus.FieldConsecutiveFailures, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.QuotaRecoveryDueAt(); ok {
+		_spec.SetField(providerquotastatus.FieldQuotaRecoveryDueAt, field.TypeTime, value)
+	}
+	if _u.mutation.QuotaRecoveryDueAtCleared() {
+		_spec.ClearField(providerquotastatus.FieldQuotaRecoveryDueAt, field.TypeTime)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	_node = &ProviderQuotaStatus{config: _u.config}
