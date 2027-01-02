@@ -13,6 +13,7 @@ import (
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
+	"github.com/looplj/axonhub/llm/transformer/anthropic"
 )
 
 // TestCommandCodeOutboundRouting locks in the Command Code outbound contract:
@@ -120,6 +121,58 @@ func TestCommandCodeOutboundRouting(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, "https://api.commandcode.ai/provider/v1/messages", httpReq.URL)
 		}
+	})
+
+	t.Run("compatibility models reach default and custom Anthropic outbounds only when enabled", func(t *testing.T) {
+		c := &ent.Channel{
+			ID:      10,
+			Name:    "cca-compat",
+			Type:    channel.TypeCommandcodeAnthropic,
+			BaseURL: anthropicBase,
+			Credentials: objects.ChannelCredentials{
+				APIKey: "sk-test",
+			},
+			Settings: &objects.ChannelSettings{
+				CommandCodeCompatibility: &objects.CommandCodeCompatibilitySettings{
+					Enabled: true,
+					Models:  []string{"provider/model-v2"},
+				},
+			},
+			Endpoints: []objects.ChannelEndpoint{{
+				APIFormat: llm.APIFormatAnthropicMessage.String(),
+				Path:      "/custom/messages",
+			}},
+		}
+
+		ch, err := svc.buildChannelWithOutbounds(c)
+		require.NoError(t, err)
+
+		defaultOutbound, ok := ch.Outbound.(*anthropic.OutboundTransformer)
+		require.True(t, ok)
+		require.Equal(t, []string{"provider/model-v2"}, defaultOutbound.GetConfig().CommandCodeCompatibilityModels)
+		customOutbound, ok := ch.Outbounds[llm.APIFormatAnthropicMessage.String()].(*anthropic.OutboundTransformer)
+		require.True(t, ok)
+		require.Equal(t, []string{"provider/model-v2"}, customOutbound.GetConfig().CommandCodeCompatibilityModels)
+
+		defaultRequest, err := defaultOutbound.TransformRequest(ctx, newRequest("provider/model-v2"))
+		require.NoError(t, err)
+		require.Equal(t, anthropicBase+"/messages", defaultRequest.URL)
+		customRequest, err := customOutbound.TransformRequest(ctx, newRequest("provider/model-v2"))
+		require.NoError(t, err)
+		require.Equal(t, anthropicBase+"/custom/messages", customRequest.URL)
+
+		genericChannel := &ent.Channel{
+			ID:          11,
+			Name:        "cc-generic",
+			Type:        channel.TypeCommandcode,
+			BaseURL:     base,
+			Credentials: objects.ChannelCredentials{APIKey: "sk-test"},
+			Settings:    c.Settings,
+		}
+		generic, err := svc.buildChannelWithOutbounds(genericChannel)
+		require.NoError(t, err)
+		_, ok = generic.Outbound.(*anthropic.OutboundTransformer)
+		require.False(t, ok, "OpenAI Command Code channels must not receive Anthropic compatibility")
 	})
 
 	t.Run("plain anthropic direct keeps X-API-Key and /v1/messages", func(t *testing.T) {

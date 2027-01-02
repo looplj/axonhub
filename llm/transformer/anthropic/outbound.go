@@ -71,6 +71,10 @@ type Config struct {
 	// OmitImplicitBudgetWithEffort keeps native output_config.effort without
 	// adding a conflicting budget_tokens on providers such as Bailian.
 	OmitImplicitBudgetWithEffort bool `json:"omit_implicit_budget_with_effort,omitempty"`
+
+	// CommandCodeCompatibilityModels lists exact upstream model IDs that opt in
+	// to the Command Code Anthropic transport request fixes.
+	CommandCodeCompatibilityModels []string `json:"command_code_compatibility_models,omitempty"`
 }
 
 // OutboundTransformer implements transformer.Outbound for Anthropic format.
@@ -293,7 +297,7 @@ func (t *OutboundTransformer) TransformRequest(
 		}
 	}
 
-	return &httpclient.Request{
+	request := &httpclient.Request{
 		Method:    http.MethodPost,
 		URL:       url,
 		Headers:   headers,
@@ -301,7 +305,12 @@ func (t *OutboundTransformer) TransformRequest(
 		Auth:      authConfig,
 		APIFormat: string(llm.APIFormatAnthropicMessage),
 		Metadata:  nil,
-	}, nil
+	}
+	if t.config.Type == PlatformCommandCode && len(t.config.CommandCodeCompatibilityModels) > 0 {
+		preserveCommandCodeConversion(request, llmReq, anthropicReq)
+	}
+
+	return request, nil
 }
 
 func shouldEnableAutomaticCacheControl(req *llm.Request) bool {

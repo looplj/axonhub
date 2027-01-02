@@ -642,6 +642,51 @@ func TestFinalizeTransportRequestUsesSwitchedCandidate(t *testing.T) {
 	require.Equal(t, "http", second.Headers.Get("X-Test-Transport"))
 }
 
+func TestCommandCodeCompatibilityFinalizerDoesNotLeakAcrossRetryCandidates(t *testing.T) {
+	firstOutbound, err := anthropic.NewOutboundTransformerWithConfig(&anthropic.Config{
+		Type:                           anthropic.PlatformCommandCode,
+		CommandCodeCompatibilityModels: []string{"provider/model-a"},
+	})
+	require.NoError(t, err)
+	secondOutbound, err := anthropic.NewOutboundTransformerWithConfig(&anthropic.Config{
+		Type:                           anthropic.PlatformCommandCode,
+		CommandCodeCompatibilityModels: []string{"provider/model-b"},
+	})
+	require.NoError(t, err)
+
+	firstChannel := &biz.Channel{Channel: &ent.Channel{ID: 101, Name: "first"}, Outbound: firstOutbound}
+	secondChannel := &biz.Channel{Channel: &ent.Channel{ID: 102, Name: "second"}, Outbound: secondOutbound}
+	firstCandidate := &ChannelModelsCandidate{
+		Channel: firstChannel,
+		Models:  []biz.ChannelModelEntry{{RequestModel: "provider/model-a", ActualModel: "provider/model-a"}},
+	}
+	secondCandidate := &ChannelModelsCandidate{
+		Channel: secondChannel,
+		Models:  []biz.ChannelModelEntry{{RequestModel: "provider/model-a", ActualModel: "provider/model-a"}},
+	}
+	processor := &PersistentOutboundTransformer{
+		wrapped: firstOutbound,
+		state: &PersistenceState{
+			CurrentCandidateIndex:   0,
+			ChannelModelsCandidates: []*ChannelModelsCandidate{firstCandidate, secondCandidate},
+		},
+	}
+	middleware := finalizeTransportRequest(processor)
+	body := []byte(`{"model":"provider/model-a","messages":[{"role":"system","content":"intermediate"}]}`)
+	request := &httpclient.Request{APIFormat: llm.APIFormatAnthropicMessage.String(), Body: body}
+
+	first, err := middleware.OnOutboundRawRequest(context.Background(), request)
+	require.NoError(t, err)
+	require.Equal(t, "user", gjson.GetBytes(first.Body, "messages.0.role").String())
+	require.Equal(t, "system", gjson.GetBytes(request.Body, "messages.0.role").String())
+
+	require.NoError(t, processor.NextChannel(context.Background()))
+	second, err := middleware.OnOutboundRawRequest(context.Background(), request)
+	require.NoError(t, err)
+	require.Same(t, request, second)
+	require.Equal(t, "system", gjson.GetBytes(second.Body, "messages.0.role").String())
+}
+
 func TestSelectOutboundForCandidate(t *testing.T) {
 	primaryOutbound := &mockTransformer{apiFormat: llm.APIFormatOpenAIChatCompletion}
 	embeddingOutbound := &mockTransformer{apiFormat: llm.APIFormatOpenAIEmbedding}

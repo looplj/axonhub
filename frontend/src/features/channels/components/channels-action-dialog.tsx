@@ -111,7 +111,9 @@ import { ChannelModelAliases } from './channel-model-preview';
 import { buildFetchModelsProxy } from './channels-fetch-models-proxy';
 import { ProxyType } from './channels-proxy-dialog';
 import { CopilotDeviceFlow } from './copilot-device-flow';
+import { CommandCodeCompatibilitySettings } from './commandcode-compatibility-settings';
 import { ManualModelBadge } from './manual-model-badge';
+import { ModelChip } from './model-chip';
 import { getChannelBaseURLInputValue, getModelFetchBaseURL, getRealtimeClientEventsPerSecondInputValue, getRealtimeHandshakeTimeoutInputValue, getRealtimeQuickModels, isRealtimeProtocol, isRealtimeQuickModel, realtimeForSelection, withoutRealtimeModelProtocols } from '../data/channel-realtime';
 
 interface Props {
@@ -629,7 +631,6 @@ export function ChannelsActionDialog({
   const [showFetchedModelsPanel, setShowFetchedModelsPanel] = useState(false);
   const [showSupportedModelsPanel, setShowSupportedModelsPanel] = useState(false);
   const [confirmOpenModelMapping, setConfirmOpenModelMapping] = useState(false);
-  const modelPreview = useChannelModelPreview(supportedModels, initialRow?.settings, open && showSupportedModelsPanel);
   const [fetchedModelsSearch, setFetchedModelsSearch] = useState('');
   const [supportedModelsSearch, setSupportedModelsSearch] = useState('');
   const [selectedFetchedModels, setSelectedFetchedModels] = useState<string[]>([]);
@@ -1222,7 +1223,17 @@ export function ChannelsActionDialog({
   const isXAISubscriptionType = activeChannelType === 'xai_subscription';
   const isZenmuxType = ['zenmux', 'zenmux_responses', 'zenmux_anthropic', 'zenmux_gemini', 'zenmux_video'].includes(activeChannelType);
   const isCommandCodeType = activeChannelType === 'commandcode' || activeChannelType === 'commandcode_anthropic';
+  const isCommandCodeAnthropicType = activeChannelType === 'commandcode_anthropic';
   const isOllamaType = activeChannelType === 'ollama' || activeChannelType === 'ollama_anthropic';
+  const modelPreview = useChannelModelPreview(
+    supportedModels,
+    initialRow?.settings,
+    open && (showSupportedModelsPanel || isCommandCodeAnthropicType)
+  );
+  // Compatibility candidates come from the current supportedModels list only;
+  // the preview query contributes loading/error state, never candidate membership.
+  // The dialog content only mounts while open, so track it via a callback ref.
+  const [dialogPortalContainer, setDialogPortalContainer] = useState<HTMLElement | null>(null);
 
   // OAuth providers cannot have their provider/API format changed during edit.
   // Derived from currentRow credentials so it stays stable across re-renders
@@ -1810,14 +1821,24 @@ export function ChannelsActionDialog({
       // removes the stored cookie.
       const isCommandCodeSubmit = valuesForSubmit.type === 'commandcode' || valuesForSubmit.type === 'commandcode_anthropic';
       const commandCodeAuthCookie = isCommandCodeSubmit ? values.settings?.providerQuota?.commandCode?.authCookie?.trim() : undefined;
+      const isCommandCodeAnthropicSubmit = valuesForSubmit.type === 'commandcode_anthropic';
+      const commandCodeCompatibility = isCommandCodeAnthropicSubmit
+        ? {
+            enabled: values.settings?.commandCodeCompatibility?.enabled === true,
+            models: [...(values.settings?.commandCodeCompatibility?.models ?? [])],
+          }
+        : null;
       const isOllamaSubmit = valuesForSubmit.type === 'ollama' || valuesForSubmit.type === 'ollama_anthropic';
       const ollamaAuthCookie = isOllamaSubmit ? values.settings?.providerQuota?.ollama?.authCookie?.trim() : undefined;
       const settingsForSubmit = values.settings
         ? {
             ...values.settings,
+            commandCodeCompatibility,
             ...((isCommandCodeSubmit && commandCodeAuthCookie) || (isOllamaSubmit && ollamaAuthCookie) ? {} : { providerQuota: null }),
           }
-        : undefined;
+        : isCommandCodeAnthropicSubmit
+          ? { commandCodeCompatibility }
+          : undefined;
 
       const shouldUseProtocolDefaultBaseURL =
         (isCodexType && (authMode === 'official' || authMode === 'auth-json')) ||
@@ -1872,6 +1893,7 @@ export function ChannelsActionDialog({
           // the settings patch; mergeChannelSettingsForUpdate preserves the
           // field when the patch omits it and carries the null clear through.
           providerQuota: settingsForSubmit?.providerQuota,
+          commandCodeCompatibility,
           ...quotaRoutingModeSettingsPatch(quotaRoutingMode),
           ...(shouldUpdateModelProtocols
             ? { modelProtocols: getModelProtocolsForApiFormat(selectedApiFormat, supportedModels, existingModelProtocols) }
@@ -1940,6 +1962,7 @@ export function ChannelsActionDialog({
         const nextSettings = mergeChannelSettingsForUpdate(settingsForSubmit, {
           realtime,
           proxy: proxyConfig,
+          commandCodeCompatibility,
           passThroughUserAgent,
           passThroughBody,
           retryableStatusCodes,
@@ -2477,6 +2500,7 @@ export function ChannelsActionDialog({
         }}
       >
         <DialogContent
+          ref={setDialogPortalContainer}
           className={`flex max-h-[90vh] flex-col overflow-hidden transition-all duration-300 ${showFetchedModelsPanel || showSupportedModelsPanel || showApiKeysPanel ? 'sm:max-w-6xl' : 'sm:max-w-4xl'}`}
         >
           <DialogHeader className='flex-shrink-0 text-left'>
@@ -3724,13 +3748,7 @@ export function ChannelsActionDialog({
                           {/* Supported models display - limited to 3 with expand button */}
                           <div className='flex flex-wrap items-center gap-1'>
                             {displayedSupportedModels.map((model) => (
-                              <Badge key={model} variant='secondary' className='text-xs'>
-                                {model}
-                                <ManualModelBadge isManual={isModelManual(model)} className='ml-1' />
-                                <button type='button' onClick={() => removeModel(model)} className='hover:text-destructive ml-1'>
-                                  <X size={12} />
-                                </button>
-                              </Badge>
+                              <ModelChip key={model} model={model} isManual={isModelManual(model)} onRemove={() => removeModel(model)} />
                             ))}
                             {supportedModels.length > MAX_MODELS_DISPLAY && !supportedModelsExpanded && (
                               <Button
@@ -3969,6 +3987,18 @@ export function ChannelsActionDialog({
                           )}
                         </div>
                       </FormItem>
+
+                      {isCommandCodeAnthropicType && (
+                        <CommandCodeCompatibilitySettings
+                          supportedModels={supportedModels}
+                          preview={{
+                            isUpdating: modelPreview.isUpdating,
+                            isError: modelPreview.isError,
+                            onRetry: () => void modelPreview.refetch(),
+                          }}
+                          portalContainer={dialogPortalContainer}
+                        />
+                      )}
 
                       <FormItem className='grid grid-cols-1 items-start gap-x-6 gap-y-2 md:grid-cols-8'>
                         <div className='flex items-center gap-1.5 pt-2 md:col-span-2 md:justify-start'>

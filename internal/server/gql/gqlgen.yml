@@ -190,6 +190,12 @@ models:
   ChannelSettings:
     model:
       - github.com/looplj/axonhub/internal/objects.ChannelSettings
+  CommandCodeCompatibility:
+    model:
+      - github.com/looplj/axonhub/internal/objects.CommandCodeCompatibilitySettings
+  CommandCodeCompatibilityInput:
+    model:
+      - github.com/looplj/axonhub/internal/objects.CommandCodeCompatibilitySettings
   ChannelSettingsInput:
     model:
       - github.com/looplj/axonhub/internal/objects.ChannelSettings

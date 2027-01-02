@@ -171,6 +171,10 @@ const CREATE_CHANNEL_MUTATION = `
             authCookie
           }
         }
+        commandCodeCompatibility {
+          enabled
+          models
+        }
       }
       orderingWeight
       remark
@@ -285,6 +289,10 @@ const DUPLICATE_CHANNEL_MUTATION = `
           ollama {
             authCookie
           }
+        }
+        commandCodeCompatibility {
+          enabled
+          models
         }
       }
       orderingWeight
@@ -401,6 +409,10 @@ const BULK_CREATE_CHANNELS_MUTATION = `
             authCookie
           }
         }
+        commandCodeCompatibility {
+          enabled
+          models
+        }
       }
       orderingWeight
       remark
@@ -514,6 +526,10 @@ const CHANNEL_FIELDS_FRAGMENT = `
           ollama {
             authCookie
           }
+        }
+        commandCodeCompatibility {
+          enabled
+          models
         }
       }
       orderingWeight
@@ -768,6 +784,10 @@ const BULK_IMPORT_CHANNELS_MUTATION = `
             ollama {
               authCookie
             }
+          }
+          commandCodeCompatibility {
+            enabled
+            models
           }
         }
       }
@@ -1024,6 +1044,10 @@ const BULK_UPDATE_CHANNEL_ORDERING_MUTATION = `
             ollama {
               authCookie
             }
+          }
+          commandCodeCompatibility {
+            enabled
+            models
           }
         }
       }
@@ -1366,6 +1390,10 @@ const CHANNEL_QUERY_FULL_NODE_SELECTION = `
                 authCookie
               }
             }
+            commandCodeCompatibility {
+              enabled
+              models
+            }
           }
           orderingWeight
           errorMessage
@@ -1433,6 +1461,10 @@ const CHANNEL_QUERY_ROUTING_STATUS_SELECTION = `
         realtime { enabled protocol baseURL path handshakeTimeoutMs clientEventsPerSecond }
              quotaRoutingMode
              syncModelPrices
+             commandCodeCompatibility {
+               enabled
+               models
+             }
            }
            providerQuotaStatus {
              status

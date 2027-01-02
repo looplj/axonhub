@@ -303,7 +303,18 @@ type ChannelSettings struct {
 	// operators holding channel write permission.
 	ProviderQuota *ChannelProviderQuotaSettings `json:"providerQuota,omitempty"`
 
+	// CommandCodeCompatibility controls selective Anthropic Messages fixes for
+	// selected upstream models on Command Code Anthropic channels.
+	CommandCodeCompatibility *CommandCodeCompatibilitySettings `json:"commandCodeCompatibility,omitempty"`
+
 	QuotaRoutingMode QuotaRoutingMode `json:"quotaRoutingMode,omitempty"`
+}
+
+// CommandCodeCompatibilitySettings opts selected upstream models into the
+// Command Code Anthropic request compatibility fixes.
+type CommandCodeCompatibilitySettings struct {
+	Enabled bool     `json:"enabled"`
+	Models  []string `json:"models"`
 }
 
 // API key selection strategies for channels with multiple enabled keys.

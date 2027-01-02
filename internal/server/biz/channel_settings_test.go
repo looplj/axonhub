@@ -26,6 +26,7 @@ func TestUpdateChannelSettingsInput_Apply(t *testing.T) {
 		Proxy:                    &httpclient.ProxyConfig{Type: "http", URL: "http://proxy.example.com:8080"},
 		RateLimit:                &objects.ChannelRateLimit{RPM: lo.ToPtr(int64(60))},
 		RetryableStatusCodes:     []int{429},
+		CommandCodeCompatibility: &objects.CommandCodeCompatibilitySettings{Enabled: true, Models: []string{"provider/model-a"}},
 	}
 
 	t.Run("nil patch keeps base", func(t *testing.T) {
@@ -56,6 +57,7 @@ func TestUpdateChannelSettingsInput_Apply(t *testing.T) {
 		require.Equal(t, base.Proxy, merged.Proxy)
 		require.Equal(t, base.RateLimit, merged.RateLimit)
 		require.Equal(t, []int{429}, merged.RetryableStatusCodes)
+		require.Equal(t, base.CommandCodeCompatibility, merged.CommandCodeCompatibility)
 	})
 
 	t.Run("absent api key policy keeps stored values", func(t *testing.T) {
@@ -91,6 +93,7 @@ func TestUpdateChannelSettingsInput_Apply(t *testing.T) {
 			PreferResponsesWebSocket: lo.ToPtr(false),
 			Proxy:                    &httpclient.ProxyConfig{Type: "socks5", URL: "socks5://other.example.com:1080"},
 			RateLimit:                &objects.ChannelRateLimit{TPM: lo.ToPtr(int64(1000))},
+			CommandCodeCompatibility: &objects.CommandCodeCompatibilitySettings{Enabled: false, Models: []string{"provider/model-b"}},
 		}
 		merged := patch.Apply(base)
 		require.Equal(t, "", merged.ExtraModelPrefix)
@@ -99,6 +102,7 @@ func TestUpdateChannelSettingsInput_Apply(t *testing.T) {
 		require.False(t, merged.PreferResponsesWebSocket)
 		require.Equal(t, patch.Proxy, merged.Proxy)
 		require.Equal(t, patch.RateLimit, merged.RateLimit)
+		require.Equal(t, patch.CommandCodeCompatibility, merged.CommandCodeCompatibility)
 		// Untouched fields survive.
 		require.True(t, merged.LowercaseModelID)
 	})
@@ -113,6 +117,34 @@ func TestUpdateChannelSettingsInput_Apply(t *testing.T) {
 		require.NotNil(t, merged.AutoTrimedModelPrefixes)
 		require.Equal(t, []int{429}, merged.RetryableStatusCodes)
 	})
+}
+
+func TestChannelService_UpdateChannelSettingsRoundTripsCommandCodeCompatibility(t *testing.T) {
+	svc, client := setupTestChannelService(t)
+	defer client.Close()
+
+	ctx := channelAutoPriceTestContext(client)
+	created, err := svc.CreateChannel(ctx, ent.CreateChannelInput{
+		Type:            channel.TypeCommandcodeAnthropic,
+		Name:            "Command Code Anthropic settings",
+		BaseURL:         lo.ToPtr("https://api.commandcode.ai/provider/v1"),
+		Credentials:     objects.ChannelCredentials{APIKey: "key"},
+		SupportedModels: []string{"provider/model-a"},
+		Settings: &objects.ChannelSettings{CommandCodeCompatibility: &objects.CommandCodeCompatibilitySettings{
+			Enabled: true,
+			Models:  []string{"provider/model-a"},
+		}},
+	})
+	require.NoError(t, err)
+
+	updated, err := svc.UpdateChannelSettings(ctx, created.ID, &UpdateChannelSettingsInput{
+		CommandCodeCompatibility: &objects.CommandCodeCompatibilitySettings{
+			Enabled: false,
+			Models:  []string{"provider/model-a"},
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, &objects.CommandCodeCompatibilitySettings{Enabled: false, Models: []string{"provider/model-a"}}, updated.Settings.CommandCodeCompatibility)
 }
 
 func TestChannelService_UpdateChannelSettings_PreservesUntouchedFields(t *testing.T) {
