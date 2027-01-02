@@ -22,11 +22,13 @@ import (
 )
 
 func setupBackupTest(t *testing.T) (*ent.Client, *BackupService, context.Context) {
-	client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=1")
+	// SQLite cannot round-trip Go zone names such as +0330 through time.Time.String.
+	client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=1&_time_format=sqlite")
 
 	service := NewBackupService(BackupServiceParams{
-		Ent:           client,
-		SystemService: biz.NewSystemService(biz.SystemServiceParams{Ent: client}),
+		Ent:            client,
+		ProjectService: biz.NewProjectService(biz.ProjectServiceParams{Ent: client}),
+		SystemService:  biz.NewSystemService(biz.SystemServiceParams{Ent: client}),
 	})
 
 	ctx := context.Background()
@@ -41,7 +43,7 @@ func setupBackupTest(t *testing.T) (*ent.Client, *BackupService, context.Context
 		Save(ctx)
 	require.NoError(t, err)
 
-	ctx = contexts.WithUser(ctx, user)
+	ctx = contexts.WithUser(authz.NewUserContext(ctx, user.ID), user)
 
 	return client, service, ctx
 }

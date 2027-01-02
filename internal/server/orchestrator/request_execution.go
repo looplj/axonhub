@@ -112,6 +112,9 @@ func (m *persistRequestExecutionMiddleware) OnOutboundRawRequest(ctx context.Con
 	if state == nil {
 		return request, nil
 	}
+	if state.organizationDispatched {
+		return nil, xerrors.ForbiddenError("organization dispatch already started")
+	}
 	if state.RequestExec != nil {
 		if m.headerObserver != nil {
 			m.headerObserver.observed.Store(false)
@@ -161,6 +164,36 @@ func (m *persistRequestExecutionMiddleware) OnOutboundRawRequest(ctx context.Con
 	request.OnResponseHeaders = m.headerObserver.observe
 
 	return request, nil
+}
+
+func beginOrganizationDispatch(outbound *PersistentOutboundTransformer) pipeline.Middleware {
+	return pipeline.OnRawRequest("beginOrganizationDispatch", func(ctx context.Context, req *httpclient.Request) (*httpclient.Request, error) {
+		state := outbound.state
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if state.RequestService == nil || state.Request == nil || state.LlmRequest == nil || state.RequestExec == nil {
+			return nil, xerrors.ValidationError("missing request dispatch attribution")
+		}
+		if state.organizationDispatched {
+			return nil, xerrors.ForbiddenError("organization dispatch already started")
+		}
+		operation := string(state.LlmRequest.RequestType)
+		if operation == "" {
+			operation = "chat"
+		}
+		if operation == "chat" && state.Request.Stream {
+			operation = "stream_chat"
+		}
+		var err error
+		state.organizationDispatched, err = state.RequestService.BeginOrganizationOperation(
+			state.organizationCaller, state.Request, outbound.GetCurrentModelID(), operation,
+		)
+		if err != nil {
+			return nil, err
+		}
+		return req, nil
+	})
 }
 
 func (m *persistRequestExecutionMiddleware) OnOutboundRawResponse(ctx context.Context, response *httpclient.Response) (*httpclient.Response, error) {

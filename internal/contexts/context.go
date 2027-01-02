@@ -251,3 +251,11 @@ func GetErrors(ctx context.Context) []error {
 
 	return slices.Clone(container.Errors)
 }
+
+// WithProjectUser isolates the project selection of a user operation from its parent request.
+func WithProjectUser(ctx context.Context, projectID int) context.Context {
+	parent := getContainer(ctx)
+	return context.WithValue(ctx, containerContextKey, &contextContainer{
+		ProjectID: &projectID, User: parent.User, APIKey: parent.APIKey, RequestID: parent.RequestID, TraceID: parent.TraceID,
+	})
+}

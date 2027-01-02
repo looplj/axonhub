@@ -949,7 +949,7 @@ func (p *PersistentOutboundTransformer) GetRequestedModel() string {
 // HasMoreChannels returns true if there are more candidates available for retry.
 // It implements the pipeline.Retryable interface.
 func (p *PersistentOutboundTransformer) HasMoreChannels() bool {
-	if p.state.PluginOverloaded {
+	if p.state.PluginOverloaded || p.state.organizationDispatched {
 		return false
 	}
 	return p.state.CurrentCandidateIndex+1 < len(p.state.ChannelModelsCandidates)
@@ -1017,7 +1017,7 @@ func (p *PersistentOutboundTransformer) NextChannel(ctx context.Context) error {
 // It implements the pipeline.ChannelRetryable interface, it just check the error is retryable, the
 // pipeline will ensure the maxSameChannelRetries is not exceeded.
 func (p *PersistentOutboundTransformer) CanRetry(err error) bool {
-	if p.state.CurrentCandidate == nil {
+	if p.state.CurrentCandidate == nil || p.state.organizationDispatched {
 		return false
 	}
 
