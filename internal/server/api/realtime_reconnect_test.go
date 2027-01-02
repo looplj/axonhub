@@ -44,15 +44,45 @@ import (
 )
 
 type reconnectDialer struct {
-	url string
-	err error
+	url          string
+	err          error
+	active, peak atomic.Int32
 }
 
-func (d reconnectDialer) Connect(ctx context.Context, _ string, _ string, _ *httpclient.ProxyConfig, _ time.Duration, _ ...string) (*websocket.Conn, error) {
+// Count upgraded sockets at the gateway. A provider handler can still be
+// processing EOF after CloseNow has closed the gateway end of the socket.
+type reconnectSocket struct {
+	io.ReadWriteCloser
+	closeSocket func() error
+}
+
+func (c *reconnectSocket) Close() error { return c.closeSocket() }
+
+func (d *reconnectDialer) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err != nil || resp.StatusCode != http.StatusSwitchingProtocols {
+		return resp, err
+	}
+	body, ok := resp.Body.(io.ReadWriteCloser)
+	if !ok {
+		return resp, nil
+	}
+	n := d.active.Add(1)
+	for old := d.peak.Load(); n > old && !d.peak.CompareAndSwap(old, n); old = d.peak.Load() {
+	}
+	resp.Body = &reconnectSocket{ReadWriteCloser: body, closeSocket: sync.OnceValue(func() error {
+		err := body.Close()
+		d.active.Add(-1)
+		return err
+	})}
+	return resp, nil
+}
+
+func (d *reconnectDialer) Connect(ctx context.Context, _ string, _ string, _ *httpclient.ProxyConfig, _ time.Duration, _ ...string) (*websocket.Conn, error) {
 	if d.err != nil {
 		return nil, d.err
 	}
-	c, _, err := websocket.Dial(ctx, d.url, nil)
+	c, _, err := websocket.Dial(ctx, d.url, &websocket.DialOptions{HTTPClient: &http.Client{Transport: d}})
 	if err == nil {
 		c.SetReadLimit(rt.MaxMessageBytes)
 	}
@@ -133,7 +163,6 @@ func newRealtimeHTTPFixtureOptions(t *testing.T, maxDuration time.Duration, tran
 	t.Cleanup(keys.Stop)
 	auth := biz.NewAuthService(biz.AuthServiceParams{SystemService: system, APIKeyService: keys, Ent: db})
 	models := biz.NewModelService(biz.ModelServiceParams{ModelCache: biz.NewModelCacheService(biz.ModelCacheServiceParams{Ent: db}), ChannelService: channels, SystemService: system, Ent: db})
-	var active, peak atomic.Int32
 	observed := make(chan struct{}, 1)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if handshakeFailure {
@@ -146,10 +175,6 @@ func newRealtimeHTTPFixtureOptions(t *testing.T, maxDuration time.Duration, tran
 		}
 		defer func() { _ = c.CloseNow() }()
 		c.SetReadLimit(rt.MaxMessageBytes)
-		n := active.Add(1)
-		defer active.Add(-1)
-		for old := peak.Load(); n > old && !peak.CompareAndSwap(old, n); old = peak.Load() {
-		}
 		if translation {
 			serveTranslationFixture(r.Context(), c)
 			return
@@ -184,7 +209,8 @@ func newRealtimeHTTPFixtureOptions(t *testing.T, maxDuration time.Duration, tran
 		}
 	}))
 	t.Cleanup(upstream.Close)
-	service := &orchestrator.RealtimeService{Transport: reconnectDialer{url: "ws" + strings.TrimPrefix(upstream.URL, "http"), err: dialError}, Channels: channels, Selector: orchestrator.NewDefaultSelector(channels, models, system), Usage: usage, Requests: requests, Auth: auth, Quota: biz.NewQuotaService(db, system)}
+	dialer := &reconnectDialer{url: "ws" + strings.TrimPrefix(upstream.URL, "http"), err: dialError}
+	service := &orchestrator.RealtimeService{Transport: dialer, Channels: channels, Selector: orchestrator.NewDefaultSelector(channels, models, system), Usage: usage, Requests: requests, Auth: auth, Quota: biz.NewQuotaService(db, system)}
 	h := &RealtimeHandlers{service: service, cache: cache, drained: make(chan struct{}), sessions: make(map[uint64]context.CancelFunc)}
 	close(h.drained)
 	router := gin.New()
@@ -225,7 +251,7 @@ func newRealtimeHTTPFixtureOptions(t *testing.T, maxDuration time.Duration, tran
 		}
 		return c, resp, err
 	}
-	return db, dial, &peak, observed
+	return db, dial, &dialer.peak, observed
 }
 
 func TestRealtimeHTTPReconnectWhileAuditStillDraining(t *testing.T) {
