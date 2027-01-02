@@ -56,12 +56,13 @@ type Handlers struct {
 type Services struct {
 	fx.In
 
-	TraceService   *biz.TraceService
-	ThreadService  *biz.ThreadService
-	AuthService    *biz.AuthService
-	SystemService  *biz.SystemService
-	RequestService *biz.RequestService
-	PluginManager  *plugin.Manager
+	OrganizationService *biz.OrganizationService
+	TraceService        *biz.TraceService
+	ThreadService       *biz.ThreadService
+	AuthService         *biz.AuthService
+	SystemService       *biz.SystemService
+	RequestService      *biz.RequestService
+	PluginManager       *plugin.Manager
 }
 
 func SetupRoutes(server *Server, handlers Handlers, client *ent.Client, services Services, ipAccessControl *middleware.IPAccessControlConfig) {
@@ -126,6 +127,12 @@ func SetupRoutes(server *Server, handlers Handlers, client *ent.Client, services
 	{
 		handlers.OIDC.RegisterRoutes(oauthGroup)
 	}
+
+	organizations := server.Group(adminGroupPath+"/organizations",
+		middleware.WithJWTAuth(services.AuthService),
+		middleware.WithTimeout(server.Config.RequestTimeout),
+	)
+	api.RegisterOrganizationRoutes(organizations, services.OrganizationService)
 
 	adminGroup := server.Group(adminGroupPath, middleware.WithJWTAuth(services.AuthService), middleware.WithProjectID())
 	// 管理员路由 - 使用 JWT 认证

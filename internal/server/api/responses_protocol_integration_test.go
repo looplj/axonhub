@@ -110,6 +110,11 @@ func TestResponsesProtocolIntegrationIsolation(t *testing.T) {
 
 func newResponsesIntegrationFixture(t *testing.T, upstreamURL string, configure ...func(*ent.ChannelCreate)) (*ent.Client, *OpenAIHandlers, *ent.Project) {
 	t.Helper()
+	return newOpenAIIntegrationFixture(t, upstreamURL, false, orchestrator.NewChannelLimiterManager(), configure...)
+}
+
+func newOpenAIIntegrationFixture(t *testing.T, upstreamURL string, billing bool, limiter *orchestrator.ChannelLimiterManager, configure ...func(*ent.ChannelCreate)) (*ent.Client, *OpenAIHandlers, *ent.Project) {
+	t.Helper()
 	client := enttest.NewEntClient(t, "sqlite3", "file:"+t.Name()+"?mode=memory&_fk=1")
 	t.Cleanup(func() { require.NoError(t, client.Close()) })
 	ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
@@ -128,7 +133,11 @@ func newResponsesIntegrationFixture(t *testing.T, upstreamURL string, configure 
 	channelService := biz.NewChannelService(biz.ChannelServiceParams{ModelCache: biz.NewModelCacheService(biz.ModelCacheServiceParams{Ent: client}), CacheConfig: cacheConfig, Ent: client, SystemService: systemService, HttpClient: httpclient.NewHttpClient()})
 	usageLogService := biz.NewUsageLogService(client, systemService, channelService)
 	storage := &biz.DataStorageService{AbstractService: &biz.AbstractService{}, SystemService: systemService, Cache: xcache.NewFromConfig[ent.DataStorage](cacheConfig)}
-	requestService := biz.NewRequestService(client, cacheConfig, systemService, usageLogService, storage, biz.NewLiveStreamRegistry())
+	var organizations *biz.OrganizationService
+	if billing {
+		organizations = biz.NewOrganizationService(client, nil)
+	}
+	requestService := biz.NewOrganizationRequestService(client, cacheConfig, systemService, usageLogService, storage, biz.NewLiveStreamRegistry(), organizations)
 	modelService := biz.NewModelService(biz.ModelServiceParams{ModelCache: biz.NewModelCacheService(biz.ModelCacheServiceParams{Ent: client}), ChannelService: channelService, SystemService: systemService, Ent: client})
 	selector := orchestrator.NewDefaultSelector(channelService, modelService, systemService)
 	candidates, err := selector.Select(ctx, &llm.Request{Model: "synthetic-model", RequestType: llm.RequestTypeChat})
@@ -139,7 +148,7 @@ func newResponsesIntegrationFixture(t *testing.T, upstreamURL string, configure 
 		ChannelService: channelService, ModelService: modelService, DefaultSelector: selector, RequestService: requestService,
 		SystemService: systemService, UsageLogService: usageLogService, PromptService: biz.NewPromptService(biz.PromptServiceParams{Ent: client}),
 		PromptProtectionRuleService: protection, QuotaService: biz.NewQuotaService(client, systemService), HttpClient: httpclient.NewHttpClient(),
-		LiveStreamRegistry: biz.NewLiveStreamRegistry(), ChannelLimiterManager: orchestrator.NewChannelLimiterManager(), Client: client,
+		LiveStreamRegistry: biz.NewLiveStreamRegistry(), ChannelLimiterManager: limiter, Client: client,
 	}
 	return client, NewOpenAIHandlers(params), project
 }
