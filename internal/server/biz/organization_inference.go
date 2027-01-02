@@ -139,6 +139,13 @@ func (s *RequestService) finishOperation(ctx context.Context, req *ent.Request, 
 	if row.Status == r.StatusReleased || row.Status == r.StatusSettled {
 		return nil
 	}
+	if status == request.StatusCompleted && row.QuotaScope == tokenQuotaScope {
+		ready, err := s.organizations.checkpointTokenUsage(ctx, row.OrganizationID, id, req, external)
+		if err != nil || !ready {
+			return err
+		}
+		return s.organizations.Settle(ctx, row.OrganizationID, id)
+	}
 	if status == request.StatusCompleted && (row.Operation == "chat" || row.Operation == "stream_chat") {
 		confirmed, err = organizationRead(ctx, s.organizations, "organization-usage", func(host context.Context, db *ent.Client) (bool, error) {
 			return db.UsageLog.Query().Where(usagelog.ProjectIDEQ(req.ProjectID), usagelog.RequestIDEQ(req.ID), usagelog.APIKeyIDEQ(req.APIKeyID), usagelog.ModelIDEQ(row.Model), usagelog.TotalTokensGT(0)).Exist(host)

@@ -35,6 +35,9 @@ func (s *OrganizationService) checkpoint(ctx context.Context, org int, id, outco
 		if row.ProviderEvidence == fingerprint && row.Outcome == outcome && row.Status != r.StatusReview {
 			return nil
 		}
+		if row.QuotaScope == tokenQuotaScope && outcome == "success" {
+			return xerrors.ValidationError("token success requires verified usage")
+		}
 		if operator && row.Status == r.StatusReview {
 			return db.OrganizationReservation.UpdateOne(row).SetStatus(r.StatusStarted).SetProviderEvidence(fingerprint).SetOutcome(outcome).Exec(host)
 		}

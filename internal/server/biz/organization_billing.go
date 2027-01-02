@@ -5,6 +5,7 @@
 //   internal/server/biz/organization_wallet.go
 //   internal/server/api/organization.go
 //   internal/server/biz/project.go
+//   internal/server/biz/organization_token_pricing.go
 // 注意事项: 预留先占用 held_balance，只有结算才写入收支流水。所有金额均为非负整数 unit。派发前重新校验当前权限与额度，并拒绝复用外部事务。
 
 package biz
@@ -25,7 +26,6 @@ import (
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/apikey"
-	"github.com/looplj/axonhub/internal/ent/organization"
 	"github.com/looplj/axonhub/internal/ent/organizationentry"
 	"github.com/looplj/axonhub/internal/ent/organizationproject"
 	"github.com/looplj/axonhub/internal/ent/organizationreservation"
@@ -122,29 +122,47 @@ func decodeBillingPolicy(raw map[string]any, out *BillingPolicy) error {
 }
 
 func (s *OrganizationService) SetBillingPolicy(ctx context.Context, id int, p BillingPolicy) error {
+	// A pre-existing transaction may retain a snapshot older than the wallet lock.
+	if _, nested := s.entFromContext(ctx).Driver().(dialect.Tx); nested || ent.TxFromContext(ctx) != nil {
+		return xerrors.ValidationError("billing policy requires an independent transaction")
+	}
 	p, err := normalizePolicy(p)
 	if err != nil {
 		return err
 	}
-	return s.RunInTransaction(ctx, func(ctx context.Context) error {
-		if _, err := s.owner(ctx); err != nil {
+	if _, err := s.owner(ctx); err != nil {
+		return err
+	}
+	return s.withWallet(ctx, id, func(host context.Context, db *ent.Client, org *ent.Organization) error {
+		if org.Archived {
+			return xerrors.ForbiddenError("archived organization")
+		}
+		var current BillingPolicy
+		if err := decodeBillingPolicy(org.BillingPolicy, &current); err != nil {
 			return err
 		}
-		db := s.entFromContext(ctx)
-		_, runErr := authz.RunAsHost(ctx, db, "organization-billing-write", func(host context.Context) (struct{}, error) {
-			_, err := db.Organization.Query().Where(organization.IDEQ(id), organization.ArchivedEQ(false)).Only(host)
-			if err != nil {
-				return struct{}{}, err
+		// Token prices remain immutable until every associated hold is closed.
+		// The wallet lock also serializes admission and settlement with this check.
+		rows, err := db.OrganizationReservation.Query().Where(
+			organizationreservation.OrganizationIDEQ(id),
+			organizationreservation.QuotaScopeEQ(tokenQuotaScope),
+			organizationreservation.StatusNotIn(organizationreservation.StatusSettled, organizationreservation.StatusReleased),
+		).Select(organizationreservation.FieldModel).All(host)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			before, ok := current.TokenTariffs[row.Model]
+			after, exists := p.TokenTariffs[row.Model]
+			if !ok || !exists || before != after {
+				return xerrors.ValidationError("token tariff has outstanding reservations")
 			}
-
-			raw, err := mapBillingPolicy(p)
-			if err != nil {
-				return struct{}{}, err
-			}
-			_, err = db.Organization.UpdateOneID(id).SetBillingPolicy(raw).Save(host)
-			return struct{}{}, err
-		})
-		return runErr
+		}
+		raw, err := mapBillingPolicy(p)
+		if err != nil {
+			return err
+		}
+		return db.Organization.UpdateOneID(id).SetBillingPolicy(raw).Exec(host)
 	})
 }
 
@@ -275,6 +293,17 @@ func (s *OrganizationService) reserveForUser(ctx context.Context, in Reservation
 			return err
 		}
 		rate := p.Tariffs[in.Model]
+		tokenPriced := false
+		if tariff, ok := p.TokenTariffs[in.Model]; ok {
+			if in.Operation != "chat" && in.Operation != "stream_chat" {
+				return xerrors.ValidationError("token tariff requires chat")
+			}
+			rate, err = tariff.MaximumUnits()
+			if err != nil {
+				return err
+			}
+			tokenPriced = true
+		}
 		if rate <= 0 || rate > o.Balance-o.HeldBalance {
 			return xerrors.ValidationError("missing tariff or insufficient units")
 		}
@@ -284,6 +313,9 @@ func (s *OrganizationService) reserveForUser(ctx context.Context, in Reservation
 		scope := "member"
 		if p.OrganizationLimit > 0 {
 			scope = "organization+member"
+		}
+		if tokenPriced {
+			scope = tokenQuotaScope
 		}
 		if err := db.Organization.UpdateOneID(o.ID).AddHeldBalance(rate).Exec(host); err != nil {
 			return err
@@ -317,7 +349,14 @@ func (s *OrganizationService) StartReservation(ctx context.Context, in Reservati
 		if err := decodeBillingPolicy(o.BillingPolicy, &current); err != nil {
 			return err
 		}
-		if current.Tariffs[in.Model] <= 0 {
+		if r.QuotaScope == tokenQuotaScope {
+			tariff, ok := current.TokenTariffs[in.Model]
+			maximum, err := tariff.MaximumUnits()
+			if !ok || err != nil || maximum != r.Amount || r.PriceSnapshot != maximum ||
+				(in.Operation != "chat" && in.Operation != "stream_chat") {
+				return xerrors.ForbiddenError("token tariff unavailable")
+			}
+		} else if current.Tariffs[in.Model] <= 0 {
 			return xerrors.ForbiddenError("tariff removed")
 		}
 		if err := checkQuota(host, db, in, current, 0); err != nil {
@@ -360,6 +399,12 @@ func (s *OrganizationService) finishReservation(ctx context.Context, org int, id
 				return xerrors.ValidationError("missing successful execution")
 			}
 			amount = r.PriceSnapshot
+			if r.QuotaScope == tokenQuotaScope {
+				if r.SettledAmount <= 0 || r.SettledAmount > r.Amount {
+					return xerrors.ValidationError("missing valid token charge")
+				}
+				amount = r.SettledAmount
+			}
 		} else if r.Status != organizationreservation.StatusPending &&
 			(r.Status != organizationreservation.StatusStarted || r.ProviderEvidence == "" || r.Outcome != "unbilled") {
 			return xerrors.ValidationError("unsafe release")
