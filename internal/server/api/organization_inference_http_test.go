@@ -39,12 +39,16 @@ func TestOrganizationDispatchThroughChatHTTP(t *testing.T) {
 		quota     int64
 		rpm       bool
 		queue     bool
+		metered   bool
 		stream    bool
 		deleted   bool
 		enabled   bool
 		noKey     bool
 		wantCalls int32
 	}{
+		{name: "metered", balance: 100, enabled: true, metered: true, wantCalls: 1},
+		{name: "metered-stream", balance: 100, enabled: true, metered: true, stream: true, wantCalls: 1},
+		{name: "metered-over-limit", balance: 49, enabled: true, metered: true},
 		{name: "key-preserved", balance: 100, enabled: true, wantCalls: 1},
 		{name: "stream", balance: 100, enabled: true, stream: true, wantCalls: 1},
 		{name: "queue-timeout", balance: 100, enabled: true, queue: true},
@@ -109,9 +113,16 @@ func TestOrganizationDispatchThroughChatHTTP(t *testing.T) {
 			require.NoError(t, err)
 			_, err = organizations.RecordPayment(ownerCtx, org, biz.UnitPayment{Reference: "credit", Kind: "credit", Amount: test.balance})
 			require.NoError(t, err)
-			require.NoError(t, organizations.SetBillingPolicy(ownerCtx, org, biz.BillingPolicy{
+			policy := biz.BillingPolicy{
 				Tariffs: map[string]int64{"synthetic-model": 7}, EnableInference: test.enabled, OrganizationLimit: test.quota,
-			}))
+			}
+			charge := int64(7)
+			if test.metered {
+				policy.Tariffs = nil
+				policy.TokenTariffs = map[string]biz.TokenTariff{"synthetic-model": {InputUnit: 1, OutputUnit: 5, MaxTokens: 10}}
+				charge = 6
+			}
+			require.NoError(t, organizations.SetBillingPolicy(ownerCtx, org, policy))
 			cache := xcache.Config{Mode: xcache.ModeMemory}
 			projects := biz.NewProjectService(biz.ProjectServiceParams{Ent: db, CacheConfig: cache})
 			if test.deleted {
@@ -156,7 +167,11 @@ func TestOrganizationDispatchThroughChatHTTP(t *testing.T) {
 				require.Len(t, rows, 1)
 				require.Equal(t, organizationreservation.StatusSettled, rows[0].Status)
 				require.Equal(t, key.ID, rows[0].APIKeyID)
-				require.EqualValues(t, test.balance-7, wallet.Balance)
+				require.EqualValues(t, test.balance-charge, wallet.Balance)
+				if test.metered {
+					require.EqualValues(t, 50, rows[0].Amount)
+					require.EqualValues(t, charge, rows[0].SettledAmount)
+				}
 				require.Equal(t, 2, db.OrganizationEntry.Query().CountX(setup))
 			} else {
 				require.Empty(t, rows)
