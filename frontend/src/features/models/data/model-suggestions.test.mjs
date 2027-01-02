@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { getMissingChannelModels } from '../../channels/data/channel-model-aliases.ts';
 import { isSuggestedModel, withMiniMaxFlash } from './model-suggestions.ts';
 import { deriveReasoningEfforts } from './reasoning-efforts.ts';
 
@@ -81,7 +82,13 @@ test('filtering only affects suggestions, retaining complete fetched data for sy
   const source = read('../../channels/components/channels-action-dialog.tsx');
   assert.match(source, /let models = fetchedModels\.filter\(isSuggestedModel\)/);
   assert.match(source, /items=\{fetchedModels\.filter\(isSuggestedModel\)\.map/);
-  assert.match(source, /const fetchedModelsSet = new Set\(fetchedModels\)/);
+  assert.match(source, /const catalog = canCompareModels \? fetchModels\.data : undefined/);
+  assert.match(source, /getMissingChannelModels\(supportedModels, manualModels, initialRow\?\.settings\?\.modelMappings, catalog\)/);
+  const catalog = { models: [{ id: 'MiniMax-M2' }, { id: 'MiniMax-M4' }], fallback: false };
+  assert.equal(isSuggestedModel('MiniMax-M2'), false);
+  assert.deepEqual(getMissingChannelModels(['MiniMax-M2', 'missing'], [], [], catalog), [
+    { model: 'missing', manual: false, mapped: false },
+  ]);
   assert.match(source, /initialRow\?\.supportedModels \|\| \[\]/);
   assert.match(source, /initialRow\?\.manualModels \|\| \[\]/);
   for (const name of ['models-action-dialog', 'models-batch-create-dialog']) {
