@@ -31,11 +31,12 @@ func RegisterOrganizationRoutes(group *gin.RouterGroup, service *biz.Organizatio
 		var in struct {
 			Name       string `json:"name" binding:"required"`
 			ProjectIDs []int  `json:"projectIDs" binding:"required"`
+			biz.OrganizationCreateOptions
 		}
 		if !organizationBody(c, &in) {
 			return
 		}
-		id, err := service.Create(c.Request.Context(), in.Name, in.ProjectIDs)
+		id, err := service.CreateWithOptions(c.Request.Context(), in.Name, in.ProjectIDs, in.OrganizationCreateOptions)
 		organizationResponse(c, http.StatusCreated, gin.H{"id": id}, err)
 	})
 

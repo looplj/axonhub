@@ -912,3 +912,38 @@ func TestOrganizationMemberCountLimit(t *testing.T) {
 	require.NoError(t, s.SetBillingPolicy(f.owner, f.org, BillingPolicy{}))
 	require.NoError(t, s.AddMemberships(f.owner, f.org, other.ID, []OrganizationGrant{{f.second, r.ID}}))
 }
+
+func TestOrganizationModelGrants(t *testing.T) {
+	f, in := setupReservation(t)
+	s := f.service
+	policy := BillingPolicy{EnableInference: true, ModelGrants: []string{"model"}, Tariffs: map[string]int64{"model": 12, "other": 12}}
+	require.NoError(t, s.SetBillingPolicy(f.owner, f.org, policy))
+	denied := in
+	denied.Model = "other"
+	_, err := s.Reserve(f.member, denied)
+	require.ErrorContains(t, err, "model access denied")
+	row, err := s.Reserve(f.member, in)
+	require.NoError(t, err)
+	policy.ModelGrants = []string{}
+	require.NoError(t, s.SetBillingPolicy(f.owner, f.org, policy))
+	require.ErrorContains(t, s.StartReservation(f.member, in), "model access denied")
+	require.Equal(t, organizationreservation.StatusPending, f.db.OrganizationReservation.GetX(f.setup, row.ID).Status)
+	policy.EnableInference = false
+	require.NoError(t, s.SetBillingPolicy(f.owner, f.org, policy))
+	gateway := &RequestService{AbstractService: s.AbstractService, organizations: s}
+	_, err = gateway.BeginOrganizationOperation(f.member, &ent.Request{ID: 1, ProjectID: f.first}, "model", "chat")
+	require.ErrorContains(t, err, "model access denied")
+}
+
+func TestOrganizationCreateModelGrants(t *testing.T) {
+	f := setupOrganizations(t)
+	project := f.db.Project.Create().SetName("new-project").SaveX(f.setup)
+	id, err := f.service.CreateWithOptions(f.owner, "granted", []int{project.ID}, OrganizationCreateOptions{ModelGrants: []string{"allowed"}})
+	require.NoError(t, err)
+	policy, err := f.service.BillingPolicy(f.owner, id)
+	require.NoError(t, err)
+	require.Equal(t, []string{"allowed"}, policy.ModelGrants)
+	require.ErrorContains(t, checkOrganizationModelGrant(policy, "other"), "model access denied")
+	_, err = f.service.CreateWithOptions(f.owner, "invalid", []int{project.ID}, OrganizationCreateOptions{ModelGrants: []string{" "}})
+	require.Error(t, err)
+}

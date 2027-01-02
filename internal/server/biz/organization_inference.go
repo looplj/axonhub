@@ -56,6 +56,9 @@ func (s *RequestService) BeginOrganizationOperation(ctx context.Context, req *en
 		if err := decodeBillingPolicy(o.BillingPolicy, &policy); err != nil {
 			return 0, err
 		}
+		if err := checkOrganizationModelGrant(policy, model); err != nil {
+			return 0, err
+		}
 		if !policy.EnableInference {
 			return 0, nil
 		}

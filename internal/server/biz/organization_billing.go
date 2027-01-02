@@ -49,6 +49,7 @@ type BillingPolicy struct {
 	EnableInference   bool                   `json:"enableInference,omitempty"`
 	OrganizationLimit int64                  `json:"organizationLimit,omitempty"`
 	MemberCountLimit  int                    `json:"memberCountLimit,omitempty"`
+	ModelGrants       []string               `json:"modelGrants"`
 	Tariffs           map[string]int64       `json:"tariffs"`
 	TokenTariffs      map[string]TokenTariff `json:"tokenTariffs,omitempty"`
 	Groups            []AccessGroup          `json:"accessGroups"`
@@ -66,6 +67,16 @@ func normalizePolicy(p BillingPolicy) (BillingPolicy, error) {
 	}
 	if p.OrganizationLimit < 0 || p.OrganizationLimit > 1<<53-1 {
 		return BillingPolicy{}, xerrors.ValidationError("invalid organization limit")
+	}
+	if len(p.ModelGrants) > 1000 {
+		return BillingPolicy{}, xerrors.ValidationError("too many model grants")
+	}
+	models := make(map[string]bool, len(p.ModelGrants))
+	for _, model := range p.ModelGrants {
+		if strings.TrimSpace(model) == "" || strings.TrimSpace(model) != model || models[model] {
+			return BillingPolicy{}, xerrors.ValidationError("invalid or duplicate model grant")
+		}
+		models[model] = true
 	}
 	if p.Tariffs == nil {
 		p.Tariffs = map[string]int64{}
@@ -279,6 +290,16 @@ func (s *OrganizationService) reserveForUser(ctx context.Context, in Reservation
 		if err := verifyMember(host, db, in); err != nil {
 			return err
 		}
+		var p BillingPolicy
+		if err := decodeBillingPolicy(o.BillingPolicy, &p); err != nil {
+			return err
+		}
+		if _, err := normalizePolicy(p); err != nil {
+			return err
+		}
+		if err := checkOrganizationModelGrant(p, in.Model); err != nil {
+			return err
+		}
 		existing, err := reservationByID(host, db, o.ID, in.ReservationID)
 		if err == nil {
 			if existing.MemberID != in.UserID || existing.ProjectID != in.ProjectID || existing.APIKeyID != in.APIKeyID || existing.Model != in.Model || existing.Operation != in.Operation || existing.Principal != in.Principal {
@@ -298,13 +319,6 @@ func (s *OrganizationService) reserveForUser(ctx context.Context, in Reservation
 		}
 		if charged {
 			return xerrors.AlreadyExistsError("settled reservation")
-		}
-		var p BillingPolicy
-		if err := decodeBillingPolicy(o.BillingPolicy, &p); err != nil {
-			return err
-		}
-		if _, err := normalizePolicy(p); err != nil {
-			return err
 		}
 		rate := p.Tariffs[in.Model]
 		tokenPriced := false
@@ -364,6 +378,9 @@ func (s *OrganizationService) StartReservation(ctx context.Context, in Reservati
 			return err
 		}
 		if _, err := normalizePolicy(current); err != nil {
+			return err
+		}
+		if err := checkOrganizationModelGrant(current, in.Model); err != nil {
 			return err
 		}
 		if r.QuotaScope == tokenQuotaScope {
@@ -573,6 +590,14 @@ func checkQuotaAt(ctx context.Context, db *ent.Client, in ReservationInput, poli
 		if rate > w.remaining {
 			return xerrors.ValidationError(string(w.quota.Scope) + " window quota exceeded")
 		}
+	}
+	return nil
+}
+
+// A nil grant list leaves model access unrestricted. An empty list denies all models.
+func checkOrganizationModelGrant(policy BillingPolicy, model string) error {
+	if policy.ModelGrants != nil && !slices.Contains(policy.ModelGrants, model) {
+		return xerrors.ForbiddenError("model access denied")
 	}
 	return nil
 }

@@ -101,7 +101,24 @@ func (s *OrganizationService) owner(ctx context.Context) (*ent.User, error) {
 	return u, nil
 }
 
+type OrganizationCreateOptions struct {
+	ModelGrants      []string `json:"modelGrants"`
+	MemberCountLimit int      `json:"memberCountLimit"`
+}
+
 func (s *OrganizationService) Create(ctx context.Context, name string, ids []int) (int, error) {
+	return s.CreateWithOptions(ctx, name, ids, OrganizationCreateOptions{})
+}
+
+func (s *OrganizationService) CreateWithOptions(ctx context.Context, name string, ids []int, options OrganizationCreateOptions) (int, error) {
+	policy, err := normalizePolicy(BillingPolicy{ModelGrants: options.ModelGrants, MemberCountLimit: options.MemberCountLimit})
+	if err != nil {
+		return 0, err
+	}
+	raw, err := mapBillingPolicy(policy)
+	if err != nil {
+		return 0, err
+	}
 	if _, err := s.owner(ctx); err != nil {
 		return 0, err
 	}
@@ -110,7 +127,7 @@ func (s *OrganizationService) Create(ctx context.Context, name string, ids []int
 		return 0, xerrors.ValidationError("expected a name and 1 to 100 distinct active projects")
 	}
 	var id int
-	err := s.RunInTransaction(ctx, func(ctx context.Context) error {
+	err = s.RunInTransaction(ctx, func(ctx context.Context) error {
 		db := s.entFromContext(ctx)
 		// Serialize link creation with project deletion before checking the active set.
 		locked, err := authz.RunAsHost(ctx, db, "lock-organization-projects", func(host context.Context) ([]int, error) {
@@ -126,7 +143,7 @@ func (s *OrganizationService) Create(ctx context.Context, name string, ids []int
 			return err
 		}
 		id, err = authz.RunAsHost(ctx, db, "create-organization", func(host context.Context) (int, error) {
-			org, err := db.Organization.Create().SetName(name).Save(host)
+			org, err := db.Organization.Create().SetName(name).SetBillingPolicy(raw).Save(host)
 			if err != nil {
 				return 0, err
 			}
@@ -134,7 +151,19 @@ func (s *OrganizationService) Create(ctx context.Context, name string, ids []int
 			for _, pid := range ids {
 				links = append(links, db.OrganizationProject.Create().SetProjectID(pid).SetOrganizationID(org.ID))
 			}
-			return org.ID, db.OrganizationProject.CreateBulk(links...).Exec(host)
+			if err := db.OrganizationProject.CreateBulk(links...).Exec(host); err != nil {
+				return 0, err
+			}
+			if policy.MemberCountLimit > 0 {
+				count, err := organizationMemberCount(host, db, org.ID, 0)
+				if err != nil {
+					return 0, err
+				}
+				if count > policy.MemberCountLimit {
+					return 0, xerrors.ValidationError("member count exceeds limit")
+				}
+			}
+			return org.ID, nil
 		})
 		return err
 	})
