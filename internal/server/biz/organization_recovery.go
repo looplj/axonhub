@@ -86,6 +86,11 @@ func (s *OrganizationService) RecoverReservation(ctx context.Context, org int, i
 				}
 			}
 		case r.StatusStarted:
+			// Token-priced chat may finish after the dispatch deadline. Keep the
+			// hold started so a later verified usage record can settle it.
+			if row.QuotaScope == tokenQuotaScope && row.ProviderEvidence == "" {
+				return nil
+			}
 			if row.ProviderEvidence != "" {
 				switch row.Outcome {
 				case "success":

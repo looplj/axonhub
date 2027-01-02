@@ -75,7 +75,9 @@ func (s *OrganizationService) checkpointTokenUsage(ctx context.Context, org int,
 		amount, err := tariff.QuoteUnits(TokenUsage{
 			Input: usage.PromptTokens, Output: usage.CompletionTokens, Total: usage.TotalTokens,
 		})
-		if err != nil || amount <= 0 || amount > row.Amount {
+		// Both counters must be present and positive. Ent defaults cannot distinguish
+		// an omitted counter from an explicit zero, so incomplete evidence stays in review.
+		if usage.PromptTokens <= 0 || usage.CompletionTokens <= 0 || err != nil || amount <= 0 || amount > row.Amount {
 			return review()
 		}
 		proof := fmt.Sprintf("%s:%s:%d:%d:%d:%d:%d:%d:%s", id, row.Operation, req.ChannelID,
