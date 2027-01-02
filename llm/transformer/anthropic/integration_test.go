@@ -577,6 +577,55 @@ func TestTransformRequest_Integration(t *testing.T) {
 	})
 }
 
+// A client can put images next to tool_result blocks in the same user turn,
+// for example a screenshot pasted while tool results are being returned. They
+// must still reach the upstream, after the tool results.
+func TestTransformRequest_ImagesBesideToolResultsAreKept(t *testing.T) {
+	const body = `{
+		"model": "claude-3-sonnet-20240229",
+		"max_tokens": 1024,
+		"messages": [
+			{"role": "user", "content": "run both"},
+			{"role": "assistant", "content": [
+				{"type": "tool_use", "id": "toolu_1", "name": "run", "input": {}},
+				{"type": "tool_use", "id": "toolu_2", "name": "run", "input": {}}
+			]},
+			{"role": "user", "content": [
+				{"type": "tool_result", "tool_use_id": "toolu_1", "content": "one"},
+				{"type": "tool_result", "tool_use_id": "toolu_2", "content": "two"},
+				{"type": "text", "text": "compare with these"},
+				{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "aGVsbG8="}},
+				{"type": "image", "source": {"type": "url", "url": "https://example.com/a.png"}}
+			]}
+		]
+	}`
+
+	inboundTransformer := NewInboundTransformer()
+	outboundTransformer, err := NewOutboundTransformer("https://api.anthropic.com", "test-api-key")
+	require.NoError(t, err)
+
+	chatReq, err := inboundTransformer.TransformRequest(t.Context(), &httpclient.Request{
+		Headers: http.Header{"Content-Type": []string{"application/json"}},
+		Body:    []byte(body),
+	})
+	require.NoError(t, err)
+
+	outboundReq, err := outboundTransformer.TransformRequest(t.Context(), chatReq)
+	require.NoError(t, err)
+
+	var got MessageRequest
+	require.NoError(t, json.Unmarshal(outboundReq.Body, &got))
+	require.Len(t, got.Messages, 3)
+
+	blocks := got.Messages[2].Content.MultipleContent
+	types := lo.Map(blocks, func(block MessageContentBlock, _ int) string { return block.Type })
+	require.Equal(t, []string{"tool_result", "tool_result", "text", "image", "image"}, types)
+
+	require.Equal(t, "image/png", blocks[3].Source.MediaType)
+	require.Equal(t, "aGVsbG8=", blocks[3].Source.Data)
+	require.Equal(t, "https://example.com/a.png", blocks[4].Source.URL)
+}
+
 func TestAnthropicTransformers_StreamingIntegration(t *testing.T) {
 	outboundTransformer, _ := NewOutboundTransformer("https://api.claude.com", "xxx")
 
