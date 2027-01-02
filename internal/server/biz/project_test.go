@@ -10,8 +10,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/looplj/axonhub/internal/authz"
+	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/enttest"
+	"github.com/looplj/axonhub/internal/ent/organizationproject"
 	"github.com/looplj/axonhub/internal/ent/project"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/pkg/xcache"
@@ -28,6 +30,21 @@ func setupTestProjectService(t *testing.T, cacheConfig xcache.Config) (*ProjectS
 	}
 
 	return projectService, client
+}
+
+func TestProjectService_DeleteProjectRemovesOrganizationLink(t *testing.T) {
+	client := enttest.NewEntClient(t, "sqlite3", "file:delete-project-org-link?mode=memory&_fk=1")
+	defer client.Close()
+	ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+	owner := client.User.Create().SetEmail("owner@example.com").SetPassword("password").SetIsOwner(true).SaveX(ctx)
+	project := client.Project.Create().SetName("delete-me").SaveX(ctx)
+	organization := client.Organization.Create().SetName("delete-me-org").SaveX(ctx)
+	client.OrganizationProject.Create().SetOrganizationID(organization.ID).SetProjectID(project.ID).SaveX(ctx)
+
+	service := NewProjectService(ProjectServiceParams{Ent: client})
+	ownerCtx := contexts.WithUser(authz.NewUserContext(ent.NewContext(context.Background(), client), owner.ID), owner)
+	require.NoError(t, service.DeleteProject(ownerCtx, project.ID))
+	require.False(t, client.OrganizationProject.Query().Where(organizationproject.ProjectIDEQ(project.ID)).ExistX(ctx))
 }
 
 func TestProjectService_GetProjectByID(t *testing.T) {

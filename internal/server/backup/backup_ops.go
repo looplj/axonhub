@@ -8,7 +8,6 @@ import (
 	"io"
 	"time"
 
-	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/apikey"
 	"github.com/looplj/axonhub/internal/ent/channel"
@@ -24,13 +23,8 @@ import (
 const backupBatchSize = 500
 
 func (svc *BackupService) Backup(ctx context.Context, opts BackupOptions) ([]byte, error) {
-	user, ok := contexts.GetUser(ctx)
-	if !ok || user == nil {
-		return nil, fmt.Errorf("user not found in context")
-	}
-
-	if !user.IsOwner {
-		return nil, fmt.Errorf("only owners can perform backup operations")
+	if err := svc.requireBackupOwner(ctx); err != nil {
+		return nil, err
 	}
 
 	return svc.doBackup(ctx, opts)
@@ -75,7 +69,7 @@ func (svc *BackupService) doBackupToWriter(ctx context.Context, opts BackupOptio
 	if err := svc.streamSystemConfigs(ctx, o, opts); err != nil {
 		return err
 	}
-	if err := svc.streamProjects(ctx, o, opts); err != nil {
+	if err := svc.streamProjectSnapshot(ctx, o, opts); err != nil {
 		return err
 	}
 	if err := svc.streamChannels(ctx, o, opts); err != nil {
@@ -148,10 +142,10 @@ func (svc *BackupService) streamSystemConfigs(ctx context.Context, o *objWriter,
 	)
 }
 
-func (svc *BackupService) streamProjects(ctx context.Context, o *objWriter, opts BackupOptions) error {
-	return streamArrayField(o, "projects", opts.IncludeProjects, true,
+func streamProjects(ctx context.Context, db *ent.Client, o *objWriter) error {
+	return streamArrayField(o, "projects", true, true,
 		func(lastID int) ([]*ent.Project, int, error) {
-			rows, err := svc.db.Project.Query().
+			rows, err := db.Project.Query().
 				Where(project.IDGT(lastID)).
 				Order(ent.Asc(project.FieldID)).
 				Limit(backupBatchSize).
