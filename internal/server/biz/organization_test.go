@@ -977,3 +977,30 @@ func TestOrganizationKeyLifecycle(t *testing.T) {
 	_, err = s.RotateOrganizationKey(f.admin, f.org, f.first, key.ID)
 	require.Error(t, err)
 }
+
+func TestOrganizationControlledOverdraft(t *testing.T) {
+	f, in := setupReservation(t)
+	policy := BillingPolicy{EnableInference: true, OverdraftLimit: 20, Tariffs: map[string]int64{"model": 110}}
+	require.NoError(t, f.service.SetBillingPolicy(f.owner, f.org, policy))
+	row, err := f.service.Reserve(f.member, in)
+	require.NoError(t, err)
+	require.EqualValues(t, 110, row.Amount)
+	require.NoError(t, f.service.StartReservation(f.member, in))
+	require.NoError(t, f.service.checkpoint(f.member, f.org, in.ReservationID, "success", "verified", false))
+	require.NoError(t, f.service.Settle(f.member, f.org, in.ReservationID))
+	wallet := f.db.Organization.GetX(f.setup, f.org)
+	require.Zero(t, wallet.Balance)
+	current, err := f.service.BillingPolicy(f.owner, f.org)
+	require.NoError(t, err)
+	require.EqualValues(t, 10, current.OverdraftUsed)
+	_, err = f.service.RecordPayment(f.owner, f.org, UnitPayment{Reference: "repay", Kind: "credit", Amount: 10})
+	require.NoError(t, err)
+	current, err = f.service.BillingPolicy(f.owner, f.org)
+	require.NoError(t, err)
+	require.Zero(t, current.OverdraftUsed)
+	wallet = f.db.Organization.GetX(f.setup, f.org)
+	require.Zero(t, wallet.Balance)
+	_, err = f.service.RecordPayment(f.owner, f.org, UnitPayment{Reference: "credit", Kind: "credit", Amount: 5})
+	require.NoError(t, err)
+	require.EqualValues(t, 5, f.db.Organization.GetX(f.setup, f.org).Balance)
+}

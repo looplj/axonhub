@@ -34,6 +34,7 @@ type UnitReceipt struct {
 	ID      int    `json:"id"`
 	Balance int64  `json:"balance"`
 	Unit    string `json:"unit"`
+	Debt    int64  `json:"debt,omitempty"`
 }
 
 func (s *OrganizationService) RecordPayment(ctx context.Context, id int, in UnitPayment) (UnitReceipt, error) {
@@ -63,18 +64,31 @@ func (s *OrganizationService) RecordPayment(ctx context.Context, id int, in Unit
 				return nil, err
 			}
 			balance := org.Balance
+			var policy BillingPolicy
+			if err := decodeBillingPolicy(org.BillingPolicy, &policy); err != nil {
+				return nil, err
+			}
 			if in.Kind == organizationentry.KindDebit {
 				if in.Amount > balance-org.HeldBalance {
 					return nil, xerrors.ValidationError("insufficient unit balance")
 				}
 				balance -= in.Amount
 			} else {
-				if in.Amount > math.MaxInt64-balance {
+				repay := min(in.Amount, policy.OverdraftUsed)
+				policy.OverdraftUsed -= repay
+				credit := in.Amount - repay
+				if credit > math.MaxInt64-balance {
 					return nil, xerrors.ValidationError("unit balance overflow")
 				}
-				balance += in.Amount
+				balance += credit
 			}
-			n, err := db.Organization.Update().Where(organization.IDEQ(id), organization.ArchivedEQ(false), organization.HeldBalanceEQ(org.HeldBalance), organization.BalanceEQ(org.Balance)).SetBalance(balance).Save(host)
+			update := db.Organization.Update().Where(organization.IDEQ(id), organization.ArchivedEQ(false), organization.HeldBalanceEQ(org.HeldBalance), organization.BalanceEQ(org.Balance)).SetBalance(balance)
+			if raw, e := mapBillingPolicy(policy); e != nil {
+				return nil, e
+			} else {
+				update.SetBillingPolicy(raw)
+			}
+			n, err := update.Save(host)
 			if err != nil {
 				return nil, err
 			}

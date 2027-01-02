@@ -49,6 +49,8 @@ type BillingPolicy struct {
 	EnableInference   bool                   `json:"enableInference,omitempty"`
 	OrganizationLimit int64                  `json:"organizationLimit,omitempty"`
 	MemberCountLimit  int                    `json:"memberCountLimit,omitempty"`
+	OverdraftLimit    int64                  `json:"overdraftLimit,omitempty"`
+	OverdraftUsed     int64                  `json:"overdraftUsed,omitempty"`
 	ModelGrants       []string               `json:"modelGrants"`
 	Tariffs           map[string]int64       `json:"tariffs"`
 	OperationTariffs  map[string]int64       `json:"operationTariffs,omitempty"`
@@ -68,8 +70,8 @@ func normalizePolicy(p BillingPolicy) (BillingPolicy, error) {
 	if p.MemberCountLimit < 0 {
 		return BillingPolicy{}, xerrors.ValidationError("invalid member count limit")
 	}
-	if p.OrganizationLimit < 0 || p.OrganizationLimit > 1<<53-1 {
-		return BillingPolicy{}, xerrors.ValidationError("invalid organization limit")
+	if p.OrganizationLimit < 0 || p.OrganizationLimit > 1<<53-1 || p.OverdraftLimit < 0 || p.OverdraftLimit > 1<<53-1 || p.OverdraftUsed < 0 || p.OverdraftUsed > p.OverdraftLimit {
+		return BillingPolicy{}, xerrors.ValidationError("invalid organization or overdraft limit")
 	}
 	if len(p.ModelGrants) > 1000 {
 		return BillingPolicy{}, xerrors.ValidationError("too many model grants")
@@ -203,6 +205,10 @@ func (s *OrganizationService) SetBillingPolicy(ctx context.Context, id int, p Bi
 			if !ok || !exists || before != after {
 				return xerrors.ValidationError("token tariff has outstanding reservations")
 			}
+		}
+		p.OverdraftUsed = current.OverdraftUsed
+		if p.OverdraftLimit < p.OverdraftUsed {
+			return xerrors.ValidationError("overdraft limit is below outstanding debt")
 		}
 		if p.MemberCountLimit > 0 {
 			count, err := organizationMemberCount(host, db, id, 0)
@@ -354,7 +360,8 @@ func (s *OrganizationService) reserveForUser(ctx context.Context, in Reservation
 		if err != nil {
 			return err
 		}
-		if rate <= 0 || rate > o.Balance-o.HeldBalance {
+		available := o.Balance + (p.OverdraftLimit - p.OverdraftUsed) - o.HeldBalance
+		if rate <= 0 || available < rate {
 			return xerrors.ValidationError("missing tariff or insufficient units")
 		}
 		if err := checkQuota(host, db, in, p, rate); err != nil {
@@ -453,7 +460,7 @@ func (s *OrganizationService) finishReservation(ctx context.Context, org int, id
 		if r.Status == target {
 			return nil
 		}
-		if r.Amount <= 0 || r.PriceSnapshot != r.Amount || o.HeldBalance < r.Amount || o.Balance < o.HeldBalance {
+		if r.Amount <= 0 || r.PriceSnapshot != r.Amount || o.HeldBalance < r.Amount {
 			return xerrors.ValidationError("invalid wallet state")
 		}
 		amount := int64(0)
@@ -475,13 +482,38 @@ func (s *OrganizationService) finishReservation(ctx context.Context, org int, id
 		if err := db.OrganizationReservation.UpdateOne(r).Where(organizationreservation.StatusEQ(r.Status)).SetStatus(target).SetSettledAmount(amount).Exec(host); err != nil {
 			return err
 		}
-		if err := db.Organization.UpdateOneID(org).SetHeldBalance(o.HeldBalance - r.Amount).SetBalance(o.Balance - amount).Exec(host); err != nil {
+		newBalance := o.Balance
+		var debtAdded int64
+		var policy BillingPolicy
+		if err := decodeBillingPolicy(o.BillingPolicy, &policy); err != nil {
+			return err
+		}
+		if charge {
+			newBalance = o.Balance - amount
+			if newBalance < 0 {
+				debtAdded = -newBalance
+				newBalance = 0
+			}
+			if debtAdded > policy.OverdraftLimit-policy.OverdraftUsed {
+				return xerrors.ValidationError("overdraft limit exceeded")
+			}
+			policy.OverdraftUsed += debtAdded
+		}
+		update := db.Organization.UpdateOneID(org).SetHeldBalance(o.HeldBalance - r.Amount).SetBalance(newBalance)
+		if charge && debtAdded > 0 {
+			raw, err := mapBillingPolicy(policy)
+			if err != nil {
+				return err
+			}
+			update.SetBillingPolicy(raw)
+		}
+		if err := update.Exec(host); err != nil {
 			return err
 		}
 		if !charge {
 			return nil
 		}
-		return db.OrganizationEntry.Create().SetOrganizationID(org).SetActorID(r.MemberID).SetReference(ReservationDebitReference(id)).SetKind("debit").SetAmount(amount).SetBalance(o.Balance - amount).Exec(host)
+		return db.OrganizationEntry.Create().SetOrganizationID(org).SetActorID(r.MemberID).SetReference(ReservationDebitReference(id)).SetKind("debit").SetAmount(amount).SetBalance(newBalance).Exec(host)
 	})
 }
 
