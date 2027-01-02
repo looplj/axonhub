@@ -46,11 +46,12 @@ type MemberLimit struct {
 	Limit   int64  `json:"limit"`
 }
 type BillingPolicy struct {
-	EnableInference   bool             `json:"enableInference,omitempty"`
-	OrganizationLimit int64            `json:"organizationLimit,omitempty"`
-	Tariffs           map[string]int64 `json:"tariffs"`
-	Groups            []AccessGroup    `json:"accessGroups"`
-	MemberLimits      []MemberLimit    `json:"memberLimits"`
+	EnableInference   bool                   `json:"enableInference,omitempty"`
+	OrganizationLimit int64                  `json:"organizationLimit,omitempty"`
+	Tariffs           map[string]int64       `json:"tariffs"`
+	TokenTariffs      map[string]TokenTariff `json:"tokenTariffs,omitempty"`
+	Groups            []AccessGroup          `json:"accessGroups"`
+	MemberLimits      []MemberLimit          `json:"memberLimits"`
 }
 type ReservationInput struct {
 	OrganizationID, ProjectID, UserID, APIKeyID int
@@ -68,6 +69,11 @@ func normalizePolicy(p BillingPolicy) (BillingPolicy, error) {
 	for id, amount := range p.Tariffs {
 		if strings.TrimSpace(id) == "" || amount <= 0 || amount > 1<<53-1 {
 			return BillingPolicy{}, xerrors.ValidationError("tariffs must have positive exact unit amounts")
+		}
+	}
+	for model, tariff := range p.TokenTariffs {
+		if strings.TrimSpace(model) == "" || p.Tariffs[model] != 0 || !tariff.valid() {
+			return BillingPolicy{}, xerrors.ValidationError("invalid or ambiguous token tariff")
 		}
 	}
 	for _, g := range p.Groups {
