@@ -48,6 +48,7 @@ type anthropicInboundStream struct {
 	queueIndex                int
 	err                       error
 	stopReason                *string
+	serviceTier               string
 	pendingUsage              *Usage
 	// Tool call tracking
 	toolCalls            map[int]*llm.ToolCall // Track tool calls by index
@@ -474,6 +475,9 @@ func (s *anthropicInboundStream) enqueueTerminalEvents() error {
 	if usage == nil {
 		usage = &Usage{}
 	}
+	if usage.ServiceTier == "" && s.serviceTier != "" {
+		usage.ServiceTier = s.serviceTier
+	}
 
 	streamEvent := StreamEvent{
 		Type:  "message_delta",
@@ -574,8 +578,13 @@ func (s *anthropicInboundStream) Next() bool {
 	}
 
 	chunk := s.source.Current()
-	if chunk != nil && chunk.Usage != nil {
-		s.pendingUsage = convertToAnthropicUsage(chunk.Usage)
+	if chunk != nil {
+		if chunk.ServiceTier != "" {
+			s.serviceTier = chunk.ServiceTier
+		}
+		if chunk.Usage != nil {
+			s.pendingUsage = convertToAnthropicUsage(chunk.Usage)
+		}
 	}
 
 	if chunk == nil {
@@ -605,6 +614,9 @@ func (s *anthropicInboundStream) Next() bool {
 		usage := &Usage{}
 		if chunk.Usage != nil {
 			usage = convertToAnthropicUsage(chunk.Usage)
+		}
+		if usage.ServiceTier == "" && s.serviceTier != "" {
+			usage.ServiceTier = s.serviceTier
 		}
 
 		streamEvent := StreamEvent{

@@ -23,11 +23,32 @@ type Usage struct {
 	// Available options: standard, priority, batch
 	ServiceTier string `json:"service_tier,omitempty"`
 
+	// ServerToolUse reports server-side tool usage for the response.
+	ServerToolUse *ServerToolUse `json:"server_tool_use,omitempty"`
+
+	// OutputTokensDetails is the breakdown of output tokens.
+	OutputTokensDetails *OutputTokensDetails `json:"output_tokens_details,omitempty"`
+
+	// InferenceGeo is the geographic region inferred for the request.
+	InferenceGeo string `json:"inference_geo,omitempty"`
+
+	// Speed is the inference speed mode reported for the request.
+	Speed string `json:"speed,omitempty"`
+
 	// For moonshot anthropic endpoint, it uses cached tokens instead of cache read input tokens.
 	CachedTokens int64 `json:"cached_tokens,omitempty"`
 
 	// Cost is the request cost calculated by AxonHub from channel model prices.
 	Cost *float64 `json:"cost,omitempty"`
+}
+
+type ServerToolUse struct {
+	WebSearchRequests int64 `json:"web_search_requests"`
+	WebFetchRequests  int64 `json:"web_fetch_requests"`
+}
+
+type OutputTokensDetails struct {
+	ThinkingTokens int64 `json:"thinking_tokens"`
 }
 
 type CacheCreation struct {
@@ -88,6 +109,22 @@ func convertToLlmUsage(usage *Usage, platformType PlatformType) *llm.Usage {
 		}
 	}
 
+	if usage.ServerToolUse != nil {
+		u.ServerToolUse = &llm.ServerToolUseDetails{
+			WebSearchRequests: usage.ServerToolUse.WebSearchRequests,
+			WebFetchRequests:  usage.ServerToolUse.WebFetchRequests,
+		}
+	}
+
+	if usage.OutputTokensDetails != nil {
+		u.OutputTokensDetails = &llm.OutputTokensDetails{
+			ThinkingTokens: usage.OutputTokensDetails.ThinkingTokens,
+		}
+	}
+
+	u.InferenceGeo = usage.InferenceGeo
+	u.Speed = usage.Speed
+
 	return &u
 }
 
@@ -115,6 +152,22 @@ func convertToAnthropicUsage(llmUsage *llm.Usage) *Usage {
 		// For now, we don't map reasoning tokens as Anthropic doesn't have a direct field
 		// This could be extended in the future if Anthropic adds support
 	}
+
+	if llmUsage.ServerToolUse != nil {
+		usage.ServerToolUse = &ServerToolUse{
+			WebSearchRequests: llmUsage.ServerToolUse.WebSearchRequests,
+			WebFetchRequests:  llmUsage.ServerToolUse.WebFetchRequests,
+		}
+	}
+
+	if llmUsage.OutputTokensDetails != nil {
+		usage.OutputTokensDetails = &OutputTokensDetails{
+			ThinkingTokens: llmUsage.OutputTokensDetails.ThinkingTokens,
+		}
+	}
+
+	usage.InferenceGeo = llmUsage.InferenceGeo
+	usage.Speed = llmUsage.Speed
 
 	return usage
 }
